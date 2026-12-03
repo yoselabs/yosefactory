@@ -1,36 +1,21 @@
 __pycache__/
 *.py[cod]
 .venv/
-.uv/
 build/
 dist/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
-.ty_cache/
 .coverage
-coverage.xml
-*.log
 .env
 .DS_Store
-.vscode/
-.idea/
-
-# docker-compose.yml's dev-only loop workspace -- a throwaway git repo (queue+workspace), never
-# the same tree as the source itself. See openspec/changes/run-the-factory-in-a-container/design.md D1.
-.dev-workspace/
 
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db
 .beads-credential-key
 .beads/proxieddb/
-
-# Raw agent transcripts (executor/claude.py writes one per run, ledger/runs/<run_id>.stream.jsonl).
-# This repository is public; the raw stream is the executor's own stdout and carries whatever the
-# agent read or wrote that turn, unfiltered -- including absolute host paths, unlike the small
-# structured TurnRecord (ledger/runs/<slug>.json) next to it, which protocol/turn.py already
-# refuses to write with a home-rooted path. Stays on disk, local evidence for whoever ran the
-# turn, never published. See openspec/changes/archive/*/stop-publishing-host-paths/design.md
-# Decision 1 for the argument and what is lost.
-ledger/runs/*.stream.jsonl
+.cache/
+.beads.gate.lock*
+.claude/worktrees/
+.worktrees/

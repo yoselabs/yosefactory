@@ -67,5 +67,17 @@
 
 sync.remote: "git+ssh://git@github.com/yoselabs/yosefactory.git"
 export:
-    auto: true
-    git-add: true
+    auto: false
+    git-add: false
+no-git-ops: true
+create:
+    require-description: true
+validation:
+    on-create: error
+    on-close: error
+    metadata:
+        mode: error
+import:
+    auto: false
+dolt:
+    auto-push: true
