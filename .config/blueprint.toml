@@ -1,0 +1,3 @@
+[settings]
+# Fresh-clone gate budget: 2x the 31 s measured on 2026-12-03 (blueprint gate.clean-clone).
+clean-clone-seconds = 62
