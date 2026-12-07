@@ -5,12 +5,12 @@ requires-python = ">=3.12"
 [[package]]
 name = "any-agent-session"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent-session&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent-session&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 
 [[package]]
 name = "any-lease"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 dependencies = [
     { name = "content-digest" },
     { name = "process-lock" },
@@ -19,17 +19,17 @@ dependencies = [
 [[package]]
 name = "async-scope"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fasync-scope&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fasync-scope&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 
 [[package]]
 name = "atomic-io"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 
 [[package]]
 name = "blueprint"
-version = "0.36.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+version = "0.37.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 
 [[package]]
 name = "boolean-py"
@@ -201,7 +201,7 @@ wheels = [
 [[package]]
 name = "child-env"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fchild-env&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fchild-env&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 
 [[package]]
 name = "click"
@@ -233,7 +233,7 @@ wheels = [
 [[package]]
 name = "content-digest"
 version = "0.4.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 
 [[package]]
 name = "coverage"
@@ -415,7 +415,7 @@ wheels = [
 [[package]]
 name = "gate-runner"
 version = "0.14.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 dependencies = [
     { name = "any-agent-session" },
     { name = "any-lease" },
@@ -428,7 +428,7 @@ dependencies = [
 [[package]]
 name = "gate-runner-python"
 version = "0.4.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 dependencies = [
     { name = "child-env" },
     { name = "content-digest" },
@@ -756,7 +756,7 @@ wheels = [
 [[package]]
 name = "process-lock"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 dependencies = [
     { name = "stream-proc" },
 ]
@@ -967,7 +967,7 @@ wheels = [
 [[package]]
 name = "stream-proc"
 version = "0.20.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fstream-proc&tag=blueprint-v0.36.0#5020c6fce799ccbce14270e7c7d6e77be179d1f9" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fstream-proc&tag=blueprint-v0.37.0#9a3414b0e0b4e95988e095cdc4bce8834091791c" }
 dependencies = [
     { name = "async-scope" },
 ]
@@ -1089,11 +1089,11 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=blueprint-v0.36.0" },
+    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=blueprint-v0.37.0" },
     { name = "codespell", specifier = ">=2.4.3" },
     { name = "deptry", specifier = ">=0.25.1" },
-    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=blueprint-v0.36.0" },
-    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=blueprint-v0.36.0" },
+    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=blueprint-v0.37.0" },
+    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=blueprint-v0.37.0" },
     { name = "import-linter", specifier = ">=2.15,<3" },
     { name = "pip-audit", specifier = ">=2.10.1" },
     { name = "pyrefly", specifier = "==1.5.2" },
