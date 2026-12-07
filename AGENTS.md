@@ -73,5 +73,6 @@ source (the guard blocks it).
 
 ## Beads
 
-Work items live in bd (beads); run `bd prime` for commands. Commit, push or `bd dolt push` only when the owner asks.
-v1's beads data is on the Dolt remote (`refs/dolt/data`), not pulled.
+Work items live in bd (beads); run `bd prime` for commands. Bead data pushes itself: `dolt.auto-push` after each write, and the
+pre-push hook runs `bd sync`, which fails the git push when beads cannot sync. Git commits and pushes only when the owner asks.
+v2 beads sync to `refs/dolt/data` on origin (bd derives the remote from git origin). v1's issues are archived at `refs/archive/yosefactory-v1-beads`.
