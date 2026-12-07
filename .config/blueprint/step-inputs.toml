@@ -9,7 +9,9 @@ deps = ["*.py", "*.pyi", "*pyproject.toml", "*uv.lock", ".python-version"]
 test = ["*"]
 stdlib-shadow = ["*.py", "*.config/stdlib-shadow/*"]
 dep-audit = ["*uv.lock", "*pyproject.toml", "*.config/dep-audit/*"]
+blind-spots = ["*.py", "*pyproject.toml", "*pyrefly.toml", "*ruff.toml", "*.config/blind-spots/*"]
 arch = ["*.py", "*.pyi", "*pyproject.toml", "*uv.lock", "*.importlinter"]
+size = ["*.py", "*pyproject.toml"]
 
 [wide]
 blueprint = "reads-everything: guard, preset, the render check and the audit read repo-wide facts"
