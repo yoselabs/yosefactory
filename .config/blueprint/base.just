@@ -84,7 +84,7 @@ doctor:
     rc=0
     for cmd in git just uv mise; do command -v "$cmd" >/dev/null || { echo "missing: $cmd is not on PATH"; rc=1; }; done
     command -v mise >/dev/null || exit 1
-    export MISE_IGNORED_CONFIG_PATHS="$HOME/.config/mise" MISE_SYSTEM_CONFIG_FILE=/dev/null
+    export MISE_IGNORED_CONFIG_PATHS="$HOME/.config/mise" MISE_SYSTEM_CONFIG_FILE=/nonexistent/mise/config.toml
     mise ls --current
     missing=$(mise ls --missing)
     [ -z "$missing" ] || { echo "missing pinned tools (run just tools):"; echo "$missing"; rc=1; }
@@ -93,4 +93,4 @@ doctor:
 # The pinned tools (.config/mise.toml, locked by .config/mise.lock). The user's and the machine's configs are left out: their unlocked tools would make `--locked` refuse.
 tools:
     mise trust --yes .
-    MISE_IGNORED_CONFIG_PATHS="$HOME/.config/mise" MISE_SYSTEM_CONFIG_FILE=/dev/null mise install --locked
+    MISE_IGNORED_CONFIG_PATHS="$HOME/.config/mise" MISE_SYSTEM_CONFIG_FILE=/nonexistent/mise/config.toml mise install --locked
