@@ -1,0 +1,18 @@
+title: Files a step reads and writes
+question: Do steps declare which files they read and write, or does the factory read what changed from git?
+because:
+- constitution/principle/one-source-of-truth
+- constitution/principle/minimal-first
+options:
+  git:
+    label: No declared lists; git records what changed
+    decided: The factory reads changes from git.
+    decided_of: 586c30f69b47
+  declared:
+    label: Steps declare read and write file lists
+    decided: Steps declare their files.
+    decided_of: d81e7ebb10f7
+proposal:
+  chose: git
+  why: Git already records changes; a declared list is a second source.
+  heard: Drop declared file lists and use git instead.

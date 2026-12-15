@@ -1,0 +1,18 @@
+title: One factory per repository
+question: Is a factory agent attached to every repository, or one central factory serving many repositories?
+because:
+- constitution/principle/shelf-first
+options:
+  per-repo:
+    label: A factory agent on every repository
+    decided: Each repository gets its own factory agent.
+    decided_of: d731d7fdd156
+  central:
+    label: One central factory, many repositories
+    decided: One factory serves all repositories.
+    decided_of: 1e14c80faa6a
+proposal:
+  chose: per-repo
+  why: Matches position 1 of vault question/131 and per-repo workflow files; spike still owed.
+  heard: Thought of an AI agent on every repo.
+context: 'Open and blocking per vault question/131: how work spanning factory repo and shelf is done.'

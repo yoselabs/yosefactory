@@ -1,0 +1,44 @@
+- id: shelf
+  word: shelf
+  says: The yoselabs collection of reusable packages the factory is composed from.
+  avoid:
+  - library
+  - utils
+- id: cube
+  word: cube
+  says: A generic part, a shelf package or third-party one, that the factory consumes.
+  avoid:
+  - module
+  - plugin
+- id: slot
+  word: slot
+  says: A prepared environment reused across tasks, such as a Unity project with assets.
+  avoid:
+  - container
+  - sandbox
+- id: delegate
+  word: delegate
+  says: iorlas-delegate, the one-step worker session tool; a nano factory.
+  avoid:
+  - worker bot
+- id: workflow
+  word: workflow
+  says: A pinned declarative file of nodes, routes and limits that a task runs through.
+  avoid:
+  - pipeline
+  - script
+- id: checkpoint
+  word: checkpoint
+  says: A node boundary recorded as commit, node id and output digests; replay starts here.
+  avoid:
+  - snapshot
+- id: variant
+  word: variant
+  says: An overlay changing node fields of a workflow from a named node onward.
+  avoid:
+  - fork
+- id: reflection
+  word: reflection
+  says: The final step that reviews a run and files tickets against the factory.
+  avoid:
+  - retro

@@ -1,0 +1,6 @@
+- id: workflows-hard-coded
+  says: Workflows are hard-coded in the factory, so changing one means changing the factory.
+- id: factories-too-heavy
+  says: Past factories grew too much code, noise and quirks to keep running.
+- id: tokens-are-scarce
+  says: Runs waste tokens, and the owner has few to spend.

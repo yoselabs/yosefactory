@@ -1,0 +1,18 @@
+title: When a step asks the owner
+question: "How can a step ask the owner: only from runner caps and gates, or also from an optional attention field in the agent's structured output?"
+because:
+- constitution/principle/model-proposes-code-disposes
+options:
+  attention:
+    label: Three sources; the agent's attention field is accepted only for allowed classes
+    decided: Asks come from the runner, the gates and a restricted attention field.
+    decided_of: 1dca505ebaa3
+  code-only:
+    label: Only the runner and gates ask
+    decided: Only code asks the owner.
+    decided_of: 3a3d594ffe6e
+proposal:
+  chose: attention
+  why: Everything outside allowed classes is recorded as an assumption, so the agent cannot nag.
+  heard: Owner wants real cases of a step asking, for example classifying AI output.
+context: Collect real cases before the allowed classes are final.

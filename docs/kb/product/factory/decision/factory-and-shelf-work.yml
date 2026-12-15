@@ -1,0 +1,21 @@
+title: Work spanning factory and shelf
+question: How does the factory do one change that touches both the factory repo and shelf?
+because:
+- constitution/principle/shelf-first
+options:
+  shelfrequest:
+    label: Task Loop style ShelfRequest and shelf-digest
+    decided: Cross-repo changes use a request to shelf with a digest.
+    decided_of: 69c5731fae52
+  per-repo-tasks:
+    label: Two linked tasks, one per repository
+    decided: Cross-repo changes become two linked tasks.
+    decided_of: 471c9338a04c
+  monorepo-view:
+    label: Treat both as one workspace
+    decided: Both repos are one workspace.
+    decided_of: 1476adfaeac7
+proposal:
+  chose: per-repo-tasks
+  why: Smallest option; needs a spike on a real two-repo change before it is final.
+context: Vault question/131 is open and blocking; this proposal is the agent's, not the owner's.

@@ -1,0 +1,22 @@
+title: Restart the factory from an empty repo
+question: 'Which factory line carries on: restart from an empty yosefactory on the freshest shelf blueprint, extend Task Loop, or extend delegate?'
+because:
+- product/factory/pain/factories-too-heavy
+options:
+  restart:
+    label: Restart from empty on shelf; all earlier lines retire
+    decided: The factory restarts from an empty yosefactory on shelf; earlier lines become lessons, not code.
+    decided_of: a17b4c407079
+  extend-task-loop:
+    label: Keep building on Task Loop
+    decided: Task Loop carries on.
+    decided_of: e7e9ea35f6d5
+  extend-delegate:
+    label: Grow delegate into the factory
+    decided: Delegate grows into the factory.
+    decided_of: e20cdce71644
+proposal:
+  chose: restart
+  why: Owner dictated the restart on 2026-12-03; vault decision/371 records it as accepted.
+  heard: Build from the ground up in yosefactory; old factories are no longer actual.
+context: 'Vault a2kay decision/371. Retired: a2sdlc (Jan-Apr 2026), yosefactory v1 (Aug 2026), Task Loop (Oct-Dec 2026). Tags yosefactory-v1-final and cutoff-2026-12-03 were not found locally.'

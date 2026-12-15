@@ -1,0 +1,17 @@
+title: Configuration layers
+question: 'Where does configuration live: all in the repo, all on the machine, or split between repo and machine?'
+because:
+- constitution/principle/one-source-of-truth
+options:
+  split:
+    label: Repo holds workflows, caps, checks; machine holds slots, provider caps, models
+    decided: Repo config sets what a workflow means; machine config sets capacity only.
+    decided_of: 23114c1e4131
+  repo:
+    label: Everything in the repo
+    decided: All config is in the repo.
+    decided_of: bf7f0dcfea2a
+proposal:
+  chose: split
+  why: The machine may set capacity but never change a workflow's meaning.
+  heard: Split config into per-repo and per-machine (slots, lanes).

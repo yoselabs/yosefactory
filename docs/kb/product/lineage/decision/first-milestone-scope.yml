@@ -1,0 +1,17 @@
+title: First build scope
+question: 'What does the first build cover: beads as the only task adapter and Linux or macOS only, or generic adapters and Windows from the start?'
+because:
+- constitution/principle/minimal-first
+options:
+  narrow:
+    label: Beads only, no Windows; adapters and any-OS stay open directions
+    decided: First build uses beads only and skips Windows; the design stays open to both.
+    decided_of: 0be59de53f1a
+  wide:
+    label: Generic task adapters and any OS from day one
+    decided: First build covers generic adapters and every OS.
+    decided_of: 1437b019473b
+proposal:
+  chose: narrow
+  why: Owner narrowed it on 2026-12-07 and said minimal first.
+  heard: Beads is the only adapter for now; Windows is out of scope for now.

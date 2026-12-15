@@ -1,0 +1,12 @@
+- id: improve-itself
+  says: The factory learns from each run and files tickets against itself.
+  for:
+  - product/shared/actor/owner
+  because:
+  - product/factory/pain/tokens-are-scarce
+- id: compare-workflows
+  says: The owner compares workflows and models on replayed real sessions.
+  for:
+  - product/shared/actor/owner
+  because:
+  - product/evaluation/pain/no-way-to-compare

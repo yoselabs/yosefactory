@@ -1,0 +1,12 @@
+- id: reflect-on-run
+  says: The last step of a run reviews the run and files tickets against the factory.
+  because:
+  - constitution/principle/minimal-first
+  realizes:
+  - product/evaluation/goal/improve-itself
+- id: replay-session
+  says: A recorded session is replayed from a checkpoint under a variant workflow and compared.
+  because:
+  - constitution/principle/one-source-of-truth
+  realizes:
+  - product/evaluation/goal/compare-workflows

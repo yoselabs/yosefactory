@@ -1,0 +1,13 @@
+- id: run-workflows
+  says: A task goes through a versioned workflow and lands as a reviewed change.
+  for:
+  - product/shared/actor/owner
+  because:
+  - product/factory/pain/workflows-hard-coded
+- id: stay-small
+  says: The factory stays minimal and is composed from shelf parts and third-party packages.
+  for:
+  - product/shared/actor/owner
+  because:
+  - product/factory/pain/factories-too-heavy
+  - constitution/principle/shelf-first

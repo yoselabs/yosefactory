@@ -1,0 +1,21 @@
+title: Parallel lanes and merge queue
+question: 'When do parallel lanes and a merge queue arrive: in the first runner, or in later phases with the fields reserved now?'
+because:
+- constitution/principle/minimal-first
+options:
+  phased:
+    label: Keep them, in three later phases; reserve the fields now
+    decided: Lanes and merge queue come later; their fields are reserved now.
+    decided_of: d11e7f177936
+  now:
+    label: Build them in the first runner
+    decided: Lanes and merge queue are in the first runner.
+    decided_of: 74b4ef34962a
+  never:
+    label: Never build them
+    decided: No lanes and no merge queue.
+    decided_of: 8f280311ab64
+proposal:
+  chose: phased
+  why: Task Loop got noisy there and dropped about 20k lines; the owner still wants them.
+  heard: Keep parallel lanes and merge queues, but phase them later.

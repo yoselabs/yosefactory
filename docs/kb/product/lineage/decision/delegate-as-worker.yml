@@ -1,0 +1,23 @@
+title: Delegate as the worker layer
+question: Does v2 call iorlas-delegate for one-step worker sessions, call the shelf agent runner directly, or both?
+because:
+- constitution/principle/shelf-first
+- constitution/principle/minimal-first
+options:
+  delegate:
+    label: Call delegate; it is the proven one-step factory
+    decided: v2 workers run through delegate.
+    decided_of: 13a1a4b11604
+  direct:
+    label: Call the shelf agent runner directly
+    decided: v2 workers run through the shelf agent runner directly.
+    decided_of: e361a16a1c85
+  both:
+    label: Delegate for roles and tiers, the shelf runner underneath
+    decided: Delegate sits over the shelf runner; v2 uses its roles and tiers.
+    decided_of: 493159eaaf0d
+proposal:
+  chose: both
+  why: Delegate is built, in use and already sits on any-agent.
+  heard: Delegate is a nano factory; v2 may reuse it as the worker layer.
+context: Idea I8; open in the vault.
