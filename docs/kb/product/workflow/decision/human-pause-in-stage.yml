@@ -1,0 +1,18 @@
+title: A stage may pause for a person
+question: How does a forward-only stage chain stop for a human answer and continue later?
+because:
+- constitution/principle/shelf-first
+options:
+  pause-question:
+    label: A stage raises Pause; the journal marks it waiting; any-question holds the row with a return target; resume continues after the answer
+    decided: A stage can pause on an any-question row and the run resumes when it is answered.
+    decided_of: 052dbe8c4e6c
+  back-edge:
+    label: Add back-edges and wait states to the shelf stage-chain package
+    decided: the shelf stage-chain package gains loops and wait states itself.
+    decided_of: 07cdef6c3443
+proposal:
+  chose: pause-question
+  why: Keeps the shelf stage-chain package forward-only; loops stay in any-workflow as attempts. any-attention (normalizes the agent attention field into a question or a note) may later merge into any-question if the fields end up equal.
+  heard: any-attention and step events are shelf packages too; decide later what to do with them.
+context: Design in the a2kay doc Shelf bricks design, sections 2, 4, 5.

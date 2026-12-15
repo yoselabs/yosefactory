@@ -1,0 +1,18 @@
+title: any-workflow runs on the shelf stage-chain package
+question: Is any-workflow its own runner, or a loader and compiler that runs on top of the shelf stage-chain package?
+because:
+- constitution/principle/shelf-first
+options:
+  on-chain:
+    label: any-workflow compiles a declarative file into the shelf stage-chain package flows; the shelf stage-chain package runs them
+    decided: any-workflow only reads and compiles the file; the shelf stage-chain package executes the stages.
+    decided_of: 78cd7b44e9aa
+  own-runner:
+    label: any-workflow has its own runner next to the shelf stage-chain package
+    decided: any-workflow runs stages itself, separate from the shelf stage-chain package.
+    decided_of: e96978a48815
+proposal:
+  chose: on-chain
+  why: One execution engine on the shelf; limits, per-item failure records and resume then come for free. The workflow layer adds only loops (an outer attempt loop) and the file format.
+  heard: Wants any-workflow to run on top of the shelf stage-chain package; all pieces are shelf packages, design only, no code.
+context: Design in the a2kay doc Shelf bricks design, section 3.
