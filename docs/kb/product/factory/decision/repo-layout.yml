@@ -22,3 +22,8 @@ proposal:
   chose: backend-when-frontend
   why: Blueprint's rule keeps a single code base at the root and fails an empty frontend/; the skills pack costs little now and is how the factory is operated.
   heard: 'Reorganize into an ogy-like structure: backend and frontend folders in the root and a structure with skills to operate everything.'
+answers:
+- chose: backend-when-frontend
+  said: Keep src and tests at the root, add the skills pack and MCP config now, split into backend and frontend when the dashboard starts.
+  at: '2026-12-16T07:37:07+03:00'
+  where: ai:claude/yosefactory-project-thread
