@@ -8,6 +8,10 @@
         "ogy",
         "mcp"
       ]
+    },
+    "yose": {
+      "command": "uv",
+      "args": ["run", "--frozen", "--no-sync", "python", "-I", "-m", "yosefactory", "mcp"]
     }
   }
 }
