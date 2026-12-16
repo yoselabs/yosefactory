@@ -1,0 +1,21 @@
+title: MVP scope of the first runnable factory
+question: Is the MVP one command, yose run workflow --repo ogy, that takes one task to an opened PR, resumes if killed and stays cheap on tokens, with parallel slots, merge queue and dashboard left out?
+because:
+- product/factory/pain/tokens-are-scarce
+- product/factory/pain/factories-too-heavy
+- constitution/principle/minimal-first
+- constitution/principle/shelf-first
+context: 'In: shelf verbs (CLI, MCP, HTTP), beads-client, any-agent with a per-run budget, the shelf durable stage-chain package plus a new any-workflow reading workflow format v0.2, one slot on git-porcelain, any-lease, process-lock and a repo bootstrap hook (blocked, free, busy status; copyable cleanup prompt; auto-unblock when git status is clean), journal on sqlite-store with sqlite-sidecar, sqlite-backup and any-fence, a gate runner for just check, any-budget, any-eventlog, any-question, layered-config and app-dirs. Out: parallel slots, merge queue, dashboard (beads UI meanwhile), any-attention, cross-family review, evaluation replay, non-POSIX. Cut line: journal and resume come before parallel lanes; the any-lanes cube is still built. Builds on product/factory/decision/v0-build-order and product/factory/decision/yose-verbs-surface.'
+options:
+  resumable-single-slot:
+    label: One slot, journal and resume in; parallel lanes, merge queue and dashboard out
+    decided: The MVP is one slot with journal and resume; parallel slots, merge queue and dashboard come later.
+    decided_of: 6f9620f5f416
+  parallel-first:
+    label: Parallel slots in the MVP
+    decided: Parallel slots are part of the MVP.
+    decided_of: 5ed467bc32e8
+proposal:
+  chose: resumable-single-slot
+  why: Resume saves tokens on every killed run; parallelism only multiplies runs that can still be lost.
+  heard: Define a scope for the MVP and say which shelf libraries to use.
