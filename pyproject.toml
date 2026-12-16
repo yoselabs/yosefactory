@@ -7,7 +7,9 @@ requires-python = ">=3.12"
 dependencies = [
     "any-lease",
     "any-pipeline",
+    "any-workflow",
     "git-porcelain",
+    "verbs",
 ]
 
 [dependency-groups]
@@ -33,6 +35,8 @@ dev = [
 
 [tool.uv.sources]
 any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-lease", tag = "any-workflow-v0.1.0" }
+any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
+verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
@@ -126,3 +130,6 @@ root_packages = ["yosefactory"]
 name = "yosefactory subpackages import no sibling cyclically"
 type = "acyclic_siblings"
 ancestors = ["yosefactory"]
+
+[tool.deptry]
+known_first_party = ["yosefactory"]
