@@ -1,5 +1,14 @@
 {
   "mcpServers": {
+    "ogy": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/yoselabs/ogy",
+        "ogy",
+        "mcp"
+      ]
+    },
     "yose": {
       "command": "uv",
       "args": ["run", "--frozen", "--no-sync", "python", "-I", "-m", "yosefactory", "mcp"]
