@@ -14,6 +14,7 @@ import any_workflow
 import verbs
 from sqlite_journal import SqliteJournal
 
+from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.executors import shell
 from yosefactory.runner import run_plan
@@ -62,7 +63,7 @@ class Verbs:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died."""
         plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
         result = await run_plan(
-            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell}
+            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell, "prompt": agent}
         )
         return {
             "state": result.state,

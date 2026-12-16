@@ -5,6 +5,7 @@ description = "Personal AI factory, v2: restarted from scratch on the shelf."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "any-agent",
     "any-fence",
     "any-lease",
     "any-pipeline",
@@ -34,6 +35,7 @@ dev = [
 ]
 
 [tool.uv.sources]
+any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-agent", tag = "any-workflow-v0.1.0" }
 any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-lease", tag = "any-workflow-v0.1.0" }
 any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
 verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
