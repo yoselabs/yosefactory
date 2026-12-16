@@ -122,6 +122,17 @@ class Pool:
                 return Lease(slot.name, slot.path, held)
         raise NoFreeSlotError(tuple(blocked))
 
+    def reacquire(self, name: str, *, label: str) -> Lease:
+        """Take back the slot ``name`` as it was left, for a resumed run: no reset, and its own leftovers do not block it.
+
+        Raises :class:`NoFreeSlotError` when the slot is gone or another run holds it.
+        """
+        path = self._root / name
+        held = self._leases.try_claim(f"slot/{name}", label=label) if path.is_dir() else None
+        if held is None:
+            raise NoFreeSlotError(())
+        return Lease(name, path, held)
+
     def _leftovers(self, path: Path) -> tuple[str, ...]:
         dirty = self._repo.worktree(path).dirty()
         return tuple(dirty.tracked) + tuple(sorted(set(dirty.untracked) - dirty.base_ignored))

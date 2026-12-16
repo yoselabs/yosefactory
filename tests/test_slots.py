@@ -86,3 +86,19 @@ def test_a_holder_that_dies_frees_its_slot(repo: Path) -> None:
     out = subprocess.run((sys.executable, "-c", code), check=True, capture_output=True, text=True).stdout
     assert out.strip() == "held"
     assert pool.status()[0].state == "free"
+
+
+def test_a_resumed_run_takes_back_its_own_slot_with_its_work_in_it(repo: Path) -> None:
+    pool = Pool(repo, ENV)
+    (name,) = pool.ensure(1, "HEAD")
+    first = pool.acquire("HEAD", label="run-1")
+    (first.path / "work.txt").write_text("half done", encoding="utf-8")
+    first.release()  # the run died: its slot is dirty, so a fresh lease would refuse it
+    with pytest.raises(NoFreeSlotError):
+        pool.acquire("HEAD", label="other")
+    again = pool.reacquire(name, label="run-1")
+    assert (again.path / "work.txt").read_text(encoding="utf-8") == "half done"
+    with pytest.raises(NoFreeSlotError):
+        pool.reacquire(name, label="run-2")  # held now
+    with pytest.raises(NoFreeSlotError):
+        pool.reacquire("slot-9", label="run-3")  # no such slot
