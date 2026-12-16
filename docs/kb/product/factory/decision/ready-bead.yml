@@ -1,0 +1,18 @@
+title: When a bead is ready
+question: What makes a bead ready for the factory, and is that checked by code or left to the shaping skill?
+because:
+- constitution/principle/model-proposes-code-disposes
+- product/factory/pain/tokens-are-scarce
+options:
+  four-fields-in-code:
+    label: Outcome, proof, limits and open assumptions; code refuses a bead that lacks one
+    decided: A ready bead states outcome, proof, limits and open assumptions, and code checks it before a run.
+    decided_of: 85de6c9ae04f
+  skill-only:
+    label: The shaping skill decides; the factory runs any bead it is given
+    decided: Readiness is left to the shaping skill.
+    decided_of: a21ab8970813
+proposal:
+  chose: four-fields-in-code
+  why: Skills are advice; an unclear bead costs most inside a run. The four fields are a first guess to try on three real beads.
+  heard: Clear work can just run; unclear work needs a lot of back and forth.

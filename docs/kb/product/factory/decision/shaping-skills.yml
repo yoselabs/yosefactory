@@ -1,0 +1,17 @@
+title: Which skills shape the work
+question: Are the shaping skills the AI Hero skills steered by the repository's AGENTS.md toward beads and ogy, or skills written for the factory?
+because:
+- constitution/principle/minimal-first
+options:
+  ai-hero:
+    label: Reuse the AI Hero skills, augmented by AGENTS.md so they use beads and ogy
+    decided: Shaping reuses the AI Hero skills, with AGENTS.md pointing them at beads and ogy.
+    decided_of: e56bee2e0b46
+  own-skills:
+    label: Write brainstorm, prototype and write-beads skills for the factory
+    decided: The factory ships its own shaping skills.
+    decided_of: 27aec34d345c
+proposal:
+  chose: ai-hero
+  why: The owner named it, and it costs no build time while the first runnable factory is the priority.
+  heard: For shaping I'd like to reuse AI Hero skills, augmented by my Agents.md file, to use beads, OGY, stuff.

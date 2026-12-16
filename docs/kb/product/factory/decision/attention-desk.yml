@@ -1,0 +1,18 @@
+title: One list of what waits for the owner
+question: Does the owner see parked asks, blocked slots, returned beads and review feedback in one command-line list, or in a dashboard?
+because:
+- constitution/principle/minimal-first
+- product/factory/pain/factories-too-heavy
+options:
+  cli-list:
+    label: One command lists everything waiting, each row with its prompt; a dashboard only if the list proves it is needed
+    decided: One command-line list shows everything waiting for the owner.
+    decided_of: c0f88f0e4f12
+  dashboard:
+    label: A dashboard with slot and ask status from the first build
+    decided: The first build has a dashboard for everything waiting.
+    decided_of: 16bb4e47845f
+proposal:
+  chose: cli-list
+  why: The Task Loop dashboard was noisy; a list is enough to learn what must be shown.
+  heard: Maybe the slot should have a locked button and refresh.
