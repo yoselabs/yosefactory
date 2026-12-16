@@ -1,0 +1,18 @@
+title: Assume, ask or send back
+question: When a run meets an unknown, does the agent assume and continue, ask the owner, or send the bead back to shaping?
+because:
+- product/factory/pain/tokens-are-scarce
+- product/workflow/decision/agent-raised-asks
+options:
+  by-reversibility:
+    label: Assume what can be undone and show it at review; ask what cannot; send the bead back after two asks
+    decided: Reversible unknowns are assumed and shown at review, irreversible ones are asked, and a bead goes back to shaping after two asks.
+    decided_of: 3cbb2425f88c
+  ask-when-unsure:
+    label: The agent asks whenever it is unsure
+    decided: The agent asks the owner whenever it is unsure.
+    decided_of: 95b10c6931de
+proposal:
+  chose: by-reversibility
+  why: Keeps the owner from becoming the queue, the bottleneck the ogy complexity reflection found. The number two is a guess.
+  heard: Afraid there will be more questions even after needs are created; is it the same problem as requirements analysis?
