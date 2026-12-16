@@ -5,7 +5,9 @@ description = "Personal AI factory, v2: restarted from scratch on the shelf."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "any-lease",
     "any-pipeline",
+    "git-porcelain",
 ]
 
 [dependency-groups]
@@ -30,12 +32,14 @@ dev = [
 ]
 
 [tool.uv.sources]
-any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "sqlite-journal-v0.1.0" }
-any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "sqlite-journal-v0.1.0" }
-sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "sqlite-journal-v0.1.0" }
-blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "sqlite-journal-v0.1.0" }
-gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "sqlite-journal-v0.1.0" }
-gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner", tag = "sqlite-journal-v0.1.0" }
+any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-lease", tag = "any-workflow-v0.1.0" }
+any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
+any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
+git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
+sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "any-workflow-v0.1.0" }
+blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "any-workflow-v0.1.0" }
+gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "any-workflow-v0.1.0" }
+gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner", tag = "any-workflow-v0.1.0" }
 
 [build-system]
 requires = ["hatchling"]

@@ -1,0 +1,127 @@
+"""A pool of prepared checkouts (slots) that runs lease one at a time.
+
+A slot is a git worktree under ``<repo>/.yose/slots`` (ignored by git locally) kept between runs, so a run reuses its installed
+dependencies and warm caches instead of building them again. A lease is a kernel lock (``any-lease``): two runs never hold one
+slot, and a holder that dies frees it. A slot with leftovers is blocked, never cleaned: it may hold work worth keeping.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Self
+
+import git_porcelain
+from any_lease import Held, Leases
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+__all__ = ["Blocked", "Lease", "NoFreeSlotError", "Pool", "SlotStatus"]
+
+SLOTS = Path(".yose") / "slots"
+_LEASES = Path(".yose") / "leases"
+
+
+class NoFreeSlotError(Exception):
+    """Every slot is leased or blocked; ``blocked`` carries what a person must look at."""
+
+    def __init__(self, blocked: tuple[Blocked, ...]) -> None:
+        super().__init__(f"no free slot ({len(blocked)} blocked)")
+        self.blocked = blocked
+
+
+@dataclass(frozen=True, slots=True)
+class Blocked:
+    """A slot with leftovers: which files, and a prompt to paste into Claude Code at its path."""
+
+    name: str
+    path: Path
+    files: tuple[str, ...]
+
+    @property
+    def prompt(self) -> str:
+        listed = ", ".join(self.files[:10])
+        return f"Open {self.path}. It has leftovers from an earlier run ({listed}). Decide what to keep, commit or delete so it is clean."
+
+
+@dataclass(frozen=True, slots=True)
+class SlotStatus:
+    name: str
+    path: Path
+    state: str  # free | leased | blocked
+    files: tuple[str, ...]
+
+
+class Lease:
+    """A slot held for one run; ``release`` (or leaving the ``with``) frees it."""
+
+    def __init__(self, name: str, path: Path, held: Held) -> None:
+        self.name = name
+        self.path = path
+        self._held = held
+
+    def release(self) -> None:
+        self._held.release()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+
+class Pool:
+    """The slots of one repository. ``ambient`` is the environment git starts from, read once by the caller."""
+
+    def __init__(self, repo: Path, ambient: Mapping[str, str], *, root: Path | None = None) -> None:
+        self._repo_path = repo
+        self._repo = git_porcelain.RealRepo(repo, ambient=ambient)
+        self._root = root if root is not None else repo / SLOTS
+        self._leases = Leases(repo / _LEASES)
+
+    def ensure(self, count: int, base: str) -> tuple[str, ...]:
+        """Make slots ``slot-1`` .. ``slot-<count>`` at ``base`` where they do not exist; returns every slot name."""
+        self._repo.exclude_locally([".yose/"])
+        names = tuple(f"slot-{n}" for n in range(1, count + 1))
+        for name in names:
+            path = self._root / name
+            if not path.exists():
+                self._root.mkdir(parents=True, exist_ok=True)
+                self._repo.add_worktree(path, base)
+        return names
+
+    def status(self) -> tuple[SlotStatus, ...]:
+        """Every slot as it is now: leased, blocked (with files), or free. A blocked slot reads free again once it is clean."""
+        out: list[SlotStatus] = []
+        for path in sorted(p for p in self._root.glob("slot-*") if p.is_dir()):
+            name = path.name
+            if self._leases.probe_claim(f"slot/{name}").held:
+                out.append(SlotStatus(name, path, "leased", ()))
+                continue
+            files = self._leftovers(path)
+            out.append(SlotStatus(name, path, "blocked" if files else "free", files))
+        return tuple(out)
+
+    def acquire(self, base: str, *, label: str) -> Lease:
+        """Lease the first free clean slot and move it to ``base``; blocked ones are skipped, never cleaned."""
+        blocked: list[Blocked] = []
+        for slot in self.status():
+            if slot.state == "blocked":
+                blocked.append(Blocked(slot.name, slot.path, slot.files))
+            elif slot.state == "free":
+                held = self._leases.try_claim(f"slot/{slot.name}", label=label)
+                if held is None:
+                    continue  # another run took it between the status read and now
+                files = self._leftovers(slot.path)
+                if files:  # became dirty before we got the lock
+                    held.release()
+                    blocked.append(Blocked(slot.name, slot.path, files))
+                    continue
+                self._repo.worktree(slot.path).reset(base, mode="hard")
+                return Lease(slot.name, slot.path, held)
+        raise NoFreeSlotError(tuple(blocked))
+
+    def _leftovers(self, path: Path) -> tuple[str, ...]:
+        dirty = self._repo.worktree(path).dirty()
+        return tuple(dirty.tracked) + tuple(sorted(set(dirty.untracked) - dirty.base_ignored))
