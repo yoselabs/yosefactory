@@ -42,6 +42,19 @@ wheels = [
 ]
 
 [[package]]
+name = "any-agent"
+version = "0.40.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
+dependencies = [
+    { name = "any-printable" },
+    { name = "app-dirs" },
+    { name = "atomic-io" },
+    { name = "child-env" },
+    { name = "pydantic" },
+    { name = "stream-proc" },
+]
+
+[[package]]
 name = "any-agent-session"
 version = "0.1.1"
 source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent-session&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
@@ -111,6 +124,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/a1/98/7e457a3b014976887
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl", hash = "sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026", size = 134521, upload-time = "2026-11-01T11:20:05.59Z" },
 ]
+
+[[package]]
+name = "app-dirs"
+version = "0.3.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fapp-dirs&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 
 [[package]]
 name = "async-scope"
@@ -2539,6 +2557,7 @@ name = "yosefactory"
 version = "0.0.0"
 source = { editable = "." }
 dependencies = [
+    { name = "any-agent" },
     { name = "any-fence" },
     { name = "any-lease" },
     { name = "any-pipeline" },
@@ -2569,6 +2588,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "any-agent", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent&tag=any-workflow-v0.1.0" },
     { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=any-workflow-v0.1.0" },
     { name = "any-lease", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=any-workflow-v0.1.0" },
     { name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=any-workflow-v0.1.0" },
