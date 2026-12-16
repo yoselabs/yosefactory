@@ -19,3 +19,6 @@ dist/
 .beads.gate.lock*
 .claude/worktrees/
 .worktrees/
+
+# Beads / Dolt files (added by bd init)
+*.gate.lock*

@@ -80,3 +80,5 @@ import:
     auto: false
 dolt:
     auto-push: true
+sync:
+    remote: "git+ssh://git@github.com/yoselabs/yosefactory.git"
