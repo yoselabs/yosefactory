@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 [[package]]
 name = "any-agent-session"
 version = "0.1.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent-session&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent-session&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "any-printable" },
 ]
@@ -13,7 +13,7 @@ dependencies = [
 [[package]]
 name = "any-fence"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "sqlite-sidecar" },
 ]
@@ -21,7 +21,7 @@ dependencies = [
 [[package]]
 name = "any-lease"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "content-digest" },
     { name = "process-lock" },
@@ -30,7 +30,7 @@ dependencies = [
 [[package]]
 name = "any-pipeline"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "atomic-io" },
     { name = "content-digest" },
@@ -39,22 +39,22 @@ dependencies = [
 [[package]]
 name = "any-printable"
 version = "0.2.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-printable&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-printable&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 
 [[package]]
 name = "async-scope"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fasync-scope&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fasync-scope&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 
 [[package]]
 name = "atomic-io"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 
 [[package]]
 name = "blueprint"
 version = "0.43.13"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 
 [[package]]
 name = "boolean-py"
@@ -226,7 +226,7 @@ wheels = [
 [[package]]
 name = "child-env"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fchild-env&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fchild-env&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 
 [[package]]
 name = "click"
@@ -258,7 +258,7 @@ wheels = [
 [[package]]
 name = "content-digest"
 version = "0.4.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 
 [[package]]
 name = "coverage"
@@ -440,7 +440,7 @@ wheels = [
 [[package]]
 name = "gate-runner"
 version = "0.14.2"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "any-agent-session" },
     { name = "any-lease" },
@@ -453,12 +453,22 @@ dependencies = [
 [[package]]
 name = "gate-runner-python"
 version = "0.4.3"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "any-printable" },
     { name = "child-env" },
     { name = "content-digest" },
     { name = "gate-runner" },
+    { name = "stream-proc" },
+]
+
+[[package]]
+name = "git-porcelain"
+version = "0.36.2"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgit-porcelain&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
+dependencies = [
+    { name = "any-printable" },
+    { name = "child-env" },
     { name = "stream-proc" },
 ]
 
@@ -782,7 +792,7 @@ wheels = [
 [[package]]
 name = "process-lock"
 version = "0.7.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "stream-proc" },
 ]
@@ -1006,7 +1016,7 @@ wheels = [
 [[package]]
 name = "sqlite-journal"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "any-pipeline" },
     { name = "sqlite-sidecar" },
@@ -1015,12 +1025,12 @@ dependencies = [
 [[package]]
 name = "sqlite-sidecar"
 version = "0.4.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-sidecar&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-sidecar&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 
 [[package]]
 name = "stream-proc"
 version = "0.20.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fstream-proc&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fstream-proc&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
 dependencies = [
     { name = "async-scope" },
 ]
@@ -1120,7 +1130,9 @@ name = "yosefactory"
 version = "0.0.0"
 source = { editable = "." }
 dependencies = [
+    { name = "any-lease" },
     { name = "any-pipeline" },
+    { name = "git-porcelain" },
 ]
 
 [package.dev-dependencies]
@@ -1145,16 +1157,20 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=sqlite-journal-v0.1.0" }]
+requires-dist = [
+    { name = "any-lease", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=any-workflow-v0.1.0" },
+    { name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=any-workflow-v0.1.0" },
+    { name = "git-porcelain", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgit-porcelain&tag=any-workflow-v0.1.0" },
+]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=sqlite-journal-v0.1.0" },
-    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=sqlite-journal-v0.1.0" },
+    { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=any-workflow-v0.1.0" },
+    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=any-workflow-v0.1.0" },
     { name = "codespell", specifier = ">=2.4.3" },
     { name = "deptry", specifier = ">=0.25.1" },
-    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=sqlite-journal-v0.1.0" },
-    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=sqlite-journal-v0.1.0" },
+    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=any-workflow-v0.1.0" },
+    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=any-workflow-v0.1.0" },
     { name = "import-linter", specifier = ">=2.15,<3" },
     { name = "pip-audit", specifier = ">=2.10.1" },
     { name = "pyrefly", specifier = "==1.5.2" },
@@ -1165,5 +1181,5 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = "==0.17.6" },
     { name = "rust-just", specifier = ">=1.59.0" },
-    { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=sqlite-journal-v0.1.0" },
+    { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=any-workflow-v0.1.0" },
 ]
