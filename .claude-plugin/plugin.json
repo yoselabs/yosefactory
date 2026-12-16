@@ -1,0 +1,6 @@
+{
+  "name": "yosefactory",
+  "description": "Operate the yosefactory AI factory: run a workflow against a repository to an opened PR, and watch, resume and unblock runs.",
+  "version": "0.0.0",
+  "author": {"name": "iorlas"}
+}
