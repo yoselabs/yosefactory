@@ -1,89 +1,46 @@
 {
   "hooks": {
-    "PostCompact": [
+    "UserPromptSubmit": [
       {
         "hooks": [
           {
-            "command": "bd codex-hook PostCompact",
-            "statusMessage": "Scheduling Beads context refresh",
-            "type": "command"
+            "type": "command",
+            "command": "ogy agent-hook prompt",
+            "timeout": 120
           }
-        ],
-        "matcher": "manual|auto"
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "command": "ogy agent-hook edit",
-            "timeout": 120,
-            "type": "command"
-          }
-        ],
-        "matcher": "apply_patch|Edit|Write"
-      }
-    ],
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "command": "bd codex-hook PreCompact",
-            "statusMessage": "Checking Beads context",
-            "type": "command"
-          }
-        ],
-        "matcher": "manual|auto"
+        ]
       }
     ],
     "SessionStart": [
       {
         "hooks": [
           {
+            "type": "command",
             "command": "ogy agent-hook start",
-            "timeout": 120,
-            "type": "command"
+            "timeout": 120
           }
         ]
-      },
+      }
+    ],
+    "PostToolUse": [
       {
+        "matcher": "apply_patch|Edit|Write",
         "hooks": [
           {
-            "command": "bd codex-hook SessionStart",
-            "statusMessage": "Loading Beads context",
-            "type": "command"
+            "type": "command",
+            "command": "ogy agent-hook edit",
+            "timeout": 120
           }
-        ],
-        "matcher": "startup|resume|clear"
+        ]
       }
     ],
     "Stop": [
       {
         "hooks": [
           {
+            "type": "command",
             "command": "ogy agent-hook stop",
-            "timeout": 120,
-            "type": "command"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "command": "ogy agent-hook prompt",
-            "timeout": 120,
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "command": "bd codex-hook UserPromptSubmit",
-            "statusMessage": "Refreshing Beads context",
-            "type": "command"
+            "timeout": 120
           }
         ]
       }
