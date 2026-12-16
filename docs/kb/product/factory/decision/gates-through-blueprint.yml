@@ -1,0 +1,23 @@
+title: Gates run through blueprint only; affected tests adopted
+question: Does the factory run every repo gate through blueprint (just check, gate steps, affected tests) and read its summary, instead of running tests itself?
+because:
+- product/factory/pain/tokens-are-scarce
+- product/factory/pain/factories-too-heavy
+- constitution/principle/minimal-first
+- constitution/principle/shelf-first
+context: 'Read 2026-12-16 in shelf blueprint 0.43.12 and gate-runner. Provides: affected-test selection per package (uv export fingerprint plus git), receipts so green work is not rerun, steps run at once each into its own log, load-aware budgets and idle/wall limits, one gate slot with a named holder, and .git/gate-logs/<run>/summary.json with per-step status, why, seconds and log path. Does not provide: failing test names in the summary (only in test.log), a versioned schema for summary.json, cross-repo checks, or first-red cancel of other steps. Effect on product/factory/decision/mvp-scope: its gate runner item is satisfied by calling the repo gate; the any-lanes cube is deferred (bead yosefactory-cwo.3) and the Verification step reads summary.json (bead yosefactory-m8f.2).'
+changes:
+- product/factory/decision/mvp-scope
+options:
+  blueprint-only:
+    label: Gates run through blueprint only; the factory reads summary.json
+    decided: Every gate runs through blueprint with affected tests; the factory reads its summary and builds no lanes or test runner of its own.
+    decided_of: 483df52fe38b
+  own-runner:
+    label: The factory runs its own parallel checks on any-lanes
+    decided: The factory runs its own parallel checks on any-lanes and ignores the blueprint gate.
+    decided_of: 97ff59c7b6fc
+proposal:
+  chose: blueprint-only
+  why: Blueprint already selects affected tests, runs steps at once and adapts to load; a second runner would duplicate it and cost tokens to maintain.
+  heard: Embrace the affected-tests strategy of blueprint and run gates through blueprint only, using its parallel runs and adaptive nature.

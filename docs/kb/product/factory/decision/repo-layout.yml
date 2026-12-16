@@ -1,0 +1,24 @@
+title: 'Repo layout: ogy-style folders and a skills pack to operate the factory'
+question: When does yosefactory move to backend/ and frontend/ folders in the root, and does it ship a skills pack that operates the factory?
+because:
+- product/factory/pain/factories-too-heavy
+- constitution/principle/minimal-first
+- constitution/principle/shelf-first
+context: "Asked 2026-12-16: reorganize like yoselabs/ogy, backend and frontend folders and skills to operate it. Read on this machine: shelf docs/adr/0034-repo-layout.md fixes the rule, one code base stays at the repo root, two live in exactly backend/ and frontend/, and blueprint enforces it with the row layout.stacks-in-own-folders. ogy itself is not yet moved (src/ and ui/ at its root, row waived since 2026-12-04). ogy's skills pack: a manifest file in a dot-folder at the root, skills/<name>/SKILL.md, .mcp.json starting its MCP server, blueprint settings in .config/blueprint.toml with one entry per stack. yosefactory today has one code base (Python); no frontend exists, the dashboard is out of product/factory/decision/mvp-scope."
+options:
+  backend-frontend-now:
+    label: Create backend/ and frontend/ now; skills pack beside them
+    decided: yosefactory moves its Python into backend/ and creates an empty frontend/ now, with the skills pack in the root.
+    decided_of: 6c03eb9e3762
+  backend-when-frontend:
+    label: Keep one code base at the root until a frontend exists; skills pack now
+    decided: yosefactory keeps its Python at the root until a frontend exists, then moves to backend/ and frontend/; the skills pack comes now.
+    decided_of: 4385a50412e6
+  stay:
+    label: Keep the current layout and no skills pack
+    decided: yosefactory keeps its current layout and ships no skills pack.
+    decided_of: b784016d93f9
+proposal:
+  chose: backend-when-frontend
+  why: Blueprint's rule keeps a single code base at the root and fails an empty frontend/; the skills pack costs little now and is how the factory is operated.
+  heard: 'Reorganize into an ogy-like structure: backend and frontend folders in the root and a structure with skills to operate everything.'
