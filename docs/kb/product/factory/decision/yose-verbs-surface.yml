@@ -1,0 +1,20 @@
+title: One verb set for the factory's CLI, MCP and HTTP
+question: Is the factory interface (yose run, slot status, ready work) declared once on shelf verbs, so CLI, MCP and HTTP come from one definition?
+because:
+- product/factory/pain/factories-too-heavy
+- constitution/principle/shelf-first
+- constitution/principle/minimal-first
+context: 'shelf package verbs (release verbs-v0.5.0, candidate): declare each verb once on a FastMCP registry with four hints; app.cli() and app.server() are on by default, app.api(auth=) is opt-in. Replaces a bespoke yose CLI. The dashboard reads the same verbs over HTTP. Builds on product/factory/decision/v0-build-order and product/factory/decision/slot-pool.'
+options:
+  shelf-verbs:
+    label: Declare yose verbs on shelf verbs; CLI and MCP on, HTTP opt-in
+    decided: The factory interface is shelf verbs; CLI, MCP and HTTP are projections of one registry.
+    decided_of: 8a5d14affa0c
+  bespoke-cli:
+    label: Write a hand-built yose CLI first, add MCP and HTTP later
+    decided: A bespoke CLI comes first; other surfaces are added if needed.
+    decided_of: ca8d0d42c06d
+proposal:
+  chose: shelf-verbs
+  why: Three surfaces come from one declaration, so the dashboard and Claude Desktop need no second implementation, and the shelf already holds the code.
+  heard: Reuse the shelf verbs strategy so we get MCP, CLI and HTTP essentially free.
