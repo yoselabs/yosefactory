@@ -1,0 +1,17 @@
+title: Parts as shelf packages or third-party packages
+question: Which parts of the workflow runner are new shelf packages and which are adopted as they are?
+because:
+- constitution/principle/shelf-first
+options:
+  three-packages:
+    label: New shelf any-workflow, step events, any-attention; adopt just, OpenTelemetry, JSON Schema
+    decided: Three new shelf packages, any-workflow first; just, OpenTelemetry and JSON Schema adopted as they are.
+    decided_of: '3054933e9723'
+  build-in-factory:
+    label: Build them inside the factory
+    decided: The runner parts live in the factory repo.
+    decided_of: a0dadb2f2908
+proposal:
+  chose: three-packages
+  why: v3 is composed from cubes; the full table is in the v0.2 doc.
+  heard: List which parts should be generic shelf cubes or third-party packages, so v3 is composed from them.

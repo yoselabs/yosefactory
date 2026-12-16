@@ -1,0 +1,18 @@
+title: Jira intake through a relay
+question: Should the factory take work from Jira through a relay service?
+because:
+- product/factory/pain/factories-too-heavy
+options:
+  dropped:
+    label: Dropped; reopen only for a real Jira user
+    decided: Jira intake is dropped until a real user needs it.
+    decided_of: 1f6a390a1ccc
+  build:
+    label: Build the relay
+    decided: Jira intake gets a relay service.
+    decided_of: c07230609e55
+proposal:
+  chose: dropped
+  why: The relay adds a service for no current user; vault D100 dropped it.
+  heard: Jira needs a relay microservice; dropped for complexity.
+context: Idea I2; vault decision/190.

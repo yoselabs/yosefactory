@@ -1,0 +1,17 @@
+title: What to call the pre-made workspace
+question: 'What do we call a pre-made, reusable workspace: slot, worktree, or work day?'
+because:
+- constitution/principle/one-source-of-truth
+options:
+  slot:
+    label: 'Slot: a worktree plus its warm caches; worktree names the git folder inside'
+    decided: Slot names the workspace; worktree only the git folder inside it.
+    decided_of: eedfc01ef5bb
+  worktree:
+    label: Worktree for both
+    decided: Worktree names both the folder and the workspace.
+    decided_of: 8e4345a92032
+proposal:
+  chose: slot
+  why: Slot is the term already in the vault and in Task Loop; worktree is understood by engineers but means less.
+  heard: Slots may read better than worktrees for people who code; worktrees are still understood.

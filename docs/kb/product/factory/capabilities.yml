@@ -1,0 +1,30 @@
+- id: run-workflow-on-task
+  says: The factory runs one task through a pinned workflow in a prepared slot and gates the result.
+  because:
+  - constitution/principle/model-proposes-code-disposes
+  realizes:
+  - product/factory/goal/run-workflows
+- id: ask-owner
+  says: A step parks its task with a typed question for the owner and resumes on the answer.
+  because:
+  - constitution/principle/model-proposes-code-disposes
+  realizes:
+  - product/factory/goal/run-workflows
+- id: compose-from-shelf
+  says: Each generic part is a shelf package or a third-party package, so the factory is composed.
+  because:
+  - constitution/principle/shelf-first
+  realizes:
+  - product/factory/goal/stay-small
+- id: lease-slot
+  says: A run leases a clean slot, works in it and returns it; a dirty slot is blocked, not used.
+  realizes:
+  - product/factory/goal/run-workflows
+  because:
+  - constitution/principle/minimal-first
+- id: clarify-before-run
+  says: Before a run, a person and an AI turn an unclear request into tasks in the tracker.
+  realizes:
+  - product/factory/goal/cheaper-tokens
+  because:
+  - constitution/principle/minimal-first

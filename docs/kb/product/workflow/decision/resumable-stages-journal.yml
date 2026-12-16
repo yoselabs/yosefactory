@@ -1,0 +1,23 @@
+title: Resumable stages through a SQLite journal
+question: 'How do stages become durable and resumable: a third-party durable engine, or a journal in the shelf stage-chain package backed by SQLite?'
+because:
+- constitution/principle/shelf-first
+- constitution/principle/minimal-first
+options:
+  journal:
+    label: A Journal protocol in the shelf stage-chain package (fingerprint = stage, version, input digest), SqliteJournal in a separate package on sqlite-store; resume on by default per stage
+    decided: Every stage resumes from a SQLite journal keyed by stage, version and input digest; with no outside engine.
+    decided_of: 97635b6699e4
+  third-party:
+    label: Adopt a durable-execution engine
+    decided: Durability comes from a third-party engine.
+    decided_of: a469e12f7493
+  filestore:
+    label: Keep FileStore and keyed only
+    decided: Resume stays the caller-keyed keyed stage on files.
+    decided_of: d62be909f23d
+proposal:
+  chose: journal
+  why: Resumable stages are a property of a stage. Today's keyed keys by a caller-chosen string, so a changed input reuses a stale result; the fingerprint fixes that. No earlier SQLite code exists inside the shelf stage-chain package, but sqlite-store, any-work and any-outbox already supply the pieces. Redelivery from a later message queue is harmless because the journal dedups by item key.
+  heard: Stage resumability matters; no heavy third-party software for durability; the shelf stage-chain package will later support a message queue.
+context: Design in the a2kay doc Shelf bricks design, section 2.

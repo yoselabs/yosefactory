@@ -1,0 +1,22 @@
+title: Nightly factory on GitHub Actions
+question: Should anyone be able to run a nightly factory on GitHub Actions, as a2sdlc Mode 2 did?
+because:
+- product/factory/pain/factories-too-heavy
+options:
+  parked:
+    label: Parked until the minutes cap is checked
+    decided: Actions nightly is parked, blocked by the minutes cap.
+    decided_of: b0f0e904bcfb
+  build:
+    label: Build it now
+    decided: Actions nightly is built now.
+    decided_of: 7707a0d6bd2a
+  no:
+    label: Drop it
+    decided: Actions nightly is dropped.
+    decided_of: f3f48e3449f6
+proposal:
+  chose: parked
+  why: Owner said the minutes cap makes it not viable and maybe to return; web research on pricing exists.
+  heard: Minutes cap makes nightly runs not viable; maybe return later.
+context: Idea I1 of the vault register.

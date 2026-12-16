@@ -1,0 +1,23 @@
+title: Workflow format
+question: 'In what form is a workflow written: YAML with executors per node, a Python program, or a state graph with no workflow object?'
+because:
+- product/factory/pain/workflows-hard-coded
+- constitution/principle/model-proposes-code-disposes
+options:
+  yaml-executors:
+    label: 'YAML file; nodes pick an executor: prompt, skill, shell or python'
+    decided: Workflows are YAML; each node's executor is prompt, skill, shell or python.
+    decided_of: aeaa2fe8bd76
+  python:
+    label: The workflow is a Python program
+    decided: Workflows are Python programs.
+    decided_of: 6584f33ff263
+  state-graph:
+    label: No workflow object; a state graph decides order
+    decided: Order comes from a state graph; no workflow file.
+    decided_of: af5fd8789cf2
+proposal:
+  chose: yaml-executors
+  why: YAML can be overlaid per variant, pinned by digest and checkpointed; python runs as a subprocess.
+  heard: Owner asked for custom logic and external software; wants workflows evolving apart from the factory.
+context: Format v0.1 in vault doc workflow-format-v0-design. Aug 2026 architecture said no workflow object; v0 reconciles both.

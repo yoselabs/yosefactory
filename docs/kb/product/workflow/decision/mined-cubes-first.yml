@@ -1,0 +1,26 @@
+title: Which mined cubes to build first
+question: Which of the cubes mined from yosefactory, A2 SDLC, Task Loop and the AoC factory go on the shelf first?
+because:
+- constitution/principle/shelf-first
+options:
+  no-heartbeat:
+    label: 'First: any-backup, any-fence, any-lanes, process fakes, orphan reaper; heartbeat dropped'
+    decided: First cubes are backup, fence, lanes, process fakes and an orphan reaper; heartbeat is dropped.
+    decided_of: 1c62912862e9
+  runner-set:
+    label: 'First: any-fence, any-lanes, any-heartbeat, any-backup, any-procsim (needed by the runner); later the rest'
+    decided: "The runner's own needs come first: fence, lanes, heartbeat, backup, procsim."
+    decided_of: d4f67aedf5d2
+  small-first:
+    label: 'First the small clean ones: any-hmac-token, any-gh-app, any-hostpath-guard, any-live-comment, any-poll-feed'
+    decided: The small clean cubes go first.
+    decided_of: 748732fd4b87
+  none-yet:
+    label: Build none until the runner exists
+    decided: No mined cube is built before the runner.
+    decided_of: 6f0c58fc2ed5
+proposal:
+  chose: no-heartbeat
+  why: Heartbeat was dropped from the first set by the coordinator's summary; the rest of the runner set stays.
+  heard: The first cubes are sqlite-backup, any-fence, any-lanes, process fakes and the orphan reaper.
+context: Full table in the a2kay doc Shelf bricks design, section 7.

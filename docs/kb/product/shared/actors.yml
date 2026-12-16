@@ -1,0 +1,6 @@
+- id: owner
+  nature: human
+  says: The person who decides the product's business questions, in natural language; never writes entries.
+- id: agent
+  nature: ai
+  says: An AI model that works on the knowledge base through ogy; it decides only where the owner delegated.

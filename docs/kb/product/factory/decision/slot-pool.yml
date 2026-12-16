@@ -1,0 +1,19 @@
+title: Worktree per run or a slot pool
+question: Does every run create a fresh worktree, or does the factory keep a pre-created pool of slots that runs lease?
+because:
+- product/factory/pain/tokens-are-scarce
+- product/factory/pain/factories-too-heavy
+options:
+  pool:
+    label: A pre-created pool of slots, leased per run and reset to the base commit
+    decided: Runs lease slots from a pre-created pool; each is reset to the base commit.
+    decided_of: db84d276a202
+  fresh:
+    label: A fresh worktree for every run
+    decided: Every run creates its own worktree.
+    decided_of: e542c1e73d1a
+proposal:
+  chose: pool
+  why: Worktree creation is quick; installing dependencies and warming caches is the cost, and a slot keeps them.
+  heard: Pre-creating worktrees looks cheaper and more efficient.
+context: Created lazily up to a cap, then queued. Read-only roles share one checkout and need no slot.

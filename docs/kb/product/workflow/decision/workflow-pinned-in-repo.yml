@@ -1,0 +1,18 @@
+title: Where workflows live and how they are pinned
+question: Where does a workflow file live and which version does a run use?
+because:
+- product/factory/pain/workflows-hard-coded
+- constitution/principle/one-source-of-truth
+options:
+  repo-pinned:
+    label: In the target repo; a run pins its start commit and file digest
+    decided: A workflow lives in the repo; a run uses the version at its start commit.
+    decided_of: 0e6abb7c197a
+  factory-owned:
+    label: In the factory; repos reference it by name
+    decided: The factory holds workflows; repos name them.
+    decided_of: 35b57952a7fd
+proposal:
+  chose: repo-pinned
+  why: Replay reads the file at the commit, and required checks come from the target ref too.
+  heard: Factory config is stored deterministically in the repo; workflows evolve apart from the factory.

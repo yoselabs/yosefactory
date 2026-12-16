@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ogy": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/yoselabs/ogy",
+        "ogy",
+        "mcp"
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+title: Checks
+question: 'Where are checks defined: only in the justfile run once as just check with per-check events, parsed stdout, or a second list in the factory?'
+because:
+- constitution/principle/one-source-of-truth
+options:
+  just-events:
+    label: The justfile only; each recipe emits step events, shown separately
+    decided: The justfile is the one definition; recipes emit events the factory shows per check.
+    decided_of: eac484d0558c
+  parse-stdout:
+    label: Parse the output of just check
+    decided: The factory parses just check output.
+    decided_of: c7e65f469125
+  second-list:
+    label: A check list inside the factory
+    decided: The factory keeps its own check list.
+    decided_of: 74b36d791a8c
+proposal:
+  chose: just-events
+  why: One source of truth, still visible per check; a second model family agreed. Option E in the v0.2 doc.
+  heard: Checks come from just check, run adaptively, with each check's progress shown separately.
+context: Silence means unknown, never skipped; whether just can emit events natively was not checked.

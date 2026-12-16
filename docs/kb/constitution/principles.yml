@@ -1,0 +1,9 @@
+- id: minimal-first
+  says: Build the smallest factory that closes off no planned work.
+  why: Task Loop grew to about 20k lines and was retired as too heavy.
+- id: shelf-first
+  says: Generic parts go to shelf or a third-party package; the factory holds only what is its own.
+- id: model-proposes-code-disposes
+  says: A model proposes; deterministic code validates, routes and records.
+- id: one-source-of-truth
+  says: Every fact has one defining place; other views read it and never copy it.

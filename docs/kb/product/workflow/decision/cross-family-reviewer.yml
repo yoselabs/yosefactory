@@ -1,0 +1,22 @@
+title: Reviewer from another model family
+question: 'How is the reviewer chosen: a built-in mode that picks a different model family from the writer, a YAML rule, or no rule?'
+because:
+- constitution/principle/model-proposes-code-disposes
+options:
+  builtin-prefer:
+    label: Built-in agent mode in code; different_family_from pointer, prefer by default
+    decided: Code picks a reviewer from another family when it can and records the match.
+    decided_of: cc855c3a9dd4
+  mandatory:
+    label: Built-in and mandatory
+    decided: A different-family reviewer is required.
+    decided_of: b63ba0c072a8
+  none:
+    label: No rule
+    decided: Reviewer family is not constrained.
+    decided_of: b05892f5e15d
+proposal:
+  chose: builtin-prefer
+  why: Owner wants it in code, not YAML; a second family advises waiting to measure before mandatory.
+  heard: Make the cross-family reviewer a built-in agent mode in code.
+context: Measuring it needs paired blind reviews on 30 to 50 changes with known defects.

@@ -1,0 +1,17 @@
+title: End-of-run reflection
+question: How does the last-step reflection differ from the automatic reflection Task Loop deleted?
+because:
+- product/factory/pain/tokens-are-scarce
+options:
+  typed-findings:
+    label: Each finding cites a run id and files at most N tickets against the factory
+    decided: Reflection emits typed findings that cite runs and file capped tickets.
+    decided_of: e2b17c9ba500
+  same-as-before:
+    label: Same as the deleted summarizer
+    decided: Reflection is the old automatic summary.
+    decided_of: a9f10e07955f
+proposal:
+  chose: typed-findings
+  why: Citing runs makes findings checkable; the cap bounds noise. Vault question/132 is still open.
+context: Needs the owner's view on what differs; this is the agent's proposal.

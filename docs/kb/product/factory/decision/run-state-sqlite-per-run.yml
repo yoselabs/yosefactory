@@ -1,0 +1,18 @@
+title: Where run state lives
+question: 'Where does a run keep its state: one SQLite file per run, one shared SQLite file, or files in the repo?'
+because:
+- constitution/principle/one-source-of-truth
+- constitution/principle/shelf-first
+options:
+  file-per-run:
+    label: One SQLite file per run, with step events as JSONL
+    decided: Each run owns one SQLite file; step events go to JSONL.
+    decided_of: 87592386b671
+  shared:
+    label: One shared SQLite file for all runs
+    decided: All runs share one SQLite file.
+    decided_of: 8f3dc08eab81
+proposal:
+  chose: file-per-run
+  why: Isolates runs and backs up one at a time; the dashboard reads the events.
+context: Taken from the coordinator's summary of the shelf-brick decisions.

@@ -1,0 +1,23 @@
+title: Evaluating workflows
+question: 'How are workflows compared when nobody defines good and tokens are limited: replay costly real sessions under 2 to 3 variants, build a bench engine first, or use external tooling?'
+because:
+- product/evaluation/pain/no-way-to-compare
+- product/factory/pain/tokens-are-scarce
+options:
+  replay-first:
+    label: Replay one real expensive session under 2 to 3 variants; results in a spreadsheet
+    decided: Start with one replayed session and a spreadsheet.
+    decided_of: 17332db8b5f8
+  bench-engine:
+    label: Build the bench engine first
+    decided: A bench engine comes first.
+    decided_of: 48ef9d20d08e
+  adopt-harbor:
+    label: Adopt Harbor as runner and task format
+    decided: Harbor runs the comparisons.
+    decided_of: 13758c042d12
+proposal:
+  chose: replay-first
+  why: The only defensible claim is variant B beat variant A on my task set; Harbor can come later.
+  heard: Replay the most expensive real sessions with other workflows, models and limits, from a checkpoint to the end, token-limited.
+context: 'Vault question/138. MLflow or LangSmith export is premature: emit an open trace file first.'

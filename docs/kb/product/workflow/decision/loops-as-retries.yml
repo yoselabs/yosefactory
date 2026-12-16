@@ -1,0 +1,18 @@
+title: Loops
+question: 'How does a workflow express a loop: a loop block, or a retry limit on a step that goes back to an earlier step?'
+because:
+- constitution/principle/minimal-first
+options:
+  retry:
+    label: A step has retry with max, goto and stop_if_same; foreach for plan then N stages
+    decided: A failing step goes back to an earlier step, capped; foreach covers plan-then-N-stages.
+    decided_of: 3734ce483a5f
+  loop-block:
+    label: A dedicated loop block with caps
+    decided: Loops are a dedicated block.
+    decided_of: f4e556aaf85f
+proposal:
+  chose: retry
+  why: Owner asked to try loops as retry limits; v0.2 does so and keeps foreach.
+  heard: Try expressing loops as retry limits.
+context: Format v0.2 draft, awaiting the owner's yes.
