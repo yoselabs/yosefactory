@@ -5,39 +5,56 @@ requires-python = ">=3.12"
 [[package]]
 name = "any-agent-session"
 version = "0.1.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent-session&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent-session&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 dependencies = [
     { name = "any-printable" },
 ]
 
 [[package]]
+name = "any-fence"
+version = "0.1.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+dependencies = [
+    { name = "sqlite-sidecar" },
+]
+
+[[package]]
 name = "any-lease"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 dependencies = [
     { name = "content-digest" },
     { name = "process-lock" },
 ]
 
 [[package]]
+name = "any-pipeline"
+version = "0.5.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+dependencies = [
+    { name = "atomic-io" },
+    { name = "content-digest" },
+]
+
+[[package]]
 name = "any-printable"
 version = "0.2.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-printable&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-printable&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 
 [[package]]
 name = "async-scope"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fasync-scope&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fasync-scope&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 
 [[package]]
 name = "atomic-io"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 
 [[package]]
 name = "blueprint"
-version = "0.43.12"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+version = "0.43.13"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 
 [[package]]
 name = "boolean-py"
@@ -209,7 +226,7 @@ wheels = [
 [[package]]
 name = "child-env"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fchild-env&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fchild-env&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 
 [[package]]
 name = "click"
@@ -241,7 +258,7 @@ wheels = [
 [[package]]
 name = "content-digest"
 version = "0.4.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 
 [[package]]
 name = "coverage"
@@ -422,8 +439,8 @@ wheels = [
 
 [[package]]
 name = "gate-runner"
-version = "0.14.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+version = "0.14.2"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 dependencies = [
     { name = "any-agent-session" },
     { name = "any-lease" },
@@ -435,8 +452,8 @@ dependencies = [
 
 [[package]]
 name = "gate-runner-python"
-version = "0.4.2"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+version = "0.4.3"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 dependencies = [
     { name = "any-printable" },
     { name = "child-env" },
@@ -765,7 +782,7 @@ wheels = [
 [[package]]
 name = "process-lock"
 version = "0.7.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 dependencies = [
     { name = "stream-proc" },
 ]
@@ -834,6 +851,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/79/42/bb4641652e58dedeac2ec51abc1f8cae4fee4ec63899a0999016229a0f2a/pytest-9.2.0.tar.gz", hash = "sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b", size = 1797555, upload-time = "2026-10-27T21:30:20.728Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl", hash = "sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588", size = 411776, upload-time = "2026-10-27T21:30:19.131Z" },
+]
+
+[[package]]
+name = "pytest-asyncio"
+version = "1.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytest" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2c/de/80724f9b5b9eca1a654179cae6edc51aaa0a355a9834a736e2a188b91780/pytest_asyncio-1.5.0.tar.gz", hash = "sha256:92c8fa83ca419fd0d4bd6a34df6520dae435841d3733c319343249492adf37f7", size = 146227, upload-time = "2026-11-12T16:35:49.845Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/27/2d/e600d8f47597a803641704aba367c7266cd621f86561ec36da9888f160ec/pytest_asyncio-1.5.0-py3-none-any.whl", hash = "sha256:557f255ee03cc84f84a8d5f438bc9c6e0f714bf86970ae743c7ecb5a38d7e07d", size = 17215, upload-time = "2026-11-12T16:35:48.446Z" },
 ]
 
 [[package]]
@@ -974,9 +1004,23 @@ wheels = [
 ]
 
 [[package]]
+name = "sqlite-journal"
+version = "0.1.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+dependencies = [
+    { name = "any-pipeline" },
+    { name = "sqlite-sidecar" },
+]
+
+[[package]]
+name = "sqlite-sidecar"
+version = "0.4.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-sidecar&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
+
+[[package]]
 name = "stream-proc"
 version = "0.20.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fstream-proc&tag=blueprint-v0.43.12#a5bd61b29f36ef5bc9b5e7ed923c930dde0325f1" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fstream-proc&tag=sqlite-journal-v0.1.0#2a46d4f0d1e848cd7adaed61e12681024d4bfb43" }
 dependencies = [
     { name = "async-scope" },
 ]
@@ -1075,9 +1119,13 @@ wheels = [
 name = "yosefactory"
 version = "0.0.0"
 source = { editable = "." }
+dependencies = [
+    { name = "any-pipeline" },
+]
 
 [package.dev-dependencies]
 dev = [
+    { name = "any-fence" },
     { name = "blueprint" },
     { name = "codespell" },
     { name = "deptry" },
@@ -1087,29 +1135,35 @@ dev = [
     { name = "pip-audit" },
     { name = "pyrefly" },
     { name = "pytest" },
+    { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "rust-just" },
+    { name = "sqlite-journal" },
 ]
 
 [package.metadata]
+requires-dist = [{ name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=sqlite-journal-v0.1.0" }]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=blueprint-v0.43.12" },
+    { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=sqlite-journal-v0.1.0" },
+    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=sqlite-journal-v0.1.0" },
     { name = "codespell", specifier = ">=2.4.3" },
     { name = "deptry", specifier = ">=0.25.1" },
-    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=blueprint-v0.43.12" },
-    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=blueprint-v0.43.12" },
+    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=sqlite-journal-v0.1.0" },
+    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=sqlite-journal-v0.1.0" },
     { name = "import-linter", specifier = ">=2.15,<3" },
     { name = "pip-audit", specifier = ">=2.10.1" },
     { name = "pyrefly", specifier = "==1.5.2" },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-asyncio", specifier = ">=1.3,<2" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "pytest-timeout", specifier = ">=2.4.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = "==0.17.6" },
     { name = "rust-just", specifier = ">=1.59.0" },
+    { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=sqlite-journal-v0.1.0" },
 ]
