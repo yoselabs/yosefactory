@@ -25,9 +25,9 @@ dev = [
 ]
 
 [tool.uv.sources]
-blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "blueprint-v0.37.1" }
-gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "blueprint-v0.37.1" }
-gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner", tag = "blueprint-v0.37.1" }
+blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "blueprint-v0.43.12" }
+gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "blueprint-v0.43.12" }
+gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner", tag = "blueprint-v0.43.12" }
 
 [build-system]
 requires = ["hatchling"]
