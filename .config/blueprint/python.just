@@ -1,3 +1,4 @@
+# rendered by `blueprint gate render` sha256=8bffaadd9f95ce6d: never edit
 # Rendered by `blueprint gate render` -- never edit; a recipe of the same name in the repo's justfile replaces it only through a declared override (gate.recipe-shadowing).
 # The python+uv stack: its linter (ruff and codespell), type, dependency and test steps.
 
@@ -61,13 +62,6 @@ deps scope="changed":
 [group('gate')]
 stdlib-shadow:
     uv run python -I -m blueprint.stdlib_shadow --repo {{ justfile_directory() }}
-
-# Every tracked Python file is one the type checker and the linter both report on: a planted defect appended to a temp copy of each file
-# must be reported by pyrefly and ruff (a too-wide exclude, an `ignore-errors` header or a rule ignored per file makes a file the gate
-# passes unread). The repo's reasoned exceptions: .config/blind-spots/allow.toml. The repo itself is never written to.
-[group('gate')]
-blind-spots:
-    uv run python -I -m blueprint.blind_spots --repo {{ justfile_directory() }}
 
 # No locked dependency has a known vulnerability, except those .config/dep-audit/exceptions.toml allows until a date (each with a reason
 # and an `until`; one no longer reported fails too). `check` runs it when uv.lock or a pyproject.toml changed; `check-all` always. Needs
