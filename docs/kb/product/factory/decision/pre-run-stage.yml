@@ -1,0 +1,19 @@
+title: Turning a request into tasks
+question: 'How does an unclear request become tasks a workflow can run: inside the factory, or in Claude Desktop with skills that end by filing tasks in the tracker?'
+because:
+- product/factory/pain/unclear-tasks-need-dialogue
+- constitution/principle/minimal-first
+options:
+  desktop-skills:
+    label: In Claude Desktop with skills; the factory starts at the filed tasks; its own experience later
+    decided: Claude Desktop skills turn requests into tracker tasks; the factory starts from them.
+    decided_of: b67cf49e504f
+  in-factory:
+    label: Build that dialogue inside the factory now
+    decided: The factory hosts the clarifying dialogue itself.
+    decided_of: 45da9bd7f2e6
+proposal:
+  chose: desktop-skills
+  why: Desktop is nearly the best harness already; a workflow runs only when it is clear what to do.
+  heard: Go to Claude Desktop, run some skills, end with tasks in beads; own experience for this stage in the future.
+context: Same complexity problem as initial requirements analysis; brainstorm with skills first.

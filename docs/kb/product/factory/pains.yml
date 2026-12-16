@@ -4,3 +4,5 @@
   says: Past factories grew too much code, noise and quirks to keep running.
 - id: tokens-are-scarce
   says: Runs waste tokens, and the owner has few to spend.
+- id: unclear-tasks-need-dialogue
+  says: When a task is unclear, a workflow cannot start; it needs back-and-forth questions first.

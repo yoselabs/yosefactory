@@ -1,0 +1,17 @@
+title: Where slots live on disk
+question: "Where does the factory create slots: in a git-ignored .yose folder inside the repo, or under the owner's home folder per repo?"
+because:
+- constitution/principle/one-source-of-truth
+options:
+  in-repo:
+    label: In the repo, under .yose/slots, git-ignored; configurable
+    decided: Slots live in an ignored folder inside the repo; the path is a setting.
+    decided_of: d7d4d7871a8d
+  home:
+    label: Under the home folder, per repo
+    decided: Slots live under the home folder, per repo.
+    decided_of: d5b452a31d91
+proposal:
+  chose: in-repo
+  why: Closer to the repo; the home option keeps the repo folder clean. No precedent was found in the vault.
+context: Owner could not recall where Task Loop settled; this is the agent's pick.

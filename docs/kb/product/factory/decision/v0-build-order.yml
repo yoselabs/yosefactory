@@ -1,0 +1,19 @@
+title: First runnable factory
+question: 'What is built first: the cubes, then a single-folder yose run CLI aimed at ogy, with a dashboard after?'
+because:
+- product/factory/pain/factories-too-heavy
+- constitution/principle/minimal-first
+options:
+  cubes-cli-dashboard:
+    label: Cubes first, then a single-folder yose run CLI, ogy as first target, dashboard later
+    decided: Cubes, then a yose run CLI that builds ogy, then a dashboard.
+    decided_of: 967d4aa1471c
+  spec-first:
+    label: Finish the workflow spec before any code
+    decided: The workflow spec is finished before code.
+    decided_of: 2c670d09ba37
+proposal:
+  chose: cubes-cli-dashboard
+  why: The spec is at v0.2; owner wants a runnable factory that builds other repos.
+  heard: Complete the cubes first, then a single-folder CLI factory that can build ogy.
+context: 'Open: did the owner mean the cubes or the spec? Agent assumed the cubes. Dashboard stack: React, Base UI, shadcn, Tailwind; Beads UI meanwhile.'

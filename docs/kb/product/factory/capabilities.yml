@@ -16,3 +16,15 @@
   - constitution/principle/shelf-first
   realizes:
   - product/factory/goal/stay-small
+- id: lease-slot
+  says: A run leases a clean slot, works in it and returns it; a dirty slot is blocked, not used.
+  realizes:
+  - product/factory/goal/run-workflows
+  because:
+  - constitution/principle/minimal-first
+- id: clarify-before-run
+  says: Before a run, a person and an AI turn an unclear request into tasks in the tracker.
+  realizes:
+  - product/factory/goal/cheaper-tokens
+  because:
+  - constitution/principle/minimal-first

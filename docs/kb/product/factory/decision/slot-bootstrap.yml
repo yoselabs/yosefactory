@@ -1,0 +1,19 @@
+title: Who prepares slots
+question: 'Who knows how to prepare a slot: the factory, or a command the repo itself defines, such as just bootstrap, which also says how many slots to make?'
+because:
+- constitution/principle/one-source-of-truth
+- constitution/principle/shelf-first
+options:
+  repo-command:
+    label: The repo's own bootstrap command prepares each slot and says how many
+    decided: A repo command prepares slots and states their number; the factory never learns installs.
+    decided_of: 1931ab538de5
+  factory:
+    label: The factory installs dependencies itself
+    decided: The factory knows how to install per repo.
+    decided_of: ea9907653766
+proposal:
+  chose: repo-command
+  why: The repo is the one source of how it is set up.
+  heard: The factory runs a command defined in the repo, such as just bootstrap, which says how many slots.
+context: Task Loop D12 used the repo's own setup command the same way.

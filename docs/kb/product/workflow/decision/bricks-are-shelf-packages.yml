@@ -1,0 +1,18 @@
+title: Which parts become packages
+question: Is every generic brick of the factory its own shelf package, with the factory holding only glue, or may some live inside the factory repo?
+because:
+- constitution/principle/shelf-first
+options:
+  all-packages:
+    label: Every brick is a shelf package; the factory is glue
+    decided: All bricks are shelf packages; the factory repo holds glue.
+    decided_of: 09dcc9f02832
+  some-inside:
+    label: Bricks the factory alone uses stay inside it
+    decided: Single-use bricks stay in the factory repo.
+    decided_of: e7a58f922c64
+proposal:
+  chose: all-packages
+  why: Keeps the factory small and reusable parts reusable.
+  heard: Everything should be made of shelf cubes.
+context: Taken from the coordinator's summary.

@@ -12,7 +12,7 @@
   - plugin
 - id: slot
   word: slot
-  says: A prepared environment reused across tasks, such as a Unity project with assets.
+  says: A pre-created worktree with its warm caches, leased by one run at a time.
   avoid:
   - container
   - sandbox

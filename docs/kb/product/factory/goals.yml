@@ -11,3 +11,15 @@
   because:
   - product/factory/pain/factories-too-heavy
   - constitution/principle/shelf-first
+- id: cheaper-tokens
+  says: The owner spends fewer tokens per built change.
+  for:
+  - product/shared/actor/owner
+  because:
+  - product/factory/pain/tokens-are-scarce
+- id: build-other-repos
+  says: The owner runs the factory in another repository, ogy first, and gets reviewed changes.
+  for:
+  - product/shared/actor/owner
+  because:
+  - product/factory/pain/factories-too-heavy

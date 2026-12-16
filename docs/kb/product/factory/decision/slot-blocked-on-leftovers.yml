@@ -1,0 +1,18 @@
+title: Dirty slots
+question: 'What happens when a slot has untracked, non-ignored files or the wrong base commit: fail the run, clean it automatically, or block the slot and tell a person?'
+because:
+- constitution/principle/model-proposes-code-disposes
+options:
+  block:
+    label: Mark the slot blocked with reason, path and a copyable prompt; unblock itself when clean
+    decided: A dirty slot is blocked with a copyable prompt and unblocks itself once clean.
+    decided_of: 5e791fb3fd9c
+  auto-clean:
+    label: Delete leftovers automatically
+    decided: The factory deletes leftovers itself.
+    decided_of: 31084dc70031
+proposal:
+  chose: block
+  why: Leftovers may be work worth keeping; a person with Claude Code decides.
+  heard: A dirty slot is marked blocked; copy a prompt with the worktree path into Claude Code; it unlocks when clean.
+context: States free, busy, blocked in one SQLite row; periodic refresh, manual refresh, later a dashboard button. First case of human in the loop.

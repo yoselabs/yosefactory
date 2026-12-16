@@ -1,0 +1,17 @@
+title: Where a person can step in
+question: 'At which points of a workflow can a person be asked: only at fixed gates, or at any step?'
+because:
+- product/factory/pain/unclear-tasks-need-dialogue
+options:
+  any-step:
+    label: Any step can park with a typed question; the same state, reason and copyable prompt shape carries it
+    decided: Any step may park its task for a person; blocked slots use the same shape.
+    decided_of: a170e483c947
+  gates-only:
+    label: Only at fixed gates
+    decided: People are asked only at gates.
+    decided_of: b3fd7dba6f5a
+proposal:
+  chose: any-step
+  why: Unclear work needs dialogue at unplanned points; engineers said talking to the AI about feedback works better.
+  heard: Human in the loop might be needed in any part of a workflow.
