@@ -3,9 +3,9 @@ revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'win32'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'win32'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform != 'win32'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform != 'win32'",
     "python_full_version < '3.14' and sys_platform == 'win32'",
@@ -2539,16 +2539,17 @@ name = "yosefactory"
 version = "0.0.0"
 source = { editable = "." }
 dependencies = [
+    { name = "any-fence" },
     { name = "any-lease" },
     { name = "any-pipeline" },
     { name = "any-workflow" },
     { name = "git-porcelain" },
+    { name = "sqlite-journal" },
     { name = "verbs" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "any-fence" },
     { name = "blueprint" },
     { name = "codespell" },
     { name = "deptry" },
@@ -2564,21 +2565,21 @@ dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "rust-just" },
-    { name = "sqlite-journal" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=any-workflow-v0.1.0" },
     { name = "any-lease", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=any-workflow-v0.1.0" },
     { name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=any-workflow-v0.1.0" },
     { name = "any-workflow", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-workflow&tag=any-workflow-v0.1.0" },
     { name = "git-porcelain", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgit-porcelain&tag=any-workflow-v0.1.0" },
+    { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=any-workflow-v0.1.0" },
     { name = "verbs", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fverbs&tag=any-workflow-v0.1.0" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=any-workflow-v0.1.0" },
     { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fblueprint&tag=any-workflow-v0.1.0" },
     { name = "codespell", specifier = ">=2.4.3" },
     { name = "deptry", specifier = ">=0.25.1" },
@@ -2594,5 +2595,4 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = "==0.17.6" },
     { name = "rust-just", specifier = ">=1.59.0" },
-    { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=any-workflow-v0.1.0" },
 ]
