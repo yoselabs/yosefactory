@@ -4,10 +4,15 @@ version = "0.0.0"
 description = "Personal AI factory, v2: restarted from scratch on the shelf."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "any-pipeline",
+]
 
 [dependency-groups]
 dev = [
+    "any-fence",
+    "sqlite-journal",
+    "pytest-asyncio>=1.3,<2",
     "blueprint",
     "codespell>=2.4.3",
     "deptry>=0.25.1",
@@ -25,9 +30,12 @@ dev = [
 ]
 
 [tool.uv.sources]
-blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "blueprint-v0.43.12" }
-gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "blueprint-v0.43.12" }
-gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner", tag = "blueprint-v0.43.12" }
+any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "sqlite-journal-v0.1.0" }
+any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "sqlite-journal-v0.1.0" }
+sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "sqlite-journal-v0.1.0" }
+blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "sqlite-journal-v0.1.0" }
+gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "sqlite-journal-v0.1.0" }
+gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner", tag = "sqlite-journal-v0.1.0" }
 
 [build-system]
 requires = ["hatchling"]
@@ -41,6 +49,7 @@ required-version = ">=0.13.0"
 
 [tool.ruff]
 cache-dir = ".cache/ruff"
+line-length = 140
 
 [tool.ruff.lint]
 select = ["A", "ANN", "ARG", "ASYNC", "ASYNC401", "B", "BLE", "C4", "C90", "DTZ", "E", "EM", "ERA", "F", "FA", "FBT", "FLY", "FURB", "G", "I", "ICN", "INP", "ISC", "LOG", "N", "PERF", "PIE", "PLC", "PLE", "PLE0211", "PLR", "PLW", "PLW1514", "PTH", "PYI", "RET", "RSE", "RUF", "RUF202", "S", "SIM", "SLF", "T10", "T20", "TC", "TID", "TRY", "UP", "W"]
@@ -84,6 +93,8 @@ timeout = 900
 addopts = ["--strict-markers"]
 filterwarnings = ["error"]
 testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.blueprint.test]
 coverage = "coverage"
