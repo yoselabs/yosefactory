@@ -130,14 +130,16 @@ def test_a_run_id_with_shell_in_it_would_run_as_shell_in_a_workflow_command(tmp_
 
 @pytest.mark.parametrize("run_id", ["x; touch pwned; #", "../../outside", "-rf", "", "a" * 65, "a/b", "$(id)"])
 async def test_an_unsafe_run_id_is_refused_before_anything_starts(run_id: str, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="run_id"):
-        await Verbs().run(str(FIRST_RUN), str(tmp_path), "t", run_id)
+    result = await Verbs().run(str(FIRST_RUN), str(tmp_path), "t", run_id)
+    assert (result["state"], result["kind"]) == ("refused", "ValueError")  # a refusal is a result the caller can read
+    assert "run_id" in str(result["reason"])
     assert not (tmp_path / ".yose").exists()
 
 
 async def test_a_base_that_reads_as_an_option_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="base"):
-        await Verbs().run(str(FIRST_RUN), str(tmp_path), "t", "run-1", "--upload-pack=x")
+    result = await Verbs().run(str(FIRST_RUN), str(tmp_path), "t", "run-1", "--upload-pack=x")
+    assert result["state"] == "refused"
+    assert "base" in str(result["reason"])
 
 
 @pytest.mark.parametrize(

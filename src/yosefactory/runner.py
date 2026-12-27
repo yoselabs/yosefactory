@@ -57,6 +57,12 @@ class Slots(Protocol):
 
     def park(self, lease: Lease, label: str, why: str) -> str: ...
 
+    def shelve(self, lease: Lease, label: str) -> str: ...
+
+    def resume(self, name: str, base: str, *, label: str) -> Lease: ...
+
+    def settled(self, label: str) -> None: ...
+
 
 class UnsupportedError(Exception):
     """The plan uses something the runner does not run yet; nothing was started."""
@@ -91,6 +97,7 @@ class Context:
     events: EventLog | None = None
     place: Place = field(default_factory=Place)
     home: Path | None = None
+    receipts: Mapping[str, str] = field(default_factory=dict)  # what earlier checks recorded (``flow.receipts``), for the next check
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -148,7 +155,9 @@ async def run_plan(
         shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
         result = await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
         if result.state == "waiting":
-            return result  # it comes back for its slot at ``wake_at``: what it left stays where it is
+            # It may wait for hours and comes back in whatever slot is free then: its work is saved first, the slot is free meanwhile.
+            pool.shelve(lease, run_id)
+            return result
         # The run has ended and will not come back for what it left: park it on a branch, so the slot is free for the next run.
         return replace(result, parked=pool.park(lease, run_id, result.state))
 
@@ -184,17 +193,18 @@ async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, 
 async def recorded_slot(journal: Journal, run_id: str) -> str | None:
     """The slot the journal holds for ``run_id``, or None for a run that never leased one."""
     fp = fingerprint(SLOT_NODE, "", run_id)
-    return next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+    held = [entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp]
+    return held[-1] if held else None  # the last one: a run that waited may have come back in another slot
 
 
 async def _lease(pool: Slots, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
     """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
     recorded = await recorded_slot(journal, run_id)
-    if recorded is not None:
-        return pool.reacquire(recorded, label=run_id)
-    lease = pool.acquire(base, label=run_id)
+    lease = pool.acquire(base, label=run_id) if recorded is None else pool.resume(recorded, base, label=run_id)
     try:
-        await journal.append(Entry(run_id, fingerprint(SLOT_NODE, "", run_id), lease.name, time.time()), guard=guard)
+        if lease.name != recorded:
+            await journal.append(Entry(run_id, fingerprint(SLOT_NODE, "", run_id), lease.name, time.time()), guard=guard)
+        pool.settled(run_id)  # only now: a kill before the slot is recorded must find the saved work again
     except BaseException:
         lease.release()
         raise
@@ -230,7 +240,11 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = await _execute(executors[node.exec], node, replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt))
+            outcome = await _execute(
+                executors[node.exec],
+                node,
+                replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt, receipts=flow.receipts(plan, outputs)),
+            )
             if outcome.wait_until is not None:
                 return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
@@ -243,14 +257,15 @@ async def _loop(
             continue
         failures[node.id] = failures.get(node.id, 0) + 1  # a retry is spent by a failure, not by a visit another node's retry caused
         same = last_failure.get(node.id) == outcome.output and node.retry is not None and node.retry.stop_if_same
-        if step.back_to and failures[node.id] < step.max_tries and not same:
+        capped = outcome.output.startswith("budget:")  # the launch's money cap was reached: a retry spends again, the owner decides
+        if step.back_to and failures[node.id] < step.max_tries and not same and not capped:
             last_failure[node.id] = outcome.output
             feedback = _feedback(node, outcome.output)
             i = index_of[step.back_to]
             outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
             skipped = [name for name in skipped if index_of[name] < i]
             continue
-        retriable = bool(step.back_to) and failures[node.id] < step.max_tries
+        retriable = bool(step.back_to) and failures[node.id] < step.max_tries and not capped
         failure_state, failed_node = failure_state or ("stuck" if retriable else "failed"), failed_node or node.id
         i += 1
     return RunResult(failure_state or "done", tuple(ran), outputs, failed_node, skipped=tuple(skipped))

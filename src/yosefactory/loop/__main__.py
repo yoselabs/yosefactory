@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from any_lease import Leases
 
-from yosefactory.loop import AlreadyRunningError, LocalTracker, Store, build, load, request_stop, service
+from yosefactory.loop import AlreadyRunningError, LocalTracker, Store, build, load, request_stop
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -63,13 +64,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--max-parallel", type=int)
     run.add_argument("--budget-usd", type=float)
     run.add_argument("--once", action="store_true", help="end when nothing is held and nothing is ready")
-    run.add_argument("--service", action="store_true", help="kept alive by launchd: a stop pauses it instead of ending it")
+    run.add_argument("--no-ui", action="store_true", help="do not start the UI server beside the loop")
+    run.add_argument("--ui-port", type=int, default=8765)
     verb("status", "what the loop holds and why each ticket waits")
-    stop = verb("stop", "stop the loop (pause it, when launchd keeps it alive); its runs resume at the next start")
+    stop = verb("stop", "stop the loop; its runs resume at the next start")
     stop.add_argument("--drain", action="store_true", help="let the running runs finish first and start nothing new")
-    verb("start", "take a stop back: a paused loop goes on")
-    verb("install", "macOS: start the loop at login and keep it alive (settings from .yose/loop.toml)")
-    verb("uninstall", "macOS: stop the loop and remove the login item")
     verb("retry", "start a parked ticket again as a new run").add_argument("ticket")
     verb("reset", "let a tripped loop take new tickets again")
     add = verb("add", "add a ticket to the local ticket file")
@@ -87,22 +86,25 @@ def _run(repo: Path, args: argparse.Namespace) -> object:
     if not config.workflow:
         message = "no workflow: pass --workflow or set workflow in .yose/loop.toml"
         raise SystemExit(message)
+    ui = None
     try:
-        return {"ended": build(repo, config).run(once=args.once, service=args.service)}
+        loop = build(repo, config)
+        if not args.no_ui and not args.once:  # the UI server lives and ends with the loop: one command starts the factory
+            ui = subprocess.Popen((sys.executable, "-m", "yosefactory.serve", str(repo), "--port", str(args.ui_port)))
+        return {"ended": loop.run(once=args.once)}
     except AlreadyRunningError:
         sys.stderr.write(f"a loop already runs in {repo}\n")
         raise SystemExit(75) from None
+    finally:
+        if ui is not None:
+            ui.terminate()
+            ui.wait()
 
 
 def _stop(repo: Path, args: argparse.Namespace) -> object:
     mode = "drain" if args.drain else "now"
     request_stop(repo, mode)
     return {"asked": mode}
-
-
-def _start(repo: Path, _args: argparse.Namespace) -> object:
-    request_stop(repo, "")
-    return {"asked": "go on"}
 
 
 def _reset(repo: Path, _args: argparse.Namespace) -> object:
@@ -122,9 +124,6 @@ _VERBS: dict[str, Callable[[Path, argparse.Namespace], object]] = {
     "run": _run,
     "status": lambda repo, _: status(repo),
     "stop": _stop,
-    "start": _start,
-    "install": lambda repo, _: {"installed": str(service.install(repo))},
-    "uninstall": lambda repo, _: {"removed": service.uninstall(repo)},
     "retry": lambda repo, args: {"retry": _retry(repo, args.ticket)},
     "reset": _reset,
     "add": _add,

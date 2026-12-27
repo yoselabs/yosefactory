@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -49,14 +50,8 @@ class AlreadyRunningError(Exception):
 
 
 def request_stop(repo: Path, mode: str = "now") -> None:
-    """Ask the repo's loop to stop: ``now`` stops its runs (they resume at the next start), ``drain`` lets them finish first.
-
-    An empty ``mode`` takes the request back, which lets a paused service loop go on.
-    """
+    """Ask the repo's loop to stop: ``now`` stops its runs (they resume at the next start), ``drain`` lets them finish first."""
     path = repo / ".yose" / "loop" / "stop"
-    if not mode:
-        path.unlink(missing_ok=True)
-        return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(mode, encoding="utf-8")
 
@@ -90,18 +85,13 @@ class Loop:
 
     # --- the loop ---
 
-    def run(self, *, once: bool = False, service: bool = False, sleep: Callable[[float], None] = time.sleep) -> str:
-        """Tick until stopped. ``once`` also ends it when nothing is held and nothing is ready. Returns stopped | drained | idle.
-
-        ``service`` is for a loop that launchd keeps alive: a stop request pauses it instead of ending it (launchd would start an
-        ended one again at once), and it goes on when the request is taken back. A signal ends it either way.
-        """
+    def run(self, *, once: bool = False, sleep: Callable[[float], None] = time.sleep) -> str:
+        """Tick until stopped. ``once`` also ends it when nothing is held and nothing is ready. Returns stopped | drained | idle."""
         held = Leases(self._repo / ".yose" / "leases").try_claim("loop", label=self._config.holder)
         if held is None:
             raise AlreadyRunningError(str(self._repo))
         with held:
-            if not service:
-                self._stop_file.unlink(missing_ok=True)  # a stop asked of an earlier loop is not for this one
+            self._stop_file.unlink(missing_ok=True)  # a stop asked of an earlier loop is not for this one
             if once:
                 self._poll_s = min(self._poll_s, self._config.tick_s)
             main = threading.current_thread() is threading.main_thread()
@@ -111,14 +101,12 @@ class Loop:
                     mode = self.mode()
                     if mode == "now":
                         self.halt()
-                        if self._signal or not service:
-                            return "stopped"
-                    else:
-                        idle = self.tick(drain=mode == "drain")
-                        if mode == "drain" and not service and not any(w.state == "running" for w in self._store.active()):
-                            return "drained"
-                        if once and idle:
-                            return "idle"
+                        return "stopped"
+                    idle = self.tick(drain=mode == "drain")
+                    if mode == "drain" and not any(w.state == "running" for w in self._store.active()):
+                        return "drained"
+                    if once and idle:
+                        return "idle"
                     self._publish()
                     sleep(self._config.tick_s)
             finally:
@@ -305,6 +293,9 @@ class Loop:
         if work.launches >= self._config.max_launches:
             self._park(work, f"started {work.launches} times without finishing", now)
             return
+        if self._landed(work):  # the owner merged it by hand in between: a relaunch would spend again on landed work
+            self._park(work, f"already landed on {self._config.base}", now, counts=False)
+            return
         try:
             text = self._tickets.text(work.ticket)
         except TrackerError:
@@ -316,6 +307,28 @@ class Loop:
         point("launch.before-spawn")
         self._launcher.spawn(work.run_id)
         point("launch.after-spawn")
+
+    def _landed(self, work: Work) -> bool:
+        """True when the run's branch ``yose/<run id>`` has work and the base holds it already: merged with a merge commit, or
+        squashed or rebased to one commit with the same change. Any doubt (no branch, no work, git fails) is False."""
+
+        def git(*args: str) -> str | None:
+            done = subprocess.run(["git", "-C", str(self._repo), *args], capture_output=True, text=True, check=False)
+            return done.stdout.strip() if done.returncode == 0 else None
+
+        base = self._config.base
+        tip = git("rev-parse", "--verify", "-q", f"yose/{work.run_id}^{{commit}}")
+        tip = tip or git("rev-parse", "--verify", "-q", f"origin/yose/{work.run_id}^{{commit}}")
+        fork = git("merge-base", base, tip) if tip else None
+        if not tip or not fork:
+            return False
+        if fork == tip:  # an ancestor of the base: landed by a merge commit, unless it sits on the base's own line (no work yet)
+            return tip not in (git("rev-list", "--first-parent", base) or tip).split()
+        if git("rev-parse", f"{tip}^{{tree}}") == git("rev-parse", f"{fork}^{{tree}}"):
+            return False
+        ident = ("-c", "user.name=yose", "-c", "user.email=yose@localhost")
+        squashed = git(*ident, "commit-tree", f"{tip}^{{tree}}", "-p", fork, "-m", "squash")  # the branch as one commit
+        return bool(squashed) and (git("cherry", base, squashed) or "").startswith("-")
 
     def _watch(self, work: Work, now: float) -> None:
         c = self._config
@@ -329,7 +342,9 @@ class Loop:
             if now - work.since > c.max_run_s:
                 why = f"ran longer than {c.max_run_s:.0f}s"
             elif seen.progress_at is not None and now - max(seen.progress_at, work.since) > c.stall_s:
-                why = f"recorded nothing for {c.stall_s:.0f}s"
+                quiet = f"quiet: recorded nothing for {c.stall_s:.0f}s; alive, not stopped"  # silence alone never kills a live run
+                if work.note != quiet:
+                    self._store.put(replace(work, note=quiet))
             if why:
                 self._launcher.kill(work.run_id, c.kill_grace_s)
                 self._crashed(work, why, now)

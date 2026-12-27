@@ -28,11 +28,10 @@ class Config:
     tick_s: float = 1.0
     poll_s: float = 30.0  # how often the tracker is asked for ready tickets
     renew_s: float = 60.0  # how often held claims are renewed
-    stall_s: float = 1800.0  # a run that records events and then records none for this long is stopped
+    stall_s: float = 1800.0  # a live run that records events and then none for this long gets a warning on its row; it is not stopped
     max_run_s: float = 6 * 3600.0  # one launch may not live longer
     spawn_grace_s: float = 15.0  # how long a launch may take to show its lock before it counts as dead
-    kill_grace_s: float = 12.0  # a stopped run gets this long to stop its agent itself (any-agent takes 5 s) before it is forced;
-    # launchd forces the loop itself 20 s after asking it to end, so this stays well under that
+    kill_grace_s: float = 12.0  # a stopped run gets this long to stop its agent itself (any-agent takes 5 s) before it is forced
     backoff_s: float = 30.0  # the wait after a first dead launch; it doubles each time
     max_crashes: int = 3  # launches of one ticket that may die without a result before it is parked
     max_launches: int = 20  # launches of one ticket in all, quota wake-ups included

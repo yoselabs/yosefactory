@@ -19,11 +19,13 @@ if TYPE_CHECKING:
 
     from any_workflow import Node, Plan
 
-__all__ = ["check", "pinned", "result_of", "skips", "version_id"]
+__all__ = ["RECEIPTS", "check", "pinned", "receipts", "result_of", "skips", "version_id"]
 
 _WHEN = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(==|!=)\s*(\S(?:.*\S)?)\s*")
 _HOME = re.compile(r"\{home\}/([^/{}]+)(/?)")
 _IGNORED = ("__pycache__", ".DS_Store")
+RECEIPTS = "--- receipts ---"
+_RECEIPT = re.compile(r"receipt\t([a-z][a-z0-9_.]*)\t([0-9a-f]{7,64})")
 
 
 def result_of(output: str) -> str:
@@ -60,6 +62,22 @@ def skips(node: Node, outputs: Mapping[str, str], skipped: Collection[str]) -> b
         if (result_of(outputs[match[1]]) == match[3]) != (match[2] == "=="):
             return True
     return bool(node.depends_on) and not node.final and all(dep in skipped for dep in node.depends_on)
+
+
+def receipts(plan: Plan, outputs: Mapping[str, str]) -> dict[str, str]:
+    """What the run's checks have recorded so far: a commit id or a file digest per key, a later check's word over an earlier one's.
+
+    Only a ``shell`` step that passed can record, and only on ``receipt<TAB>key<TAB>value`` lines after the last marker line of its
+    output: whatever it printed before (test output, file names, a report: text the worker controls) is not read. An agent's reply
+    is never read. The values come from the journal, so the worker has no file to rewrite; a check gets them as ``YOSE_RECEIPTS``.
+    """
+    found: dict[str, str] = {}
+    for step in plan.steps:
+        lines = outputs.get(step.node.id, "").splitlines() if step.node.exec == "shell" else []
+        if RECEIPTS in lines:
+            last = len(lines) - 1 - lines[::-1].index(RECEIPTS)
+            found.update((match[1], match[2]) for match in map(_RECEIPT.fullmatch, lines[last + 1 :]) if match)
+    return found
 
 
 def pinned(plan: Plan, home: Path) -> Plan:

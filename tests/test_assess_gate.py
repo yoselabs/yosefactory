@@ -18,7 +18,7 @@ from yosefactory import runner as runner_module
 from yosefactory import verify as verify_module
 from yosefactory.executors import shell
 from yosefactory.runner import Context, Outcome
-from yosefactory.verify import VerifyError, failure_report, read_summary, verify
+from yosefactory.verify import GateResult, VerifyError, failure_report, read_summary, verify
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -329,3 +329,11 @@ def test_a_task_placeholder_inside_a_bash_script_cannot_run_commands(tmp_path: P
     with contextlib.suppress(ValueError):  # refusing the value is as good as passing it as data
         shell(_node(["bash", "-c", "echo {task} || true"]), _ctx(tmp_path, task="x; touch pwned"))
     assert not (tmp_path / "pwned").exists()
+
+
+def test_a_gate_whose_every_step_was_skipped_is_not_green() -> None:
+    """A skipped step judged nothing: if all are skipped, no check ran and the work was never tested."""
+    result = read_summary(_summary("ok", {"lint": ("skipped", ""), "test": ("skipped", "")}))
+    assert not GateResult(result.run, result.state, result.seconds, result.steps, exit_code=0).ok
+    mixed = read_summary(_summary("ok", {"lint": ("skipped", ""), "test": ("pass", "")}))
+    assert GateResult(mixed.run, mixed.state, mixed.seconds, mixed.steps, exit_code=0).ok

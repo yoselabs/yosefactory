@@ -23,7 +23,7 @@ from any_agent import RunHooks
 
 from yosefactory import usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
-from yosefactory.place import claude_settings, env_for
+from yosefactory.place import claude_settings, env_for, refuse_unprotected
 from yosefactory.routing import DEFAULT, Pick, Routes, Wait, pick, spare, tier_of
 from yosefactory.runner import Context, Executor, Outcome
 
@@ -38,6 +38,9 @@ __all__ = ["agent", "compose", "routed"]
 
 _QUOTA_DAYS = 2
 _TAIL = 4000
+
+
+ADVISORY = "advisory"  # a node with ``role: advisory`` may fail without failing the run
 
 
 def compose(node: Node, ctx: Context) -> str:
@@ -89,6 +92,19 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
                 return _outcome(report)  # work that finished is kept, even when its last request was the one that closed the license
         return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
+    return _advisory(execute)
+
+
+def _advisory(run: Executor) -> Executor:
+    """An advisory agent (the reviewer) never stops the run: its failure is recorded as its output and the next check decides
+    what to print. Waiting for quota still waits: nothing was tried yet."""
+
+    def execute(node: Node, ctx: Context) -> Outcome:
+        outcome = run(node, ctx)
+        if node.role == ADVISORY and not outcome.ok and outcome.wait_until is None:
+            return Outcome(ok=True, output=f"advisory step failed, no findings: {outcome.output}")
+        return outcome
+
     return execute
 
 
@@ -115,10 +131,11 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
     unless the license names ``danger-full-access``, since Codex reviews nothing without one; Pi runs direct or not at all."""
     lic = choice.license
     chosen = adapter(lic.harness)
+    refuse_unprotected(ctx.place, lic.harness)
     if lic.harness == "codex":
         place = "direct" if lic.sandbox == "danger-full-access" else "sandbox"
     else:
-        place = "sandbox" if ctx.place.where == "sandbox" else "direct"
+        place = "sandbox" if ctx.place.where == "sandbox" or ctx.place.protect else "direct"
     live = ctx.events.sink(node.id, ctx.attempt, choice.choice.model) if ctx.events else None
     started: list[int] = []
 

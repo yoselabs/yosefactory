@@ -8,13 +8,12 @@ starts and forgotten when it ends; a group that is still there marks the slot as
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
+import re
 import signal
 import subprocess
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from pathlib import Path
 
 __all__ = ["alive", "forget", "note", "stop", "stop_mine"]
 
@@ -26,21 +25,44 @@ def _file(slot: Path) -> Path:
 
 
 def _born(pid: int) -> str:
-    """When ``pid`` started, as ps prints it; empty when there is no such process. Tells a group from a later reuse of its id."""
-    done = subprocess.run(("ps", "-o", "lstart=", "-p", str(pid)), check=False, capture_output=True, text=True)
+    """When ``pid`` started, as ps prints it; empty when there is no such process, or no ps. Tells a group from a later reuse of its id."""
+    try:
+        done = subprocess.run(("ps", "-o", "lstart=", "-p", str(pid)), check=False, capture_output=True, text=True)
+    except OSError:
+        return ""
     return done.stdout.strip()
 
 
+@functools.cache
+def _boot() -> str:
+    """What names this start of the machine, without a space: a row noted before a restart must never match a process after it.
+
+    Linux's boot id, else the boot time macOS reports, else ``-``: then rows are told apart by start time alone.
+    """
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip() or "-"
+    except OSError:
+        pass
+    try:
+        done = subprocess.run(("sysctl", "-n", "kern.boottime"), check=False, capture_output=True, text=True)
+    except OSError:
+        return "-"
+    found = re.search(r"sec = (\d+)", done.stdout)
+    return found.group(1) if found else "-"
+
+
 def _read(slot: Path) -> list[tuple[int, str]]:
+    """The rows noted since this boot. A row of another boot, or of the older format without a boot, is left out and so dropped."""
     try:
         lines = _file(slot).read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
-    return [(int(pid), born) for pid, _, born in (line.partition(" ") for line in lines) if pid.isdigit()]
+    rows = [(pid, *rest.partition(" ")) for pid, _, rest in (line.partition(" ") for line in lines)]
+    return [(int(pid), born) for pid, boot, _, born in rows if pid.isdigit() and boot == _boot()]
 
 
 def _write(slot: Path, rows: list[tuple[int, str]]) -> None:
-    _file(slot).write_text("".join(f"{pid} {born}\n" for pid, born in rows), encoding="utf-8")
+    _file(slot).write_text("".join(f"{pid} {_boot()} {born}\n" for pid, born in rows), encoding="utf-8")
 
 
 def note(slot: Path, pgid: int) -> None:

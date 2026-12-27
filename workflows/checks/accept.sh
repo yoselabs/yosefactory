@@ -3,7 +3,7 @@
 # and it is small, reported and leaves what judges it alone. Then it is committed. Whether the tests pass is the gate's job, next.
 NODE=accept
 . "$(dirname "$0")/lib.sh"
-base="$(cat "$R/base")"
+base="$(commit_of base)"
 rm -f .yose/review.json .yose/diff.patch # a review of an earlier commit says nothing about this one
 [ -s .yose/accept.json ] || die "no criteria: write .yose/accept.json as the prompt says"
 ids="$(python3 - <<'PY' 2>&1
@@ -42,6 +42,6 @@ touched="$(changed "$base")"
 [ -n "$(printf '%s\n' "$touched" | grep -v '^tests/')" ] || die "only tests/ was changed: the behaviour itself is missing"
 scope "$base" "$@"
 git diff --cached --quiet HEAD || git commit -q -m "$(title)" -m "Made by yose run."
-git rev-parse HEAD >"$R/verified"
-note pass "$(cat "$R/verified")"
-echo "accept: ${#ids[@]} tests named by the criteria exist; committed $(cat "$R/verified")"
+give verified "$(git rev-parse HEAD)"
+note pass "$(git rev-parse HEAD)"
+finish "accept: ${#ids[@]} tests named by the criteria exist; committed $(git rev-parse HEAD)"

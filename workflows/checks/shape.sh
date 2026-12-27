@@ -3,8 +3,10 @@
 # Then the intake folder alone is committed. A ticket held behind a question passes: the question goes into the pull request.
 NODE=shape_check
 . "$(dirname "$0")/lib.sh"
-run="$1" base="$(cat "$R/base")" kept="docs/intake/$1" here="$(cd "$(dirname "$0")" && pwd)"
+run="$1" base="$(receipt base)" kept="docs/intake/$1" here="$(cd "$(dirname "$0")" && pwd)"
 # Back to the base whatever was committed since (by the worker), so everything shows as a change.
+git cat-file -e "$base^{commit}" 2>/dev/null || die "the recorded base commit $base is not in this repository"
+kept source.txt
 git reset -q "$base"
 if ! cmp -s "$R/source.txt" "$kept/source.txt"; then
     mkdir -p "$kept"
@@ -55,6 +57,6 @@ PY
 printf '%s\n' "$said" >.yose/pr.md
 git add -- "$kept"
 git commit -q -m "$(title)" -m "Shaped record for intake $run; no other file changed. Made by yose run."
-git rev-parse HEAD >"$R/verified"
-note pass "$(cat "$R/verified")"
-echo "shape_check: $(title | sed 's/^Shape: //'); record committed under $kept"
+give verified "$(git rev-parse HEAD)"
+note pass "$(git rev-parse HEAD)"
+finish "shape_check: $(title | sed 's/^Shape: //'); record committed under $kept"

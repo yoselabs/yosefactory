@@ -12,7 +12,6 @@ dependencies = [
     "any-workflow",
     "child-env",
     "git-porcelain",
-    "launchd-agent",
     "sqlite-journal",
     "stream-proc",
     "verbs",
@@ -52,7 +51,6 @@ verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/ve
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
-launchd-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/launchd-agent", tag = "any-workflow-v0.1.0" }
 stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/stream-proc", tag = "any-workflow-v0.1.0" }
 sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "any-workflow-v0.1.0" }
 blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "any-workflow-v0.1.0" }
@@ -82,6 +80,9 @@ ignore = ["ANN401", "ISC001", "PLR0913", "PLR2004", "S603", "S607", "TRY003"]
 [tool.ruff.lint.per-file-ignores]
 # Shared with every shelf consumer: a test asserts, uses magic numbers and fake tokens, reaches into privates, prints.
 "tests/**" = ["ANN", "ARG", "S101", "S104", "S105", "S106", "PLR2004", "PLR0915", "PYI034", "TRY300", "TRY301", "FBT001", "SLF", "INP", "T201"]
+
+# Stand-alone helper scripts for the UI (run with python, not imported).
+"ui/tools/**" = ["INP001", "T201", "E501", "PTH123", "SIM105", "RUF100"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]
@@ -139,7 +140,7 @@ fail_under = 65
 show_missing = true
 
 [tool.codespell]
-skip = "uv.lock,.venv,.git,.cache,./experiments/corpus,./evals"
+skip = "uv.lock,.venv,.git,.cache,./experiments/corpus,./ui/built,./ui/node_modules,./ui/pnpm-lock.yaml,./evals"
 
 [tool.importlinter]
 root_packages = ["yosefactory"]

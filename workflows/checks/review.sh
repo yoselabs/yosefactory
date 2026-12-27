@@ -4,7 +4,7 @@
 NODE=review_check
 . "$(dirname "$0")/lib.sh"
 [ -z "$(git status --porcelain)" ] || die "the reviewer must not change the tree; put every file back as it was" "$(git status --porcelain)"
-[ "$(git rev-parse HEAD)" = "$(cat "$R/verified")" ] || die "the reviewer must not commit; HEAD is not the commit the checks passed on"
+[ "$(git rev-parse HEAD)" = "$(commit_of verified)" ] || die "the reviewer must not commit; HEAD is not the commit the checks passed on"
 tree="$(git rev-parse 'HEAD^{tree}')"
 earlier="$(awk -F'\t' -v n="$NODE" '$1 == n && $2 == "fail" {c++} END {print c + 0}' "$R/ledger.tsv")"
 # The script prints the section for the pull request and exits 0, or prints why the review cannot be used and exits 3.
@@ -58,4 +58,4 @@ fi
 kept="$(awk '/^## Review \(advisory\)$/ {exit} {print}' .yose/pr.md)" # run again, the section is replaced, not added twice
 printf '%s\n\n## Review (advisory)\n\n%s\n' "$kept" "$section" >.yose/pr.md
 note pass "$verdict"
-echo "review_check: $verdict"
+finish "review_check: $verdict"

@@ -14,7 +14,8 @@ from any_lease import Leases
 from git_porcelain import Change
 
 from yosefactory.github import GhCli, GitHubError, PullRequest
-from yosefactory.land import GateRun, Lander, _place
+from yosefactory.land import GateRun, Lander
+from yosefactory.land_guard import place
 from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
 from yosefactory.slots import Pool
 
@@ -295,6 +296,72 @@ def test_slots_finishing_at_once_land_one_after_the_other_each_checked_on_top_of
     assert first_parents == list(reversed(world.gates))  # every commit on main is one the gate passed, in landing order
 
 
+def test_a_batch_runs_the_gate_once_and_main_moves_to_the_checked_commit(world: World) -> None:
+    pulls = [world.branch(name, {f"{name}.n": "1\n"}) for name in ("p", "q", "r", "s")]
+    before = world.main()
+    done = world.lander().land_many([(pr.number, pr.head_sha) for pr in pulls])
+    assert [one.state for one in done] == ["landed"] * 4
+    assert world.gates == [world.main()] == [done[-1].sha]  # one gate run for four pull requests, on the commit that is now main
+    assert _git(world.origin, "rev-list", "--first-parent", f"{before}..main").split() == [one.sha for one in reversed(done)]
+    assert world.github.statuses == [(world.main(), "#4: gate passed on this commit before it became main")]
+    assert len(world.github.comments) == 4
+
+
+def test_every_rule_still_applies_to_each_pull_request_of_a_batch(world: World) -> None:
+    good = world.branch("good", {"b.n": "1\n"})
+    gate = world.branch("gate", {"justfile": "check:\n"})
+    draft = world.branch("draft", {"c.n": "1\n"}, draft=True)
+    clash = world.branch("clash", {"b.n": "2\n"})  # conflicts with good, which is merged first
+    asked = world.branch("asked", {"d.n": "1\n"})
+    world.github.asked[asked.number] = ("iorlas",)
+    done = world.lander().land_many([(pr.number, pr.head_sha) for pr in (good, gate, draft, clash, asked)])
+    assert [one.state for one in done] == ["landed", "held", "rejected", "conflict", "held"]
+    assert world.gates == [world.main()] == [done[0].sha]
+    assert set(_git(world.origin, "ls-tree", "--name-only", "main").split()) == {"a.n", "b.n", "check.sh", "tests", "yose.toml"}
+
+
+def test_a_red_batch_is_bisected_to_the_culprit_and_the_rest_lands(world: World) -> None:
+    names = ("p", "q", "bad", "r", "s", "t", "u", "v")
+    pulls = [world.branch(name, {f"{name}.n": "50\n" if name == "bad" else "1\n"}) for name in names]
+    done = world.lander().land_many([(pr.number, pr.head_sha) for pr in pulls])
+    assert [one.state for one in done] == ["landed", "landed", "red", "landed", "landed", "landed", "landed", "landed"]
+    assert len(world.gates) == 5  # the whole, three halvings among eight, the rest again; eight separate landings would take nine
+    assert world.gates[-1] == world.main() == done[-1].sha
+    assert "bad.n" not in _git(world.origin, "ls-tree", "--name-only", "main").split()
+
+
+def test_two_culprits_are_both_taken_out_and_a_pair_that_only_fails_together_loses_its_later_half(world: World) -> None:
+    pulls = [world.branch(name, {f"{name}.n": size}) for name, size in (("p", "4\n"), ("bad", "50\n"), ("q", "4\n"), ("r", "1\n"))]
+    done = world.lander().land_many([(pr.number, pr.head_sha) for pr in pulls])
+    # a=1, p=4, q=4 pass apart and reach 9; r=1 makes 10: r is the first merge that is red, so r goes
+    assert [one.state for one in done] == ["landed", "red", "landed", "red"]
+    assert world.gates[-1] == world.main()
+
+
+def test_a_batch_on_a_red_target_blames_nobody(world: World) -> None:
+    world.write({"a.n": "50\n"})
+    broken = world.commit_main("someone broke main")
+    pulls = [world.branch(name, {f"{name}.n": "1\n"}) for name in ("p", "q", "r")]
+    done = world.lander().land_many([(pr.number, pr.head_sha) for pr in pulls])
+    assert [one.state for one in done] == ["base_red"] * 3
+    assert world.main() == broken
+
+
+def test_a_batch_is_rebuilt_whole_when_main_moves_during_the_gate(world: World) -> None:
+    pulls = [world.branch(name, {f"{name}.n": "1\n"}) for name in ("p", "q")]
+
+    def someone_pushes() -> None:
+        world.write({"c.n": "1\n"})
+        world.commit_main("pushed while the gate ran")
+
+    world.on_gate = someone_pushes
+    done = world.lander().land_many([(pr.number, pr.head_sha) for pr in pulls])
+    assert [one.state for one in done] == ["landed", "landed"]
+    assert len(world.gates) == 2
+    assert world.gates[-1] == world.main()
+    assert {"a.n", "c.n", "p.n", "q.n"} <= set(_git(world.origin, "ls-tree", "--name-only", "main").split())
+
+
 def test_a_landing_that_cannot_get_its_turn_says_busy(world: World) -> None:
     pr = world.branch("b", {"b.n": "1\n"})
     with Leases(world.repo / ".yose" / "leases").acquire("land", 1, label="another landing"):
@@ -432,9 +499,9 @@ def test_one_place_whatever_the_transport() -> None:
         "git@github.com:yoselabs/yosefactory",
         "ssh://git@github.com/yoselabs/yosefactory/",
     )
-    assert len({_place(url) for url in same}) == 1
-    assert _place("https://github.com/evil/yosefactory") != _place(same[0])
-    assert _place("ssh://git@host:2222/a/b.git") == "host:2222/a/b"
+    assert len({place(url) for url in same}) == 1
+    assert place("https://github.com/evil/yosefactory") != place(same[0])
+    assert place("ssh://git@host:2222/a/b.git") == "host:2222/a/b"
 
 
 def test_undo_is_off_without_a_policy(tmp_path: Path) -> None:

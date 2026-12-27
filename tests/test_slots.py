@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -102,3 +103,41 @@ def test_a_resumed_run_takes_back_its_own_slot_with_its_work_in_it(repo: Path) -
         pool.reacquire(name, label="run-2")  # held now
     with pytest.raises(NoFreeSlotError):
         pool.reacquire("slot-9", label="run-3")  # no such slot
+
+
+def test_a_slot_whose_folder_is_gone_is_added_again(repo: Path) -> None:
+    pool = Pool(repo, ENV)
+    (name,) = pool.ensure(1, "HEAD")
+    slot = repo / ".yose" / "slots" / name
+    shutil.rmtree(slot)  # git still lists the worktree, and refuses to add it until pruned
+    assert name in _git(repo, "worktree", "list")
+    pool.ensure(1, "HEAD")
+    assert (slot / "a.txt").read_text(encoding="utf-8") == "one"
+    assert pool.acquire("HEAD", label="run").path == slot
+
+
+def test_a_slot_whose_git_record_was_pruned_is_attached_again(repo: Path) -> None:
+    pool = Pool(repo, ENV)
+    (name,) = pool.ensure(1, "HEAD")
+    slot = repo / ".yose" / "slots" / name
+    shutil.rmtree(repo / ".git" / "worktrees" / name)
+    pool.ensure(1, "HEAD")
+    assert _git(slot, "rev-parse", "--show-toplevel") == str(slot.resolve())
+    assert pool.status()[0].state == "free"
+    assert pool.acquire("HEAD", label="run").path == slot
+
+
+def test_a_broken_slot_with_uncommitted_files_keeps_them_and_is_blocked(repo: Path) -> None:
+    pool = Pool(repo, ENV)
+    (name,) = pool.ensure(1, "HEAD")
+    slot = repo / ".yose" / "slots" / name
+    (slot / "a.txt").write_text("edited", encoding="utf-8")
+    (slot / "stray.txt").write_text("work worth keeping", encoding="utf-8")
+    (slot / ".git").unlink()
+    pool.ensure(1, "HEAD")
+    assert (slot / "a.txt").read_text(encoding="utf-8") == "edited"  # healed around the files, never over them
+    assert (slot / "stray.txt").read_text(encoding="utf-8") == "work worth keeping"
+    (status,) = pool.status()
+    assert (status.state, status.files) == ("blocked", ("a.txt", "stray.txt"))
+    with pytest.raises(NoFreeSlotError):
+        pool.acquire("HEAD", label="run")

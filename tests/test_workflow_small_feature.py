@@ -90,3 +90,24 @@ def test_small_feature_publishes_a_failed_review_with_its_blocker_listed(world: 
     body = world.pr_body()
     assert "Verdict: **fail**" in body
     assert "- blocker `calc.py:10`: AC-1: nothing tests triple(0)" in body
+
+
+REVIEWER_CRASHES = SETUP + "import sys\nif reviewing:\n    sys.exit(3)\nbuild()\n"
+EDITS_PYTEST_CONFIG = (
+    SETUP
+    + "build() if reviewing is False else review()\nif not reviewing:\n"
+    + "    pathlib.Path('pyproject.toml').write_text('[tool.pytest.ini_options]\\naddopts = \"-k nothing\"\\n')\n"
+)
+
+
+def test_small_feature_publishes_when_the_advisory_reviewer_itself_fails(world: World) -> None:
+    result = world.run("small-feature", REVIEWER_CRASHES, task=TASK)
+    assert result["state"] == "done"
+    assert world.ran(result)[-2:] == ["publish", "findings"]
+    assert "Verdict: **unavailable**" in world.pr_body()
+
+
+def test_small_feature_freezes_the_test_settings_like_bugfix_does(world: World) -> None:
+    result = world.run("small-feature", EDITS_PYTEST_CONFIG, task=TASK)
+    assert "accept!" in world.ran(result)
+    assert not world.pr_body()

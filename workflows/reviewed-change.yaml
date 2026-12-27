@@ -32,6 +32,7 @@ nodes:
     kind: tool
     exec: python
     call: yosefactory.steps:review
+    role: advisory
     model: sonnet
     depends_on: [implement, checks]
     timeout_s: 900

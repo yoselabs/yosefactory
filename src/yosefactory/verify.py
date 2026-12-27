@@ -62,9 +62,15 @@ class GateResult:
 
     @property
     def ok(self) -> bool:
-        """Green needs an ok summary, at least one step, every step passed or skipped, and exit 0 (``check-extra`` runs after
-        the summarized steps). A step left running, pending or stopped judged nothing, so it is not green."""
-        return self.state == "ok" and bool(self.steps) and not self.unjudged and not self.failed and self.exit_code == 0
+        """Green needs an ok summary, at least one step that really passed (all skipped is not green), every step passed or
+        skipped, and exit 0 (``check-extra`` runs after the summarized steps).
+        A step left running, pending or stopped judged nothing, so it is not green."""
+        return self.state == "ok" and self.ran and not self.unjudged and not self.failed and self.exit_code == 0
+
+    @property
+    def ran(self) -> bool:
+        """At least one step passed. A gate whose every step was skipped checked nothing, so it is never green."""
+        return any(step.status.lower() == "pass" for step in self.steps)
 
     @property
     def failed(self) -> tuple[StepResult, ...]:

@@ -132,7 +132,7 @@ class Rig:
         (self.repo / "agent_sleep").write_text(str(seconds), encoding="utf-8")
 
     def start(self, *, once: bool = True, die_at: str = "") -> subprocess.Popen[str]:
-        argv = [sys.executable, "-m", "yosefactory.loop", "run", "--repo", str(self.repo), "--workflow", str(self.workflow)]
+        argv = [sys.executable, "-m", "yosefactory.loop", "run", "--no-ui", "--repo", str(self.repo), "--workflow", str(self.workflow)]
         env = {**self.env, "YOSE_LOOP_DIE_AT": die_at} if die_at else self.env
         loop = subprocess.Popen(
             [*argv, "--once"] if once else argv, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
@@ -361,14 +361,14 @@ def test_a_loop_killed_while_parking_parks_once_more_and_does_not_run_the_ticket
 
 
 def test_an_agent_that_hangs_is_stopped_and_after_two_tries_the_ticket_is_parked(tmp_path: Path) -> None:
-    rig = Rig(tmp_path, "stall_s = 4\nmax_crashes = 2\n")
+    rig = Rig(tmp_path, "max_run_s = 4\nmax_crashes = 2\n")
     try:
         rig.add("hang-forever")
         code, _, err = rig.run()
         assert code == 0, err
         row = rig.rows()[0]
         assert (row["state"], row["crashes"]) == ("parked", 2)
-        assert "recorded nothing for 4s" in str(row["note"])
+        assert "ran longer than 4s" in str(row["note"])
         assert rig.effects().count("hang-forever implement-start") >= 1
         assert rig.run_pids() == []
         alive = subprocess.run(("pgrep", "-f", str(tmp_path / "bin" / "claude")), capture_output=True, text=True, check=False).stdout
