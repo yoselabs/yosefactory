@@ -34,7 +34,6 @@ def _rows(world: World) -> list[dict[str, object]]:
 # --- 1. Off by default: what an agent in a slot can write (the repository every worktree shares) must not turn landing on ---
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_replace_ref_in_the_shared_repository_does_not_turn_landing_on(tmp_path: Path) -> None:
     """The policy is read with ``git show <tip>:yose.toml`` in the repository the slots share. A slot is a worktree of it, so an
     agent can run ``git replace``: the target's tip then reads as a commit of the agent's making, with ``enabled = true``."""
@@ -60,7 +59,6 @@ def test_a_replace_ref_in_the_shared_repository_does_not_turn_landing_on(tmp_pat
     assert done.state == "off"
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_fetch_url_rewritten_in_the_shared_config_does_not_turn_landing_on(tmp_path: Path) -> None:
     """``origin`` is whatever the shared ``.git/config`` says. An agent points fetches at a repository of its own (whose main is
     the real main plus a commit that enables landing) and leaves pushes on the real one: the lander reads the policy from the
@@ -111,7 +109,6 @@ def _gh(world: World, pr: PullRequest, *, extra: dict[str, object], reviews: lis
     return GhCli(world.repo, run=run)
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_pull_request_with_changes_requested_does_not_land(tmp_path: Path) -> None:
     world = World(tmp_path, policy=ON)
     pr = world.branch("b", {"b.n": "1\n"})
@@ -124,7 +121,6 @@ def test_a_pull_request_with_changes_requested_does_not_land(tmp_path: Path) -> 
     assert world.main() == before, f"the owner asked for changes on this pull request and it {done.state}"
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_pull_request_from_a_fork_does_not_land(tmp_path: Path) -> None:
     """``refs/pull/N/head`` exists for a stranger's fork too; nothing reads ``head.repo`` or the author."""
     world = World(tmp_path, policy=ON)
@@ -157,14 +153,12 @@ def test_what_instructs_and_judges_agents_is_held_for_the_owner(path: str) -> No
 
 
 @pytest.mark.parametrize("path", ["src/yosefactory/protected.py", "src/yosefactory/land_policy.py", "src/yosefactory/land.py"])
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_the_landers_own_rules_are_held_for_the_owner(path: str) -> None:
     """A change that empties PATTERNS, with test_land.py edited line for line to agree, is an ordinary change today."""
     assert (ROOT / path).is_file()
     assert parse(ON.encode()).holds([Change(path, "M", 1, 1)]) != ()
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_test_rewritten_to_assert_nothing_is_held(tmp_path: Path) -> None:
     """Only a test that got shorter is held. The gate is the tests, so the change picks its own judge."""
     world = World(tmp_path, policy=ON)
@@ -176,7 +170,6 @@ def test_a_test_rewritten_to_assert_nothing_is_held(tmp_path: Path) -> None:
     assert world.main() == before, f"a change that rewrote an existing test {done.state} with no owner"
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_the_workflows_freeze_every_protected_path() -> None:
     """protected.py says the list is shared with the workflows' frozen-path check; the workflows carry their own, shorter one."""
     line = next(row for row in (ROOT / "workflows" / "bugfix.yaml").read_text(encoding="utf-8").splitlines() if "proof.sh" in row)
@@ -188,7 +181,6 @@ def test_the_workflows_freeze_every_protected_path() -> None:
 # --- 4. Crashes, records, undo ---
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_landing_is_on_record_even_when_the_audit_mark_blows_up(tmp_path: Path) -> None:
     """``_mark`` forgives GitHubError only. ``gh`` gone, undecodable output or a full disk after the push: main has moved and
     ``.yose/land.jsonl`` says nothing."""
@@ -207,7 +199,6 @@ def test_a_landing_is_on_record_even_when_the_audit_mark_blows_up(tmp_path: Path
     assert [row["state"] for row in _rows(world)] == ["landed"]
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_undo_does_not_take_a_commit_whose_author_wrote_the_trailer_themselves(tmp_path: Path) -> None:
     """Undo knows "a commit this factory landed" by a line in its message. The agent writes that line in its own commit."""
     world = World(tmp_path, policy=ON)
@@ -228,7 +219,6 @@ def test_undo_does_not_take_a_commit_whose_author_wrote_the_trailer_themselves(t
 # --- 5. The verbs ---
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_the_merge_verbs_are_declared_destructive() -> None:
     """An MCP client decides whether to ask a person from these hints. A push to main is declared harmless and repeatable."""
     for verb in (Verbs.land_pr, Verbs.land_undo):
@@ -237,7 +227,6 @@ def test_the_merge_verbs_are_declared_destructive() -> None:
         assert declared.idempotent is False
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_gh_is_not_started_with_the_callers_whole_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``GH_REPO`` / ``GH_HOST`` in the environment make ``gh api repos/{owner}/{repo}/...`` answer for another repository, and
     the lander's git gets one environment while its ``gh`` gets another."""

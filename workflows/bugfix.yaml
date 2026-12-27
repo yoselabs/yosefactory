@@ -36,7 +36,7 @@ nodes:
     kind: gate
     exec: shell
     depends_on: [fix]
-    argv: [bash, "{home}/checks/proof.sh", "200", tests, justfile, .config, pyproject.toml, .github]
+    argv: [bash, "{home}/checks/proof.sh", "200", tests, justfile, .justfile, .config, .github, .claude, pyproject.toml, uv.lock, uv.toml, pytest.ini, tox.ini, setup.cfg, ruff.toml, .ruff.toml, mypy.ini, pyrefly.toml, .python-version, mise.toml, .mise.toml, .tool-versions, .env, .envrc, .gitattributes, .gitmodules, .pre-commit-config.yaml, agents.md, claude.md, .mcp.json, yose.toml]
     timeout_s: 600
     retry: {max: 2, goto: fix}
   - id: checks
