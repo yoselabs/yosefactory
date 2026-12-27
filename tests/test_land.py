@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from any_lease import Leases
+from git_porcelain import Change
 
 from yosefactory.github import GhCli, GitHubError, PullRequest
 from yosefactory.land import GateRun, Lander
@@ -47,6 +48,7 @@ class FakeGitHub:
         self.origin = origin
         self.pulls: dict[int, PullRequest] = {}
         self.comments: list[tuple[int, str]] = []
+        self.statuses: list[tuple[str, str]] = []
 
     def open(self, branch: str, *, draft: bool = False) -> PullRequest:
         number = len(self.pulls) + 1
@@ -62,6 +64,9 @@ class FakeGitHub:
 
     def comment(self, number: int, body: str) -> None:
         self.comments.append((number, body))
+
+    def status(self, sha: str, description: str) -> None:
+        self.statuses.append((sha, description))
 
 
 class World:
@@ -149,6 +154,7 @@ def test_a_pull_request_lands_as_the_exact_commit_the_gate_passed(world: World) 
     assert _git(world.origin, "rev-list", "--parents", "-n", "1", "main").split() == [done.sha, before, pr.head_sha]
     assert world.github.pull(pr.number).state == "closed"  # GitHub reads it as merged: its head is in main
     assert world.github.comments[0][1].startswith("yose land: **landed**")
+    assert world.github.statuses == [(done.sha, "#1: gate passed on this commit before it became main")]
     log = [json.loads(line) for line in (world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [(row["state"], row["change"], row["sha"]) for row in log] == [("landed", "#1", done.sha)]
 
@@ -166,25 +172,57 @@ def test_a_draft_a_moved_head_and_an_already_landed_pull_request_are_rejected(wo
     assert world.gates == [world.main()]
 
 
-def test_a_change_to_the_gate_or_the_policy_is_held_for_the_owner_until_they_approve_that_head(world: World) -> None:
-    pr = world.branch("weaker-gate", {"check.sh": "true\n", POLICY_PATH: ON + "max_lines = 9999\n", "justfile": "check:\n"})
+def test_a_change_to_the_gate_or_the_policy_is_held_and_no_caller_can_lift_the_hold(world: World) -> None:
+    pr = world.branch("weaker-gate", {POLICY_PATH: ON + "max_lines = 9999\n", "Justfile": "check:\n", "b.n": "1\n"})
     done = world.lander().land(pr.number, pr.head_sha)
     assert done.state == "held"
-    assert done.reasons == ("justfile: a path the owner decides", f"{POLICY_PATH}: a path the owner decides")
-    assert world.gates == []
-    assert world.lander().land(pr.number, pr.head_sha, owner_ok="an older head").state == "held"
-    landed = world.lander().land(pr.number, pr.head_sha, owner_ok=pr.head_sha)
-    assert landed.state == "landed"
-    assert f"Owner-approved-head: {pr.head_sha}" in _git(world.origin, "log", "-1", "--format=%B", "main")
+    assert done.reasons == ("Justfile: a path the owner decides", f"{POLICY_PATH}: a path the owner decides")  # case is folded
+    assert world.gates == []  # a held change never runs
+    assert world.github.comments[-1][1] == f"yose land: **held**\n- `{done.reasons[0]}`\n- `{done.reasons[1]}`"
 
 
-def test_a_removed_test_and_a_large_change_are_held(world: World) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [".Config/x", ".GitHub/workflows/ci.yml", ".Claude/settings.json", "PyProject.toml", "uv.lock", "pytest.ini", "tests/conftest.py"],
+)
+def test_paths_that_decide_the_verdict_are_held_and_a_policy_can_only_add_to_them(path: str) -> None:
+    policy = parse(b'[land]\nenabled = true\nask = ["src/Billing/*"]\n')
+    for held in (path, "sitecustomize.py", ".env", ".gitattributes", "mise.toml", "AGENTS.md", "src/billing/core.py"):
+        assert policy.holds([Change(held, "M", 1, 1)]) == (f"{held}: a path the owner decides",)
+
+
+def test_a_removed_or_shortened_test_a_binary_file_and_a_large_change_are_held(world: World) -> None:
+    policy = parse(ON.encode())
+    assert policy.holds([Change("tests/test_core.py", "M", 2, 80)]) == ("tests/test_core.py: a test made shorter",)
+    assert policy.holds([Change("tests/test_core.py", "M", 80, 2), Change("src/a.py", "M", 1, 30)]) == ()
+    assert policy.holds([Change("payload.bin", "A", 0, 0)]) == ("payload.bin: no countable lines (binary, empty or a mode change)",)
     removed = world.branch("drops-a-test", {"tests/test_a.txt": None})
-    assert world.lander().land(removed.number, removed.head_sha).reasons == ("tests/test_a.txt: removed",)
+    assert world.lander().land(removed.number, removed.head_sha).reasons == ("tests/test_a.txt: a test removed",)
     large = world.branch("large", {"notes.txt": "x\n" * 601})
     assert world.lander().land(large.number, large.head_sha).reasons == ("601 changed lines, over the limit of 600",)
     added = world.branch("adds-a-test", {"tests/test_b.txt": "b\n"})
     assert world.lander().land(added.number, added.head_sha).state == "landed"
+
+
+def test_a_red_gate_report_goes_to_the_caller_only_not_to_github_or_the_log(world: World) -> None:
+    pr = world.branch("prints", {"b.n": "99\n"})
+    lander = world.lander()
+    lander._gate = lambda _checkout: GateRun(ok=len(world.gates) > 0 or bool(world.gates.append("x")), report="token=ghp_FAKE")
+    done = lander.land(pr.number, pr.head_sha)
+    assert (done.state, done.detail) == ("red", "token=ghp_FAKE")
+    assert world.github.comments == [(pr.number, "yose land: **red**")]
+    assert "ghp_FAKE" not in (world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8")
+
+
+def test_git_hooks_planted_in_the_shared_repository_do_not_run_in_a_landing(world: World, tmp_path: Path) -> None:
+    marker = tmp_path / "hook-ran"
+    hooks = world.repo / ".git" / "hooks"
+    for name in ("post-commit", "post-merge", "pre-push", "reference-transaction", "post-checkout"):
+        (hooks / name).write_text(f"#!/bin/sh\ntouch {marker}\n", encoding="utf-8")
+        (hooks / name).chmod(0o755)
+    pr = world.branch("b", {"b.n": "1\n"})
+    assert world.lander().land(pr.number, pr.head_sha).state == "landed"
+    assert not marker.exists()
 
 
 def test_a_conflict_goes_back_with_its_files_and_leaves_the_queue_usable(world: World) -> None:
@@ -273,15 +311,27 @@ def test_undo_reverts_a_landed_change_through_the_same_gate_and_keeps_history(wo
     assert before_tree != _git(world.origin, "rev-parse", "main^{tree}")  # the later change stayed
 
 
-def test_an_undo_that_would_leave_main_red_or_names_a_foreign_commit_is_not_pushed(world: World) -> None:
+def test_an_undo_that_would_leave_main_red_is_not_pushed(world: World) -> None:
     fix = world.branch("lowers-a", {"a.n": "0\n"})
     landed = world.lander().land(fix.number, fix.head_sha)
     big = world.branch("nine", {"b.n": "9\n"})  # passes only because a is 0 now
     assert world.lander().land(big.number, big.head_sha).state == "landed"
     tip = world.main()
     assert world.lander().undo(landed.sha).state == "red"
-    assert world.lander().undo(fix.head_sha[:-1] + ("0" if fix.head_sha[-1] != "0" else "1")).state == "rejected"
     assert world.main() == tip
+
+
+def test_undo_takes_only_the_full_id_of_a_commit_this_factory_landed(world: World) -> None:
+    world.write({POLICY_PATH: ON + 'ask = ["*.txt"]\n'})
+    tightened = world.commit_main("owner: tighter policy")
+    pr = world.branch("b", {"b.n": "1\n"})
+    landed = world.lander().land(pr.number, pr.head_sha)
+    tip = world.main()
+    refused = [world.lander().undo(sha) for sha in (tightened, pr.head_sha, landed.sha[:12], "origin/main", "--help", "0" * 40)]
+    assert [done.state for done in refused] == ["rejected"] * 6
+    assert refused[0].detail == "not a commit this factory landed; the owner reverts it"
+    assert world.main() == tip
+    assert len((world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8").splitlines()) == 7  # every refusal is on record
 
 
 def test_undo_is_off_without_a_policy(tmp_path: Path) -> None:
@@ -293,9 +343,9 @@ def test_policy_file_must_be_exact() -> None:
     assert parse(None).enabled is False
     assert parse(b"").enabled is False
     assert parse(b'[land]\nenabled = true\nask = ["docs/*"]\n').holds(()) == ()
-    for bad in (b"enabld = true\n", b'enabled = "yes"\n', b"ask = [1]\n", b"\xff", b"max_lines = true\n", b"land = 1\n"):
+    for bad in (b"enabld = true\n", b'enabled = "yes"\n', b"ask = [1]\n", b"\xff", b"max_lines = true\n", b'target = "../x"\n'):
         with pytest.raises(PolicyError):
-            parse(bad if bad[:1] in (b"\xff", b"l") else b"[land]\n" + bad)
+            parse(bad if bad[:1] == b"\xff" else b"[land]\n" + bad)
 
 
 def test_a_broken_policy_lands_nothing(tmp_path: Path) -> None:
@@ -316,6 +366,9 @@ def test_gh_reads_a_pull_request_and_refuses_a_malformed_answer(tmp_path: Path) 
     gh = GhCli(tmp_path, run=run)
     assert gh.pull(7) == PullRequest(7, "open", draft=False, base_ref="main", head_ref="yose/r1", head_sha="abc", title="T")
     gh.comment(7, "hello")
+    gh.status("abc", "passed")
+    assert calls[2][:3] == ("gh", "api", "repos/{owner}/{repo}/statuses/abc")
+    assert "context=yose/land" in calls[2]
     assert calls[0] == ("gh", "api", "repos/{owner}/{repo}/pulls/7")
     assert calls[1][-1] == "body=hello"
     with pytest.raises(GitHubError):

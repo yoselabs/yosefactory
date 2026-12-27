@@ -11,6 +11,7 @@ Nothing here decides with a model, and nothing lands unless the policy on the ta
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 from dataclasses import asdict, dataclass
@@ -37,6 +38,8 @@ _CHECKOUT = Path(".yose") / "land"
 _LEASES = Path(".yose") / "leases"
 _LOG = Path(".yose") / "land.jsonl"
 _ROUNDS = 3
+_TRAILER = "Landed-by: yose land"
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +81,10 @@ class _At:
 
 
 class Lander:
-    """Landings into one repository. ``gate`` runs the repo's gate in a checkout; ``ambient`` is the environment git starts from."""
+    """Landings into one repository. ``gate`` runs the repo's gate in a checkout; ``ambient`` is the environment git starts from.
+
+    Git runs hardened (no hook, no fsmonitor): an agent in a slot can write the config and hooks every checkout shares.
+    """
 
     def __init__(
         self,
@@ -90,49 +96,43 @@ class Lander:
         wait_s: float = 3600,
     ) -> None:
         self._root = repo
-        self._ambient = dict(ambient)
-        self._repo: Repo = git_porcelain.RealRepo(repo, ambient=ambient)
+        self._ambient = {**ambient, **git_porcelain.hardened_env(ambient)}
+        self._repo: Repo = git_porcelain.RealRepo(repo, ambient=self._ambient)
         self._github = github
         self._gate = gate
         self._leases = Leases(repo / _LEASES)
         self._wait_s = wait_s
 
-    def land(self, number: int, head: str, *, owner_ok: str = "") -> Landing:
+    def land(self, number: int, head: str) -> Landing:
         """Land pull request ``number`` if its head is still ``head``, the commit that was judged.
 
-        ``owner_ok`` is the owner's go-ahead for a change the policy holds: the head they looked at. It lifts the hold for
-        that head only; the gate, the conflict check and the fast-forward rule still apply.
+        A change the policy holds is never landed here, whoever asks: the owner merges it themselves.
         """
-        change = f"#{number}"
-        try:
-            with self._leases.acquire("land", 1, timeout=self._wait_s, label=change):
-                done = self._land(number, head, owner_ok)
-        except LeaseTimeoutError:
-            done = Landing("busy", change, head)
-        except (GitHubError, PolicyError) as exc:
-            done = Landing("rejected", change, head, detail=str(exc))
-        self._record(done)
-        if done.state not in {"off", "busy"}:
-            self._tell(number, done)
-        return done
+        return self._queued(f"#{number}", head, lambda: self._land(number, head), tell=number)
 
     def undo(self, sha: str) -> Landing:
-        """Take the landed commit ``sha`` back out of the target with a revert that passes the gate; history is kept.
+        """Take the commit ``sha`` that this factory landed back out of the target with a revert that passes the gate.
 
-        A revert that conflicts or fails the gate is not pushed: the target then needs the owner.
+        ``sha`` is the full id of a landing's merge commit; anything else on the target is the owner's to revert. A revert that
+        conflicts, fails the gate, or touches what the policy holds is not pushed.
         """
         change = f"undo {sha[:12]}"
+        return self._queued(change, "", lambda: self._undo(sha, change))
+
+    def _queued(self, change: str, head: str, work: Callable[[], Landing], *, tell: int | None = None) -> Landing:
         try:
             with self._leases.acquire("land", 1, timeout=self._wait_s, label=change):
-                done = self._undo(sha, change)
+                done = work()
         except LeaseTimeoutError:
-            done = Landing("busy", change)
-        except PolicyError as exc:
-            done = Landing("rejected", change, detail=str(exc))
+            done = Landing("busy", change, head)
+        except (GitHubError, PolicyError, ValueError) as exc:
+            done = Landing("rejected", change, head, detail=str(exc))
         self._record(done)
+        if tell is not None and done.state not in {"off", "busy"}:
+            self._tell(tell, done)
         return done
 
-    def _land(self, number: int, head: str, owner_ok: str) -> Landing:
+    def _land(self, number: int, head: str) -> Landing:
         pr = self._github.pull(number)
         pin = f"refs/yose/land/pr-{number}"
         for _ in range(_ROUNDS):
@@ -147,9 +147,9 @@ class Lander:
             reasons = policy.holds(changes)
             if not changes:
                 return at.end("rejected", detail="the pull request changes nothing")
-            if reasons and owner_ok != head:
+            if reasons:
                 return at.end("held", reasons=reasons)
-            done = self._merge(checkout, at, _message(pr, head, held=reasons))
+            done = self._merge(checkout, at, _message(pr))
             if done is not None:
                 return done
         return Landing("moved", f"#{number}", head, detail=f"{pr.base_ref} changed during {_ROUNDS} attempts")
@@ -178,8 +178,12 @@ class Lander:
             at = _At(change, "", target, base)
             if not policy.enabled:
                 return at.end("off")
-            if self._repo.tree(f"{sha}^{{commit}}") is None or not (self._repo.commit(sha) == base or self._repo.is_ancestor(sha, base)):
+            if _FULL_SHA.fullmatch(sha) is None:
+                return at.end("rejected", detail="undo takes the full id of a landed commit")
+            if self._repo.tree(f"{sha}^{{commit}}") is None or not (sha == base or self._repo.is_ancestor(sha, base)):
                 return at.end("rejected", detail=f"{target} does not hold this commit")
+            if _TRAILER not in self._git(self._root, "log", "-1", "--format=%B", sha).splitlines():
+                return at.end("rejected", detail="not a commit this factory landed; the owner reverts it")
             done = self._revert(self._checkout(target, base), sha, at)
             if done is not None:
                 return done
@@ -193,6 +197,9 @@ class Lander:
             self._try_git(path, "revert", "--abort")
             return at.end("conflict", reasons=conflicts)
         candidate = self._repo.commit(self._git(path, "rev-parse", "HEAD").strip())
+        reasons = parse(self._repo.read_regular(at.base, POLICY_PATH)).holds(checkout.diff(at.base, candidate, cap=0).changes)
+        if reasons:
+            return at.end("held", reasons=reasons)
         gate = self._gate(path)
         if not gate.ok:
             return at.end("red", detail=gate.report)
@@ -210,6 +217,7 @@ class Lander:
         """Push exactly ``candidate`` as a fast-forward of the base; None when the target moved and the caller builds again."""
         match checkout.deliver(candidate, at.target, at.base):
             case Delivered():
+                self._mark(candidate, f"{at.change}: gate passed on this commit before it became {at.target}")
                 return at.end("landed", sha=candidate)
             case Moved():
                 return None
@@ -239,16 +247,23 @@ class Lander:
         return done.stdout if done.returncode == 0 else None
 
     def _record(self, done: Landing) -> None:
+        """Append the outcome to the log. A gate report stays out: it is whatever the checked code printed."""
         log = self._root / _LOG
         log.parent.mkdir(parents=True, exist_ok=True)
+        row = asdict(done) | {"detail": "" if done.state == "red" else done.detail}
         with log.open("a", encoding="utf-8") as out:
-            out.write(json.dumps({"at": time.time(), **asdict(done)}) + "\n")
+            out.write(json.dumps({"at": time.time(), **row}) + "\n")
+
+    def _mark(self, sha: str, description: str) -> None:
+        try:
+            self._github.status(sha, description)
+        except GitHubError:
+            return  # an audit mark; the landing stands without it
 
     def _tell(self, number: int, done: Landing) -> None:
+        """Comment the state and its reasons (paths, written by us). No gate output and no free text leaves this machine."""
         lines = [f"yose land: **{done.state}**" + (f" as {done.sha}" if done.sha else "")]
-        lines += [f"- {reason}" for reason in done.reasons]
-        if done.detail:
-            lines.append(f"\n```\n{done.detail[-3000:]}\n```")
+        lines += [f"- `{reason}`" for reason in done.reasons]
         try:
             self._github.comment(number, "\n".join(lines))
         except GitHubError:
@@ -276,6 +291,5 @@ def _refusal(pr: PullRequest, policy: Policy, head: str, fetched: str) -> tuple[
     return None
 
 
-def _message(pr: PullRequest, head: str, *, held: tuple[str, ...]) -> str:
-    approval = [f"Owner-approved-head: {head}"] if held else []
-    return "\n".join([f"Merge pull request #{pr.number} from {pr.head_ref}", "", pr.title, "", "Landed-by: yose land", *approval])
+def _message(pr: PullRequest) -> str:
+    return "\n".join([f"Merge pull request #{pr.number} from {pr.head_ref}", "", pr.title, "", _TRAILER])

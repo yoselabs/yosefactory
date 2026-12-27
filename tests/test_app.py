@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from yosefactory.app import ALIASES, app
+from yosefactory.app import ALIASES, _land_env, app
 from yosefactory.slots import Pool
 
 if TYPE_CHECKING:
@@ -71,3 +71,14 @@ async def test_the_mcp_server_offers_the_same_verbs() -> None:
     server = await app.server()
     names = {tool.name for tool in await server.list_tools()}
     assert {"slot_status", "workflow_plan", "gate_verify", "land_pr", "land_undo"} <= names
+
+
+def test_the_lander_pushes_with_its_own_key_when_one_is_named() -> None:
+    assert "GIT_SSH_COMMAND" not in _land_env({"PATH": "/bin"})
+    env = _land_env({"PATH": "/bin", "YOSE_LAND_SSH_KEY": "/keys/land key", "GIT_CONFIG_COUNT": "1"})
+    assert env["GIT_SSH_COMMAND"] == "ssh -i '/keys/land key' -o IdentitiesOnly=yes -o IdentityAgent=none"
+    assert (env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]) == (
+        "2",
+        "url.git@github.com:.pushInsteadOf",
+        "https://github.com/",
+    )

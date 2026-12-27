@@ -17,6 +17,7 @@ import pytest
 from sqlite_journal import SqliteJournal
 
 from yosefactory import app as app_module
+from yosefactory import writers
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.runner import Context, Outcome, run_plan
 from yosefactory.slots import NoFreeSlotError, Pool
@@ -192,28 +193,63 @@ nodes:
 """
 
 
-@pytest.mark.parametrize("sig", [signal.SIGKILL, signal.SIGTERM])
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-def test_a_slot_is_not_leased_again_while_a_dead_runs_child_is_still_alive_in_it(clone: Path, tmp_path: Path, sig: signal.Signals) -> None:
-    """When only the yose process dies, its node's child lives on in the slot: the slot must not read free while it does."""
+def _start_slow_run(clone: Path, tmp_path: Path) -> tuple[subprocess.Popen[str], Path]:
     workflow = tmp_path / "w.yaml"
     workflow.write_text(ORPHAN, encoding="utf-8")
     first = _yose(clone, workflow, "run-1")
+    for _ in range(300):
+        if (clone / "started").exists():
+            break
+        time.sleep(0.1)
+    assert (clone / "started").exists()
+    return first, clone / ".yose" / "slots" / "slot-1"
+
+
+def _kill_groups(groups: tuple[int, ...]) -> None:
+    for pgid in groups:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(pgid, signal.SIGKILL)
+
+
+def test_a_slot_is_not_leased_again_while_a_dead_runs_child_is_still_alive_in_it(clone: Path, tmp_path: Path) -> None:
+    """When only the yose process is killed, its node's child lives on in the slot: the slot does not read free while it does,
+    and the resume of that run stops the child before it runs anything."""
+    first, slot = _start_slow_run(clone, tmp_path)
+    orphans: tuple[int, ...] = ()
     try:
-        for _ in range(300):
-            if (clone / "started").exists():
+        os.kill(first.pid, signal.SIGKILL)  # the parent only, as an OOM kill does
+        first.wait()
+        orphans = writers.alive(slot)
+        assert orphans, "the node's child should still be running for this test to mean anything"
+        pool = Pool(clone, ENV)
+        assert pool.status()[0].state == "leased"  # before: free, and a second writer started beside the orphan
+        with pytest.raises(NoFreeSlotError):
+            pool.acquire("origin/main", label="run-2")
+        pool.reacquire("slot-1", label="run-1").release()  # the run's own resume takes the slot back and stops what it left
+        assert writers.alive(slot) == ()
+        assert pool.status()[0].state == "free"
+    finally:
+        _kill_groups(orphans)
+        _reap(first)
+
+
+def test_a_runner_told_to_stop_takes_its_nodes_child_with_it(clone: Path, tmp_path: Path) -> None:
+    """SIGTERM (a supervisor's stop) ends the run and what its node started: nothing is left writing in the slot."""
+    first, slot = _start_slow_run(clone, tmp_path)
+    left: tuple[int, ...] = ()
+    try:
+        noted = writers.alive(slot)
+        assert noted
+        os.kill(first.pid, signal.SIGTERM)
+        first.wait(timeout=20)
+        for _ in range(50):
+            left = writers.alive(slot)
+            if not left:
                 break
             time.sleep(0.1)
-        assert (clone / "started").exists()
-        os.kill(first.pid, sig)  # the parent only, as an OOM kill or a supervisor's stop does
-        first.wait()
-        child = subprocess.run(
-            ("pgrep", "-g", str(first.pid), "-f", "sleep 30"), check=False, capture_output=True, text=True
-        ).stdout.split()
-        assert child, "the node's child should still be running for this test to mean anything"
-        pool = Pool(clone, ENV)
-        assert pool.status()[0].state != "free"  # today: free, a second writer starts beside the orphan
+        assert left == ()
     finally:
+        _kill_groups(left)
         _reap(first)
 
 
@@ -310,7 +346,6 @@ def test_a_run_bootstraps_its_slot(tmp_path: Path) -> None:
 # --- 7. a failed run halts a one-slot factory, and its run id can never run again ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_failed_run_does_not_leave_the_factory_without_a_slot(repo: Path, tmp_path: Path) -> None:
     """After a run fails with its edits in the slot, the next run still gets a slot (the failed work is set aside, not left in the way)."""
     pool = Pool(repo, ENV)
@@ -334,8 +369,11 @@ async def test_a_failed_run_does_not_leave_the_factory_without_a_slot(repo: Path
         journal=journal,
         guard=_nothing,
         executors={"shell": lambda _n, _c: Outcome(ok=True, output="ok")},
-    )  # today: NoFreeSlotError, for every later run, until a person cleans slot-1
+    )  # before: NoFreeSlotError, for every later run, until a person cleaned slot-1
     assert second.state == "done"
+    assert first.parked == "yose/parked/run-1"
+    assert _git(repo, "show", "yose/parked/run-1:half.txt") == "half"  # nothing the failed run left is lost
+    assert second.parked == ""
 
 
 @pytest.mark.xfail(strict=True, reason="open finding, see the assessment")

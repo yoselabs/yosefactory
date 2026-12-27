@@ -172,6 +172,10 @@ class CasePool:
         lease, _ = restore(self._repo, self._case, label=label, root=self._root, run=self._run, number=self._number)
         return lease
 
+    def park(self, lease: Lease, label: str, why: str) -> str:  # noqa: ARG002
+        """Nothing to park: a trial's checkout is its own and is collected from where it is."""
+        return ""
+
     def reacquire(self, name: str, *, label: str) -> Lease:
         """Take back the checkout ``name`` as the dead run left it (a resumed trial keeps its own work)."""
         folder = self._root / self._case.id
