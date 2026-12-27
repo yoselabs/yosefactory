@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
-from dataclasses import asdict
+import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,11 +15,13 @@ import any_workflow
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory.agent import agent
+from yosefactory import usage
+from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.events import EventLog
 from yosefactory.executors import shell
-from yosefactory.place import Place, load
+from yosefactory.place import Place, load as load_place
+from yosefactory.routing import DEFAULT, load_routes
 from yosefactory.runner import run_plan
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
@@ -27,6 +30,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from any_workflow import Plan
+
+    from yosefactory.runner import Executor, Slots
 
 __all__ = ["ALIASES", "app"]
 
@@ -60,47 +65,88 @@ class Verbs:
         result = verify(Path(repo).resolve())
         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
 
+    @verbs.read(open_world=False, title="Usage per license and model")
+    def usage(self, repo: str = ".") -> list[Plain]:
+        """What the ledger recorded: launches, tokens, the CLI's own cost figure and which license is exhausted until when."""
+        return usage.report(usage.read(Path(repo).resolve() / ".yose" / usage.LEDGER), time.time())
+
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
     async def run(
         self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main", *, budget_usd: float | None = None
     ) -> Plain:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
-        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
-        Agents run where the repo's ``yose.toml`` at ``base`` says: ``direct`` (the default) or ``sandbox``.
+        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Agents run where the repo's
+        ``yose.toml`` at ``base`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
+        ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
+        What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
-        plan, pool, journal, guard, place = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
-        result = await run_plan(
-            plan,
-            task=task,
-            run_id=run_id,
-            pool=pool,
-            base=base,
-            journal=journal,
-            guard=guard,
-            executors={"shell": shell, "prompt": agent},
-            budget_usd=budget_usd,
-            events=EventLog(Path(repo) / ".yose" / "events" / f"{run_id}.jsonl"),
-            place=place,
-        )
-        return {
-            "state": result.state,
-            "ran": [list(r) for r in result.ran],
-            "failed_node": result.failed_node,
-            "outputs": dict(result.outputs),
-        }
+        setup = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+        return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
 
 
-def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None], Place]:
+@dataclass(frozen=True, slots=True)
+class _Setup:
+    """What one run needs besides its task: read once, before anything starts."""
+
+    root: Path
+    plan: Plan
+    pool: Pool
+    journal: SqliteJournal
+    guard: Callable[[], None]
+    prompt: Executor
+    events: EventLog
+    place: Place
+    home: Path
+
+
+def _setup(workflow: str, repo: str, run_id: str, base: str, *, fetch: bool = True) -> _Setup:
     root = Path(repo).resolve()
+    state = root / ".yose"
     plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
-    subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
-    place = load(root, base)
     pool = Pool(root, dict(os.environ))
-    pool.ensure(wanted_slots(root), base)
-    fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
+    if fetch:
+        subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
+        pool.ensure(wanted_slots(root), base)
+    place = load_place(root, base)
+    fence = any_fence.connect(str(state / "fence.sqlite"))
     claim = fence.take(run_id, "yose")
-    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim), place
+    routes = load_routes(state / "routes.toml") if (state / "routes.toml").is_file() else DEFAULT
+    return _Setup(
+        root=root,
+        plan=plan,
+        pool=pool,
+        journal=SqliteJournal(state / "journal.sqlite"),
+        guard=lambda: fence.check(claim),
+        prompt=routed(routes, state / usage.LEDGER),
+        events=EventLog(state / "events" / f"{run_id}.jsonl"),
+        place=place,
+        home=Path(workflow).resolve().parent,
+    )
+
+
+async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str, budget_usd: float | None) -> Plain:
+    result = await run_plan(
+        setup.plan,
+        task=task,
+        run_id=run_id,
+        pool=pool,
+        base=base,
+        journal=setup.journal,
+        guard=setup.guard,
+        executors={"shell": shell, "prompt": setup.prompt},
+        budget_usd=budget_usd,
+        events=setup.events,
+        place=setup.place,
+        home=setup.home,
+    )
+    return {
+        "state": result.state,
+        "ran": [list(r) for r in result.ran],
+        "failed_node": result.failed_node,
+        "wake_at": result.wake_at,
+        "outputs": dict(result.outputs),
+    }
 
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")

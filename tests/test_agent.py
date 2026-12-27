@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING
 
 from any_workflow import compile_plan, load
 
-from yosefactory.agent import agent, compose
+from yosefactory import usage
+from yosefactory.agent import agent, compose, routed
 from yosefactory.place import Place
+from yosefactory.routing import Choice, License, Routes
 from yosefactory.runner import Context
 
 if TYPE_CHECKING:
@@ -127,3 +129,97 @@ def test_a_sandbox_place_reaches_the_cli_as_settings_and_the_agent_gets_no_ssh_a
     text = seen.read_text(encoding="utf-8")
     assert '"failIfUnavailable": true' in text
     assert "ssh=\n" in text
+
+
+LIMIT = json.dumps(
+    {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 4_000_000_000}}
+)
+REFUSED = json.dumps({"type": "result", "result": "session limit reached", "session_id": "s1", "is_error": True, "num_turns": 0})
+USED = json.dumps(
+    {
+        "type": "result",
+        "result": "did it",
+        "session_id": "s2",
+        "is_error": False,
+        "num_turns": 1,
+        "total_cost_usd": 0.25,
+        "usage": {"input_tokens": 100, "cache_read_input_tokens": 900, "output_tokens": 40},
+    }
+)
+TWO = Routes(
+    licenses=(
+        License("first", "claude", {"mid": Choice("sonnet", "medium")}),
+        License("second", "claude", {"mid": Choice("other")}, exe="claude2"),
+    )
+)
+
+
+def _second_claude(tmp_path: Path, body: str) -> None:
+    exe = tmp_path / "bin" / "claude2"
+    exe.write_text(f"#!/bin/sh\ncat >/dev/null\n{body}\n", encoding="utf-8")
+    exe.chmod(0o755)
+
+
+def test_the_routed_model_and_effort_reach_the_cli_and_the_launch_is_a_ledger_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen, ledger = tmp_path / "argv.txt", tmp_path / ".yose" / usage.LEDGER
+    _fake_claude(tmp_path, f"echo \"$@\" > {seen}\necho '{USED}'", monkeypatch)
+    outcome = routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    assert outcome.ok
+    assert "--model sonnet --effort medium" in seen.read_text(encoding="utf-8")
+    (row,) = usage.read(ledger)
+    assert (row["license"], row["tier"], row["model"], row["state"], row["exhaustion"]) == ("first", "mid", "sonnet", "done", "none")
+    assert (row["run"], row["node"], row["attempt"], row["cost_usd"], row["output"]) == ("run-1", "implement", 1, 0.25, 40)
+
+
+def test_an_exhausted_license_hands_the_node_to_the_next_and_stays_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = tmp_path / ".yose" / usage.LEDGER
+    _fake_claude(tmp_path, f"echo '{LIMIT}'; echo '{REFUSED}'; exit 1", monkeypatch)
+    _second_claude(tmp_path, f"echo '{RESULT}'")
+    execute = routed(TWO, ledger)
+    assert execute(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
+    first, second = usage.read(ledger)
+    assert (first["license"], first["exhaustion"], first["window"], first["resets_at"]) == ("first", "window_exhausted", "five_hour", 4e9)
+    assert (second["license"], second["state"]) == ("second", "done")
+    assert "first is exhausted" in str(second["why"])
+    assert routed(TWO, ledger)(_node(), Context("t", tmp_path / "slot", {}, "", 1, "run-2")).ok  # a new process reads the ledger
+    assert [r["license"] for r in usage.read(ledger)] == ["first", "second", "second"]
+
+
+def test_with_no_license_open_the_node_asks_to_wait_until_the_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_claude(tmp_path, f"echo '{LIMIT}'; echo '{REFUSED}'; exit 1", monkeypatch)
+    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    assert not outcome.ok
+    assert outcome.wait_until == 4e9
+    assert "waiting for quota" in outcome.output
+
+
+def test_a_codex_license_runs_codex_exec_with_its_model_effort_and_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen, ledger = tmp_path / "argv.txt", tmp_path / ".yose" / usage.LEDGER
+    lines = (
+        {"type": "thread.started", "thread_id": "t1"},
+        {"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": "did it"}},
+        {"type": "turn.completed", "usage": {"input_tokens": 50, "cached_input_tokens": 20, "output_tokens": 7}},
+    )
+    _fake_claude(tmp_path, "exit 9", monkeypatch)
+    exe = tmp_path / "bin" / "codex"
+    exe.write_text(
+        "#!/bin/sh\ncat >/dev/null\n" + f'echo "$@" > {seen}\n' + "".join(f"echo '{json.dumps(x)}'\n" for x in lines), encoding="utf-8"
+    )
+    exe.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    routes = Routes(licenses=(License("codex", "codex", {"mid": Choice("gpt-mid", "medium")}),))
+    outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    assert outcome.ok
+    assert "did it" in outcome.output
+    argv = seen.read_text(encoding="utf-8")
+    assert argv.startswith("exec -m gpt-mid")
+    assert "-s workspace-write" in argv
+    (row,) = usage.read(ledger)
+    assert (row["harness"], row["model"], row["effort"], row["input"], row["cached"], row["output"]) == (
+        "codex",
+        "gpt-mid",
+        "medium",
+        50,
+        20,
+        7,
+    )
