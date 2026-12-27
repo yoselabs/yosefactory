@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -170,9 +171,9 @@ def test_a_node_asks_the_owner_the_run_waits_and_the_answer_reaches_the_node_whe
     assert executors["prompt"](node, ctx).wait_until is not None  # started again too early: the agent is not run a second time
     assert len(seen) == 1
     model = _model(tmp_path)
-    assert model.open_questions("r") == {"plan.1": ["strict", "loose"]}
+    assert model.open_questions("r") == {"plan#1": ["strict", "loose"]}
 
-    Inbox(tmp_path).submit({"run": "r", "kind": "answer", "question": "plan.1", "value": "strict"}, model)
+    Inbox(tmp_path).submit({"run": "r", "kind": "answer", "question": "plan#1", "value": "strict"}, model)
     done = executors["prompt"](node, ctx)
     assert (done.ok, done.output, done.wait_until) == (True, "done with strict", None)
     assert seen[1] == "The owner was asked: Which sandbox profile?\nThe owner answered: strict"
@@ -261,10 +262,10 @@ async def test_through_the_real_runner_a_question_ends_the_run_as_waiting_and_th
     model.refresh()
     snap = model.snapshot()
     assert snap["slots"][0]["state"] != "running"  # type: ignore[index]  # nobody holds the lease while the owner thinks
-    assert (snap["cards"][0]["lane"], snap["questions"][0]["id"]) == ("hold", "build.1")  # type: ignore[index]
+    assert (snap["cards"][0]["lane"], snap["questions"][0]["id"]) == ("hold", "build#1")  # type: ignore[index]
     assert snap["waitingRuns"] == []  # it waits for the owner, not for quota
 
-    Inbox(tmp_path).submit({"run": "r", "kind": "answer", "question": "build.1", "value": "yes"}, model)
+    Inbox(tmp_path).submit({"run": "r", "kind": "answer", "question": "build#1", "value": "yes"}, model)
     second = await go()
     assert second.state == "done"
     assert [node for node, _ in calls] == ["plan", "build", "build"]  # plan came back from the journal: it did not run twice
@@ -272,3 +273,42 @@ async def test_through_the_real_runner_a_question_ends_the_run_as_waiting_and_th
     model.refresh()
     snap = model.snapshot()
     assert (snap["cards"][0]["lane"], snap["questions"][0]["answer"]) == ("done", "yes")  # type: ignore[index]
+
+
+def test_only_a_reply_that_ends_with_the_marker_is_a_question_and_nodes_do_not_take_each_others(tmp_path: Path) -> None:
+    fake = FakeRun(tmp_path, "r")
+    fake.start("t", "slot-1")
+    replies = {
+        "quote": "The prompt says `ASK-OWNER: <the question>`\nASK-OWNER: not this\nmore work\nAll done.",
+        "crash": "ASK-OWNER: from a crash tail",
+        "fix.2": "ASK-OWNER: Really?",
+        "fix": "fixed",
+    }
+    executors = asking({"prompt": lambda node, _ctx: Outcome(ok=node.id != "crash", output=replies[node.id])}, fake.record)
+    ctx = _ctx(tmp_path)
+
+    def run(name: str) -> Outcome:
+        return executors["prompt"](cast("Node", SimpleNamespace(id=name)), ctx)
+
+    assert run("quote").wait_until is None
+    assert run("crash").wait_until is None  # a failed node fails; it does not become a question
+    assert run("fix.2").wait_until is not None
+    assert (run("fix").ok, run("fix").wait_until) == (True, None)  # the other node's open question is not this node's
+    assert _model(tmp_path).open_questions("r") == {"fix.2#1": []}
+
+
+def test_a_stop_that_arrives_as_a_node_finishes_keeps_its_work_and_stops_before_the_next(tmp_path: Path) -> None:
+    fake = FakeRun(tmp_path, "r")
+    fake.start("t", "slot-1")
+    ctx = _ctx(tmp_path)
+
+    def node_that_starts_nothing(_node: Node, _ctx: Context) -> Outcome:
+        Inbox(tmp_path).submit({"run": "r", "kind": "stop"}, _model(tmp_path))
+        time.sleep(0.3)  # the watcher sees the stop; there is no process of the node to kill
+        return Outcome(ok=True, output="finished")
+
+    executors = stoppable({"shell": node_that_starts_nothing}, fake.record, poll_s=0.05)
+    node = cast("Node", SimpleNamespace(id="build"))
+    assert executors["shell"](node, ctx).output == "finished"  # journaled by the runner: not paid for twice
+    with pytest.raises(StoppedError):
+        executors["shell"](node, ctx)
