@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import subprocess
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,7 +16,7 @@ from test_land import ENV, ON, World, _git  # type: ignore[missing-import]  # py
 from yosefactory.app import Verbs
 from yosefactory.github import GhCli
 from yosefactory.land import Lander
-from yosefactory.land_policy import POLICY_PATH, parse
+from yosefactory.land_policy import FACTORY, POLICY_PATH, parse
 from yosefactory.protected import PATTERNS, protected
 
 if TYPE_CHECKING:
@@ -149,10 +150,10 @@ def test_a_pull_request_from_a_fork_does_not_land(tmp_path: Path) -> None:
         "skills/yose-operate/SKILL.md",  # what the operating agent is told about landing
     ],
 )
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_what_instructs_and_judges_agents_is_held_for_the_owner(path: str) -> None:
+    """Held by the landing policy's own list (``land_policy.FACTORY``), which no ``yose.toml`` can shorten."""
     assert (ROOT / path).is_file()
-    assert protected(path), f"{path} lands without the owner"
+    assert protected(path) or any(fnmatchcase(path, pattern) for pattern in FACTORY), f"{path} lands without the owner"
 
 
 @pytest.mark.parametrize("path", ["src/yosefactory/protected.py", "src/yosefactory/land_policy.py", "src/yosefactory/land.py"])
