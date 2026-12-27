@@ -10,12 +10,18 @@ export interface TranscriptOptions {
   heavyMs?: number;
   /** Live-focus: when a new tool call starts, fold the previous call's output to a one-line summary. */
   focus?: boolean;
+  /** Unix seconds of the owner's last look: a divider "— new since 14:02 · 12 steps, 1 failed —" goes before the first newer event. */
+  newSince?: number;
 }
 export interface Transcript {
   push(ev: TranscriptEvent): void;
   pause(v: boolean): void;
   /** "no-res" hides tool output lines. */
   filter(f: "all" | "no-res"): void;
+  /** Show only the lines of one stage (a node id); null shows all. */
+  only(node: string | null): void;
+  /** Scroll the "new since" divider into view, if there is one. */
+  showNew(): void;
   clear(): void;
 }
 
@@ -112,7 +118,7 @@ interface Run { tool: HTMLElement | null; lines: HTMLElement[]; marker?: HTMLEle
  * and cost. A tool event with an `id` seen before updates that line (how a running call gets its end time).
  * Raw PTY output is out of scope: use xterm.js for that.
  */
-export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head = 1, tail = 4, heavyMs = 30_000, focus = false }: TranscriptOptions = {}): Transcript {
+export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head = 1, tail = 4, heavyMs = 30_000, focus = false, newSince }: TranscriptOptions = {}): Transcript {
   let paused = false;
   let pinned = true;
   let hideRes = false;
@@ -122,6 +128,23 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   const runOfTool = new WeakMap<HTMLElement, Run>();
   const current = new WeakMap<HTMLElement, Run>(); // container -> the run receiving output now
   let lastTool: HTMLElement | null = null;
+  let curNode: string | undefined;
+  let onlyNode: string | null = null;
+  let divider: HTMLElement | null = null;
+  let dSteps = 0;
+  let dFailed = 0;
+  /** Which stage a line belongs to: its own node, or the latest node seen before it. */
+  function tag(s: HTMLElement, ev: TranscriptEvent): void {
+    if (ev.node !== undefined) curNode = ev.node;
+    if (curNode === undefined) return;
+    s.dataset.node = curNode;
+    if (onlyNode !== null && curNode !== onlyNode) s.classList.add("yt-off");
+  }
+  function dividerText(): string {
+    const at = new Date((newSince ?? 0) * 1000);
+    const hm = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    return `— new since ${hm}${dSteps ? ` · ${dSteps} ${dSteps === 1 ? "step" : "steps"}${dFailed ? `, ${dFailed} failed` : ""}` : ""} —`;
+  }
   let lastEnd: number | null = null; // seconds: when the latest finished call ended, for the latency of the next one
   el.classList.add("yt");
   const hdr = document.createElement("div");
@@ -242,6 +265,7 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   function toolLine(ev: TranscriptEvent): HTMLElement {
     const s = document.createElement("span");
     s.className = "yt-ln yt-tool";
+    tag(s, ev);
     const full = ev.text;
     const short = smartEllipsis(full, ellipsisAt);
     const icon = document.createElement("span");
@@ -298,6 +322,7 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   function line(ev: TranscriptEvent): HTMLElement {
     const s = document.createElement("span");
     s.className = `yt-ln yt-${CLS[ev.type]}`;
+    tag(s, ev);
     s.textContent = PRE[ev.type] + ev.text;
     return s;
   }
@@ -348,6 +373,20 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     const batch = buf.splice(0);
     const added = batch.filter((e) => !(e.type === "tool" && e.id && toolsById.has(e.id))).length;
     for (const e of batch) {
+      const isUpdate = e.type === "tool" && e.id !== undefined && toolsById.has(e.id);
+      if (newSince !== undefined && !isUpdate && e.ts !== undefined && e.ts > newSince && e.type !== "result" && !e.parent) {
+        if (!divider) {
+          divider = document.createElement("div");
+          divider.className = "yt-new";
+          top.append(divider);
+        }
+        if (e.type === "tool") dSteps++;
+        if (e.type === "error" || (e.type === "tool" && e.ok === false)) dFailed++;
+        divider.textContent = dividerText();
+      } else if (divider && isUpdate && e.ok === false) {
+        dFailed++;
+        divider.textContent = dividerText();
+      }
       if (e.type === "subagent") { el.append(top); group(e); continue; }
       const target = e.parent ? groups.get(e.parent)?.body : undefined;
       const dest = target ?? el;
@@ -393,6 +432,11 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
       hideRes = f === "no-res";
       el.querySelectorAll<HTMLElement>(".yt-tool").forEach((t) => { const r = runOfTool.get(t); if (r) apply(r); });
     },
-    clear() { el.replaceChildren(hdr); lastEnd = null; buf.length = 0; groups.clear(); toolsById.clear(); lastTool = null; },
+    only(node) {
+      onlyNode = node;
+      el.querySelectorAll<HTMLElement>("[data-node]").forEach((n) => n.classList.toggle("yt-off", node !== null && n.dataset.node !== node));
+    },
+    showNew() { divider?.scrollIntoView?.({ block: "center" }); },
+    clear() { divider = null; dSteps = 0; dFailed = 0; el.replaceChildren(hdr); lastEnd = null; buf.length = 0; groups.clear(); toolsById.clear(); lastTool = null; },
   };
 }

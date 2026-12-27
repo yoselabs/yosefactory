@@ -36,3 +36,24 @@ test("swim lanes: cards land in their row; dropping on another row reassigns swi
   drop.dispatchEvent(ev);
   expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: "A", swim: "slot-1" }), "ready", "ready");
 });
+
+test("a card shows health, a calm waiting line, and a dot only for attention newer than the last look", () => {
+  const el = document.createElement("div");
+  const seen: Record<string, number> = { a: 50, b: 100 };
+  board(el, {
+    lanes: [{ id: "run", title: "Running", color: "#7aa2f7" }],
+    cards: [
+      { id: "a", title: "A", lane: "run", cost: null, health: "stuck", elapsedSec: 125, failed: 2, attention: [{ kind: "failure", at: 40 }, { kind: "failure", at: 60 }] },
+      { id: "b", title: "B", lane: "run", cost: null, wait: { wakeAt: 1000 + 1380, plan: "claude-max" }, attention: [{ kind: "question", at: 90 }] },
+    ],
+    seenAt: (id) => seen[id],
+    now: () => 1000,
+  });
+  const [a, b] = [...el.querySelectorAll<HTMLElement>(".yb-card")];
+  expect(a.querySelector(".yb-health")!.textContent).toBe("2m · 2 failed");
+  expect(a.querySelector<HTMLElement>(".yb-health")!.dataset.health).toBe("stuck");
+  expect(a.querySelector<HTMLElement>(".yb-new")!.title).toBe("1 new failure since you last looked");
+  expect(b.dataset.waiting).toBe("true");
+  expect(b.querySelector(".yb-wait")!.textContent).toContain("Waiting until");
+  expect(b.querySelector(".yb-new")).toBeNull(); // the question came before the last look
+});

@@ -41,3 +41,5 @@
 /* a narrow drawer drops cost, then wait, by emptying the track: the header and the rows keep the same columns */
 @container (max-width:460px){.yt-hdr,.yt-tool{--yt-cols:20px minmax(120px,1fr) 40px 48px 48px 0 16px}.yt-usd,.yt-hdr span:nth-child(6){visibility:hidden}}
 @container (max-width:400px){.yt-hdr,.yt-tool{--yt-cols:20px minmax(120px,1fr) 0 48px 48px 0 16px}.yt-lat,.yt-hdr span:nth-child(3){visibility:hidden}}
+.yt-off{display:none !important}
+.yt-new{position:relative;text-align:center;color:var(--yose-acc,#3b5bdb);font-size:11px;padding:6px 12px 2px;border-top:1px dashed var(--yose-acc,#3b5bdb)}

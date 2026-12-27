@@ -1,4 +1,4 @@
-import type { Lane, RunCard } from "@yose/contract";
+import { unseen, waitText, type Lane, type RunCard } from "@yose/contract";
 
 export interface LaneDef { id: Lane; title: string; color: string }
 export interface BoardOptions {
@@ -7,6 +7,10 @@ export interface BoardOptions {
   /** Called after a card moved by drag or arrow keys. The board never mutates the source of truth: the owner confirms via update(). */
   onMove?: (card: RunCard, from: Lane, to: Lane) => void;
   onSelect?: (card: RunCard) => void;
+  /** When the owner last looked at a ticket (unix seconds). A card with failures or questions newer than that gets a dot. */
+  seenAt?: (id: string) => number;
+  /** Seconds; defaults to the wall clock. */
+  now?: () => number;
   /**
    * Swim lanes: rows of the board, one per slot, sandbox pool or license (cards pick theirs with `swim`). Dropping a
    * card on another row reassigns its swim. Without this option the board is a single row of columns.
@@ -49,6 +53,38 @@ export function board(el: HTMLElement, opts: BoardOptions): Board {
     for (const p of parts) if (p) { const s = document.createElement("span"); s.textContent = p; m.append(s); }
     if (c.budgetUsd !== undefined && c.cost !== null && c.cost >= c.budgetUsd) d.dataset.overBudget = "true";
     d.append(t, m);
+    // one line of health: a dot, how long, how many commands failed, so a stuck agent shows without opening it
+    if (c.wait) {
+      d.dataset.waiting = "true";
+      const w = document.createElement("div");
+      w.className = "yb-wait";
+      w.textContent = waitText(c.wait, (opts.now ?? (() => Date.now() / 1000))());
+      d.append(w);
+    } else if (c.health && c.lane !== "ready" && c.lane !== "done") {
+      const h = document.createElement("div");
+      h.className = "yb-health";
+      h.dataset.health = c.health;
+      const dot = document.createElement("span");
+      dot.className = "yb-hdot";
+      dot.title = c.health === "stuck" ? "maybe stuck" : c.health === "quiet" ? "quiet" : c.health === "blocked" ? "waiting for you" : "working";
+      h.append(dot);
+      const bits: string[] = [];
+      if (c.elapsedSec !== undefined) bits.push(c.elapsedSec < 60 ? `${Math.round(c.elapsedSec)}s` : c.elapsedSec < 3600 ? `${Math.floor(c.elapsedSec / 60)}m` : `${Math.floor(c.elapsedSec / 3600)}h${String(Math.floor((c.elapsedSec % 3600) / 60)).padStart(2, "0")}m`);
+      if (c.failed) bits.push(`${c.failed} failed`);
+      h.append(bits.join(" · "));
+      d.append(h);
+    }
+    const fresh = unseen(c.attention, opts.seenAt?.(c.id) ?? Number.POSITIVE_INFINITY);
+    if (fresh.failures + fresh.questions > 0) {
+      const dot = document.createElement("span");
+      dot.className = "yb-new";
+      dot.dataset.kind = fresh.questions > 0 ? "question" : "failure";
+      const parts = [fresh.failures ? `${fresh.failures} new ${fresh.failures === 1 ? "failure" : "failures"}` : "", fresh.questions ? `${fresh.questions} new ${fresh.questions === 1 ? "question" : "questions"}` : ""].filter(Boolean);
+      dot.title = `${parts.join(", ")} since you last looked`;
+      dot.setAttribute("role", "img");
+      dot.setAttribute("aria-label", dot.title);
+      d.append(dot);
+    }
     d.ondragstart = (e) => e.dataTransfer?.setData("text/plain", c.id);
     d.onclick = () => onSelect?.(c);
     d.onkeydown = (e) => {

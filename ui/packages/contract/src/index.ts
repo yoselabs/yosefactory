@@ -4,6 +4,8 @@
  * the slot lease name and budget_usd. The runner emits no events yet; `project()` builds them from journal entries so the
  * UI stays a projection of the journal, never a second source of truth.
  */
+import type { QuotaWait } from "./waiting";
+
 /** One capacity window of this agent's license, e.g. the 5-hour and the weekly window each get an entry. */
 export interface Quota { label: string; remaining: number | null; total: number | null; resetsAt?: number }
 
@@ -20,6 +22,14 @@ export interface RunCard {
   failedNode?: string;
   /** Swim-lane row id (a slot, a sandbox pool, a license). Cards without one share the default row. */
   swim?: string;
+  /** Facts for the card's one-line health (dot, elapsed time, failed commands), so a stuck agent shows without opening it. */
+  health?: Health;
+  elapsedSec?: number;
+  failed?: number;
+  /** A run waiting for quota: calm, never a problem. */
+  wait?: QuotaWait;
+  /** Failures and questions with the time they appeared; the card shows a dot for any newer than the owner's last look. */
+  attention?: { kind: "failure" | "question"; at: number }[];
 }
 export type Lane = "ready" | "run" | "gate" | "hold" | "done";
 
@@ -327,3 +337,5 @@ export function health(s: RunStatus, now: number, opts: { quietAfter?: number; s
 
 export * from "./follow";
 export * from "./waiting";
+export * from "./summary";
+export * from "./controls";

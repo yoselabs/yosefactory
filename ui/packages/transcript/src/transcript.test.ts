@@ -179,3 +179,32 @@ test("each call shows the model's wait before it, the tokens of its turn, and th
   expect(rows[1].querySelector(".yt-ms")!.classList.contains("yt-top")).toBe(true);
   expect(rows[0].querySelector(".yt-ms")!.classList.contains("yt-top")).toBe(false); // 1 s is under the floor
 });
+
+test("a divider marks what is new since the last look, with its steps and failures", () => {
+  const el = document.createElement("div");
+  const t = transcript(el, { newSince: 100 });
+  t.push({ type: "tool", text: "old", id: "o", ts: 90, ok: true, ms: 1000 });
+  t.push({ type: "tool", text: "ls", id: "a", ts: 110 });
+  t.push({ type: "tool", text: "ls", id: "a", ts: 111, ok: false, ms: 1000, exit: 1 });
+  t.push({ type: "tool", text: "just test", id: "b", ts: 120 });
+  const d = el.querySelector(".yt-new")!;
+  expect(d.textContent).toMatch(/^— new since \d\d:\d\d · 2 steps, 1 failed —$/);
+  expect(el.querySelectorAll(".yt-new")).toHaveLength(1);
+  expect(d.previousElementSibling!.textContent).toContain("old");
+});
+
+test("only() shows one stage's lines and keeps filtering lines that arrive later", () => {
+  const el = document.createElement("div");
+  const t = transcript(el);
+  t.push({ type: "tool", text: "implement (attempt 1)", node: "implement" });
+  t.push({ type: "result", text: "a" });
+  t.push({ type: "tool", text: "gate (attempt 1)", node: "gate" });
+  t.only("gate");
+  const off = () => [...el.querySelectorAll<HTMLElement>(".yt-off")].map((n) => n.textContent);
+  expect(off().join("|")).toContain("implement");
+  expect(off().join("|")).not.toContain("gate");
+  t.push({ type: "result", text: "later" }); // belongs to gate, the latest stage
+  expect(off().join("|")).not.toContain("later");
+  t.only(null);
+  expect(el.querySelectorAll(".yt-off")).toHaveLength(0);
+});
