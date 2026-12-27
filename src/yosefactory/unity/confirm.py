@@ -144,7 +144,7 @@ class Confirm:
         )
 
     def q8(self) -> None:
-        home = self.a / "Assets" / "Editor" / "YoseFactory"
+        home = self.a / "Assets" / "YoseFactoryProbe" / "Editor"
         home.mkdir(parents=True, exist_ok=True)
         shutil.copy(PROBE, home / PROBE.name)
         ready, png = self.work / "ready.json", self.work / "shot.png"

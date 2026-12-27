@@ -29,7 +29,7 @@ __all__ += ["editor_for", "find_project", "launch", "render", "scan"]
 
 EDITOR_ENV = "YOSE_UNITY"
 HUB = Path("/Applications/Unity/Hub/Editor")
-PROBE = Path("Assets") / "Editor" / "YoseFactory" / "YoseProbe.cs"
+PROBE = Path("Assets") / "YoseFactoryProbe" / "Editor" / "YoseProbe.cs"  # one top folder of ours: two ignore lines keep it out of commits
 PASS, FAIL, ERROR = "pass", "fail", "error"
 
 _MAX_XML = 64 * 1024 * 1024

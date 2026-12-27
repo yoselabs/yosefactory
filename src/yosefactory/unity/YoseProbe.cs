@@ -1,4 +1,4 @@
-// YoseFactory probe: copy to Assets/Editor/YoseFactory/YoseProbe.cs in a Unity project.
+// YoseFactory probe: lives at Assets/YoseFactoryProbe/Editor/YoseProbe.cs in a Unity project (the factory copies it into a slot).
 // UNTESTED against a real Editor until confirm.py has run on a Mac (its Q8 exercises Ready and Shot).
 // Unity 6.x Editor APIs only. Every entry point is started with -executeMethod and reads its own -yose* arguments.
 //
