@@ -16,7 +16,8 @@ if TYPE_CHECKING:
 __all__ = ["LEDGER", "append", "blocked", "read", "report"]
 
 LEDGER = "usage.jsonl"
-_MODEL_WINDOWS = ("seven_day_opus", "seven_day_sonnet")
+_LICENSE_WINDOWS = ("five_hour", "seven_day", "primary", "secondary")
+_CLOSING = ("window_exhausted", "credit_exhausted", "usage_credits")
 _SUMMED = ("input", "cached", "output", "requests", "cost_usd", "seconds")
 
 type Row = dict[str, object]
@@ -44,31 +45,32 @@ def read(path: Path) -> list[Row]:
 
 
 def blocked(rows: Iterable[Mapping[str, object]], now: float, retry_unknown_s: int) -> dict[str, float]:
-    """License (or ``license/model`` for a per-model weekly window) -> when it opens again, from the newest launch of each.
+    """License, or ``license/model``, -> when it opens again, from the newest launch of each.
 
-    Only the vendor's own exhaustion evidence blocks. A window that named no reset is tried again ``retry_unknown_s`` after the row.
+    Only the vendor's own evidence closes one: a refused window, spent credit, or a plan that began billing usage credits on a
+    license that does not allow them. A whole-plan window closes the license; any other closes the model, so a model's own weekly
+    cap leaves its neighbours open. A reset nobody named is tried again ``retry_unknown_s`` after the launch ended. Only a launch
+    that finished reopens: a hung or logged-out one says nothing about quota.
     """
     out: dict[str, float] = {}
     for row in rows:
         name = str(row.get("license", ""))
-        key = f"{name}/{row.get('model', '')}" if row.get("window") in _MODEL_WINDOWS else name
-        if row.get("exhaustion") in ("window_exhausted", "credit_exhausted"):
-            resets, at = row.get("resets_at"), row.get("at")
-            until = (
-                float(resets)
-                if isinstance(resets, (int, float))
-                else (float(at) if isinstance(at, (int, float)) else now) + retry_unknown_s
-            )
-            out[key] = until
-        else:
-            out.pop(key, None)  # a later launch got through: the window is open
+        whole = row.get("window") in _LICENSE_WINDOWS or row.get("exhaustion") in ("credit_exhausted", "usage_credits")
+        key = name if whole else f"{name}/{row.get('model', '')}"
+        if row.get("exhaustion") in _CLOSING:
+            resets, at, seconds = row.get("resets_at"), row.get("at"), row.get("seconds")
+            ended = (float(at) if isinstance(at, (int, float)) else now) + (float(seconds) if isinstance(seconds, (int, float)) else 0.0)
+            out[key] = float(resets) if isinstance(resets, (int, float)) else ended + retry_unknown_s
+        elif row.get("state") == "done":
+            out.pop(f"{name}/{row.get('model', '')}", None)
             out.pop(name, None)
     return {key: until for key, until in out.items() if until > now}
 
 
 def report(rows: Iterable[Mapping[str, object]], now: float, retry_unknown_s: int = 1800) -> list[Row]:
-    """Per license and model: launches, launches that finished, summed counts (``null`` when any launch left one out), and whether
-    the license is exhausted now and until when."""
+    """Per license and model: launches, launches that finished, launches that ran on usage credits, summed counts (``null`` when
+    any launch left one out), and whether the license is exhausted now and until when. ``cost_usd`` is the CLI's own figure: on a
+    subscription it is what the tokens would have cost, not money spent."""
     rows = list(rows)
     closed = blocked(rows, now, retry_unknown_s)
     groups: dict[tuple[str, str], list[Mapping[str, object]]] = {}
@@ -83,6 +85,7 @@ def report(rows: Iterable[Mapping[str, object]], now: float, retry_unknown_s: in
             line[key] = sum(known) if len(known) == len(values) else None
         until = max(closed.get(name, 0.0), closed.get(f"{name}/{model}", 0.0))
         line["exhausted_until"] = until or None
+        line["on_credits"] = sum(1 for r in items if r.get("on_credits"))
         line["last_at"] = items[-1].get("at")
         out.append(line)
     return out

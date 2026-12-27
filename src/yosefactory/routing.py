@@ -33,13 +33,18 @@ class Choice:
 
 @dataclass(frozen=True, slots=True)
 class License:
-    """One paid plan behind one CLI. ``harness`` is claude or codex; ``exe`` is the program, the harness's own name when empty."""
+    """One paid plan behind one CLI. ``harness`` is claude or codex; ``exe`` is the program, the harness's own name when empty.
+
+    A tier lists its models in order of preference: a model whose own weekly cap is exhausted hands over to the next one.
+    ``credits`` says whether a launch may go on once the plan starts billing usage credits; off unless the routes file turns it on.
+    """
 
     name: str
     harness: str
-    models: Mapping[str, Choice]
+    models: Mapping[str, tuple[Choice, ...]]
     exe: str = ""
     sandbox: str = ""  # codex: read-only | workspace-write | danger-full-access
+    credits: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +82,11 @@ DEFAULT = Routes(
         License(
             name="claude",
             harness="claude",
-            models={"high": Choice("opus", "high"), "mid": Choice("sonnet", "medium"), "low": Choice("haiku")},
+            models={
+                "high": (Choice("opus", "high"), Choice("fable", "high")),  # Fable has a weekly cap of its own: spare capacity
+                "mid": (Choice("sonnet", "medium"),),
+                "low": (Choice("haiku"),),
+            },
         ),
     ),
     roles={"shape": "high", "plan": "high", "review": "high", "implement": "mid", "reflect": "low", "summarize": "low"},
@@ -114,30 +123,22 @@ def pick(routes: Routes, tier: str, blocked: Mapping[str, float], now: float, sp
     ``spare_on`` names licenses whose weekly window is about to expire unused: a mid node runs one tier up there.
     """
 
-    def offer(lic: License, want: str) -> tuple[Choice, str, float] | None:
-        want = "high" if want == "mid" and lic.name in spare_on and "high" in lic.models else want
-        choice = lic.models.get(want)
-        if choice is None:
-            return None
-        until = max(blocked.get(lic.name, 0.0), blocked.get(f"{lic.name}/{choice.model}", 0.0))
-        return choice, want, until if until > now else 0.0
-
     earliest = 0.0
     for want in TIERS[TIERS.index(tier) :]:
-        offers = [(lic, o) for lic in routes.licenses if (o := offer(lic, want)) is not None]
-        if not offers:
+        found = _offers(routes, want, blocked, now, spare_on)
+        if not found:
             continue
-        first, (choice, got, until) = offers[0]
+        first, _, _, until = found[0]
         if want == tier and 0 < until - now <= routes.wait_under_s:
             return Wait(until, f"{first.name} resets soon; waiting keeps its prompt cache")
-        for lic, (choice, got, until) in offers:
-            if not until:
+        for lic, choice, got, closed in found:
+            if not closed:
                 why = "first open license" if lic is first else f"{first.name} is exhausted"
                 why += (
                     "" if got == tier else f"; tier {tier} ran as {got}" + (" (spare weekly quota)" if want == tier else " (wait too long)")
                 )
                 return Pick(lic, choice, got, why)
-        soonest = min(o[2] for _, o in offers)
+        soonest = min(f[3] for f in found)
         earliest = min(earliest or soonest, soonest)
         if soonest - now <= routes.max_wait_s:
             break
@@ -147,16 +148,37 @@ def pick(routes: Routes, tier: str, blocked: Mapping[str, float], now: float, sp
     return Wait(earliest, f"every license for tier {tier} is exhausted")
 
 
+def _offers(
+    routes: Routes, want: str, blocked: Mapping[str, float], now: float, spare_on: Collection[str]
+) -> list[tuple[License, Choice, str, float]]:
+    """Every (license, model) for the tier in order, with the tier it runs as and when it opens (0 = open now)."""
+    out: list[tuple[License, Choice, str, float]] = []
+    for lic in routes.licenses:
+        got = "high" if want == "mid" and lic.name in spare_on and "high" in lic.models else want
+        for choice in lic.models.get(got, ()):
+            until = max(blocked.get(lic.name, 0.0), blocked.get(f"{lic.name}/{choice.model}", 0.0))
+            out.append((lic, choice, got, until if until > now else 0.0))
+    return out
+
+
+def _choices(raw: object) -> tuple[Choice, ...]:
+    items = raw if isinstance(raw, list) else [raw]
+    return tuple(Choice(str(m["model"]), str(m.get("effort", ""))) for m in items)
+
+
 def load_routes(path: Path) -> Routes:
-    """Read a routes file (TOML): ``[[license]]`` tables in order of preference, an optional ``[roles]`` table and the waits."""
+    """Read a routes file (TOML): ``[[license]]`` tables in order of preference, an optional ``[roles]`` table and the waits.
+
+    A tier is one ``{ model, effort }`` table or a list of them. ``credits = true`` on a license lets it bill usage credits."""
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     licenses = tuple(
         License(
             name=str(item["name"]),
             harness=str(item["harness"]),
-            models={tier: Choice(str(m["model"]), str(m.get("effort", ""))) for tier, m in item["models"].items()},
+            models={tier: _choices(m) for tier, m in item["models"].items()},
             exe=str(item.get("exe", "")),
             sandbox=str(item.get("sandbox", "")),
+            credits=bool(item.get("credits", False)),
         )
         for item in raw["license"]
     )

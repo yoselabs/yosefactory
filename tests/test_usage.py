@@ -49,3 +49,8 @@ def test_the_report_sums_per_license_and_model_and_keeps_unknown_unknown() -> No
     assert (sonnet["launches"], sonnet["done"], sonnet["input"], sonnet["cost_usd"]) == (2, 2, 30, None)
     assert sonnet["exhausted_until"] == NOW + 900  # the five-hour window closes the whole license
     assert (opus["model"], opus["done"], opus["input"]) == ("opus", 0, None)
+
+
+def test_a_launch_that_did_not_finish_says_nothing_about_quota() -> None:
+    hit = _row(state="failed", exhaustion="usage_credits", window="five_hour", resets_at=NOW + 900)
+    assert usage.blocked([hit, _row(state="failed", reason="hung")], NOW, 1800) == {"claude": NOW + 900}

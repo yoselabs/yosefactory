@@ -16,8 +16,8 @@ if TYPE_CHECKING:
 
 NOW = 1_800_000_000.0
 WEEK = 7 * 24 * 3600
-CLAUDE = License("claude", "claude", {"high": Choice("opus", "high"), "mid": Choice("sonnet"), "low": Choice("haiku")})
-CODEX = License("codex", "codex", {"high": Choice("gpt-big", "high"), "mid": Choice("gpt-mid")})
+CLAUDE = License("claude", "claude", {"high": (Choice("opus", "high"),), "mid": (Choice("sonnet"),), "low": (Choice("haiku"),)})
+CODEX = License("codex", "codex", {"high": (Choice("gpt-big", "high"),), "mid": (Choice("gpt-mid"),)})
 ROUTES = Routes(licenses=(CLAUDE, CODEX), roles={"review": "high"})
 
 
@@ -100,11 +100,24 @@ def test_a_routes_file_gives_the_licenses_in_order(tmp_path: Path) -> None:
         'wait_under_s = 60\n[roles]\nreview = "high"\n'
         '[[license]]\nname = "codex"\nharness = "codex"\nsandbox = "workspace-write"\n'
         '[license.models]\nmid = { model = "gpt-mid", effort = "medium" }\n'
-        '[[license]]\nname = "claude"\nharness = "claude"\n[license.models]\nmid = { model = "sonnet" }\n',
+        '[[license]]\nname = "claude"\nharness = "claude"\ncredits = true\n[license.models]\nmid = { model = "sonnet" }\n'
+        'high = [{ model = "opus", effort = "high" }, { model = "fable" }]\n',
         encoding="utf-8",
     )
     routes = load_routes(file)
     assert [lic.name for lic in routes.licenses] == ["codex", "claude"]
-    assert routes.licenses[0].models["mid"] == Choice("gpt-mid", "medium")
+    assert routes.licenses[0].models["mid"] == (Choice("gpt-mid", "medium"),)
+    assert (routes.licenses[0].credits, routes.licenses[1].credits) == (False, True)
+    assert routes.licenses[1].models["high"] == (Choice("opus", "high"), Choice("fable"))
     assert (routes.wait_under_s, routes.max_wait_s) == (60, DEFAULT.max_wait_s)
     assert routes.roles == {"review": "high"}
+
+
+def test_a_model_with_its_own_weekly_cap_hands_over_to_the_next_model_of_the_tier() -> None:
+    got = pick(DEFAULT, "high", {"claude/opus": NOW + 3 * 24 * 3600}, NOW)
+    assert isinstance(got, Pick)
+    assert (got.choice.model, got.tier) == ("fable", "high")
+
+
+def test_no_license_bills_usage_credits_unless_the_routes_say_so() -> None:
+    assert not any(lic.credits for lic in DEFAULT.licenses)

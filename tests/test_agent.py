@@ -135,8 +135,8 @@ USED = json.dumps(
 )
 TWO = Routes(
     licenses=(
-        License("first", "claude", {"mid": Choice("sonnet", "medium")}),
-        License("second", "claude", {"mid": Choice("other")}, exe="claude2"),
+        License("first", "claude", {"mid": (Choice("sonnet", "medium"),)}),
+        License("second", "claude", {"mid": (Choice("other"),)}, exe="claude2"),
     )
 )
 
@@ -194,7 +194,7 @@ def test_a_codex_license_runs_codex_exec_with_its_model_effort_and_sandbox(tmp_p
     )
     exe.chmod(0o755)
     monkeypatch.setenv("HOME", str(tmp_path))
-    routes = Routes(licenses=(License("codex", "codex", {"mid": Choice("gpt-mid", "medium")}),))
+    routes = Routes(licenses=(License("codex", "codex", {"mid": (Choice("gpt-mid", "medium"),)}),))
     outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
     assert outcome.ok
     assert "did it" in outcome.output
@@ -210,3 +210,34 @@ def test_a_codex_license_runs_codex_exec_with_its_model_effort_and_sandbox(tmp_p
         20,
         7,
     )
+
+
+CREDITS = json.dumps(
+    {
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "allowed", "rateLimitType": "five_hour", "resetsAt": 4_000_000_000, "isUsingOverage": True},
+    }
+)
+
+
+def test_a_license_without_credits_is_stopped_when_the_plan_starts_billing_them(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = tmp_path / ".yose" / usage.LEDGER
+    _fake_claude(tmp_path, f"echo '{CREDITS}'; sleep 50; echo '{RESULT}'", monkeypatch)
+    _second_claude(tmp_path, f"echo '{RESULT}'")
+    assert routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
+    first, second = usage.read(ledger)
+    assert (first["license"], first["exhaustion"], first["on_credits"], first["resets_at"]) == ("first", "usage_credits", True, 4e9)
+    assert first["state"] != "done"
+    assert float(str(first["seconds"])) < 30  # stopped at the report, not at the end of the turn
+    assert second["license"] == "second"
+    assert usage.blocked(usage.read(ledger), 1.0, 1800) == {"first": 4e9}
+
+
+def test_a_license_that_allows_credits_runs_on_and_the_row_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = tmp_path / ".yose" / usage.LEDGER
+    paid = Routes(licenses=(License("first", "claude", {"mid": (Choice("sonnet"),)}, credits=True),))
+    _fake_claude(tmp_path, f"echo '{CREDITS}'; echo '{RESULT}'", monkeypatch)
+    assert routed(paid, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
+    (row,) = usage.read(ledger)
+    assert (row["state"], row["exhaustion"], row["on_credits"]) == ("done", "none", True)
+    assert usage.report([row], 1.0)[0]["on_credits"] == 1
