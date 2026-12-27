@@ -1,0 +1,41 @@
+{
+  "slug": "yaml-merge-new-package",
+  "repo": "yoselabs/shelf",
+  "package": "yaml-merge",
+  "base": "941ee5b7386e938525b377f34d9a0fab9de45330",
+  "solution": "248d794629f888137df504fa3ed3aec84da123c6",
+  "solution_subject": "feat(yaml-merge): writing a config back stops destroying the author's file",
+  "solution_date": "2026-09-12",
+  "task": "Create a new shelf package `yaml-merge` (`packages/yaml-merge`, import name `yaml_merge`, built on ruamel.yaml) with one function, `merge_into(existing, payload)`. The problem: dumping a plain dict (a `model_dump()`) over a hand-written YAML config replaces the author's file, so comments, blank lines and key order are gone. `merge_into` takes the document as ruamel's round-trip loader read it and the payload, and returns what to dump: values come from the payload, everything else from the document. Comments above a key and at the end of its line survive, blank lines and the author's key order are kept, a new key is appended, a key the payload no longer has is removed together with the comment above it, and nested mappings are merged the same way. List entries are paired by identity (the first of `name`, `id`, `key` that every entry of both lists has), otherwise by position, so a comment travels with its entry; an entry the payload dropped is gone. If `existing` is not a mapping the payload is returned as it is, and the payload is never mutated.",
+  "interface": "`yaml_merge.merge_into(existing: object, payload: Mapping) -> object`; the result is dumped with `ruamel.yaml.YAML(typ='rt')`.",
+  "kind": "new small package",
+  "difficulty_guess": "hard",
+  "size": {
+    "files": 11,
+    "lines_added": 312,
+    "lines_removed": 0,
+    "class": "medium",
+    "source_only": {
+      "files": 1,
+      "lines_added": 166,
+      "lines_removed": 0
+    },
+    "hidden_tests": {
+      "files": 2,
+      "lines_added": 151,
+      "lines_removed": 0
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/yaml-merge/tests/test_boundary_yaml_merge.py",
+    "packages/yaml-merge/tests/test_yaml_merge.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/yaml-merge/src python -m pytest -c /dev/null --rootdir packages/yaml-merge --confcutdir packages/yaml-merge -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/yaml-merge/tests/test_boundary_yaml_merge.py packages/yaml-merge/tests/test_yaml_merge.py",
+  "expected": {
+    "base": "2 errors in 0.25s | exit=2 wall=2s",
+    "solution": "15 passed in 0.20s | exit=0 wall=1s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins (tools.blueprint_fitness, test budget, filterwarnings=error) that need the full `uv sync` toolchain and differ across history. Validated with pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0 on Linux x86_64. Install: `uv pip install pytest pytest-asyncio ruamel.yaml`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). The package does not exist on base (the hidden check fails there with ModuleNotFoundError). The real commit also registered the package in the root pyproject, catalog/, use-cases/ and ledger/; the hidden check covers behaviour only. Validated with ruamel.yaml 0.19.1; comment handling is sensitive to the ruamel version.",
+  "validated": true
+}

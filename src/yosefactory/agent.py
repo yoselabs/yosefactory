@@ -6,6 +6,7 @@ seen; its answer text is the node's output.
 
 Routing picks the license, model and effort (:mod:`yosefactory.routing`). Every launch is a row in the usage ledger. A launch the
 vendor refused for an exhausted window moves the node to the next license; with none open the node asks the runner to wait.
+A license bills usage credits only when its ``credits`` is on: otherwise the launch is stopped at the first report of one.
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
         except (OSError, ValueError) as exc:  # a prompt that cannot be read fails the node before anything is launched
             return Outcome(ok=False, output=f"no launch: {exc}")
         tier, pinned = tier_of(node, routes, ctx.attempt)
-        while True:
+        for _ in range(sum(len(choices) for lic in routes.licenses for choices in lic.models.values())):
             now = clock()
             rows = usage.read(ledger) if ledger is not None else memory
             if pinned is not None:
@@ -84,8 +85,9 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
             memory.append(row)
             if ledger is not None:
                 usage.append(ledger, row)
-            if row["exhaustion"] == "none" or pinned is not None:
-                return _outcome(report)
+            if row["exhaustion"] == "none" or pinned is not None or report.state == "done":
+                return _outcome(report)  # work that finished is kept, even when its last request was the one that closed the license
+        return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
     return execute
 
@@ -135,6 +137,7 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
         settings=claude_settings(ctx.place),
         live=live,
         hooks=RunHooks(started=note),
+        credits=lic.credits,
         codex_sandbox="" if place == "direct" else lic.sandbox,
     )
     try:
@@ -158,7 +161,12 @@ def _row(node: Node, ctx: Context, choice: Pick, report: AgentReport, *, at: flo
     cost, context, the session to resume). A count or a cost the CLI did not report is ``null``, never 0."""
     result = report.raw
     cls = result.outcome.classification if result else None
-    limit = next((r for r in result.summary.rate_limits if r.exhausted), None) if result else None
+    limits = result.summary.rate_limits if result else ()
+    refused = report.on_credits and not choice.license.credits
+    limit = next((r for r in limits if r.exhausted), None)
+    if limit is None and refused and limits:
+        limit = limits[-1]  # the plan window that ran out: its reset is when the license opens again
+    exhaustion = "usage_credits" if refused else cls.exhaustion if isinstance(cls, Classified) else "none"
     return {
         "at": at,
         "run": ctx.run,
@@ -174,9 +182,10 @@ def _row(node: Node, ctx: Context, choice: Pick, report: AgentReport, *, at: flo
         "state": report.state,
         "verdict": report.verdict,
         "reason": report.reason,
-        "exhaustion": cls.exhaustion if isinstance(cls, Classified) else "none",
+        "exhaustion": exhaustion,
+        "on_credits": report.on_credits,
         "window": limit.window if limit else None,
-        "resets_at": report.resets_at,
+        "resets_at": limit.resets_at if limit else report.resets_at,
         "input": report.usage.input,
         "cached": report.usage.cached,
         "output": report.usage.output,

@@ -71,7 +71,7 @@ def play(kind: str, tmp_path: Path, ledger: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    return routed(Routes((License(kind, kind, {"mid": Choice("m1")}),)), ledger)
+    return routed(Routes((License(kind, kind, {"mid": (Choice("m1"),)}),)), ledger)
 
 
 def _scenario(ctx: Context, name: str) -> None:
@@ -118,6 +118,6 @@ def test_an_agent_that_cannot_run_in_the_projects_place_is_not_started(
 def test_an_unknown_agent_in_the_routes_fails_the_node_with_its_name(node: Node, ctx: Context, kind: str) -> None:
     if kind != "claude":
         pytest.skip("one case, not one per agent")
-    outcome = routed(Routes((License("g", "gemini", {"mid": Choice("m1")}),)))(node, ctx)
+    outcome = routed(Routes((License("g", "gemini", {"mid": (Choice("m1"),)}),)))(node, ctx)
     assert not outcome.ok
     assert "no agent 'gemini'" in outcome.output

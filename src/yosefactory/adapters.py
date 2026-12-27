@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Literal
 
 from any_agent import (
     AttemptResult,
-    ClaudeHarness,
     CodexAccess,
     CodexApproval,
     CodexHarness,
@@ -28,6 +27,8 @@ from any_agent import (
     finish_attempt,
     run,
 )
+
+from yosefactory.credits import CreditsAwareClaude
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -61,6 +62,7 @@ class Launch:
     stop: Callable[[], bool] | None = None
     live: LiveSink | None = None
     hooks: RunHooks | None = None
+    credits: bool = True  # False: stop at the first report that the plan bills usage credits (only Claude Code reports it)
     codex_sandbox: str = ""  # Codex's own word for a sandboxed place (read-only | workspace-write); empty = workspace-write
 
 
@@ -126,6 +128,7 @@ class AgentReport:
     model: str = ""
     harness_version: str = ""
     seconds: float = 0.0
+    on_credits: bool = False  # the plan billed usage credits during this launch
     raw: AttemptResult | None = field(default=None, repr=False, compare=False)  # any-agent's own result, for a caller's ledger
 
     @property
@@ -169,7 +172,14 @@ class Adapter:
             harness = self.harness(env, Path(scratch))
             inputs = self.inputs(launch, place, env, exe or self.exe)
             stop, began = launch.stop, time.monotonic()
-            gone = (lambda: (_STOP, "the factory asked the run to stop") if stop() else None) if stop else None
+
+            def gone() -> tuple[str, str] | None:
+                if stop is not None and stop():
+                    return _STOP, "the factory asked the run to stop"
+                if not launch.credits and getattr(harness, "on_credits", False):
+                    return "credit", "the plan began billing usage credits and this license does not allow them"
+                return None
+
             result = finish_attempt(
                 harness,
                 lambda: run(
@@ -177,7 +187,8 @@ class Adapter:
                 ),
                 env,
             )
-            return replace(self.report(result, harness.evidence), seconds=round(time.monotonic() - began, 3), raw=result)
+            billed = getattr(harness, "on_credits", False) is True
+            return replace(self.report(result, harness.evidence), seconds=round(time.monotonic() - began, 3), raw=result, on_credits=billed)
 
     def report(self, result: AttemptResult, evidence: Evidence | None = None) -> AgentReport:
         """Pure: any-agent's result (and the stream evidence, when the caller has it) as the factory's one shape."""
@@ -341,7 +352,7 @@ ADAPTERS: Mapping[str, Adapter] = {
             exe="claude",
             keep=("XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"),
             places=("direct", "sandbox"),
-            harness=lambda env, scratch: ClaudeHarness(env=env),  # noqa: ARG005
+            harness=lambda env, scratch: CreditsAwareClaude(env=env),  # noqa: ARG005
             inputs=_claude,
             cost=_reported_cost,
         ),

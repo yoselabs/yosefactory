@@ -1,0 +1,40 @@
+{
+  "slug": "any-markdown-unclosed-wikilink",
+  "repo": "yoselabs/shelf",
+  "package": "any-markdown",
+  "base": "ddc96cc8e8a706c36f7545253f018438d9384473",
+  "solution": "ffaa7cc0cbeeffabad9891684172b696e094056e",
+  "solution_subject": "fix(any-markdown): a link after an unclosed [[x| opener is not swallowed into it (a2kay-6g7p.9)",
+  "solution_date": "2026-10-16",
+  "task": "In any-markdown, a wikilink that follows an unclosed `[[x|` opener is lost. For the text `broken [[x|never closed, then [[real|Name]] and [[also]].` the document reports the links `x` and `also`: the unclosed opener swallows the real link `[[real|Name]]` into a bogus link anchored `x`. Expected: `Markdown(text).wikilinks` yields the anchors `real` and `also`, and `replace_wikilinks` rewrites only those two and leaves the broken `[[x|never closed, then ` text as it is.",
+  "interface": "No new names. Existing public API: any_markdown.Markdown(text).wikilinks / .replace_wikilinks(fn).text.",
+  "kind": "bug fix",
+  "difficulty_guess": "easy",
+  "size": {
+    "files": 1,
+    "lines_added": 1,
+    "lines_removed": 1,
+    "class": "tiny",
+    "source_only": {
+      "files": 1,
+      "lines_added": 1,
+      "lines_removed": 1
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 6,
+      "lines_removed": 0
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/any-markdown/tests/test_any_markdown.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/any-markdown/src python -m pytest -c /dev/null --rootdir packages/any-markdown --confcutdir packages/any-markdown -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-markdown/tests/test_any_markdown.py",
+  "expected": {
+    "base": "1 failed, 30 passed in 0.17s | exit=1 wall=1s",
+    "solution": "31 passed in 0.16s | exit=0 wall=2s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins (tools.blueprint_fitness, test budget, filterwarnings=error) that need the full `uv sync` toolchain and differ across history. Validated with pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0 on Linux x86_64. Install: `uv pip install pytest pytest-asyncio markdown-it-py mdit-py-plugins`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

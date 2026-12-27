@@ -1,0 +1,37 @@
+{
+  "slug": "plan-runner",
+  "repo": "yoselabs/yosefactory",
+  "base": "ded3ecc3a74f3abe59b0ecb354a4f07a7a74ef33",
+  "solution": "1867684bbacb836a779a8759294fc86dc9a13b49",
+  "task": "Add `yosefactory.runner` with `async run_plan(plan, *, task, run_id, pool, base, journal, guard, executors) -> RunResult`. It runs a compiled any-workflow `Plan` in a slot leased from the slot `Pool` at `base` (lease label = run id) and releases the slot however the run ends. Each node is run by `executors[node.exec]`, a callable `(node, Context) -> Outcome`, where `Outcome(ok, output)` and `Context(task, slot, outputs, feedback, attempt)`: `outputs` maps finished node ids to their output and `attempt` starts at 1. Every node that ran is appended to the any-pipeline `journal` under `run_id` with the given `guard` (if the guard raises, the run stops and nothing is journaled), and running again with the same run id reads finished nodes back instead of running them. A failing node with a `retry` sends the run back to its `goto` node with the failure output as `feedback` while tries remain; the same failure output twice in a row ends the run with state `stuck`, running out of tries ends it `failed` with `RunResult.failed_node` set, otherwise the state is `done`, and nodes marked `final` run even after a failure. A plan that uses `when` or `foreach`, or names an `exec` with no executor, raises `UnsupportedError` before anything starts.",
+  "kind": "feature (new module)",
+  "size": {
+    "files": 2,
+    "lines_added": 325,
+    "lines_removed": 0
+  },
+  "size_class": "large",
+  "size_source_only": {
+    "files": 1,
+    "lines_added": 143,
+    "lines_removed": 0
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 182,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/test_runner.py"
+  ],
+  "check_command": "uv run --frozen pytest -p no:cacheprovider tests/test_runner.py",
+  "setup_notes": "Python 3.12+, uv >= 0.13. Run `uv sync --frozen` in the checkout first: it installs the commit's own uv.lock, whose shelf packages (any-workflow, any-pipeline, any-lease, any-fence, sqlite-journal, gate-runner, ...) come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache. Tests use real git in tmp dirs; no model calls, no bd/gitleaks/shellcheck. The base has no yosefactory/runner.py, so the hidden test fails at collection (ModuleNotFoundError, 0 tests run) rather than test by test. Builds on yosefactory.slots.Pool and the any-workflow / any-pipeline / sqlite-journal / any-fence packages already installed on the base.",
+  "solution_subject": "Runner: run a workflow plan in a leased slot, journal each node, retry back to earlier nodes (yosefactory-yef.2)",
+  "validated": true,
+  "validation": {
+    "base_exit": "2",
+    "base_summary": "1 error",
+    "solution_exit": "0",
+    "solution_summary": "7 passed"
+  }
+}

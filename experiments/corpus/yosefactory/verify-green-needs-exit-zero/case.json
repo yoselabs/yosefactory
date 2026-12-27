@@ -1,0 +1,37 @@
+{
+  "slug": "verify-green-needs-exit-zero",
+  "repo": "yoselabs/yosefactory",
+  "base": "4d5d04f315c83f54fbf7130b9f1a78e81f1d0629",
+  "solution": "b7d10e725b8edae02dd038f022bf78f20edfada7",
+  "task": "The gate verification step (`yosefactory.verify`) reports a run as green whenever the gate's summary.json has state `ok`. That is wrong in two ways: the gate command can still exit non-zero after writing an ok summary (some checks run after the summarized steps), and a summary can say `ok` while one of its steps is marked failed. A result must be green (`GateResult.ok`) only when the summary is ok, no step failed, and the gate command exited 0; `verify()` already gets the exit code back from its `spawn` callable and must stop ignoring it. When the exit code is the only thing wrong, `failure_report()` must say so and contain the text `exit <code>`, for example `exit 1`.",
+  "kind": "bug_fix",
+  "size": {
+    "files": 2,
+    "lines_added": 31,
+    "lines_removed": 5
+  },
+  "size_class": "tiny",
+  "size_source_only": {
+    "files": 1,
+    "lines_added": 10,
+    "lines_removed": 5
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 21,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/test_verify.py"
+  ],
+  "check_command": "uv run --frozen pytest -p no:cacheprovider tests/test_verify.py",
+  "setup_notes": "Python 3.12+, uv >= 0.13. Run `uv sync --frozen` in the checkout first: it installs the commit's own uv.lock, whose shelf packages (any-workflow, any-pipeline, any-lease, any-fence, sqlite-journal, gate-runner, ...) come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache. Tests use real git in tmp dirs; no model calls, no bd/gitleaks/shellcheck.",
+  "solution_subject": "Fix D2: a gate is green only with an ok summary, no failed step and exit 0",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "2 failed, 5 passed",
+    "solution_exit": "0",
+    "solution_summary": "7 passed"
+  }
+}

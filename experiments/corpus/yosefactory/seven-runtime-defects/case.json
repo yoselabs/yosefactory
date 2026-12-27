@@ -1,0 +1,40 @@
+{
+  "slug": "seven-runtime-defects",
+  "repo": "yoselabs/yosefactory",
+  "base": "4ed617decf1e0aab1827fde489a7fc1c811b909f",
+  "solution": "4d5d04f315c83f54fbf7130b9f1a78e81f1d0629",
+  "task": "The first real runs showed seven defects; fix each. (1) The gate runner writes a failed step's status as `FAIL`, but the summary reader only recognises lower case, so a red gate reaches the repair feedback empty. (2) When a node is retried, attempts two and three get the same journal key, so a resumed run reads the second attempt back instead of running the third. (3) There is no way to cap what an agent node may spend: `Context` needs a `budget_usd` that the agent executor passes to the CLI as `--max-budget-usd <n>`, and `run_plan` and `yose run` need to accept it. (4) A prompt carries the output of every finished node; it must carry only the outputs of the nodes this node depends on. (5) After a retry goes back to an earlier node, the outputs of the nodes being re-run are still handed on, and `RunResult.failed_node` names a node even when a retry recovered: it must be the node that stopped the run, or empty. (6) A long failure from an agent run is cut from the front, losing its state and reason: the output must still start with `failed` and stay within 4000 characters. (7) The shell executor fills `{task}`, `{slot}` and `{run}` one after another, so a placeholder written inside the task text is filled in again; fill them in a single pass.",
+  "kind": "bug_fix (seven defects in one change)",
+  "size": {
+    "files": 9,
+    "lines_added": 220,
+    "lines_removed": 21
+  },
+  "size_class": "medium",
+  "size_source_only": {
+    "files": 5,
+    "lines_added": 57,
+    "lines_removed": 17
+  },
+  "size_tests_only": {
+    "files": 4,
+    "lines_added": 163,
+    "lines_removed": 4
+  },
+  "hidden_tests": [
+    "tests/test_agent.py",
+    "tests/test_executors.py",
+    "tests/test_runner.py",
+    "tests/test_verify.py"
+  ],
+  "check_command": "uv run --frozen pytest -p no:cacheprovider tests/test_agent.py tests/test_executors.py tests/test_runner.py tests/test_verify.py",
+  "setup_notes": "Python 3.12+, uv >= 0.13. Run `uv sync --frozen` in the checkout first: it installs the commit's own uv.lock, whose shelf packages (any-workflow, any-pipeline, any-lease, any-fence, sqlite-journal, gate-runner, ...) come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache. Tests use real git in tmp dirs; no model calls, no bd/gitleaks/shellcheck. tests/test_agent.py puts a fake `claude` shell script on PATH; no model is called. tests/test_executors.py is new in the solution; the other three files extend existing ones (14 of the 22 tests already pass on the base). The ticket is longer than six sentences because it is a list of seven separate defects; the `yose run` CLI flag for the budget is part of the solution but no hidden test covers it.",
+  "solution_subject": "Fix seven runtime defects: gate failure casing, attempt keys, stale outputs, budget cap, prompt growth, failure text, pl",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "8 failed, 14 passed",
+    "solution_exit": "0",
+    "solution_summary": "22 passed"
+  }
+}
