@@ -3,7 +3,8 @@
 # Red on base needs no second run: the frozen paths (tests included) are byte-identical to the commit that was red.
 NODE=proof
 . "$(dirname "$0")/lib.sh"
-repro="$(cat "$R/repro")"
+repro="$(commit_of repro)"
+kept repro.txt
 scope "$repro" "$@"
 run_tests "$R/repro.txt"
 summary="$(printf '%s\n' "$out" | tail -n 1)"
@@ -12,6 +13,6 @@ if printf '%s' "$summary" | grep -qE 'failed|error|skipped|xfailed|xpassed|desel
     die "every reproduction test must pass, none skipped; got: $summary" "$out"
 fi
 git diff --cached --quiet HEAD || git commit -q -m "$(title)" -m "Green on the tests that were red at $repro. Made by yose run."
-git rev-parse HEAD >"$R/verified"
-note pass "$(cat "$R/verified")"
-echo "proof: $summary; red at $repro, green at $(cat "$R/verified")"
+give verified "$(git rev-parse HEAD)"
+note pass "$(git rev-parse HEAD)"
+finish "proof: $summary; red at $repro, green at $(git rev-parse HEAD)"

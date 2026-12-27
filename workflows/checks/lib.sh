@@ -1,5 +1,7 @@
 # Shared by the check scripts; sourced, never run. A script sets NODE first.
-# Receipts (what was proven, on which commit) live in the slot's own git dir: outside the tree, so `git add` and `git clean` never see them.
+# Receipts (what was proven, on which commit) are kept by the runner, not in a file: a check prints them (`give`, `finish`), the runner
+# journals them outside the slot and hands them to every later check in YOSE_RECEIPTS (`receipt`). The worker is never told and has
+# nothing to edit. Files too big for that stay under $R (the slot's git dir) and are held by their digest (`keep`, `kept`).
 set -euo pipefail
 # No bytecode cache: Python trusts a cached file when the source has the same size and the same second of mtime, so a fast
 # same-length edit (a - b to a + b) would be judged by the old code.
@@ -9,6 +11,53 @@ export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/de
 # Files that change what the tests or the gate do, wherever a workflow freezes anything. Matched without regard to case.
 ALWAYS_FROZEN=(conftest.py pytest.ini tox.ini setup.cfg sitecustomize.py usercustomize.py uv.toml ruff.toml .ruff.toml)
 R="$(git rev-parse --absolute-git-dir)/yose"
+
+GIVEN=()
+
+# give <key> <value>: a receipt for the checks after this one. Printed by `finish`.
+give() { GIVEN+=("$1"$'\t'"$2"); }
+
+# finish <summary>: end a passing check. The receipts go after a marker line, so nothing printed earlier (test output, file
+# names, a report: all text the worker controls) can pass for one; the runner reads only what follows the last marker.
+finish() {
+    printf -- '--- receipts ---\n'
+    [ "${#GIVEN[@]}" -eq 0 ] || printf 'receipt\t%s\n' "${GIVEN[@]}"
+    printf '%s\n' "$1"
+    exit 0
+}
+
+_receipt() { python3 -c 'import json, os, sys
+value = json.loads(os.environ.get("YOSE_RECEIPTS") or "{}").get(sys.argv[1])
+sys.exit(1) if value is None else print(value)' "$1"; }
+
+# receipt <key>: what an earlier check of this run recorded, as the runner kept it. Use it as `x="$(receipt key)"`.
+receipt() {
+    _receipt "$1" && return
+    note fail "no receipt $1"
+    echo "$NODE: no receipt '$1': the check that records it has not passed in this run (checks only work inside yose run)" >&2
+    exit 1
+}
+
+has_receipt() { _receipt "$1" >/dev/null; }
+
+# commit_of <key>: that receipt, checked against git: it names a commit of this repository that HEAD descends from.
+commit_of() {
+    local value
+    value="$(receipt "$1")" || exit 1
+    if ! git cat-file -e "$value^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$value" HEAD; then
+        note fail "receipt $1 is not in history"
+        echo "$NODE: the recorded $1 commit $value is not an ancestor of HEAD: history was rewritten after it was checked" >&2
+        exit 1
+    fi
+    printf '%s\n' "$value"
+}
+
+# keep <file under $R>: hold a file by its digest. kept <file>: it is still the file that was held, or the check stops.
+keep() { give "$1" "$(sha256sum "$R/$1" | cut -d' ' -f1)"; }
+kept() {
+    [ -f "$R/$1" ] && [ "$(sha256sum "$R/$1" | cut -d' ' -f1)" = "$(receipt "$1")" ] ||
+        die "$1, recorded by an earlier check, is missing or was changed since; nothing can be judged against it"
+}
 
 note() { mkdir -p "$R" && printf '%s\t%s\t%s\n' "$NODE" "$1" "$2" >>"$R/ledger.tsv"; }
 

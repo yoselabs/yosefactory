@@ -97,6 +97,7 @@ class Context:
     events: EventLog | None = None
     place: Place = field(default_factory=Place)
     home: Path | None = None
+    receipts: Mapping[str, str] = field(default_factory=dict)  # what earlier checks recorded (``flow.receipts``), for the next check
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -239,7 +240,11 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = await _execute(executors[node.exec], node, replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt))
+            outcome = await _execute(
+                executors[node.exec],
+                node,
+                replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt, receipts=flow.receipts(plan, outputs)),
+            )
             if outcome.wait_until is not None:
                 return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)

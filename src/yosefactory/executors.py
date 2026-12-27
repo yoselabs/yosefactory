@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -40,7 +41,7 @@ def shell(node: Node, ctx: Context) -> Outcome:
         except VerifyError as err:  # no verdict is a failed node with the cause, never an exception out of the run
             return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
         return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
-    env = env_for("tool", os.environ)
+    env = {**env_for("tool", os.environ), "YOSE_RECEIPTS": json.dumps(dict(ctx.receipts))}  # the checks' receipts, from the journal
     started = time.monotonic()
     code, output = proc.run(argv, ctx.slot, env=env, timeout=node.timeout_s, slot=ctx.slot)
     if ctx.events:
