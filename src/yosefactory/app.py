@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import time
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,7 @@ from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes
 from yosefactory.runner import check_run_id, recorded_slot, run_plan
+from yosefactory.serve.hooks import RunRecord, StoppedError, stoppable
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import VerifyError, failure_report, verify
 
@@ -205,6 +207,7 @@ class _Setup:
     state: Path
     place: Place
     home: Path
+    workflow: str = ""
 
 
 def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:
@@ -227,25 +230,35 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
         state=state,
         place=place,
         home=Path(workflow).resolve().parent,
+        workflow=str(Path(workflow).resolve()),
     )
 
 
 async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str, budget_usd: float | None) -> Plain:
     claim = setup.fence.take(run_id, "yose")  # only after the live check: sooner would cut a live run of this id off from its journal
-    result = await run_plan(
-        setup.plan,
-        task=task,
-        run_id=run_id,
-        pool=pool,
-        base=base,
-        journal=setup.journal,
-        guard=lambda: setup.fence.check(claim),
-        executors={"shell": shell, "prompt": setup.prompt},
-        budget_usd=budget_usd,
-        events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
-        place=setup.place,
-        home=setup.home,
-    )
+    record = RunRecord(setup.root, run_id)  # the run's own account of itself in its event file, which the UI server reads
+    await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd))
+    try:
+        result = await run_plan(
+            setup.plan,
+            task=task,
+            run_id=run_id,
+            pool=pool,
+            base=base,
+            journal=setup.journal,
+            guard=lambda: setup.fence.check(claim),
+            executors=stoppable({"shell": shell, "prompt": setup.prompt}, record),
+            budget_usd=budget_usd,
+            events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
+            place=setup.place,
+            home=setup.home,
+        )
+    except StoppedError as stopped:
+        return {"state": "stopped", "ran": [], "failed_node": str(stopped), "wake_at": None, "parked": "", "outputs": {}}
+    except Exception:
+        await asyncio.to_thread(record.end, "failed")  # no verdict from the plan: say so, so no view shows it as running
+        raise
+    await asyncio.to_thread(record.end, result.state, result.failed_node)
     return {
         "state": result.state,
         "ran": [list(r) for r in result.ran],
