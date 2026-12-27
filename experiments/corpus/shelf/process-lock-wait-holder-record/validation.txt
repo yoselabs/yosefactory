@@ -1,0 +1,130 @@
+Validation of process-lock-wait-holder-record (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf (python 3.13), Linux x86_64
+method: `git archive` of base P into an empty dir, plus ONLY the hidden test files from C; then `git archive` of C into another dir; same command on both, private --basetemp. 3 runs each.
+result: base = 3 errors in 0.55s | exit=2 wall=4s
+        solution = 17 passed in 8.58s | exit=0 wall=12s
+repeat 2: base = 3 errors in 0.16s | exit=2 wall=2s ; solution = 17 passed in 7.32s | exit=0 wall=9s
+repeat 3: base = 3 errors in 0.17s | exit=2 wall=1s ; solution = 17 passed in 7.41s | exit=0 wall=9s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+A replay from this case directory through prep.sh/score.sh is in trials/shelf/process-lock-wait-holder-record/proof.txt
+
+----- full output (last 30 lines per side, all 3 runs) -----
+base:     cba649f4c9da2aec9377947ff2fdfb21f40957d3
+solution: 874334d1db1cda0a746ff8e6c17872becbb54a3a
+hidden_tests: packages/process-lock/tests/features/lock.feature packages/process-lock/tests/test_lock_features.py packages/process-lock/tests/test_lock_processes.py packages/process-lock/tests/test_process_lock.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/process-lock/src python -m pytest -c /dev/null --rootdir packages/process-lock --confcutdir packages/process-lock -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/process-lock/tests/test_lock_features.py packages/process-lock/tests/test_lock_processes.py packages/process-lock/tests/test_process_lock.py
+
+===== run 1 base =====
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_lock_features.py:16: in <module>
+    from process_lock import Holder, LockHeldError, ProcessLock, Waiting, held, holder
+E   ImportError: cannot import name 'Holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+________________ ERROR collecting tests/test_lock_processes.py _________________
+ImportError while importing test module '/tmp/h-b/wt/process-lock-base/packages/process-lock/tests/test_lock_processes.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_lock_processes.py:14: in <module>
+    from process_lock import LockHeldError, ProcessLock, holder
+E   ImportError: cannot import name 'holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+_________________ ERROR collecting tests/test_process_lock.py __________________
+ImportError while importing test module '/tmp/h-b/wt/process-lock-base/packages/process-lock/tests/test_process_lock.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_process_lock.py:19: in <module>
+    from process_lock import holder as read_holder
+E   ImportError: cannot import name 'holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/process-lock/tests/test_lock_features.py
+ERROR packages/process-lock/tests/test_lock_processes.py
+ERROR packages/process-lock/tests/test_process_lock.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!!
+3 errors in 0.55s
+exit=2 wall=4s
+
+===== run 1 solution =====
+.................                                                        [100%]
+17 passed in 8.58s
+exit=0 wall=12s
+
+===== run 2 base =====
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_lock_features.py:16: in <module>
+    from process_lock import Holder, LockHeldError, ProcessLock, Waiting, held, holder
+E   ImportError: cannot import name 'Holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+________________ ERROR collecting tests/test_lock_processes.py _________________
+ImportError while importing test module '/tmp/h-b/wt/process-lock-base/packages/process-lock/tests/test_lock_processes.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_lock_processes.py:14: in <module>
+    from process_lock import LockHeldError, ProcessLock, holder
+E   ImportError: cannot import name 'holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+_________________ ERROR collecting tests/test_process_lock.py __________________
+ImportError while importing test module '/tmp/h-b/wt/process-lock-base/packages/process-lock/tests/test_process_lock.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_process_lock.py:19: in <module>
+    from process_lock import holder as read_holder
+E   ImportError: cannot import name 'holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/process-lock/tests/test_lock_features.py
+ERROR packages/process-lock/tests/test_lock_processes.py
+ERROR packages/process-lock/tests/test_process_lock.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!!
+3 errors in 0.16s
+exit=2 wall=2s
+
+===== run 2 solution =====
+.................                                                        [100%]
+17 passed in 7.32s
+exit=0 wall=9s
+
+===== run 3 base =====
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_lock_features.py:16: in <module>
+    from process_lock import Holder, LockHeldError, ProcessLock, Waiting, held, holder
+E   ImportError: cannot import name 'Holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+________________ ERROR collecting tests/test_lock_processes.py _________________
+ImportError while importing test module '/tmp/h-b/wt/process-lock-base/packages/process-lock/tests/test_lock_processes.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_lock_processes.py:14: in <module>
+    from process_lock import LockHeldError, ProcessLock, holder
+E   ImportError: cannot import name 'holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+_________________ ERROR collecting tests/test_process_lock.py __________________
+ImportError while importing test module '/tmp/h-b/wt/process-lock-base/packages/process-lock/tests/test_process_lock.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/process-lock/tests/test_process_lock.py:19: in <module>
+    from process_lock import holder as read_holder
+E   ImportError: cannot import name 'holder' from 'process_lock' (/tmp/h-b/wt/process-lock-base/packages/process-lock/src/process_lock/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/process-lock/tests/test_lock_features.py
+ERROR packages/process-lock/tests/test_lock_processes.py
+ERROR packages/process-lock/tests/test_process_lock.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!!
+3 errors in 0.17s
+exit=2 wall=1s
+
+===== run 3 solution =====
+.................                                                        [100%]
+17 passed in 7.41s
+exit=0 wall=9s

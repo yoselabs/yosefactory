@@ -1,0 +1,40 @@
+{
+  "slug": "lean-wire-public-is-empty",
+  "repo": "yoselabs/shelf",
+  "package": "lean-wire",
+  "base": "4769a73f4cfcbf55b6819f0972f0d06e0a442af6",
+  "solution": "762f34e7e66bbf56acfa74ddf1a50415eb0bfe7e",
+  "solution_subject": "feat(lean-wire): make is_empty public — the predicate, not just prune_dict",
+  "solution_date": "2026-08-02",
+  "task": "`lean_wire.prune_dict` drops empty values from a whole dict, but the emptiness rule itself is private. A serializer that regroups some keys under a nested object, or exempts one field from the rule, cannot say \"prune this dict\", so callers have started to write their own emptiness test next to the import, and nothing keeps the two rules the same. Expose the rule as a public predicate of the package, and make sure `prune_dict` keeps exactly the keys for which the predicate is false. The rule does not change: `None`, `\"\"`, `[]` and `{}` are empty; `0`, `False`, an empty tuple and an empty frozenset are not.",
+  "interface": "`lean_wire.is_empty(value) -> bool`, importable from the package root (`from lean_wire import is_empty`).",
+  "kind": "refactor with tests",
+  "difficulty_guess": "easy",
+  "size": {
+    "files": 8,
+    "lines_added": 52,
+    "lines_removed": 9,
+    "class": "tiny",
+    "source_only": {
+      "files": 2,
+      "lines_added": 20,
+      "lines_removed": 5
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 32,
+      "lines_removed": 1
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/lean-wire/tests/test_lean_wire.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/lean-wire/src python -m pytest -c /dev/null --rootdir packages/lean-wire --confcutdir packages/lean-wire -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/lean-wire/tests/test_lean_wire.py",
+  "expected": {
+    "base": "1 error in 1.13s | exit=2 wall=5s",
+    "solution": "23 passed in 0.54s | exit=0 wall=4s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain and differ across history. Validated with the shared venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0) on Linux x86_64, with `--basetemp <private mktemp dir>` added to the command. Install: `uv pip install pytest pytest-asyncio pydantic`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

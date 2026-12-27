@@ -1,0 +1,369 @@
+diff --git a/src/yosefactory/app.py b/src/yosefactory/app.py
+index a29251a..414f1c7 100644
+--- a/src/yosefactory/app.py
++++ b/src/yosefactory/app.py
+@@ -16,6 +16,7 @@ from sqlite_journal import SqliteJournal
+ 
+ from yosefactory.agent import agent
+ from yosefactory.bootstrap import wanted_slots
++from yosefactory.case import CASES, CasePool, capture, load, next_number, run_id, save_result
+ from yosefactory.executors import shell
+ from yosefactory.runner import run_plan
+ from yosefactory.slots import Blocked, Pool
+@@ -26,11 +27,20 @@ if TYPE_CHECKING:
+ 
+     from any_workflow import Plan
+ 
++    from yosefactory.case import Case
++
+ __all__ = ["ALIASES", "app"]
+ 
+-ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
++ALIASES = {
++    "slot_status": ("slot", "status"),
++    "workflow_plan": ("workflow", "plan"),
++    "gate_verify": ("gate", "verify"),
++    "case_capture": ("case", "capture"),
++    "case_run": ("case", "run"),
++}
+ 
+ type Plain = dict[str, object]
++type Guard = Callable[[], None]
+ 
+ 
+ class Verbs:
+@@ -85,6 +95,55 @@ class Verbs:
+             "outputs": dict(result.outputs),
+         }
+ 
++    @verbs.write(destructive=False, idempotent=False, open_world=False, title="Freeze a task at a commit as a case")
++    def case_capture(self, repo: str, task: str, ref: str = "origin/main") -> Plain:
++        """Freeze ``ref`` of ``repo`` and ``task`` as a case that can run again from the same commit and environment."""
++        path = Path(repo).resolve()
++        return dict(asdict(capture(path, ref, task, root=path / ".yose" / CASES)))
++
++    @verbs.write(destructive=False, idempotent=False, open_world=True, title="Run a workflow on a case: one trial")
++    async def case_run(self, case: str, workflow: str, repo: str, trial: int | None = None, *, budget_usd: float | None = None) -> Plain:
++        """Run ``workflow`` as one more trial of ``case``, in the case's own checkout; shared slots are not touched.
++
++        Give ``trial`` (a number from an earlier run that died) to resume that trial; leave it out for a new one.
++        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
++        """
++        root, cases, frozen, number, rid, plan, journal, guard = await asyncio.to_thread(_setup_case, workflow, repo, case, trial)
++        result = await run_plan(
++            plan,
++            task=frozen.task,
++            run_id=rid,
++            pool=CasePool(root, frozen, root=cases, number=number),
++            base=frozen.base,
++            journal=journal,
++            guard=guard,
++            executors={"shell": shell, "prompt": agent},
++            budget_usd=budget_usd,
++        )
++        out: Plain = {
++            "case": frozen.id,
++            "trial": number,
++            "run_id": rid,
++            "state": result.state,
++            "ran": [list(r) for r in result.ran],
++            "failed_node": result.failed_node,
++            "outputs": dict(result.outputs),
++        }
++        out["result"] = str(await asyncio.to_thread(save_result, cases, frozen, number, out))
++        return out
++
++
++def _setup_case(workflow: str, repo: str, case: str, trial: int | None) -> tuple[Path, Path, Case, int, str, Plan, SqliteJournal, Guard]:
++    root = Path(repo).resolve()
++    cases = root / ".yose" / CASES
++    frozen = load(case, root=cases)
++    number = trial if trial is not None else next_number(cases, frozen)
++    rid = run_id(frozen, number)
++    plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
++    fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
++    claim = fence.take(rid, "yose")
++    return root, cases, frozen, number, rid, plan, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim)
++
+ 
+ def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
+     root = Path(repo).resolve()
+diff --git a/src/yosefactory/case.py b/src/yosefactory/case.py
+index 1166aa4..a5c353a 100644
+--- a/src/yosefactory/case.py
++++ b/src/yosefactory/case.py
+@@ -10,6 +10,7 @@ from __future__ import annotations
+ 
+ import hashlib
+ import json
++import re
+ import subprocess
+ from dataclasses import asdict, dataclass
+ from typing import TYPE_CHECKING
+@@ -25,7 +26,7 @@ if TYPE_CHECKING:
+ 
+     from yosefactory.bootstrap import Run
+ 
+-__all__ = ["Case", "DriftError", "Trial", "capture", "load", "restore"]
++__all__ = ["Case", "CasePool", "DriftError", "Trial", "capture", "load", "next_number", "restore", "run_id", "save_result"]
+ 
+ CASES = "cases"
+ SLOTS = 4  # checkouts a case keeps; a trial takes the first free one
+@@ -86,14 +87,16 @@ def load(case_id: str, *, root: Path) -> Case:
+     return Case(data["id"], data["base"], data["task"], data["env"], tuple(data["inputs"]))
+ 
+ 
+-def restore(repo: Path, case: Case, *, label: str, root: Path, run: Run | None = None, git: Git = _git) -> tuple[Lease, Trial]:
++def restore(
++    repo: Path, case: Case, *, label: str, root: Path, run: Run | None = None, git: Git = _git, number: int | None = None
++) -> tuple[Lease, Trial]:
+     """Lease this case's own checkout, put it on the case's commit and prepare it; ``DriftError`` (lease released) if it differs.
+ 
+     A trial's checkout is a separate repository holding only the case's commit and what led to it, never a worktree of ``repo``: a
+     worktree shares branches and objects with the real repository, so an agent could read other trials' work or the later solution.
+     The checkout is kept between trials of the same case so installed packages stay; ignored files are not part of the check (the
+     environment is pinned by the digest of the bootstrap inputs). Untracked output and stray refs are cleared on each restore, so
+-    collect a trial's result before releasing its lease.
++    collect a trial's result before releasing its lease. ``number`` is the trial number to record (default: the next one).
+     """
+     folder = root / case.id
+     leases = Leases(folder / "leases")
+@@ -107,7 +110,7 @@ def restore(repo: Path, case: Case, *, label: str, root: Path, run: Run | None =
+             _isolate(repo, case, lease.path, git)
+             _check(case, lease.path, git)
+             ran = prepare(lease, inputs=case.inputs) if run is None else prepare(lease, run=run, inputs=case.inputs)
+-            trial = _record(folder, Trial(case.id, 0, lease.name, ran))
++            trial = _record(folder, Trial(case.id, 0, lease.name, ran), number)
+         except BaseException:
+             lease.release()
+             raise
+@@ -139,15 +142,66 @@ def _check(case: Case, path: Path, git: Git) -> None:
+         raise DriftError(found=now, expected=case.env, what="environment inputs")
+ 
+ 
+-def _record(folder: Path, trial: Trial) -> Trial:
++def _record(folder: Path, trial: Trial, number: int | None) -> Trial:
+     done = folder / "trials"
+     done.mkdir(parents=True, exist_ok=True)
+-    number = len(list(done.glob("*.json"))) + 1
+-    out = Trial(trial.case, number, trial.slot, trial.bootstrapped)
+-    (done / f"{number:03d}.json").write_text(json.dumps(asdict(out), indent=1) + "\n", encoding="utf-8")
++    n = number if number is not None else _next(done)
++    out = Trial(trial.case, n, trial.slot, trial.bootstrapped)
++    (done / f"{n:03d}.json").write_text(json.dumps(asdict(out), indent=1) + "\n", encoding="utf-8")
+     return out
+ 
+ 
++def _next(done: Path) -> int:
++    numbers = [int(p.stem) for p in done.glob("*.json") if re.fullmatch(r"\d{3,}", p.stem)]
++    return max(numbers, default=0) + 1
++
++
++def next_number(root: Path, case: Case) -> int:
++    """The number the next trial of ``case`` takes: trial records only (not results), 1 for a new case."""
++    return _next(root / case.id / "trials")
++
++
++def run_id(case: Case, number: int) -> str:
++    """The run id of one trial: different for every trial, so a journal shared by trials never answers one from another's entries."""
++    return f"case-{case.id}-{number:03d}"
++
++
++def save_result(root: Path, case: Case, number: int, result: dict[str, object]) -> Path:
++    """Write what a trial's run returned next to its record, as ``<NNN>.result.json``; returns the path."""
++    done = root / case.id / "trials"
++    done.mkdir(parents=True, exist_ok=True)
++    path = done / f"{number:03d}.result.json"
++    path.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
++    return path
++
++
++class CasePool:
++    """One trial of one case as the runner's pool: ``acquire`` restores the case, ``reacquire`` takes a dead trial's checkout back."""
++
++    def __init__(self, repo: Path, case: Case, *, root: Path, number: int, run: Run | None = None) -> None:
++        self._repo = repo
++        self._case = case
++        self._root = root
++        self._number = number
++        self._run = run
++
++    def acquire(self, base: str, *, label: str) -> Lease:
++        if base != self._case.base:
++            message = f"base {base} is not the case's commit {self._case.base}"
++            raise ValueError(message)
++        lease, _ = restore(self._repo, self._case, label=label, root=self._root, run=self._run, number=self._number)
++        return lease
++
++    def reacquire(self, name: str, *, label: str) -> Lease:
++        """Take back checkout ``name`` as it was left; ``NoFreeSlotError`` when it does not exist or is held."""
++        folder = self._root / self._case.id
++        path = folder / "slots" / name
++        held = Leases(folder / "leases").try_claim(f"case/{self._case.id}/{name}", label=label) if path.is_dir() else None
++        if held is None:
++            raise NoFreeSlotError(())
++        return Lease(name, path, held)
++
++
+ def _blob(repo: Path, commit: str, name: str) -> bytes:
+     done = subprocess.run(("git", "show", f"{commit}:{name}"), cwd=repo, check=False, capture_output=True)
+     return done.stdout if done.returncode == 0 else b""
+diff --git a/src/yosefactory/runner.py b/src/yosefactory/runner.py
+index 872bfb9..b98dd5e 100644
+--- a/src/yosefactory/runner.py
++++ b/src/yosefactory/runner.py
+@@ -9,7 +9,7 @@ from __future__ import annotations
+ import json
+ import time
+ from dataclasses import dataclass, field
+-from typing import TYPE_CHECKING
++from typing import TYPE_CHECKING, Protocol
+ 
+ from any_pipeline import Entry, Journal, fingerprint
+ 
+@@ -19,9 +19,9 @@ if TYPE_CHECKING:
+ 
+     from any_workflow import Node, Plan
+ 
+-    from yosefactory.slots import Lease, Pool
++    from yosefactory.slots import Lease
+ 
+-__all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
++__all__ = ["Context", "Executor", "LeasePool", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
+ 
+ _CAPPED = 4000
+ SLOT_NODE = "__slot__"
+@@ -50,6 +50,14 @@ class Context:
+     budget_usd: float | None = None
+ 
+ 
++class LeasePool(Protocol):
++    """What the runner needs of a pool: the shared slot ``Pool`` and a case's ``CasePool`` both fit."""
++
++    def acquire(self, base: str, *, label: str) -> Lease: ...
++
++    def reacquire(self, name: str, *, label: str) -> Lease: ...
++
++
+ type Executor = Callable[[Node, Context], Outcome]
+ 
+ 
+@@ -69,7 +77,7 @@ async def run_plan(
+     *,
+     task: str,
+     run_id: str,
+-    pool: Pool,
++    pool: LeasePool,
+     base: str,
+     journal: Journal,
+     guard: Callable[[], None],
+@@ -93,7 +101,7 @@ async def run_plan(
+         )
+ 
+ 
+-async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
++async def _lease(pool: LeasePool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
+     """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
+     fp = fingerprint(SLOT_NODE, "", run_id)
+     for entry in await journal.read(run_id):
+diff --git a/tests/test_app.py b/tests/test_app.py
+index 0e35e47..3cb94dc 100644
+--- a/tests/test_app.py
++++ b/tests/test_app.py
+@@ -70,4 +70,4 @@ async def test_slot_status_lists_a_blocked_slot_with_its_prompt(tmp_path: Path,
+ async def test_the_mcp_server_offers_the_same_verbs() -> None:
+     server = await app.server()
+     names = {tool.name for tool in await server.list_tools()}
+-    assert {"slot_status", "workflow_plan", "gate_verify"} <= names
++    assert {"slot_status", "workflow_plan", "gate_verify", "case_capture", "case_run"} <= names
+diff --git a/tests/test_case.py b/tests/test_case.py
+index f284ea2..1cfc2d5 100644
+--- a/tests/test_case.py
++++ b/tests/test_case.py
+@@ -2,17 +2,27 @@
+ 
+ from __future__ import annotations
+ 
++import json
+ import os
+ import subprocess
+ from typing import TYPE_CHECKING
+ 
+ import pytest
++from any_pipeline import MemoryJournal
++from any_workflow import compile_plan
++from any_workflow import load as load_workflow
+ 
+-from yosefactory.case import DriftError, capture, load, restore
++from yosefactory.case import CasePool, DriftError, capture, load, next_number, restore, run_id, save_result
++from yosefactory.runner import Outcome, run_plan
++from yosefactory.slots import NoFreeSlotError
+ 
+ if TYPE_CHECKING:
+     from pathlib import Path
+ 
++    from any_workflow import Node, Plan
++
++    from yosefactory.runner import Context
++
+ ENV = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
+ OK = (0, "")
+ 
+@@ -96,3 +106,57 @@ def test_restore_refuses_a_case_whose_environment_inputs_changed(repo: Path, tmp
+         restore(repo, drifted, label="trial", root=tmp_path / "cases", run=lambda *_: OK)
+     lease, _ = restore(repo, case, label="trial", root=tmp_path / "cases", run=lambda *_: OK)  # the lease was released
+     lease.release()
++
++
++WORKFLOW = "schema: factory.workflow/2\nname: w\nversion: 1\nnodes:\n  - id: a\n    kind: gate\n    exec: shell\n    argv: [just, check]\n"
++
++
++def _plan() -> Plan:
++    return compile_plan(load_workflow(WORKFLOW))
++
++
++async def test_two_trials_of_a_case_run_from_its_commit_and_keep_their_own_records(repo: Path, tmp_path: Path) -> None:
++    root = tmp_path / "cases"
++    case = capture(repo, "main", "fix the bug", root=root)
++    _commit(repo, "v2")
++    journal = MemoryJournal()
++    seen: list[tuple[str, str, str]] = []
++
++    def shell(_node: Node, ctx: Context) -> Outcome:
++        seen.append((ctx.run, ctx.task, _git(ctx.slot, "rev-parse", "HEAD")))
++        return Outcome(ok=True, output="")
++
++    for _ in range(2):
++        number = next_number(root, case)
++        result = await run_plan(
++            _plan(),
++            task=case.task,
++            run_id=run_id(case, number),
++            pool=CasePool(repo, case, root=root, number=number, run=lambda *_: OK),
++            base=case.base,
++            journal=journal,
++            guard=lambda: None,
++            executors={"shell": shell},
++        )
++        save_result(root, case, number, {"state": result.state})
++    assert sorted(p.name for p in (root / case.id / "trials").iterdir()) == ["001.json", "001.result.json", "002.json", "002.result.json"]
++    assert [s[1:] for s in seen] == [(case.task, case.base)] * 2
++    assert seen[0][0] != seen[1][0]
++    assert json.loads((root / case.id / "trials" / "002.result.json").read_text(encoding="utf-8")) == {"state": "done"}
++
++
++def test_a_case_pool_refuses_another_base_and_reacquires_only_a_free_checkout_that_exists(repo: Path, tmp_path: Path) -> None:
++    root = tmp_path / "cases"
++    case = capture(repo, "main", "fix the bug", root=root)
++    pool = CasePool(repo, case, root=root, number=1, run=lambda *_: OK)
++    with pytest.raises(ValueError, match="not the case's commit"):
++        pool.acquire("0" * 40, label="t")
++    with pytest.raises(NoFreeSlotError):
++        pool.reacquire("slot-1", label="t")
++    lease = pool.acquire(case.base, label="t")
++    with pytest.raises(NoFreeSlotError):
++        pool.reacquire(lease.name, label="t")  # held
++    lease.release()
++    again = pool.reacquire(lease.name, label="t")
++    assert again.path == lease.path
++    again.release()

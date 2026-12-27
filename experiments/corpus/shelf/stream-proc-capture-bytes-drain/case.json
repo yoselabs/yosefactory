@@ -1,0 +1,41 @@
+{
+  "slug": "stream-proc-capture-bytes-drain",
+  "repo": "yoselabs/shelf",
+  "package": "stream-proc",
+  "base": "893422f400c99e3538bfa758a2413c38f879c59e",
+  "solution": "24fc84fcb3701972baa274aace81fdc58a324713",
+  "solution_subject": "fix(stream-proc): capture_bytes waits on the child, drain-bounds the pipes; capture() built on it; stdin is a subprocess value",
+  "solution_date": "2026-11-05",
+  "task": "`stream_proc.capture_bytes(argv, ...)` runs a child and returns its exact output bytes, exit code and whether it timed out. Three defects. (1) It waits for the child's pipes to close, not for the child. A child that exits normally while another process still holds its stdout or stderr open (for example `sh -c \"sleep 30 & echo hi\"`, or a helper that detached into its own session) makes the call wait for that process and can end as a timeout with exit 124. Expected: the wait is on the child. Once the child has ended its real exit code is the result, `timed_out` is false, and the pipes are read for at most `drain` more seconds, so such a holder costs `drain`, not its lifetime; output already written is returned. The timeout contract stays: at `timeout` the process tree is stopped, exit is 124, `timed_out` is true, the partial bytes are returned and no exception is raised. (2) A child that exits without reading all of a large `input` must not be an error (no broken-pipe exception, the child's exit code is returned). (3) `stdin` takes the strings `\"devnull\"` and `\"inherit\"`; it must take what `subprocess` takes instead: `subprocess.DEVNULL` (the default), `None` (inherit the caller's stdin), a file descriptor or a file object. Giving `input` together with a non-default `stdin` raises `ValueError` with a message saying to give one, not both. `capture()` (the text variant) keeps its signature and results and should share this behaviour rather than keep a second implementation.",
+  "interface": "`capture_bytes(argv, *, cwd=None, env=None, timeout=None, input=None, stdin=subprocess.DEVNULL, capture=True, grace=5.0, drain=2.0) -> CapturedBytes(exit, out, err, secs, timed_out, survivors)`; the `ValueError` message contains `not both`. No other names change.",
+  "kind": "bug fix",
+  "difficulty_guess": "hard",
+  "size": {
+    "files": 3,
+    "lines_added": 141,
+    "lines_removed": 85,
+    "class": "medium",
+    "source_only": {
+      "files": 1,
+      "lines_added": 123,
+      "lines_removed": 74
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 30,
+      "lines_removed": 16
+    },
+    "note": "files/lines count every non-test path of the solution commit (docs, catalog, lock, other packages included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/stream-proc/tests/test_capture_bytes.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/stream-proc/src:$(ls -d $PWD/packages/*/src | paste -sd:) python -m pytest -c /dev/null --rootdir packages/stream-proc --confcutdir packages/stream-proc -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/stream-proc/tests/test_capture_bytes.py",
+  "expected": {
+    "base": "8 passed, 4 failed, 0 errors in 39.43s",
+    "solution": "12 passed, 0 failed, 0 errors in 9.94s",
+    "gate_on_base": "63 passed, 5 skipped in 14.35s"
+  },
+  "setup_notes": "Shared venv /tmp/w/venv-shelf (Python 3.12.3, pytest 9.2.0, pytest-asyncio 1.5.0). No editable installs: every packages/*/src of the checkout is put on PYTHONPATH (the package under test first), because the package imports sibling shelf packages. pytest runs with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain. In check_command `python` is the venv interpreter, run from the repo root after `cp -r hidden/. <repo>/`, with `--basetemp <private mktemp dir>` added. Timing tests with real child processes (`sh`, `sleep`, the venv python): about 10 s on the solution, about 40 s on base (the bug makes it wait). Upper time bounds in the tests are 10 to 30 s; a heavily loaded machine can fail a correct solution, so do not score many copies of this case on few cores at once. POSIX only.",
+  "validated": true
+}

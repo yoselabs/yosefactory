@@ -1,0 +1,1 @@
+{"trial": "direct-stream-proc-capture-bytes-drain", "gate": {"ok": false, "summary": "1 failed, 65 passed, 5 skipped in 31.60s"}, "hidden": {"pass": true, "passed": 12, "failed": 0, "errors": 0, "seconds": 11.83, "tail": "............                                                             [100%]\n12 passed in 8.91s\n"}}

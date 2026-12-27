@@ -1,0 +1,29 @@
+Validation of layered-config-extends-load-file (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf, Linux x86_64
+method: tree of base with ONLY the hidden test files copied over from the solution, then tree of the solution; same command on both.
+run 1: base = 1 error in 0.28s | exit=2 ; solution = 10 passed in 0.20s | exit=0
+run 2: base = 1 error in 0.23s | exit=2 ; solution = 10 passed in 0.17s | exit=0
+run 3: base = 1 error in 0.29s | exit=2 ; solution = 10 passed in 0.22s | exit=0
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+base: 58936fe2965ad1838a4f9b5c2f46d6918df3acc0
+solution: 02a6f3dc2ea2dd9946aebaf5f30f14787c50abf8
+hidden_tests: packages/layered-config/tests/test_extends.py
+check_command: PYTHONPATH=$PWD/packages/layered-config/src python -m pytest -c /dev/null --rootdir packages/layered-config --confcutdir packages/layered-config -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/layered-config/tests/test_extends.py
+
+===== base, run 1 (last 60 lines) =====
+
+==================================== ERRORS ====================================
+____________________ ERROR collecting tests/test_extends.py ____________________
+packages/layered-config/tests/test_extends.py:27: in <module>
+    LAYERS = ConfigLayers(Gate, toml=Reason.TOML, default=Reason.TYPE, by_error={"extra_forbidden": Reason.UNKNOWN_KEY}, extends=Reason.EXTENDS)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: ConfigLayers.__init__() got an unexpected keyword argument 'extends'
+=========================== short test summary info ============================
+ERROR packages/layered-config/tests/test_extends.py - TypeError: ConfigLayers...
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.28s
+
+===== solution, run 1 (last 15 lines) =====
+..........                                                               [100%]
+10 passed in 0.20s

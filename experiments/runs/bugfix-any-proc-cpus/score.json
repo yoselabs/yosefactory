@@ -1,0 +1,1 @@
+{"trial": "bugfix-any-proc-cpus", "gate": {"ok": true, "summary": "88 passed in 1.72s"}, "hidden": {"pass": true, "passed": 17, "failed": 0, "errors": 0, "seconds": 2.01, "tail": ".................                                                        [100%]\n17 passed in 0.12s\n"}}

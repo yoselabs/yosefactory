@@ -1,0 +1,234 @@
+diff --git a/src/yosefactory/protocol/workspace_config.py b/src/yosefactory/protocol/workspace_config.py
+new file mode 100644
+index 0000000..7b747a3
+--- /dev/null
++++ b/src/yosefactory/protocol/workspace_config.py
+@@ -0,0 +1,52 @@
++"""A workspace's own configuration, `.factory/config.json`, read so that it refuses by default.
++
++Shape: `{"version": 1, "users": {"allowed": ["login", ...]}}`. Every problem raises
++`WorkspaceConfigError`; nothing here ever yields an empty or open allowlist, because an ungated
++board intake turns a stranger's issue into a work item.
++"""
++
++from __future__ import annotations
++
++import json
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any, Final
++
++SUPPORTED_VERSION: Final = 1
++
++
++class WorkspaceConfigError(Exception):
++    """The workspace configuration cannot be used. Never swallowed into a default."""
++
++
++@dataclass(frozen=True)
++class WorkspaceConfig:
++    version: int
++    allowed_actors: frozenset[str]
++
++
++def load(path: Path) -> WorkspaceConfig:
++    try:
++        text = path.read_text(encoding="utf-8")
++    except (OSError, UnicodeDecodeError) as exc:
++        raise WorkspaceConfigError(f"{path} cannot be read: {exc}") from exc
++    return loads(text, source=str(path))
++
++
++def loads(text: str, *, source: str = "<config>") -> WorkspaceConfig:
++    try:
++        data: Any = json.loads(text)
++    except ValueError as exc:
++        raise WorkspaceConfigError(f"{source} is not valid JSON: {exc}") from exc
++    if not isinstance(data, dict):
++        raise WorkspaceConfigError(f"{source}: expected a JSON object at the top level")
++    version = data.get("version")
++    if type(version) is not int or version != SUPPORTED_VERSION:
++        raise WorkspaceConfigError(f"{source}: unsupported version {version!r} (expected {SUPPORTED_VERSION})")
++    users = data.get("users")
++    if not isinstance(users, dict):
++        raise WorkspaceConfigError(f"{source}: 'users' must be an object")
++    allowed = users.get("allowed")
++    if not isinstance(allowed, list) or not allowed or not all(isinstance(login, str) and login for login in allowed):
++        raise WorkspaceConfigError(f"{source}: 'users.allowed' must be a non-empty list of non-empty strings")
++    return WorkspaceConfig(version=version, allowed_actors=frozenset(allowed))
+diff --git a/src/yosefactory/runtime/loop.py b/src/yosefactory/runtime/loop.py
+index a638d88..c246b50 100644
+--- a/src/yosefactory/runtime/loop.py
++++ b/src/yosefactory/runtime/loop.py
+@@ -565,8 +565,9 @@ def main(argv: Sequence[str] | None = None, *, unattended: bool = False) -> int:
+         action="append",
+         default=None,
+         metavar="LOGIN",
+-        help="A GitHub login permitted to originate board commands (repeatable). Required if "
+-        "--board-repo is given -- ingest() takes no default allowlist, since workspaces are "
++        help="A GitHub login permitted to originate board commands (repeatable). If --board-repo "
++        "is given without it, the list is read from <repo>/.factory/config.json and an unusable "
++        "file is an error -- ingest() takes no default allowlist, since workspaces are "
+         "public and an ungated intake turns a stranger's issue into a work item.",
+     )
+     parser.add_argument(
+@@ -625,12 +626,19 @@ def main(argv: Sequence[str] | None = None, *, unattended: bool = False) -> int:
+     if args.board_repo is not None:
+         from yosefactory.board.github import GitHubIssuesAdapter
+ 
+-        if not args.board_allowed_actor:
+-            parser.error("--board-allowed-actor is required (repeatable) when --board-repo is given")
++        if args.board_allowed_actor:
++            allowed_actors = frozenset(args.board_allowed_actor)
++        else:
++            from yosefactory.protocol import workspace_config
++
++            try:
++                allowed_actors = workspace_config.load(repo / ".factory" / "config.json").allowed_actors
++            except workspace_config.WorkspaceConfigError as exc:
++                parser.error(f"--board-allowed-actor not given and the workspace config cannot be used: {exc}")
+ 
+         board_config = BoardConfig(
+             adapter=GitHubIssuesAdapter(args.board_repo),
+-            allowed_actors=frozenset(args.board_allowed_actor),
++            allowed_actors=allowed_actors,
+             actor=args.board_actor,
+             poll_seconds=args.board_poll_seconds,
+         )
+diff --git a/tests/protocol/test_workspace_config.py b/tests/protocol/test_workspace_config.py
+new file mode 100644
+index 0000000..13666e8
+--- /dev/null
++++ b/tests/protocol/test_workspace_config.py
+@@ -0,0 +1,83 @@
++"""`yosefactory.protocol.workspace_config` reads a workspace's `.factory/config.json` and refuses by
++default: every problem raises, none yields an empty or open allowlist."""
++
++from __future__ import annotations
++
++import importlib
++import importlib.util
++import json
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++MODULE = "yosefactory.protocol.workspace_config"
++
++
++def _wc() -> Any:
++    assert importlib.util.find_spec(MODULE) is not None, f"{MODULE} does not exist"
++    return importlib.import_module(MODULE)
++
++
++def _doc(**over: Any) -> str:
++    base: dict[str, Any] = {"version": 1, "users": {"allowed": ["denis", "ann"]}}
++    base.update(over)
++    return json.dumps(base)
++
++
++def test_loads_returns_version_and_allowed_actors() -> None:
++    cfg = _wc().loads(_doc())
++    assert cfg.version == 1
++    assert cfg.allowed_actors == frozenset({"denis", "ann"})
++
++
++def test_load_reads_a_file(tmp_path: Path) -> None:
++    path = tmp_path / "config.json"
++    path.write_text(_doc(), encoding="utf-8")
++    assert _wc().load(path).allowed_actors == frozenset({"denis", "ann"})
++
++
++def _refuses(text: str, needle: str) -> None:
++    wc = _wc()
++    with pytest.raises(wc.WorkspaceConfigError) as info:
++        wc.loads(text)
++    assert needle in str(info.value)
++
++
++def test_a_missing_file_cannot_be_read(tmp_path: Path) -> None:
++    wc = _wc()
++    with pytest.raises(wc.WorkspaceConfigError) as info:
++        wc.load(tmp_path / "absent.json")
++    assert "cannot be read" in str(info.value)
++
++
++def test_text_that_does_not_parse_is_not_valid_json() -> None:
++    _refuses("{not json", "not valid JSON")
++
++
++def test_a_non_object_top_level_is_refused() -> None:
++    _refuses("[1, 2]", "expected a JSON object")
++
++
++@pytest.mark.parametrize("version", [None, 2, "1"])
++def test_a_missing_or_wrong_version_is_unsupported(version: object) -> None:
++    doc = {"users": {"allowed": ["denis"]}}
++    if version is not None:
++        doc["version"] = version
++    _refuses(json.dumps(doc), "unsupported version")
++
++
++@pytest.mark.parametrize("users", [None, [], "denis"])
++def test_users_must_be_an_object(users: object) -> None:
++    doc: dict[str, Any] = {"version": 1}
++    if users is not None:
++        doc["users"] = users
++    _refuses(json.dumps(doc), "'users' must be an object")
++
++
++@pytest.mark.parametrize("allowed", [None, "denis", {}, [], [""], [1], ["denis", ""], ["denis", None]])
++def test_users_allowed_must_be_a_non_empty_list_of_non_empty_strings(allowed: object) -> None:
++    users: dict[str, Any] = {}
++    if allowed is not None:
++        users["allowed"] = allowed
++    _refuses(json.dumps({"version": 1, "users": users}), "'users.allowed' must be")
+diff --git a/tests/runtime/test_loop.py b/tests/runtime/test_loop.py
+index f2ff358..7e0a9c7 100644
+--- a/tests/runtime/test_loop.py
++++ b/tests/runtime/test_loop.py
+@@ -1079,3 +1079,43 @@ def test_a_cross_repo_turn_through_the_cli_lands_the_record_and_the_commit_separ
+     workspace_log = git(workspace_repo, "log", "--format=%H")
+     assert workspace_head not in queue_log.splitlines()
+     assert queue_head not in workspace_log.splitlines()
++
++
++# workspace-config -- `--board-repo` without `--board-allowed-actor` reads <repo>/.factory/config.json
++
++def _main_capturing_board(tmp_path: Path, argv: list[str]) -> Any:
++    seen: dict[str, Any] = {}
++
++    def fake_run_loop(*a: Any, **k: Any) -> Any:
++        seen["board"] = k.get("board")
++        return loop_mod.LoopReport(steps=(), stopped=loop_mod.StopReason.MAX_ITERATIONS, spend_usd=0.0)
++
++    mp = pytest.MonkeyPatch()
++    mp.setattr(loop_mod, "run_loop", fake_run_loop)
++    try:
++        try:
++            loop_mod.main(["--max-iterations", "1", *argv, str(tmp_path)])
++        except SystemExit as exc:
++            raise AssertionError(f"main() exited {exc.code} instead of wiring the board") from exc
++    finally:
++        mp.undo()
++    return seen["board"]
++
++
++def _write_workspace_config(repo: Path, text: str) -> None:
++    (repo / ".factory").mkdir(exist_ok=True)
++    (repo / ".factory" / "config.json").write_text(text, encoding="utf-8")
++
++
++def test_board_repo_without_flag_takes_allowed_actors_from_the_workspace_config(tmp_path: Path) -> None:
++    _write_workspace_config(tmp_path, json.dumps({"version": 1, "users": {"allowed": ["ann", "bo"]}}))
++    board = _main_capturing_board(tmp_path, ["--board-repo", "o/n"])
++    assert board is not None
++    assert board.allowed_actors == frozenset({"ann", "bo"})
++
++
++def test_an_explicit_allowed_actor_flag_wins_over_the_workspace_config(tmp_path: Path) -> None:
++    _write_workspace_config(tmp_path, json.dumps({"version": 1, "users": {"allowed": ["ann"]}}))
++    board = _main_capturing_board(tmp_path, ["--board-repo", "o/n", "--board-allowed-actor", "zed"])
++    assert board.allowed_actors == frozenset({"zed"})
++

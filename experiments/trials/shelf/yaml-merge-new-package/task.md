@@ -1,0 +1,7 @@
+Create a new shelf package `yaml-merge` (`packages/yaml-merge`, import name `yaml_merge`, built on ruamel.yaml) with one function, `merge_into(existing, payload)`. The problem: dumping a plain dict (a `model_dump()`) over a hand-written YAML config replaces the author's file, so comments, blank lines and key order are gone. `merge_into` takes the document as ruamel's round-trip loader read it and the payload, and returns what to dump: values come from the payload, everything else from the document. Comments above a key and at the end of its line survive, blank lines and the author's key order are kept, a new key is appended, a key the payload no longer has is removed together with the comment above it, and nested mappings are merged the same way. List entries are paired by identity (the first of `name`, `id`, `key` that every entry of both lists has), otherwise by position, so a comment travels with its entry; an entry the payload dropped is gone. If `existing` is not a mapping the payload is returned as it is, and the payload is never mutated.
+
+## Interface
+
+- Package directory `packages/yaml-merge`, sources under `packages/yaml-merge/src/yaml_merge/`, tests under `packages/yaml-merge/tests/`.
+- `yaml_merge.merge_into(existing: object, payload: Mapping) -> object`, importable as `from yaml_merge import merge_into`.
+- `existing` is what `ruamel.yaml.YAML(typ="rt").load(...)` returned; the result is dumped with `ruamel.yaml.YAML(typ="rt")`.

@@ -1,0 +1,1 @@
+reproduce attempt 1: wrote 6 tests in tests/test_case.py (red on assertions). One test used pytest.raises(match='') which warns-as-error so was unsatisfiable; fixed in attempt 2 (conductor-detected in fix stage).

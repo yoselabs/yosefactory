@@ -1,0 +1,41 @@
+{
+  "slug": "task-spec-linked-files",
+  "repo": "yoselabs/shelf",
+  "package": "task-spec",
+  "base": "172b805a6c6107d677f2e964803f43c331bff3a5",
+  "solution": "318353aa0eaa9387b4d189bb2d2a0fa50363438a",
+  "solution_subject": "task-spec: linked-file checks, orphan docs/tasks folders (shelf-9zhu.12)",
+  "solution_date": "2026-12-02",
+  "task": "task-spec lints tracker tasks (`task-spec lint one <id>`, `task-spec lint scan`, `task-spec queue`). Long specs live in files the task body links: `docs/tasks/<task-id>/...` for a task's own spec folder and `docs/adr/...` for decisions. Nothing checks those links today, so a task can point at a file that was never committed. Add linked-file rules, computed from the set of paths committed on the repository's default branch (`main`, else `master`; a file only in the working tree or on another branch does not count; a folder that is not a repository has none). Per task: a linked `docs/tasks/` or `docs/adr/` path that is not on the default branch is a finding (`linked-file-untracked`, for an agent to fix); a link into another task's folder is a finding (`linked-folder-id`, agent) instead of the untracked one; when the task's own folder has committed files but the body links none of them, that is a finding (`folder-unlinked`, mechanical); every committed file in the task's own folder that is evidence rather than a spec (a `.log` file, or a file or folder whose name starts with `evidence`, any case) is a finding (`evidence-committed`, agent). A path mentioned in prose or in backticks counts as a link, a sentence's closing full stop is not part of it, and task ids may contain dots. Per repository: a committed `docs/tasks/<id>/` folder whose id is no task at all, closed tasks counted as existing, is a finding (`orphan-task-folder`, for the owner), reported under that id. `lint one` and the finding counts of `queue` include the per-task file rules; `lint scan` includes them and, for every repository it scanned, the orphan rule; `lint one` never reports orphans. Findings keep the existing shape, output and exit codes.",
+  "interface": "New module `task_spec.files`: `lint_files(task: Task, repo: str, tracked: Collection[str]) -> list[Finding]` and `lint_orphans(repo: str, tracked: Collection[str], task_ids: Collection[str]) -> list[Finding]` (sorted by folder; `Finding.task` is the folder's id, `fix` is not empty). New module `task_spec.git`: `tracked_files(root: Path) -> frozenset[str]` (repo-relative paths on the default branch; empty outside a repository). `task_spec.cli.main(argv, runner=..., cwd=..., workspaces=..., tracked=tracked_files)` and `build_cli` take `tracked: Callable[[Path], frozenset[str]]`, called with a repository root. Rule names and remedies: `linked-file-untracked` (`Remedy.AGENT`, the path is in `why`), `linked-folder-id` (`Remedy.AGENT`), `folder-unlinked` (`Remedy.MECHANICAL`), `evidence-committed` (`Remedy.AGENT`), `orphan-task-folder` (`Remedy.OWNER`). The tracker runner answers a `list` call with every task it was asked for as JSON rows that carry `id` and `status`.",
+  "kind": "feature",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 4,
+    "lines_added": 150,
+    "lines_removed": 8,
+    "class": "medium",
+    "source_only": {
+      "files": 4,
+      "lines_added": 150,
+      "lines_removed": 8
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 139,
+      "lines_removed": 0
+    },
+    "note": "files/lines count every non-test path of the solution commit (docs, catalog, lock, other packages included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/task-spec/tests/test_task_spec_files.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/task-spec/src:$(ls -d $PWD/packages/*/src | paste -sd:) python -m pytest -c /dev/null --rootdir packages/task-spec --confcutdir packages/task-spec -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/task-spec/tests/test_task_spec_files.py",
+  "expected": {
+    "base": "0 passed, 0 failed, 1 errors in 1.17s",
+    "solution": "15 passed, 0 failed, 0 errors in 1.77s",
+    "gate_on_base": "37 passed in 0.41s"
+  },
+  "setup_notes": "Shared venv /tmp/w/venv-shelf (Python 3.12.3, pytest 9.2.0, pytest-asyncio 1.5.0). No editable installs: every packages/*/src of the checkout is put on PYTHONPATH (the package under test first), because the package imports sibling shelf packages. pytest runs with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain. In check_command `python` is the venv interpreter, run from the repo root after `cp -r hidden/. <repo>/`, with `--basetemp <private mktemp dir>` added. Needs a `git` binary: two tests build a real temporary repository (no network). task-spec imports the sibling package verb-cli.",
+  "validated": true
+}

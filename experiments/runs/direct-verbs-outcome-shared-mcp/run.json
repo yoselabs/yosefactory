@@ -1,0 +1,4 @@
+{"trial":"direct-verbs-outcome-shared-mcp","arm":"direct","repo":"shelf","slug":"verbs-outcome-shared-mcp","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"implement","attempt":1,"start_utc":"2026-12-27T13:15:05Z","seconds":null,"result":"scope ok, gate ok","usage":null}],
+"total_seconds":null,"stage_isolation":false,"prep_seconds":1,"base":"f16e8a19abe76281be85cfed9a1b62710a7d4650","final_commit":"fbefea21251c5ca58248c1bf8bfd7db8e492cecf","changed_lines":346,"gate_ok":true,
+"notes":"No Agent tool; stages done by conductor. Tests run with --noconftest, PYTHONPATH=packages/*/src and a private pytest ini (root conftest needs blueprint). No forbidden places read."}

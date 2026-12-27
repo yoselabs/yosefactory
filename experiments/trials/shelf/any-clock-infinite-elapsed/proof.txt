@@ -1,0 +1,23 @@
+proof for any-clock-infinite-elapsed (2026-12-27T12:40:39Z); real output, commands run from the trial directory
+
+$ bash prep.sh /tmp/h-b/proof/any-clock-infinite-elapsed/base
+ready
+(prep took 3.299599261 s)
+$ git -C base log --oneline | wc -l ; git -C base remote ; git -C base status --short | wc -l
+1 commit(s); remotes: []; dirty files: 0
+
+$ bash gate.sh /tmp/h-b/proof/any-clock-infinite-elapsed/base
+{"ok": true, "summary": "33 passed in 0.31s"}
+
+$ bash score.sh /tmp/h-b/proof/any-clock-infinite-elapsed/base        # expected pass:false
+{"pass": false, "passed": 32, "failed": 1, "errors": 0, "seconds": 3.35, "tail": "ID NOT RAISE ValueError\n\npackages/any-clock/tests/test_phase_clock.py:283: Failed\n=========================== short test summary info ============================\nFAILED packages/any-clock/tests/test_phase_clock.py::test_elapsed_must_be_a_finite_non_negative_number[inf]\n1 failed, 32 passed in 0.14s\n"}
+
+$ bash prep.sh /tmp/h-b/proof/any-clock-infinite-elapsed/sol --at solution
+ready
+(prep took 3.045703130 s)
+
+$ bash score.sh /tmp/h-b/proof/any-clock-infinite-elapsed/sol         # expected pass:true
+{"pass": true, "passed": 33, "failed": 0, "errors": 0, "seconds": 3.53, "tail": ".................................                                        [100%]\n33 passed in 0.15s\n"}
+
+$ bash gate.sh /tmp/h-b/proof/any-clock-infinite-elapsed/sol          # the gate on the solution tree, for reference
+{"ok": true, "summary": "34 passed in 0.19s"}

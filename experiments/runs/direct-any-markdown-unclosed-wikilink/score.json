@@ -1,0 +1,1 @@
+{"trial": "direct-any-markdown-unclosed-wikilink", "gate": {"ok": true, "summary": "92 passed in 2.56s"}, "hidden": {"pass": true, "passed": 31, "failed": 0, "errors": 0, "seconds": 5.0, "tail": "...............................                                          [100%]\n31 passed in 1.41s"}}

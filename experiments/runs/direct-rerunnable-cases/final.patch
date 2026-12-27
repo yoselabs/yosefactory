@@ -1,0 +1,272 @@
+diff --git a/src/yosefactory/bootstrap.py b/src/yosefactory/bootstrap.py
+index 8f1bb4d..4056b14 100644
+--- a/src/yosefactory/bootstrap.py
++++ b/src/yosefactory/bootstrap.py
+@@ -13,7 +13,7 @@ if TYPE_CHECKING:
+ 
+     from yosefactory.slots import Lease
+ 
+-__all__ = ["BOOTSTRAP", "BootstrapError", "prepare", "wanted_slots"]
++__all__ = ["BOOTSTRAP", "INPUTS", "BootstrapError", "digest", "prepare", "wanted_slots"]
+ 
+ BOOTSTRAP = ("just", "bootstrap")
+ COUNT = ("just", "--evaluate", "yose_slots")
+@@ -50,7 +50,7 @@ def prepare(lease: Lease, *, run: Run = _run, inputs: tuple[str, ...] = INPUTS)
+     is the one recorded when bootstrap last succeeded; a change of either runs it again. A failure records nothing.
+     """
+     marker = lease.path.parent / f"{lease.name}.ready"
+-    fingerprint = _digest(lease.path, inputs)
++    fingerprint = digest(lambda name: _read(lease.path / name), inputs)
+     if marker.exists() and json.loads(marker.read_text(encoding="utf-8")).get("inputs") == fingerprint:
+         return False
+     code, output = run(BOOTSTRAP, lease.path)
+@@ -60,9 +60,13 @@ def prepare(lease: Lease, *, run: Run = _run, inputs: tuple[str, ...] = INPUTS)
+     return True
+ 
+ 
+-def _digest(root: Path, inputs: tuple[str, ...]) -> str:
++def _read(path: Path) -> bytes:
++    return path.read_bytes() if path.is_file() else b""
++
++
++def digest(read: Callable[[str], bytes], inputs: tuple[str, ...] = INPUTS) -> str:
++    """The digest of ``inputs`` as ``read`` returns them (empty bytes for a missing file): the one the ready marker records."""
+     h = hashlib.sha256()
+     for name in inputs:
+-        path = root / name
+-        h.update(name.encode() + b"\0" + (path.read_bytes() if path.is_file() else b"") + b"\0")
++        h.update(name.encode() + b"\0" + read(name) + b"\0")
+     return h.hexdigest()
+diff --git a/src/yosefactory/case.py b/src/yosefactory/case.py
+new file mode 100644
+index 0000000..531f966
+--- /dev/null
++++ b/src/yosefactory/case.py
+@@ -0,0 +1,116 @@
++"""Re-runnable cases: a task frozen at a commit, so an experiment can start again from an identical place.
++
++A case is the commit a ref pointed to, the task text, and the digest of the files slot bootstrap reads at that commit. Its id is
++derived from those three only. ``restore`` leases a slot at the case, refuses one that drifted, and numbers each use as a trial.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import subprocess
++from dataclasses import asdict, dataclass
++from typing import TYPE_CHECKING
++
++from yosefactory import bootstrap
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++    from yosefactory.slots import Lease, Pool
++
++__all__ = ["Case", "DriftError", "Trial", "capture", "load", "restore"]
++
++CASES = "cases"
++_CASE = "case.json"
++
++
++class DriftError(Exception):
++    """The leased slot is not the place the case was captured in."""
++
++
++@dataclass(frozen=True, slots=True)
++class Case:
++    id: str
++    base: str
++    task: str
++    env: str
++    inputs: tuple[str, ...]
++
++
++@dataclass(frozen=True, slots=True)
++class Trial:
++    number: int
++    slot: str
++    bootstrapped: bool
++    label: str = ""
++
++
++def capture(repo: Path, ref: str, task: str, *, root: Path | None = None, inputs: tuple[str, ...] = bootstrap.INPUTS) -> Case:
++    """Freeze ``ref`` (as a full commit id), ``task`` and the digest of ``inputs`` at that commit; write it under ``root``."""
++    base = _git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").stdout.decode().strip()
++    env = bootstrap.digest(lambda name: _blob(repo, base, name), inputs)
++    case = Case(_id(base, task, env), base, task, env, inputs)
++    folder = (root if root is not None else repo / ".yose" / CASES) / case.id
++    folder.mkdir(parents=True, exist_ok=True)
++    (folder / _CASE).write_text(json.dumps(asdict(case)), encoding="utf-8")
++    return case
++
++
++def load(case_id: str, *, root: Path) -> Case:
++    data = json.loads((root / case_id / _CASE).read_text(encoding="utf-8"))
++    return Case(data["id"], data["base"], data["task"], data["env"], tuple(data["inputs"]))
++
++
++def restore(pool: Pool, case: Case, *, label: str, root: Path, run: bootstrap.Run | None = None) -> tuple[Lease, Trial]:
++    """Lease a slot at the case's commit, check it matches, prepare it, and record the next trial; the lease is released on error."""
++    lease = pool.acquire(case.base, label=label)
++    try:
++        _check(lease, case)
++        ran = bootstrap.prepare(lease, inputs=case.inputs) if run is None else bootstrap.prepare(lease, run=run, inputs=case.inputs)
++        trial = _record(root / case.id, Trial(0, lease.name, ran, label))
++    except BaseException:
++        lease.release()
++        raise
++    return lease, trial
++
++
++def _check(lease: Lease, case: Case) -> None:
++    head = _git(lease.path, "rev-parse", "HEAD").stdout.decode().strip()
++    if head != case.base:
++        msg = f"{lease.name} is at {head}, the case is at {case.base}"
++        raise DriftError(msg)
++    if bootstrap.digest(lambda name: _file(lease.path / name), case.inputs) != case.env:
++        msg = f"{lease.name} has other bootstrap inputs ({', '.join(case.inputs)}) than the case"
++        raise DriftError(msg)
++
++
++def _record(folder: Path, trial: Trial) -> Trial:
++    folder.mkdir(parents=True, exist_ok=True)
++    number = 1
++    while True:
++        numbered = Trial(number, trial.slot, trial.bootstrapped, trial.label)
++        try:
++            with (folder / f"trial-{number}.json").open("x", encoding="utf-8") as out:
++                out.write(json.dumps(asdict(numbered)))
++        except FileExistsError:
++            number += 1
++        else:
++            return numbered
++
++
++def _id(base: str, task: str, env: str) -> str:
++    return hashlib.sha256(json.dumps([base, task, env]).encode()).hexdigest()[:16]
++
++
++def _file(path: Path) -> bytes:
++    return path.read_bytes() if path.is_file() else b""
++
++
++def _blob(repo: Path, commit: str, name: str) -> bytes:
++    done = _git(repo, "cat-file", "blob", f"{commit}:{name}", check=False)
++    return done.stdout if done.returncode == 0 else b""
++
++
++def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
++    return subprocess.run(("git", *args), cwd=cwd, check=check, capture_output=True)
+diff --git a/tests/test_case.py b/tests/test_case.py
+new file mode 100644
+index 0000000..d39ec63
+--- /dev/null
++++ b/tests/test_case.py
+@@ -0,0 +1,105 @@
++"""A case freezes a commit, a task and the bootstrap inputs; restoring it numbers trials and refuses a slot that drifted."""
++
++from __future__ import annotations
++
++import dataclasses
++import os
++import subprocess
++from typing import TYPE_CHECKING
++
++import pytest
++
++from yosefactory.case import DriftError, capture, load, restore
++from yosefactory.slots import NoFreeSlotError, Pool
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++ENV = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
++GIT = {**ENV, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
++
++
++def _git(repo: Path, *args: str) -> str:
++    return subprocess.run(("git", *args), cwd=repo, check=True, env=GIT, capture_output=True, text=True).stdout.strip()
++
++
++def _repo(tmp_path: Path) -> Path:
++    repo = tmp_path / "repo"
++    repo.mkdir()
++    (repo / "uv.lock").write_text("v1", encoding="utf-8")
++    (repo / "justfile").write_text("bootstrap:\n  true\n", encoding="utf-8")
++    for args in (("init", "-q", "-b", "main"), ("add", "."), ("commit", "-qm", "first")):
++        _git(repo, *args)
++    return repo
++
++
++def _ok(_argv: tuple[str, ...], _cwd: Path) -> tuple[int, str]:
++    return 0, ""
++
++
++def test_capture_freezes_the_commit_and_the_same_inputs_give_an_equal_case(tmp_path: Path) -> None:
++    repo = _repo(tmp_path)
++    head = _git(repo, "rev-parse", "HEAD")
++    first = capture(repo, "main", "do it", root=tmp_path / "cases")
++    again = capture(repo, head, "do it", root=tmp_path / "cases")
++    assert first == again
++    assert first.base == head
++    assert capture(repo, "main", "do something else", root=tmp_path / "cases").id != first.id
++    assert load(first.id, root=tmp_path / "cases") == first
++
++
++def test_a_case_from_a_branch_stays_on_the_commit_it_had_then(tmp_path: Path) -> None:
++    repo = _repo(tmp_path)
++    case = capture(repo, "main", "t", root=tmp_path / "cases")
++    (repo / "uv.lock").write_text("v2", encoding="utf-8")
++    _git(repo, "commit", "-qam", "second")
++    assert load(case.id, root=tmp_path / "cases").base == case.base != _git(repo, "rev-parse", "main")
++    assert capture(repo, "main", "t", root=tmp_path / "cases").id != case.id  # the lock changed too
++
++
++def test_a_missing_input_counts_as_empty(tmp_path: Path) -> None:
++    repo = _repo(tmp_path)
++    case = capture(repo, "main", "t", root=tmp_path / "cases", inputs=("uv.lock", "nope"))
++    other = capture(repo, "main", "t", root=tmp_path / "cases", inputs=("uv.lock",))
++    assert case.env != other.env
++
++
++def test_restore_numbers_trials_and_bootstraps_only_while_the_slot_is_unprepared(tmp_path: Path) -> None:
++    repo = _repo(tmp_path)
++    root = tmp_path / "cases"
++    case = capture(repo, "main", "t", root=root)
++    pool = Pool(repo, ENV)
++    pool.ensure(1, case.base)
++    lease, one = restore(pool, case, label="a", root=root, run=_ok)
++    lease.release()
++    lease, two = restore(pool, case, label="b", root=root, run=_ok)
++    lease.release()
++    assert (one.number, one.slot, one.bootstrapped) == (1, "slot-1", True)
++    assert (two.number, two.bootstrapped) == (2, False)
++
++
++def test_a_slot_that_does_not_match_raises_drift_and_is_released(tmp_path: Path) -> None:
++    repo = _repo(tmp_path)
++    root = tmp_path / "cases"
++    case = capture(repo, "main", "t", root=root)
++    pool = Pool(repo, ENV)
++    pool.ensure(1, case.base)
++    with pytest.raises(DriftError):
++        restore(pool, dataclasses.replace(case, env="0" * 64), label="a", root=root, run=_ok)
++    lease, trial = restore(pool, case, label="b", root=root, run=_ok)  # leasable again, and the drift left no trial
++    lease.release()
++    assert trial.number == 1
++
++
++def test_a_failed_bootstrap_releases_the_lease(tmp_path: Path) -> None:
++    repo = _repo(tmp_path)
++    root = tmp_path / "cases"
++    case = capture(repo, "main", "t", root=root)
++    pool = Pool(repo, ENV)
++    pool.ensure(1, case.base)
++    with pytest.raises(Exception, match="bootstrap failed"):
++        restore(pool, case, label="a", root=root, run=lambda _a, _c: (1, "boom"))
++    try:
++        restore(pool, case, label="b", root=root, run=_ok)[0].release()
++    except NoFreeSlotError:  # pragma: no cover
++        pytest.fail("the lease was kept")

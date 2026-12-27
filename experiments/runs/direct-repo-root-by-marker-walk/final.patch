@@ -1,0 +1,124 @@
+diff --git a/src/yosefactory/paths.py b/src/yosefactory/paths.py
+new file mode 100644
+index 0000000..cf2e762
+--- /dev/null
++++ b/src/yosefactory/paths.py
+@@ -0,0 +1,23 @@
++"""Locate this repository's root by marker, not by counting parent directories."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++_MARKERS = ("pyproject.toml", ".git")
++
++
++class RepoRootNotFound(Exception):
++    """No ancestor of the starting path holds a `pyproject.toml` or a `.git`."""
++
++
++def repo_root(start: Path | None = None) -> Path:
++    """Return the nearest ancestor of `start` (default: this file) holding a repo marker.
++
++    `start` itself counts when it is a directory. Raises `RepoRootNotFound` if none does.
++    """
++    origin = Path(__file__ if start is None else start).resolve()
++    for candidate in (origin, *origin.parents):
++        if any((candidate / marker).exists() for marker in _MARKERS):
++            return candidate
++    raise RepoRootNotFound(f"no pyproject.toml or .git in {origin} or any parent")
+diff --git a/src/yosefactory/protocol/backlog.py b/src/yosefactory/protocol/backlog.py
+index 9ce115b..63fc07a 100644
+--- a/src/yosefactory/protocol/backlog.py
++++ b/src/yosefactory/protocol/backlog.py
+@@ -13,6 +13,7 @@ from collections.abc import Mapping
+ from pathlib import Path
+ from typing import Any
+ 
++from yosefactory.paths import repo_root
+ from yosefactory.protocol.eventlog import ANY, ANY_NON_TERMINAL, Declaration, FoldedLog, ReturnTo, Rule
+ from yosefactory.protocol.eventlog import load as _load
+ 
+@@ -57,7 +58,7 @@ _AWAITING_FIELDS = ("kind", "ref", "who", "since", "return_to", "nudge_at")
+ # ever installed apart from its own `openspec/` tree, this path silently points at a file that does
+ # not exist there, and the agent's `Read` of it fails rather than teaching it anything — named here
+ # as a limitation, not fixed, because no second deployment model exists yet to fix it for.
+-VOCABULARY_SPEC = Path(__file__).resolve().parents[3] / "openspec" / "specs" / "backlog-item-format" / "spec.md"
++VOCABULARY_SPEC = repo_root() / "openspec" / "specs" / "backlog-item-format" / "spec.md"
+ 
+ ITEM = Declaration(
+     initial="created",
+diff --git a/src/yosefactory/runtime/spend.py b/src/yosefactory/runtime/spend.py
+index 18baa4f..5993515 100644
+--- a/src/yosefactory/runtime/spend.py
++++ b/src/yosefactory/runtime/spend.py
+@@ -30,9 +30,10 @@ import json
+ from datetime import UTC, datetime
+ from pathlib import Path
+ 
+-# Same depth-3 walk as `protocol/backlog.py::VOCABULARY_SPEC` — see the module docstring's
+-# "second instance" note.
+-SPEND_LOG = Path(__file__).resolve().parents[3] / "ledger" / "spend.jsonl"
++from yosefactory.paths import repo_root
++
++# Resolved by marker (`yosefactory.paths.repo_root`), not by counting parents of `__file__`.
++SPEND_LOG = repo_root() / "ledger" / "spend.jsonl"
+ 
+ 
+ def record(total_cost_usd: float, *, run_id: str, log_path: Path = SPEND_LOG) -> None:
+diff --git a/tests/test_paths.py b/tests/test_paths.py
+new file mode 100644
+index 0000000..df5d4aa
+--- /dev/null
++++ b/tests/test_paths.py
+@@ -0,0 +1,50 @@
++"""`repo_root` finds the nearest ancestor holding a `pyproject.toml` or `.git`."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++import pytest
++
++from yosefactory.paths import RepoRootNotFound, repo_root
++from yosefactory.protocol.backlog import VOCABULARY_SPEC
++from yosefactory.runtime.spend import SPEND_LOG
++
++
++def test_pyproject_marks_root(tmp_path: Path) -> None:
++    (tmp_path / "pyproject.toml").write_text("")
++    deep = tmp_path / "a" / "b"
++    deep.mkdir(parents=True)
++    assert repo_root(deep / "mod.py") == tmp_path.resolve()
++
++
++def test_git_dir_or_file_marks_root(tmp_path: Path) -> None:
++    (tmp_path / ".git").mkdir()
++    assert repo_root(tmp_path / "x") == tmp_path.resolve()
++
++
++def test_nearest_ancestor_wins(tmp_path: Path) -> None:
++    (tmp_path / ".git").mkdir()
++    inner = tmp_path / "inner"
++    inner.mkdir()
++    (inner / "pyproject.toml").write_text("")
++    assert repo_root(inner / "f.py") == inner.resolve()
++
++
++def test_start_directory_itself_counts(tmp_path: Path) -> None:
++    (tmp_path / "pyproject.toml").write_text("")
++    assert repo_root(tmp_path) == tmp_path.resolve()
++
++
++def test_raises_without_marker(tmp_path: Path) -> None:
++    if any((p / m).exists() for p in (tmp_path, *tmp_path.resolve().parents) for m in ("pyproject.toml", ".git")):
++        pytest.skip("an ancestor of tmp_path carries a marker")
++    with pytest.raises(RepoRootNotFound):
++        repo_root(tmp_path)
++
++
++def test_default_start_is_this_checkout() -> None:
++    root = repo_root()
++    assert (root / "pyproject.toml").is_file()
++    assert VOCABULARY_SPEC == root / "openspec" / "specs" / "backlog-item-format" / "spec.md"
++    assert SPEND_LOG == root / "ledger" / "spend.jsonl"

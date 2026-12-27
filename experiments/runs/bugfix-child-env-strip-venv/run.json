@@ -1,0 +1,5 @@
+{"trial":"bugfix-child-env-strip-venv","arm":"bugfix","repo":"shelf","slug":"child-env-strip-venv","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T12:56:55Z","seconds":45,"result":"red ok (11 assertion failures)","usage":null},
+{"name":"fix","attempt":1,"start_utc":"2026-12-27T12:58:00Z","seconds":40,"result":"11 repro pass, frozen+scope ok, gate ok","usage":null}],
+"total_seconds":95,"stage_isolation":false,"prep_seconds":5,"base":"f17d866ff6fb05c5d398153a7a3014fa24ae54a2","final_commit":"f7c959bcdfaa6a25c6b2106dab3a674083ae4b05","changed_lines":137,"gate_ok":true,
+"notes":"No Agent tool; stages run inline. Package not installed in shared venv, so tests ran with PYTHONPATH=packages/child-env/src. ruff unavailable. Repro tests use a _call helper that converts missing function/kwarg into an assertion-failing value. No forbidden places read; gate.sh executed not read. Fix stage wrote no .yose/pr.md."}

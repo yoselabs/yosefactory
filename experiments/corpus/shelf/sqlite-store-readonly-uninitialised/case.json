@@ -1,0 +1,40 @@
+{
+  "slug": "sqlite-store-readonly-uninitialised",
+  "repo": "yoselabs/shelf",
+  "package": "sqlite-store",
+  "base": "df729c9d9963ebe77d77a53ac42147d14a751911",
+  "solution": "bf97aba8c13426f488ccb5ddd74c8432d5840781",
+  "solution_subject": "sqlite-store: a read-only open of an uninitialised (empty, v0) file is None, not a SchemaError (#55)",
+  "solution_date": "2026-11-06",
+  "task": "A reader that calls `sqlite_store.open_ro(path, schema)` while a writer is creating that database for the first time gets a `SchemaError` (\"schema v0\"): between the moment the writer creates the file and the moment its schema DDL commits, the file exists, has no tables and is at `user_version` 0. That state is \"not there yet\" and should be answered like a missing file: `open_ro` returns `None`, and a later `open_ro`, after the writer has finished, returns a connection. A version-0 file that already has tables is somebody else's database, not a creation in progress, and must still raise `SchemaError` mentioning `schema v0`. Opening for writing is unchanged.",
+  "interface": "No new names. The writer's first-creation path must keep calling `sqlite_store.store.begin_immediate` through the module attribute, as it does now (callers replace that attribute).",
+  "kind": "bug fix",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 2,
+    "lines_added": 9,
+    "lines_removed": 0,
+    "class": "tiny",
+    "source_only": {
+      "files": 1,
+      "lines_added": 4,
+      "lines_removed": 0
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 41,
+      "lines_removed": 1
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/sqlite-store/tests/test_store.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/sqlite-store/src python -m pytest -c /dev/null --rootdir packages/sqlite-store --confcutdir packages/sqlite-store -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/sqlite-store/tests/test_store.py",
+  "expected": {
+    "base": "2 failed, 15 passed in 10.46s | exit=1 wall=14s",
+    "solution": "17 passed in 0.35s | exit=0 wall=4s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain and differ across history. Validated with the shared venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0) on Linux x86_64, with `--basetemp <private mktemp dir>` added to the command. Install: `uv pip install pytest pytest-asyncio`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

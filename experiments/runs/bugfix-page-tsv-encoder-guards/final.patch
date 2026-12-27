@@ -1,0 +1,175 @@
+diff --git a/packages/page-tsv/src/page_tsv/page.py b/packages/page-tsv/src/page_tsv/page.py
+index a972516..fa13470 100644
+--- a/packages/page-tsv/src/page_tsv/page.py
++++ b/packages/page-tsv/src/page_tsv/page.py
+@@ -18,6 +18,25 @@ if TYPE_CHECKING:
+     from page_tsv.response import Page
+ 
+ 
++def derive_columns(rows: list[Any]) -> list[str]:
++    """Union of every row's keys in first-seen order.
++
++    A ``BaseModel`` row contributes its declared field order, a ``dict`` row its
++    key order; other rows contribute nothing.
++    """
++    columns: dict[str, None] = {}
++    for row in rows:
++        if hasattr(row, "model_fields"):
++            keys: Any = type(row).model_fields.keys()
++        elif isinstance(row, dict):
++            keys = row
++        else:
++            continue
++        for key in keys:
++            columns.setdefault(str(key), None)
++    return list(columns)
++
++
+ def _item_columns(page: Page) -> list[str]:
+     """Pull the TSV header columns from the resolved item type's ``model_fields``.
+ 
+@@ -35,14 +54,8 @@ def _item_columns(page: Page) -> list[str]:
+                 if fields is not None:
+                     return list(fields.keys())
+ 
+-    # Fallback: read the first item's dump keys.
+-    if page.items:
+-        first = page.items[0]
+-        if hasattr(first, "model_dump"):
+-            return list(first.model_dump(mode="json").keys())
+-        if isinstance(first, dict):
+-            return [str(k) for k in first]
+-    return []
++    # Fallback: union of every item's keys.
++    return derive_columns(list(page.items))
+ 
+ 
+ def assemble_page_envelope(envelope_no_items: dict[str, Any], rows: list[Any], columns: list[str]) -> str:
+@@ -70,4 +83,4 @@ def encode_page_tsv(page: Page) -> str:
+     )
+ 
+ 
+-__all__ = ["assemble_page_envelope", "encode_page_tsv"]
++__all__ = ["assemble_page_envelope", "derive_columns", "encode_page_tsv"]
+diff --git a/packages/page-tsv/src/page_tsv/render.py b/packages/page-tsv/src/page_tsv/render.py
+index 5314bb9..4c3c763 100644
+--- a/packages/page-tsv/src/page_tsv/render.py
++++ b/packages/page-tsv/src/page_tsv/render.py
+@@ -16,7 +16,7 @@ from lean_wire import dump_model_for_wire, encode_tsv
+ from pydantic import BaseModel
+ 
+ from page_tsv.inference import EncodingPlan, build_encoding_plan
+-from page_tsv.page import assemble_page_envelope, encode_page_tsv
++from page_tsv.page import assemble_page_envelope, derive_columns, encode_page_tsv
+ from page_tsv.response import Page
+ 
+ if TYPE_CHECKING:
+@@ -64,18 +64,8 @@ def _to_plain(value: Any) -> Any:
+ 
+ 
+ def _derive_columns(rows: list[Any]) -> list[str]:
+-    """Derive TSV header columns from the first row.
+-
+-    Declared model-field order for a ``BaseModel``, key order for a ``dict``.
+-    """
+-    if not rows:
+-        return []
+-    first = rows[0]
+-    if isinstance(first, BaseModel):
+-        return list(type(first).model_fields.keys())
+-    if isinstance(first, dict):
+-        return [str(k) for k in first]
+-    return []
++    """Derive TSV header columns as the union of every row's keys (first-seen order)."""
++    return derive_columns(rows)
+ 
+ 
+ def encode_envelope(value: Any, tsv_fields: tuple[str, ...]) -> str:
+@@ -94,8 +84,17 @@ def encode_envelope(value: Any, tsv_fields: tuple[str, ...]) -> str:
+         return _encode_json(value)
+ 
+     for name in tsv_fields:
+-        raw = envelope.get(name)
+-        rows = list(raw) if isinstance(raw, (list, tuple)) else []
++        if name not in envelope:
++            continue
++        raw = envelope[name]
++        if isinstance(raw, str):
++            envelope[f"_{name}_format"] = "tsv"
++            continue
++        if not isinstance(raw, (list, tuple)):
++            continue
++        rows = list(raw)
++        if not all(isinstance(row, (dict, BaseModel)) for row in rows):
++            continue
+         envelope[name] = encode_tsv(rows, columns=_derive_columns(rows))
+         envelope[f"_{name}_format"] = "tsv"
+ 
+diff --git a/packages/page-tsv/tests/test_envelope_guards_repro.py b/packages/page-tsv/tests/test_envelope_guards_repro.py
+new file mode 100644
+index 0000000..55112b6
+--- /dev/null
++++ b/packages/page-tsv/tests/test_envelope_guards_repro.py
+@@ -0,0 +1,62 @@
++"""Envelope encoder guards: absent fields, pre-encoded TSV, non-row fields, column union."""
++
++from __future__ import annotations
++
++import json
++
++from page_tsv import Page, encode_envelope, encode_page_tsv, encode_page_tsv_dict
++from pydantic import BaseModel
++
++
++class Row(BaseModel):
++    id: int
++    title: str
++
++
++def test_absent_tsv_field_stays_absent() -> None:
++    out = json.loads(encode_envelope({"summary": "s"}, ("rows",)))
++    assert out == {"summary": "s"}
++
++
++def test_empty_list_field_still_encodes_as_empty_table() -> None:
++    out = json.loads(encode_envelope({"rows": []}, ("rows",)))
++    assert out["rows"] == "\n"
++    assert out["_rows_format"] == "tsv"
++
++
++def test_preencoded_tsv_string_passes_through() -> None:
++    out = json.loads(encode_envelope({"rows": "id\ttitle\n1\ta\n"}, ("rows",)))
++    assert out["rows"] == "id\ttitle\n1\ta\n"
++    assert out["_rows_format"] == "tsv"
++
++
++def test_non_row_field_stays_plain_json_and_others_encode() -> None:
++    payload = {"pairs": [["info", "hello"], ["warn", "careful"]], "rows": [{"id": 1, "title": "a"}]}
++    out = json.loads(encode_envelope(payload, ("pairs", "rows")))
++    assert out["pairs"] == [["info", "hello"], ["warn", "careful"]]
++    assert "_pairs_format" not in out
++    assert out["rows"] == "id\ttitle\n1\ta\n"
++    assert out["_rows_format"] == "tsv"
++
++
++def test_envelope_columns_are_union_in_first_seen_order() -> None:
++    rows = [{"a": 1}, {"a": 2, "b": 3}, {"c": 4, "a": 5}]
++    out = json.loads(encode_envelope({"rows": rows}, ("rows",)))
++    assert out["rows"] == "a\tb\tc\n1\t\t\n2\t3\t\n5\t\t4\n"
++
++
++def test_page_dict_columns_are_union() -> None:
++    payload = {"items": [{"a": 1}, {"a": 2, "b": 3}], "next_cursor": None}
++    out = json.loads(encode_page_tsv_dict(payload))
++    assert out["items"] == "a\tb\n1\t\n2\t3\n"
++
++
++def test_untyped_page_columns_are_union() -> None:
++    page = Page(items=[{"a": 1}, {"a": 2, "b": 3}])
++    out = json.loads(encode_page_tsv(page))
++    assert out["items"] == "a\tb\n1\t\n2\t3\n"
++
++
++def test_typed_page_keeps_declared_column_order() -> None:
++    out = json.loads(encode_page_tsv(Page[Row](items=[Row(id=1, title="a")])))
++    assert out["items"] == "id\ttitle\n1\ta\n"

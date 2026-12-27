@@ -1,0 +1,1 @@
+reproduce: tests/test_schema_transactions.py, 17 tests, all red on assertion (missing schema kwarg, read_only, transaction, fetchone/fetchall, cas_update, StoreUnavailable re-export). Assumption: cas_update outside txn message from sqlite_store ('caller-owned transaction').

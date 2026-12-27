@@ -1,0 +1,40 @@
+{
+  "slug": "any-clock-infinite-elapsed",
+  "repo": "yoselabs/shelf",
+  "package": "any-clock",
+  "base": "05667345d1df466fa72d7955b1eaaab39ee11f50",
+  "solution": "36a6f89264a3ff344f95b62f9a5d5d967e65f45d",
+  "solution_subject": "fix(any-clock): reject infinite elapsed, invariant holds within float rounding",
+  "solution_date": "2026-11-05",
+  "task": "`any_clock.PhaseClock` takes an `elapsed` argument (seconds already spent, used when a clock is restored) and is meant to refuse a value that is not a usable number of seconds: a negative value and NaN both raise `ValueError` with a message that names `elapsed`. An infinite value is accepted today, after which every total and `wall()` are infinite and the documented invariant that the phase totals add up to the wall time means nothing. Make an infinite `elapsed` be refused in the same way as the other bad values; valid values keep working as before.",
+  "interface": "",
+  "kind": "bug fix",
+  "difficulty_guess": "easy",
+  "size": {
+    "files": 3,
+    "lines_added": 9,
+    "lines_removed": 7,
+    "class": "tiny",
+    "source_only": {
+      "files": 1,
+      "lines_added": 4,
+      "lines_removed": 2
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 2,
+      "lines_removed": 2
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/any-clock/tests/test_phase_clock.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/any-clock/src python -m pytest -c /dev/null --rootdir packages/any-clock --confcutdir packages/any-clock -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-clock/tests/test_phase_clock.py",
+  "expected": {
+    "base": "1 failed, 32 passed in 0.49s | exit=1 wall=4s",
+    "solution": "33 passed in 0.21s | exit=0 wall=3s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain and differ across history. Validated with the shared venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0) on Linux x86_64, with `--basetemp <private mktemp dir>` added to the command. Install: `uv pip install pytest pytest-asyncio`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

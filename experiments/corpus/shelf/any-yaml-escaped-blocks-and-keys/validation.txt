@@ -1,0 +1,80 @@
+Validation of any-yaml-escaped-blocks-and-keys (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf, Linux x86_64
+method: tree of base with ONLY the hidden test files copied over from the solution, then tree of the solution; same command on both.
+run 1: base = 45 failed, 112 passed in 1.78s | exit=1 ; solution = 157 passed in 1.66s | exit=0
+run 2: base = 45 failed, 112 passed in 1.98s | exit=1 ; solution = 157 passed in 1.55s | exit=0
+run 3: base = 45 failed, 112 passed in 1.79s | exit=1 ; solution = 157 passed in 1.40s | exit=0
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+base: 3ca45e82f01145868051d00c8cf326e30bd8e3a1
+solution: ff787a50b131b6a649f30eef882d0468a6da984a
+hidden_tests: packages/any-yaml/tests/test_any_yaml.py packages/any-yaml/tests/test_property_any_yaml.py
+check_command: PYTHONPATH=$PWD/packages/any-yaml/src:$PWD/packages/yaml-merge/src:$PWD/packages/atomic-io/src python -m pytest -c /dev/null --rootdir packages/any-yaml --confcutdir packages/any-yaml -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-yaml/tests/test_any_yaml.py packages/any-yaml/tests/test_property_any_yaml.py
+
+===== base, run 1 (last 60 lines) =====
+        original.width = 1000
+        original.indent(mapping=2, sequence=2, offset=0)
+        data = {"v": string_type(surrogate + line_break)}
+        out = io.StringIO()
+        original.dump(data, out)
+>       assert dump(data) == out.getvalue()
+E       assert 'v: "\\uDFFF\\P"\n' == 'v: >\n  \udfff\u2029'
+E         
+E         + v: "\uDFFF\P"
+E         - v: >
+E         -   \udfff
+
+packages/any-yaml/tests/test_property_any_yaml.py:85: AssertionError
+=========================== short test summary info ============================
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_merges_preserve_unicode_block_values_comments_and_aliases[-\u2028-|]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_merges_preserve_unicode_block_values_comments_and_aliases[-\u2028->]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_merges_preserve_unicode_block_values_comments_and_aliases[-\u2029-|]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_merges_preserve_unicode_block_values_comments_and_aliases[-\u2029->]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_merges_preserve_unicode_block_values_comments_and_aliases[&words -\u2028-|]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_merges_preserve_unicode_block_values_comments_and_aliases[&words -\u2028->]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_merges_preserve_unicode_block_values_comments_and_aliases[&words -\u2029-|]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_merges_preserve_unicode_block_values_comments_and_aliases[&words -\u2029->]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_unaffected_keys_keep_raw_bytes_and_can_repeat[key0]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_unaffected_keys_keep_raw_bytes_and_can_repeat[---x]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[x\ny]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[key1]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[key2]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[key3]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[key4]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[key5]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[key6]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[key7]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_append_multiline_and_long_escaped_keys_can_repeat[key8]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[x\ny]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key1]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key2]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key3]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key4]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key5]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key6]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key7]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key8]
+FAILED packages/any-yaml/tests/test_any_yaml.py::test_flow_explicit_keys_use_one_physical_line[key9]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\ud800-\x85-LiteralScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\ud800-\x85-FoldedScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\ud800-\r-LiteralScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\ud800-\r-FoldedScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\ud800-\u2028-LiteralScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\ud800-\u2028-FoldedScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\ud800-\u2029-LiteralScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\ud800-\u2029-FoldedScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\udfff-\x85-LiteralScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\udfff-\x85-FoldedScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\udfff-\r-LiteralScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\udfff-\r-FoldedScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\udfff-\u2028-LiteralScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\udfff-\u2028-FoldedScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\udfff-\u2029-LiteralScalarString]
+FAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\udfff-\u2029-FoldedScalarString]
+45 failed, 112 passed in 1.78s
+
+===== solution, run 1 (last 15 lines) =====
+........................................................................ [ 45%]
+........................................................................ [ 91%]
+.............                                                            [100%]
+157 passed in 1.66s

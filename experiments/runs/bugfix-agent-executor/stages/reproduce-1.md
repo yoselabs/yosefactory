@@ -1,0 +1,1 @@
+reproduce attempt 1: wrote tests/test_agent.py (8 tests, red on assertion). Assumptions: yosefactory.agent.compose/agent per interface; fake claude on PATH; wanted_slots patched in app test (no just).

@@ -1,0 +1,185 @@
+diff --git a/packages/atomic-io/src/atomic_io/__init__.py b/packages/atomic-io/src/atomic_io/__init__.py
+index a1de119..c1b28a2 100644
+--- a/packages/atomic-io/src/atomic_io/__init__.py
++++ b/packages/atomic-io/src/atomic_io/__init__.py
+@@ -1,4 +1,4 @@
+-"""Atomic text write — write to a temp file in the same directory, fsync, os.replace.
++"""Atomic write — write to a temp file in the same directory, fsync, os.replace.
+ 
+ The rename is atomic on POSIX, so a crash or a concurrent reader never observes a
+ partially-written or truncated file, and a failure before the replace leaves any
+@@ -7,31 +7,75 @@ pre-existing target untouched.
+ 
+ from __future__ import annotations
+ 
++import json
+ import os
+ import tempfile
+ from pathlib import Path
+ 
+ 
+-def atomic_write_text(path: Path, text: str) -> None:
+-    r"""Atomically write ``text`` to ``path`` (tempfile + fsync + ``os.replace``).
++def _default_mode() -> int:
++    umask = os.umask(0)
++    os.umask(umask)
++    return 0o666 & ~umask
+ 
+-    Bytes on disk are exactly ``text.encode("utf-8")`` — no newline translation happens
+-    here. A caller reading the result back with Python's default text mode (e.g.
+-    ``path.read_text()``) will still see universal-newline translation applied on
+-    *read* (a lone ``\r`` becomes ``\n``); that is standard library behavior, not
+-    something this function does or can override.
++
++def atomic_write_bytes(path: Path, data: bytes, *, fsync: bool = True, keep_mode: bool = False) -> None:
++    """Atomically write exactly ``data`` to ``path`` (tempfile + optional fsync + ``os.replace``).
++
++    ``fsync=False`` skips ``os.fsync`` (the swap stays atomic). ``keep_mode=True`` gives the new
++    file the permission bits of the file it replaces, or ``0o666`` minus the umask when there is
++    none; by default the new file is private to the owner (``0o600``).
+     """
+     path.parent.mkdir(parents=True, exist_ok=True)
++    mode: int | None = None
++    if keep_mode:
++        try:
++            mode = path.stat().st_mode & 0o7777
++        except FileNotFoundError:
++            mode = _default_mode()
+     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+     try:
+-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+-            fh.write(text)
++        with os.fdopen(fd, "wb") as fh:
++            fh.write(data)
+             fh.flush()
+-            os.fsync(fh.fileno())
++            if mode is not None:
++                os.fchmod(fh.fileno(), mode)
++            if fsync:
++                os.fsync(fh.fileno())
+         Path(tmp).replace(path)
+     except BaseException:
+         Path(tmp).unlink(missing_ok=True)
+         raise
+ 
+ 
+-__all__ = ["atomic_write_text"]
++def atomic_write_text(path: Path, text: str, *, fsync: bool = True, keep_mode: bool = False) -> None:
++    r"""Atomically write ``text`` to ``path`` (tempfile + fsync + ``os.replace``).
++
++    Bytes on disk are exactly ``text.encode("utf-8")`` — no newline translation happens
++    here. A caller reading the result back with Python's default text mode (e.g.
++    ``path.read_text()``) will still see universal-newline translation applied on
++    *read* (a lone ``\r`` becomes ``\n``); that is standard library behavior, not
++    something this function does or can override. ``fsync`` and ``keep_mode`` are as in
++    :func:`atomic_write_bytes`.
++    """
++    atomic_write_bytes(path, text.encode("utf-8"), fsync=fsync, keep_mode=keep_mode)
++
++
++def atomic_write_json(
++    path: Path,
++    value: object,
++    *,
++    indent: int | None = None,
++    sort_keys: bool = False,
++    fsync: bool = True,
++    keep_mode: bool = False,
++) -> None:
++    """Atomically write ``value`` as JSON plus one trailing newline (UTF-8, non-ASCII kept as is).
++
++    A value JSON cannot encode raises ``TypeError`` before anything is touched.
++    """
++    text = json.dumps(value, ensure_ascii=False, indent=indent, sort_keys=sort_keys) + "\n"
++    atomic_write_text(path, text, fsync=fsync, keep_mode=keep_mode)
++
++
++__all__ = ["atomic_write_bytes", "atomic_write_json", "atomic_write_text"]
+diff --git a/packages/atomic-io/tests/test_atomic_io.py b/packages/atomic-io/tests/test_atomic_io.py
+index 362e1b8..64daa7c 100644
+--- a/packages/atomic-io/tests/test_atomic_io.py
++++ b/packages/atomic-io/tests/test_atomic_io.py
+@@ -1,9 +1,10 @@
+ from __future__ import annotations
+ 
++import os
+ from pathlib import Path
+ 
+ import pytest
+-from atomic_io import atomic_write_text
++from atomic_io import atomic_write_bytes, atomic_write_json, atomic_write_text
+ 
+ 
+ def test_writes_full_content(tmp_path: Path) -> None:
+@@ -40,3 +41,71 @@ def test_failed_replace_leaves_prior_intact_and_no_temp(tmp_path: Path, monkeypa
+     # prior content survives, and the temp file is cleaned up
+     assert target.read_text(encoding="utf-8") == "v1"
+     assert list(tmp_path.glob(".note.txt.*.tmp")) == []
++
++
++def test_write_bytes_exact(tmp_path: Path) -> None:
++
++    target = tmp_path / "b.bin"
++    atomic_write_bytes(target, b"\x00\r\n\xff")
++    assert target.read_bytes() == b"\x00\r\n\xff"
++
++
++def test_write_json_format(tmp_path: Path) -> None:
++
++    target = tmp_path / "j.json"
++    atomic_write_json(target, {"b": "é", "a": 1}, indent=2, sort_keys=True)
++    assert target.read_bytes() == '{\n  "a": 1,\n  "b": "é"\n}\n'.encode()
++    atomic_write_json(target, [1])
++    assert target.read_bytes() == b"[1]\n"
++
++
++def test_write_json_unencodable_leaves_target_and_dir(tmp_path: Path) -> None:
++
++    target = tmp_path / "j.json"
++    atomic_write_json(target, {"k": 1})
++    before = sorted(p.name for p in tmp_path.iterdir())
++    with pytest.raises(TypeError):
++        atomic_write_json(target, {"k": object()})
++    assert target.read_bytes() == b'{"k": 1}\n'
++    assert sorted(p.name for p in tmp_path.iterdir()) == before
++    fresh = tmp_path / "sub" / "x.json"
++    with pytest.raises(TypeError):
++        atomic_write_json(fresh, object())
++    assert not (tmp_path / "sub").exists()
++
++
++def test_fsync_called_once_or_not_at_all(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++
++    calls: list[int] = []
++    monkeypatch.setattr(os, "fsync", calls.append)
++    atomic_write_text(tmp_path / "a", "x")
++    atomic_write_bytes(tmp_path / "b", b"x")
++    atomic_write_json(tmp_path / "c", 1)
++    assert len(calls) == 3
++    atomic_write_text(tmp_path / "a", "y", fsync=False)
++    atomic_write_bytes(tmp_path / "b", b"y", fsync=False)
++    atomic_write_json(tmp_path / "c", 2, fsync=False)
++    assert len(calls) == 3
++    assert (tmp_path / "a").read_text() == "y"
++
++
++def test_keep_mode(tmp_path: Path) -> None:
++
++    target = tmp_path / "m.txt"
++    atomic_write_text(target, "x")
++    assert target.stat().st_mode & 0o777 == 0o600
++    target.chmod(0o640)
++    atomic_write_text(target, "y")
++    assert target.stat().st_mode & 0o777 == 0o600
++    atomic_write_text(target, "z", keep_mode=True)
++    assert target.stat().st_mode & 0o777 == 0o600
++    target.chmod(0o640)
++    atomic_write_text(target, "w", keep_mode=True)
++    assert target.stat().st_mode & 0o777 == 0o640
++    old = os.umask(0o027)
++    try:
++        fresh = tmp_path / "new.txt"
++        atomic_write_text(fresh, "x", keep_mode=True)
++    finally:
++        os.umask(old)
++    assert fresh.stat().st_mode & 0o777 == 0o640

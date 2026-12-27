@@ -1,0 +1,24 @@
+proof for workspace-config-loader, 2026-12-27T12:45:30Z. Real output, unedited.
+
+$ time bash prep.sh /tmp/h-yf/proof/workspace-config-loader/base
+ready
+real	0m1.488s
+
+$ bash gate.sh /tmp/h-yf/proof/workspace-config-loader/base   (before any hidden file is copied in)
+{"ok": true, "summary": "177 passed in 25.10s"}
+real	0m26.951s
+
+$ bash score.sh /tmp/h-yf/proof/workspace-config-loader/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 1.35, "tail": "ce_config'\n=========================== short test summary info ============================\nERROR tests/protocol/test_workspace_config.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.16s ===============================\n"}
+exit=0
+
+$ time bash prep.sh /tmp/h-yf/proof/workspace-config-loader/sol --at solution
+ready
+real	0m1.335s
+
+$ bash score.sh /tmp/h-yf/proof/workspace-config-loader/sol
+{"pass": true, "passed": 14, "failed": 0, "errors": 0, "seconds": 1.45, "tail": "yncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function\ncollected 14 items\n\ntests/protocol/test_workspace_config.py ..............                   [100%]\n\n============================== 14 passed in 0.03s ==============================\n"}
+exit=0
+
+$ git -C /tmp/h-yf/proof/workspace-config-loader/base log --oneline --all; git -C /tmp/h-yf/proof/workspace-config-loader/base remote
+968ced2 base

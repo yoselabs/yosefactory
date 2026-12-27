@@ -1,0 +1,61 @@
+diff --git a/packages/git-porcelain/src/git_porcelain/history.py b/packages/git-porcelain/src/git_porcelain/history.py
+index bf214a9..a36d8bb 100644
+--- a/packages/git-porcelain/src/git_porcelain/history.py
++++ b/packages/git-porcelain/src/git_porcelain/history.py
+@@ -70,9 +70,15 @@ def _message(subject: str, trailers: Iterable[tuple[str, str]]) -> str:
+ 
+ 
+ def _known(repo: Path, paths: Sequence[str]) -> list[str]:
+-    """The subset of ``paths`` that exists on disk or that git already tracks."""
+-    tracked = set(run_git(repo, "ls-files", "-z", "--", *[f":(literal){p}" for p in paths], check=False).split("\0"))
+-    return [p for p in paths if p in tracked or (repo / p).exists()]
++    """The subset of ``paths`` worth staging: git tracks it (a file, or a folder with tracked
++    files under it, even when gone from disk), or it exists on disk and is not ignored."""
++    tracked = [t for t in run_git(repo, "ls-files", "-z", "--", *[f":(literal){p}" for p in paths], check=False).split("\0") if t]
++
++    def is_tracked(p: str) -> bool:
++        prefix = p.rstrip("/") + "/"
++        return any(t == p or t.startswith(prefix) for t in tracked)
++
++    return [p for p in paths if is_tracked(p) or ((repo / p).exists() and git_returncode(repo, "check-ignore", "-q", "--", p) != 0)]
+ 
+ 
+ def commit_paths(
+diff --git a/packages/git-porcelain/tests/test_history.py b/packages/git-porcelain/tests/test_history.py
+index bb80039..bc11a18 100644
+--- a/packages/git-porcelain/tests/test_history.py
++++ b/packages/git-porcelain/tests/test_history.py
+@@ -304,3 +304,33 @@ def test_upstream_is_none_without_tracking(tmp_path: Path) -> None:
+     repo = _init(tmp_path / "repo")
+     _seed(repo)
+     assert git.upstream(repo) is None
++
++
++def test_commit_paths_records_a_moved_folder_named_by_old_and_new_path(tmp_path: Path) -> None:
++    repo = _init(tmp_path / "repo")
++    _seed(repo)
++    (repo / "Projects" / "p1").mkdir(parents=True)
++    (repo / "Projects" / "p1" / "a.md").write_text("alpha\n" * 20, encoding="utf-8")
++    git.commit_paths(repo, ["Projects/p1"], "add", author=ROBIN, committer=BOT)
++    (repo / "Archive").mkdir()
++    (repo / "Projects" / "p1").rename(repo / "Archive" / "p1")
++
++    sha = git.commit_paths(repo, ["Projects/p1", "Archive/p1"], "archive p1", author=ROBIN, committer=BOT)
++
++    assert sha is not None
++    assert git.dirty_rels(repo) == []
++    assert _git(repo, "ls-files", "Projects", "Archive").split() == ["Archive/p1/a.md"]
++
++
++def test_commit_paths_skips_ignored_untracked_paths(tmp_path: Path) -> None:
++    repo = _init(tmp_path / "repo")
++    (repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
++    _seed(repo)
++    (repo / "debug.log").write_text("noise\n", encoding="utf-8")
++    (repo / "a.md").write_text("a\n", encoding="utf-8")
++
++    sha = git.commit_paths(repo, ["debug.log", "a.md"], "write a", author=ROBIN, committer=BOT)
++
++    assert sha is not None
++    assert _git(repo, "show", "--name-only", "--format=", sha).split() == ["a.md"]
++    assert git.commit_paths(repo, ["debug.log"], "only ignored", author=ROBIN, committer=BOT) is None

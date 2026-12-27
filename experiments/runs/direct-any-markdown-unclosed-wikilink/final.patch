@@ -1,0 +1,33 @@
+diff --git a/packages/any-markdown/src/any_markdown/__init__.py b/packages/any-markdown/src/any_markdown/__init__.py
+index 096b4b3..aaa1539 100644
+--- a/packages/any-markdown/src/any_markdown/__init__.py
++++ b/packages/any-markdown/src/any_markdown/__init__.py
+@@ -47,8 +47,8 @@ from any_markdown.sections import ATX_HEADING_RE, Section, clip, find, line_part
+ if TYPE_CHECKING:
+     from collections.abc import Callable, Sequence
+ 
+-WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]*))?\]\]")
+-"""The ``[[anchor|name]]`` grammar. Exposed because a caller sometimes holds one
++WIKILINK_RE = re.compile(r"\[\[((?:(?!\[\[)[^\]|])+)(?:\|((?:(?!\[\[)[^\]])*))?\]\]")
++"""The ``[[anchor|name]]`` grammar; a nested ``[[`` ends an unclosed opener. Exposed because a caller sometimes holds one
+ authored value rather than a document — see :func:`parse_one` and :func:`anchor_of`,
+ which are usually what that caller wants instead."""
+ 
+diff --git a/packages/any-markdown/tests/test_any_markdown.py b/packages/any-markdown/tests/test_any_markdown.py
+index acaf7b4..abe1fe4 100644
+--- a/packages/any-markdown/tests/test_any_markdown.py
++++ b/packages/any-markdown/tests/test_any_markdown.py
+@@ -18,6 +18,13 @@ def _anchors(text: str) -> list[str]:
+ # --- what counts as a link -------------------------------------------------
+ 
+ 
++def test_an_unclosed_opener_does_not_swallow_the_next_link() -> None:
++    body = "broken [[x|never closed, then [[real|Name]] and [[also]]."
++    doc = Markdown(body)
++    assert _anchors(body) == ["real", "also"]
++    assert doc.replace_wikilinks(lambda link: "<L>").text == "broken [[x|never closed, then <L> and <L>."
++
++
+ def test_prose_links_are_read_in_document_order() -> None:
+     assert _anchors("See [[research/152]] then [[Robin Vale]].") == ["research/152", "Robin Vale"]
+ 

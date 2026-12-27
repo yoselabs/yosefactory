@@ -1,0 +1,465 @@
+diff --git a/catalog/README.md b/catalog/README.md
+index 10d9493..e23cf71 100644
+--- a/catalog/README.md
++++ b/catalog/README.md
+@@ -34,3 +34,4 @@ One row per `catalog/*.toml`. Types live in [`docs/glossary.md`](../docs/glossar
+ | settings-base | primitive | T1 | settings-base-v0.1.0 | candidate | ours | a2web | Stop caring about the env/YAML plumbing under a pydantic-settings config — ${VAR} expansion, a secret-stripping YAML source (secrets stay env-only), and file-existence-gated config-path resolution. |
+ | sqlite-resource | primitive | T0 | sqlite-resource-v0.1.0 | candidate | ours | a2web | Stop caring about aiosqlite open/close plumbing — a lazily-opened connection with a double-checked lock, caller-supplied pragmas + schema hook, idempotent close, and the async-CM protocol. |
+ | timefmt | primitive | T0 | timefmt-v0.1.0 | candidate | ours | a2web | Stop caring how to render a duration — one adaptive formatter whose units match magnitude (ms → 1-decimal s → integer s → m:ss), no wasted precision. |
++| yaml-merge | primitive | T0 | yaml-merge-v0.1.0 | candidate | ours | a2kay | Stop caring how to write a model back over a hand-written YAML config — merge a payload into the round-trip document so values come from the payload and comments, blank lines and key order stay the author's. |
+diff --git a/catalog/yaml-merge.toml b/catalog/yaml-merge.toml
+new file mode 100644
+index 0000000..6dc85a7
+--- /dev/null
++++ b/catalog/yaml-merge.toml
+@@ -0,0 +1,10 @@
++# One MicroSoftware INSTANCE (glossary spine; resolution 0003 — flat files).
++name = "yaml-merge"
++kind = "primitive"
++tier = "T0"
++release = "yaml-merge-v0.1.0"
++capability = "Stop caring how to write a model back over a hand-written YAML config — merge a payload into the round-trip document so values come from the payload and comments, blank lines and key order stay the author's."
++implementation = "ours"
++status = "candidate"
++owner = "Denis Tomilin"
++notes = "Built on ruamel.yaml (round-trip). Lists are paired by name/id/key, else by position, so a comment travels with its entry. Born candidate."
+diff --git a/packages/yaml-merge/README.md b/packages/yaml-merge/README.md
+new file mode 100644
+index 0000000..55bff6f
+--- /dev/null
++++ b/packages/yaml-merge/README.md
+@@ -0,0 +1,21 @@
++# yaml-merge
++
++**Stop clobbering hand-written YAML.** Dumping a `model_dump()` over a config replaces the author's
++file: comments, blank lines and key order are gone. `merge_into` merges the payload into the
++document as ruamel's round-trip loader read it, so only the values change.
++
++```python
++from ruamel.yaml import YAML
++from yaml_merge import merge_into
++
++yaml = YAML(typ="rt")
++doc = yaml.load(path.read_text())
++yaml.dump(merge_into(doc, model.model_dump()), path)
++```
++
++- Values come from the payload; everything else from the document.
++- Comments above a key and at the end of its line survive; blank lines and key order are kept.
++- A new key is appended; a key the payload no longer has is removed with the comment above it.
++- Nested mappings merge the same way. List entries pair by the first of `name`, `id`, `key` that
++  every entry of both lists has, else by position, so a comment travels with its entry.
++- A non-mapping `existing` returns the payload as is; the payload is never mutated.
+diff --git a/packages/yaml-merge/pyproject.toml b/packages/yaml-merge/pyproject.toml
+new file mode 100644
+index 0000000..6b5d7e2
+--- /dev/null
++++ b/packages/yaml-merge/pyproject.toml
+@@ -0,0 +1,18 @@
++[project]
++name = "yaml-merge"
++version = "0.1.0"
++description = "Merge a payload dict into a round-trip-loaded YAML document — values from the payload, comments, blank lines and key order from the author's file."
++readme = "README.md"
++authors = [{ name = "Denis Tomilin" }]
++requires-python = ">=3.11"
++license = "Apache-2.0"
++dependencies = [
++    "ruamel.yaml>=0.18,<1",
++]
++
++[build-system]
++requires = ["hatchling"]
++build-backend = "hatchling.build"
++
++[tool.hatch.build.targets.wheel]
++packages = ["src/yaml_merge"]
+diff --git a/packages/yaml-merge/src/yaml_merge/__init__.py b/packages/yaml-merge/src/yaml_merge/__init__.py
+new file mode 100644
+index 0000000..6dc69f0
+--- /dev/null
++++ b/packages/yaml-merge/src/yaml_merge/__init__.py
+@@ -0,0 +1,207 @@
++"""Merge a payload into a round-trip-loaded YAML document, keeping the author's comments, blank lines and key order."""
++
++from __future__ import annotations
++
++import copy
++from collections.abc import Hashable, Mapping, Sequence
++from typing import Any, cast
++
++from ruamel.yaml.comments import CommentedMap, CommentedSeq
++from ruamel.yaml.error import CommentMark
++from ruamel.yaml.tokens import CommentToken
++
++__all__ = ["merge_into"]
++
++_IDENTITY_KEYS = ("name", "id", "key")
++
++# ruamel stores the text between two block entries (the end-of-line comment of the previous value, then the blank lines and comments
++# above the next entry) in ONE token on the last leaf of the previous entry. Everything below treats "the tail" of an entry as the part of
++# that token after its first newline: that is what sits above whatever follows the entry.
++_Ref = tuple[dict[Any, Any], Any, int]  # (comment-slot dict, key or index, position in the slot list)
++
++
++def _is_block(node: object) -> bool:
++    return isinstance(node, CommentedMap | CommentedSeq) and len(node) > 0 and not node.fa.flow_style()
++
++
++def _last_leaf(node: CommentedMap | CommentedSeq) -> _Ref:
++    return _last_leaf_of(node, len(node) - 1)
++
++
++def _token(ref: _Ref) -> CommentToken | None:
++    slots, where, pos = ref
++    slot = slots.get(where)
++    return slot[pos] if slot and len(slot) > pos else None
++
++
++def _get_tail(ref: _Ref) -> str:
++    token = _token(ref)
++    if token is None:
++        return ""
++    value: str = token.value
++    return value[value.find("\n") + 1 :] if "\n" in value else ""
++
++
++def _set_tail(ref: _Ref, tail: str) -> None:
++    token = _token(ref)
++    if token is None:
++        if not tail:
++            return
++        slots, where, pos = ref
++        slot = slots.get(where)
++        if slot is None:
++            slot = slots[where] = [None] * (pos + 1)
++        while len(slot) <= pos:
++            slot.append(None)
++        slot[pos] = CommentToken("\n" + tail, CommentMark(0))
++        return
++    value: str = token.value
++    token.value = (value[: value.find("\n") + 1] if "\n" in value else value + "\n") + tail
++
++
++def _first_tokens(node: CommentedMap | CommentedSeq) -> list[CommentToken] | None:
++    comment = node.ca.comment
++    return comment[1] if comment and len(comment) > 1 and comment[1] else None
++
++
++def _get_head(node: CommentedMap | CommentedSeq, index: int, owner: tuple[CommentedMap, object] | None, *, root: bool) -> str:
++    """The comments and blank lines above entry `index` of `node`."""
++    if index > 0:
++        return _get_tail(_last_leaf_of(node, index - 1))
++    if isinstance(node, CommentedSeq) or root:
++        return "".join(t.value for t in _first_tokens(node) or [])
++    if owner is not None:
++        return _get_tail(_key_ref(owner))
++    return ""
++
++
++def _set_head(node: CommentedMap | CommentedSeq, index: int, text: str, owner: tuple[CommentedMap, object] | None, *, root: bool) -> None:
++    if index > 0:
++        _set_tail(_last_leaf_of(node, index - 1), text)
++        return
++    text = text.lstrip("\n")  # a blank line is a separator between entries, never the first thing in a block
++    if isinstance(node, CommentedSeq) or root:
++        tokens = _first_tokens(node)
++        if tokens is not None:
++            tokens.clear()
++            if text:
++                tokens.append(CommentToken(text, CommentMark(0)))
++        elif text:
++            node.ca.comment = [None, [CommentToken(text, CommentMark(0))]]
++    elif owner is not None:
++        _set_tail(_key_ref(owner), text)
++
++
++def _key_ref(owner: tuple[CommentedMap, object]) -> _Ref:
++    return (owner[0].ca.items, owner[1], 2)
++
++
++def _last_leaf_of(node: CommentedMap | CommentedSeq, index: int) -> _Ref:
++    if isinstance(node, CommentedMap):
++        key = list(node)[index]
++        child = node[key]
++        return _last_leaf(child) if _is_block(child) else (node.ca.items, key, 2)
++    child = node[index]
++    return _last_leaf(child) if _is_block(child) else (node.ca.items, index, 0)
++
++
++def _same(old: object, new: object) -> bool:
++    return old is new or (isinstance(old, bool) == isinstance(new, bool) and old == new)
++
++
++def _identity_key(old: Sequence[object], new: Sequence[object]) -> str | None:
++    if not old or not new:
++        return None
++    for key in _IDENTITY_KEYS:
++        if all(isinstance(e, Mapping) and key in e and isinstance(e[key], Hashable) for e in (*old, *new)):
++            return key
++    return None
++
++
++def _pair(old: Sequence[object], new: Sequence[object]) -> list[int | None]:
++    """For every entry of `new`, the index of the `old` entry it replaces (None for a new entry)."""
++    key = _identity_key(old, new)
++    if key is None:
++        return [i if i < len(old) else None for i in range(len(new))]
++    free: dict[object, list[int]] = {}
++    for i, entry in enumerate(old):
++        free.setdefault(cast("Mapping[str, object]", entry)[key], []).append(i)
++    return [(free[ident].pop(0) if free.get(ident) else None) for ident in (cast("Mapping[str, object]", e)[key] for e in new)]
++
++
++def _merge_value(old: object, new: object, owner: tuple[CommentedMap, object] | None) -> object:
++    if isinstance(old, CommentedMap) and isinstance(new, Mapping):
++        return _merge_map(old, new, owner, root=False)
++    if isinstance(old, CommentedSeq) and isinstance(new, list | tuple):
++        return _merge_seq(old, new)
++    return old if _same(old, new) else copy.deepcopy(new)
++
++
++def _strip_tails(node: CommentedMap | CommentedSeq, count: int) -> None:
++    for index in range(count):
++        _set_tail(_last_leaf_of(node, index), "")
++
++
++def _merge_map(old: CommentedMap, new: Mapping[str, object], owner: tuple[CommentedMap, object] | None, *, root: bool) -> CommentedMap:
++    keys = list(old)
++    heads = [_get_head(old, i, owner, root=root) for i in range(len(keys))] if keys else []
++    after = _get_tail(_last_leaf(old)) if keys and _is_block(old) else ""
++    if keys:
++        _strip_tails(old, len(keys))
++    if keys and root:
++        _set_head(old, 0, "", owner, root=True)
++    kept = [k for k in keys if k in new]
++    for key in keys:
++        if key in new:
++            old[key] = _merge_value(old[key], new[key], (old, key))
++        else:
++            del old[key]
++            old.ca.items.pop(key, None)
++    for key in new:
++        if key not in old:
++            old[key] = copy.deepcopy(new[key])
++    head_of = dict(zip(keys, heads, strict=True))
++    final = list(old)
++    for index, key in enumerate(final):
++        _set_head(old, index, head_of.get(key, "") if key in kept else "", owner, root=root)
++    if final:
++        _set_tail(_last_leaf(old), after)
++    return old
++
++
++def _merge_seq(old: CommentedSeq, new: Sequence[object]) -> CommentedSeq:
++    entries = list(old)
++    heads = [_get_head(old, i, None, root=False) for i in range(len(entries))]
++    after = _get_tail(_last_leaf(old)) if entries and _is_block(old) else ""
++    _strip_tails(old, len(entries))
++    old_ca_items = dict(old.ca.items)
++    pairs = _pair(entries, new)
++    merged: list[object] = []
++    items: dict[int, Any] = {}
++    for position, (source, value) in enumerate(zip(pairs, new, strict=True)):
++        if source is None:
++            merged.append(copy.deepcopy(value))
++            continue
++        merged.append(_merge_value(entries[source], value, None))
++        if source in old_ca_items:
++            items[position] = old_ca_items[source]
++    old.clear()
++    old.ca.items.clear()
++    old.extend(merged)
++    old.ca.items.update(items)
++    for position, source in enumerate(pairs):
++        _set_head(old, position, heads[source] if source is not None else "", None, root=False)
++    if merged:
++        _set_tail(_last_leaf(old), after)
++    return old
++
++
++def merge_into(existing: object, payload: Mapping[str, object]) -> object:
++    """Return what to dump: values from `payload`, comments, blank lines and key order from `existing`.
++
++    `existing` is a document as `ruamel.yaml.YAML(typ="rt")` loaded it; it is updated in place and returned. If it is not a mapping,
++    `payload` is returned as it is. `payload` is never mutated.
++    """
++    if not isinstance(existing, CommentedMap):
++        return payload
++    return _merge_map(existing, payload, None, root=True)
+diff --git a/packages/yaml-merge/tests/test_boundary_yaml_merge.py b/packages/yaml-merge/tests/test_boundary_yaml_merge.py
+new file mode 100644
+index 0000000..aa013a1
+--- /dev/null
++++ b/packages/yaml-merge/tests/test_boundary_yaml_merge.py
+@@ -0,0 +1,16 @@
++"""The load-bearing invariant: the package imports no host app."""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++
++import yaml_merge
++
++
++def test_imports_no_consumer() -> None:
++    sources = Path(yaml_merge.__file__).parent.rglob("*.py")
++    offenders = [
++        py.name for py in sources if re.search(r"^\s*(import|from)\s+(a2web|a2kay)\b", py.read_text(encoding="utf-8"), re.MULTILINE)
++    ]
++    assert offenders == [], f"yaml-merge must not import a consumer: {offenders}"
+diff --git a/packages/yaml-merge/tests/test_yaml_merge.py b/packages/yaml-merge/tests/test_yaml_merge.py
+new file mode 100644
+index 0000000..d383bf2
+--- /dev/null
++++ b/packages/yaml-merge/tests/test_yaml_merge.py
+@@ -0,0 +1,110 @@
++"""`merge_into` keeps the author's comments, blank lines and key order while the payload supplies the values."""
++
++from __future__ import annotations
++
++import copy
++import io
++
++from ruamel.yaml import YAML
++from yaml_merge import merge_into
++
++
++def _merge(text: str, payload: dict[str, object]) -> str:
++    yaml = YAML(typ="rt")
++    merged = merge_into(yaml.load(text), payload)
++    out = io.StringIO()
++    yaml.dump(merged, out)
++    return out.getvalue()
++
++
++def test_values_come_from_the_payload_and_comments_survive() -> None:
++    text = "# top\nname: old  # eol\n\n# above port\nport: 1\n"
++    assert _merge(text, {"name": "new", "port": 2}) == "# top\nname: new  # eol\n\n# above port\nport: 2\n"
++
++
++def test_unchanged_values_are_left_alone() -> None:
++    text = "a: plain\nb: 0x1F\n"
++    assert _merge(text, {"a": "plain", "b": 31}) == text
++
++
++def test_author_key_order_is_kept_and_new_key_is_appended() -> None:
++    text = "b: 1\na: 2\n"
++    assert _merge(text, {"a": 2, "c": 3, "b": 1}) == "b: 1\na: 2\nc: 3\n"
++
++
++def test_new_key_lands_after_the_last_key_not_after_a_trailing_comment() -> None:
++    text = "a: 1\n\n# about b\nb: 2\n"
++    assert _merge(text, {"a": 1, "b": 2, "c": 3}) == "a: 1\n\n# about b\nb: 2\nc: 3\n"
++
++
++def test_removed_key_takes_the_comment_above_it_along() -> None:
++    text = "a: 1  # eol a\n# about b\nb: 2\n# about c\nc: 3\n"
++    assert _merge(text, {"a": 1, "c": 3}) == "a: 1  # eol a\n# about c\nc: 3\n"
++
++
++def test_removed_first_key_takes_the_leading_comment() -> None:
++    text = "# about a\na: 1\n\n# about b\nb: 2\n"
++    assert _merge(text, {"b": 2}) == "# about b\nb: 2\n"
++
++
++def test_nested_mappings_are_merged_the_same_way() -> None:
++    text = "server:  # the server\n  # host\n  host: h  # eol h\n\n  # about port\n  port: 1\n  gone: x\nafter: 1\n"
++    got = _merge(text, {"server": {"host": "x", "port": 2, "extra": True}, "after": 1})
++    assert got == "server:  # the server\n  # host\n  host: x  # eol h\n\n  # about port\n  port: 2\n  extra: true\nafter: 1\n"
++
++
++def test_removed_nested_key_keeps_the_comment_above_the_next_outer_key() -> None:
++    text = "a:\n  x: 1\n  y: 2\n# about b\nb: 3\n"
++    assert _merge(text, {"a": {"x": 1}, "b": 3}) == "a:\n  x: 1\n# about b\nb: 3\n"
++
++
++def test_list_entries_are_paired_by_name_and_comments_travel_with_the_entry() -> None:
++    text = "items:\n- name: p  # eol p\n  v: 1\n# about q\n- name: q\n  v: 2\n"
++    got = _merge(text, {"items": [{"name": "q", "v": 5}, {"name": "p", "v": 1}]})
++    assert got == "items:\n# about q\n- name: q\n  v: 5\n- name: p  # eol p\n  v: 1\n"
++
++
++def test_list_entry_the_payload_dropped_is_gone_with_its_comment() -> None:
++    text = "items:\n- id: 1\n# about two\n- id: 2\n# about three\n- id: 3\n"
++    got = _merge(text, {"items": [{"id": 1}, {"id": 3}]})
++    assert got == "items:\n- id: 1\n# about three\n- id: 3\n"
++
++
++def test_list_entry_is_added_at_the_end() -> None:
++    text = "items:\n- key: a  # eol a\n"
++    got = _merge(text, {"items": [{"key": "a"}, {"key": "b"}]})
++    assert got == "items:\n- key: a  # eol a\n- key: b\n"
++
++
++def test_lists_without_a_shared_identity_key_are_paired_by_position() -> None:
++    text = "xs:\n- 1  # one\n  # two\n- 2\n- 3\n"
++    assert _merge(text, {"xs": [9, 2]}) == "xs:\n- 9  # one\n  # two\n- 2\n"
++
++
++def test_identity_key_must_be_present_in_every_entry_of_both_lists() -> None:
++    text = "xs:\n- name: a  # eol a\n  v: 1\n- v: 2\n"
++    got = _merge(text, {"xs": [{"name": "b", "v": 3}, {"v": 4}]})
++    assert got == "xs:\n- name: b  # eol a\n  v: 3\n- v: 4\n"
++
++
++def test_non_mapping_existing_returns_the_payload_as_it_is() -> None:
++    payload = {"a": 1}
++    assert merge_into(None, payload) is payload
++    assert merge_into(["x"], payload) is payload
++
++
++def test_payload_is_never_mutated() -> None:
++    payload = {"a": {"b": [{"name": "n", "v": 1}]}, "new": {"k": [1, 2]}}
++    before = copy.deepcopy(payload)
++    yaml = YAML(typ="rt")
++    merged = merge_into(yaml.load("a:\n  b:\n    - name: n\n      v: 0\n"), payload)
++    assert payload == before
++    merged["new"]["k"].append(3)
++    merged["a"]["b"][0]["v"] = 9
++    assert payload == before
++
++
++def test_merging_is_idempotent() -> None:
++    text = "# top\na: 1  # eol\n\n# about b\nb:\n- name: x  # ex\n  v: 1\n# about y\n- name: y\n  v: 2\nc: 3\n"
++    payload = {"a": 1, "b": [{"name": "x", "v": 1}, {"name": "y", "v": 2}], "c": 3}
++    assert _merge(text, payload) == text
+diff --git a/pyproject.toml b/pyproject.toml
+index bd7ba54..883163f 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -197,6 +197,7 @@ testpaths = [
+     "packages/settings-base/tests",
+     "packages/sqlite-resource/tests",
+     "packages/timefmt/tests",
++    "packages/yaml-merge/tests",
+ ]
+ # `-m "not browser"` deselects the real-launch smoke by default: nothing in the
+ # ordinary gate launches a real engine (that needs a Chromium binary). The
+diff --git a/use-cases/README.md b/use-cases/README.md
+index 41a7bf3..379e8c3 100644
+--- a/use-cases/README.md
++++ b/use-cases/README.md
+@@ -36,3 +36,4 @@ One row per `use-cases/*.toml`: a consumer declares **why** it needs a piece and
+ | a2web | settings-base | active | a2web configures from A2WEB_* env vars plus an optional YAML file, with ${ENV_VAR} references inside the YAML resolved at load and secrets (jina_key, tokens, signing keys) forced to env-only so they never live in a config file. That env/YAML plumbing is generic; a2web keeps its own AppSettings schema, its secret-field set, and its ~/.a2web/config.yaml path policy. | resolve_env_refs(value) for ${VAR} expansion, resolve_config_path(env_var, default) for the file-gated path, and SecretStrippingYamlSource(exclude=...) to drop the caller-named secret fields from the YAML layer. |
+ | a2web | sqlite-resource | active | a2web keeps its HTTP cache, its LLM-extraction answer cache, and its cookie mirror in ONE sqlite file behind a single lazily-opened connection — warmed on app lifespan, but never opened by a test that doesn't touch the DB. The connection lifecycle (lazy double-checked lock, WAL pragma, idempotent close, async-CM) is generic substrate, not a2web's fetching domain. | SqliteResource(db_path, *, pragmas, on_open) with ensure() / conn / close() / async-CM; schema applied caller-side via on_open so the primitive stays domain-free. |
+ | a2web | timefmt | active | a2web's response envelope reports timings (tier durations, total_ms) as human-readable strings, and its spec mandates ONE formatting site so durations render consistently everywhere. That adaptive ms→s→m:ss rule is generic substrate, not a2web's fetching domain. | fmt_dur(ms: int) -> str with the four-tier magnitude rule (integer ms under 1s, one-decimal s under 7s, integer s under 60s, m:ss above). |
++| a2kay | yaml-merge | active | a2kay writes a validated settings model back over a hand-written YAML config; dumping the plain model_dump() replaced the author's file and lost its comments, blank lines and key order. | A merge of a payload dict into the ruamel round-trip document: values from the payload, comments, blank lines and key order from the file, list entries paired by identity. |
+diff --git a/use-cases/a2kay--yaml-merge.toml b/use-cases/a2kay--yaml-merge.toml
+new file mode 100644
+index 0000000..3f2e698
+--- /dev/null
++++ b/use-cases/a2kay--yaml-merge.toml
+@@ -0,0 +1,11 @@
++# A UseCase — one consumer PUBLISHES its dependency (glossary: satisfies -> UseCase).
++# One file per (consumer x software); the consumer owns it. This is the retention
++# claim: the software cannot be retired while an active UseCase points at it (Article VIII;
++# the Requester controls retirement, the Owner controls shape -- the two hats).
++consumer = "a2kay"
++software = "yaml-merge"
++why = "a2kay writes a validated settings model back over a hand-written YAML config; dumping the plain model_dump() replaced the author's file and lost its comments, blank lines and key order."
++needs = "A merge of a payload dict into the ruamel round-trip document: values from the payload, comments, blank lines and key order from the file, list entries paired by identity."
++sponsor = "Denis Tomilin"
++requester = "a2kay"
++status = "active"          # active | retired

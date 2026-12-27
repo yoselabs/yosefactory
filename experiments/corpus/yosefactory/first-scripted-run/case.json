@@ -1,0 +1,58 @@
+{
+  "slug": "first-scripted-run",
+  "repo": "yoselabs/yosefactory",
+  "base": "1867684bbacb836a779a8759294fc86dc9a13b49",
+  "solution": "133b544b1aa5a4a609abfe1f0426bd170d21f8f6",
+  "task": "A workflow plan cannot be run from the command line yet, and a run that dies cannot pick its work up again. Add a `run` verb to the `yose` app, so that `python -m yosefactory run --workflow <file> --repo <repo> --task <text> --run-id <id>` (optional `--base`, default `origin/main`) compiles the workflow file, fetches `origin main` in the repository, makes sure the slot pool has as many slots as the repository asks for, runs the plan with the existing runner in a leased slot, and prints the result as JSON with the keys `state`, `ran` (a list of `[node id, attempt, ok]`), `failed_node` and `outputs`. The run journals to `<repo>/.yose/journal.sqlite` and holds a fence claim for its run id in `<repo>/.yose/fence.sqlite`. Nodes with `exec: shell` run their `argv` as a command in the slot directory with a small environment (PATH, HOME and the like), after `{task}`, `{slot}` and `{run}` in each argument are replaced by the task text, the slot path and the run id; the node is ok when the command exits 0 and its output is the last 4000 characters of what it printed. A shell node whose argv is exactly `just check` is the repository's gate and goes through the existing verification step instead. Resume: when the process is killed in the middle of a node and the same command is run again with the same run id, the run continues in the same slot with the files the dead run left there (a fresh lease would refuse that slot because it is dirty, and must not be taken instead), nodes that finished are read back from the journal and not executed again, and the rest run to the end. For this the pool needs a way to take a named slot back as it was left: no reset, its own leftovers do not block it, and it is refused with `NoFreeSlotError` when the slot does not exist or another run holds it.",
+  "interface": "- CLI verb `run` on the existing `yose` app (`python -m yosefactory run`), parameters `workflow`, `repo`, `task`, `run_id`, `base=\"origin/main\"`; stdout is the JSON result described above, exit code 0 when the run finished.\n- `yosefactory.slots.Pool.reacquire(self, name: str, *, label: str) -> Lease`; raises `yosefactory.slots.NoFreeSlotError`.\n- Slots stay where the pool puts them today (`<repo>/.yose/slots/slot-1`, ...).\n- Workflow files use the existing `factory.workflow/2` schema; shell nodes are `kind: tool`, `exec: shell`, with `argv`.",
+  "kind": "feature (new verb, new module, resume behaviour)",
+  "size": {
+    "files": 9,
+    "lines_added": 249,
+    "lines_removed": 9
+  },
+  "size_class": "medium",
+  "size_source_only": {
+    "files": 4,
+    "lines_added": 102,
+    "lines_removed": 2
+  },
+  "size_tests_only": {
+    "files": 2,
+    "lines_added": 100,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/test_first_run.py",
+    "tests/test_slots.py"
+  ],
+  "check_command": ".venv/bin/python -m pytest -p no:cacheprovider tests/test_first_run.py tests/test_slots.py",
+  "environment": "base commit's own uv.lock (uv sync --frozen)",
+  "setup_notes": "Python 3.12, uv 0.14 at /tmp/bin/uv, warm uv cache or network for the shelf git-tag packages. Run with dest/.venv/bin first on PATH (score.sh does). 133b544 also edits pyproject.toml and uv.lock, but only to move any-fence and sqlite-journal from the dev group to the main dependencies; both are already installed by the base's own `uv sync --frozen` (dev group included), so the base lock is used unchanged. test_first_run starts `python -m yosefactory run` as a subprocess twice and SIGKILLs the first; it needs `just` (rust-just, in .venv/bin) on PATH, which score.sh provides. On the base the test waits 30 s for a marker file before failing, so a failing score takes 30-40 s. Not covered by a hidden test: the `just check` gate branch of the shell executor, the 4000-character cap, the small environment, the fence claim, workflows/first-ogy-run.yaml.",
+  "solution_subject": "First scripted run: shell executor, yose run verb, resume keeps the run's own slot (yosefactory-yef.1)",
+  "validated": true,
+  "validation": {
+    "base": {
+      "pass": false,
+      "passed": 4,
+      "failed": 2,
+      "errors": 0,
+      "seconds": 35.87
+    },
+    "solution": {
+      "pass": true,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "seconds": 6.33
+    },
+    "base_tree_plus_solution_src_only": {
+      "pass": true,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0
+    },
+    "gate_on_base": "25 passed in 11.35s",
+    "rounds": "1 recorded with the final scripts (plus one exploratory run of the same tests before the scripts existed, same counts)"
+  }
+}

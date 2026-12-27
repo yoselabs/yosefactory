@@ -1,0 +1,4 @@
+{"trial":"bugfix-any-proc-cpus","arm":"bugfix","repo":"shelf","slug":"any-proc-cpus","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T12:56:53Z","seconds":null,"result":"red ok (31 assertion failures)","usage":null},{"name":"fix","attempt":1,"start_utc":null,"seconds":null,"result":"frozen/scope/repro/gate ok","usage":null}],
+"total_seconds":132,"stage_isolation":false,"prep_seconds":4,"base":"0ba44868947a8371b3c07fb04ca19c3870255733","final_commit":"f52c7832d60d1bfc657785c8ba44e4017681b1c8","changed_lines":220,"gate_ok":true,
+"notes":"No Agent tool; stages run inline. any_proc not installed in shared venv, so tests run with PYTHONPATH=packages/any-proc/src. Repro ids are relative to packages/any-proc (tests/test_cpus.py::...). Pyrefly not run. No forbidden places read."}

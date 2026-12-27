@@ -1,0 +1,40 @@
+{
+  "slug": "plugin-surface-describe-directory",
+  "repo": "yoselabs/shelf",
+  "package": "plugin-surface",
+  "base": "a61f53ec924b4e313361e351c792cfae94785cff",
+  "solution": "06dbb54d6277b432f050c656a297bb9aa8424bc0",
+  "solution_subject": "feat(plugin-surface): list a directory of plugins without importing them",
+  "solution_date": "2026-09-24",
+  "task": "`plugin_surface.load_surface` imports every plugin module, so it can only list plugins you already agreed to run. An app that lets a user drop plugin files into a folder needs the step before: list what is there without executing a line of it. Add a description of one plugin file, and of every file in a directory, made by parsing the source only. For each file it gives the value of one named module-level declaration (a plain dict literal; the name is chosen by the caller) and the names of the top-level functions, `def` and `async def`. Both `NAME = {...}` and the annotated form `NAME: dict[str, Any] = {...}` are read. The description is total per file: a problem is reported as a value, never raised, so one bad file cannot hide the others. The problems are: `unreadable` (cannot be read or is not UTF-8), `unparsable` (syntax error, or a NUL byte in the source), `missing` (no such declaration), `not_literal` (the value is computed, or cannot be built as a literal, e.g. a dict with a list as key; it is never evaluated) and `not_mapping` (a literal that is not a dict). The function names are reported whenever the file parsed, even without a declaration. The directory form returns the files matching a glob pattern (default `*.py`) sorted by path, and an empty list for a directory that does not exist. `load_surface` is unchanged.",
+  "interface": "Exported from the package root `plugin_surface`: `describe_file(path: Path, *, declaration: str) -> Described`; `describe_directory(directory: Path, *, declaration: str, pattern: str = \"*.py\") -> list[Described]`; frozen dataclass `Described(path: Path, declaration: dict[str, object] | None, functions: frozenset[str], problem: Problem | None = None, detail: str | None = None)` where `declaration` is `None` whenever `problem` is set; `Problem = Literal[\"unreadable\", \"unparsable\", \"missing\", \"not_literal\", \"not_mapping\"]`.",
+  "kind": "feature",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 8,
+    "lines_added": 169,
+    "lines_removed": 6,
+    "class": "medium",
+    "source_only": {
+      "files": 2,
+      "lines_added": 123,
+      "lines_removed": 1
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 92,
+      "lines_removed": 0
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/plugin-surface/tests/test_describe_directory.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/plugin-surface/src python -m pytest -c /dev/null --rootdir packages/plugin-surface --confcutdir packages/plugin-surface -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/plugin-surface/tests/test_describe_directory.py",
+  "expected": {
+    "base": "1 error in 0.34s | exit=2 wall=4s",
+    "solution": "9 passed in 0.11s | exit=0 wall=3s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain and differ across history. Validated with the shared venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0) on Linux x86_64, with `--basetemp <private mktemp dir>` added to the command. Install: `uv pip install pytest pytest-asyncio`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

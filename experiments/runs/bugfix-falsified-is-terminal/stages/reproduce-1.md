@@ -1,0 +1,1 @@
+Wrote 8 failing tests (3 fold tests + 5 parametrized in tests/protocol/test_backlog_fold.py, 1 projection test in tests/board/test_projection.py). All fail on assertion (assert terminal is True / DID NOT RAISE LogError / resolution None). Assumption: successor field in falsified event is valid as given. Stage run inline (no Agent tool).

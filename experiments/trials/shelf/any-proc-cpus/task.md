@@ -1,0 +1,9 @@
+# any-proc: task
+
+Repository: `shelf` (a monorepo of small Python packages). The package is in `packages/any-proc/` (source in `packages/any-proc/src`, tests in `packages/any-proc/tests`).
+
+`os.cpu_count()` is the host's core count; in a container limited to 2 CPUs on a 16-core host, a thread pool sized from it starts far too many threads. Add a module `any_proc.cpus` that answers how many CPUs this process may really use: the cores it may be scheduled on (its scheduler affinity where the OS has one; the machine's core count where there is none or the call is refused; never less than 1), capped by the container's cgroup CPU quota when there is one. The quota is read from a cgroup directory (default `/sys/fs/cgroup`, replaceable per call and through a module attribute): cgroup v2 keeps `<quota> <period>` in `cpu.max` at the root; cgroup v1 keeps `cpu.cfs_quota_us` and `cpu.cfs_period_us` in the root itself, in `cpu/` or in `cpu,cpuacct/`. The quota in whole CPUs is quota divided by period rounded up (1.5 is 2, 0.5 is 1). Missing files, `max`, `-1`, a zero period and unparsable content all mean no quota. Nothing is added to the package root.
+
+## Interface
+
+Module `any_proc.cpus` with: `CGROUP_DIR: Path` (default `/sys/fs/cgroup`, read at call time when no directory is passed); `host_cpus() -> int`; `cgroup_quota(cgroup_dir: Path | None = None) -> int | None`; frozen dataclass `Cpus(host: int, quota: int | None = None)` with classmethod `Cpus.read(cgroup_dir: Path | None = None) -> Cpus` and property `available -> int` (host, or the quota when lower); `available_cpus(cgroup_dir: Path | None = None) -> int`. `Cpus.read` and `available_cpus` must call `host_cpus` through the module attribute (callers replace `any_proc.cpus.host_cpus`), and `host_cpus` must look up `os.sched_getaffinity` and `os.cpu_count` at call time.

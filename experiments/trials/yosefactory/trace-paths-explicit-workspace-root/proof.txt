@@ -1,0 +1,24 @@
+proof for trace-paths-explicit-workspace-root, 2026-12-27T12:42:46Z. Real output, unedited.
+
+$ time bash prep.sh /tmp/h-yf/proof/trace-paths-explicit-workspace-root/base
+ready
+real	0m1.335s
+
+$ bash gate.sh /tmp/h-yf/proof/trace-paths-explicit-workspace-root/base   (before any hidden file is copied in)
+{"ok": true, "summary": "105 passed, 9 deselected in 7.17s"}
+real	0m8.809s
+
+$ bash score.sh /tmp/h-yf/proof/trace-paths-explicit-workspace-root/base
+{"pass": false, "passed": 20, "failed": 3, "errors": 0, "seconds": 1.66, "tail": "iner\nFAILED tests/executor/test_trace.py::test_a_path_inside_the_workspace_mount_prints_repo_relative\nFAILED tests/executor/test_trace.py::test_replaying_reproduces_the_same_lines_from_two_different_working_directories\n========================= 3 failed, 20 passed in 0.35s =========================\n"}
+exit=0
+
+$ time bash prep.sh /tmp/h-yf/proof/trace-paths-explicit-workspace-root/sol --at solution
+ready
+real	0m1.255s
+
+$ bash score.sh /tmp/h-yf/proof/trace-paths-explicit-workspace-root/sol
+{"pass": true, "passed": 23, "failed": 0, "errors": 0, "seconds": 1.62, "tail": "ncio_default_test_loop_scope=function\ncollected 23 items\n\ntests/board/test_trace_comment.py ........                               [ 34%]\ntests/executor/test_trace.py ...............                             [100%]\n\n============================== 23 passed in 0.27s ==============================\n"}
+exit=0
+
+$ git -C /tmp/h-yf/proof/trace-paths-explicit-workspace-root/base log --oneline --all; git -C /tmp/h-yf/proof/trace-paths-explicit-workspace-root/base remote
+1db6670 base

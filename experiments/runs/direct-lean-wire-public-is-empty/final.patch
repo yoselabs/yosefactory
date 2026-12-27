@@ -1,0 +1,95 @@
+diff --git a/packages/lean-wire/CHANGELOG.md b/packages/lean-wire/CHANGELOG.md
+index 03ae46e..536f27e 100644
+--- a/packages/lean-wire/CHANGELOG.md
++++ b/packages/lean-wire/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Arrow-notation, AI-facing: `old shape ⇒ new shape`. One line per contract-shape change.
+ 
++## Unreleased
++
++Additive. `prune_dict` and `PruneEmpty` behave exactly as before.
++
++- New export `is_empty(value) -> bool` — the emptiness rule `prune_dict` applies (`None` / `""` / `[]` / `{}` are empty; `0`, `False`, `()`, `frozenset()` are not). Migration: replace any hand-rolled emptiness test next to a `lean_wire` import with this.
++
+ ## lean-wire-v0.2.0
+ 
+ Additive. No existing call changes behaviour — every current caller passes
+diff --git a/packages/lean-wire/src/lean_wire/__init__.py b/packages/lean-wire/src/lean_wire/__init__.py
+index 02df5a6..75b71e4 100644
+--- a/packages/lean-wire/src/lean_wire/__init__.py
++++ b/packages/lean-wire/src/lean_wire/__init__.py
+@@ -17,7 +17,7 @@ emits is a breaking (major) change.
+ 
+ from __future__ import annotations
+ 
+-from lean_wire._prune import PruneEmpty, dump_model_for_wire, prune_dict
++from lean_wire._prune import PruneEmpty, dump_model_for_wire, is_empty, prune_dict
+ from lean_wire._tsv import derive_columns, encode_tsv
+ 
+ __all__ = [
+@@ -25,5 +25,6 @@ __all__ = [
+     "derive_columns",
+     "dump_model_for_wire",
+     "encode_tsv",
++    "is_empty",
+     "prune_dict",
+ ]
+diff --git a/packages/lean-wire/src/lean_wire/_prune.py b/packages/lean-wire/src/lean_wire/_prune.py
+index 27e1e3d..7307ec9 100644
+--- a/packages/lean-wire/src/lean_wire/_prune.py
++++ b/packages/lean-wire/src/lean_wire/_prune.py
+@@ -25,7 +25,7 @@ from typing import Any
+ from pydantic import BaseModel, SerializerFunctionWrapHandler, model_serializer
+ 
+ 
+-def _is_empty(value: Any) -> bool:
++def is_empty(value: Any) -> bool:
+     """Empty per the marker spec: ``None`` / ``""`` / ``[]`` / ``{}``.
+ 
+     Non-empty: ``0``, ``False``, ``Decimal(0)``, empty ``frozenset``, etc. Only
+@@ -38,7 +38,7 @@ def _is_empty(value: Any) -> bool:
+ 
+ def prune_dict(payload: dict[str, Any]) -> dict[str, Any]:
+     """Drop empty values from the top level of ``payload``. Non-recursive by design."""
+-    return {k: v for k, v in payload.items() if not _is_empty(v)}
++    return {k: v for k, v in payload.items() if not is_empty(v)}
+ 
+ 
+ class PruneEmpty(BaseModel):
+@@ -77,4 +77,4 @@ def dump_model_for_wire(model: BaseModel) -> dict[str, Any]:
+     return model.model_dump(mode="json")
+ 
+ 
+-__all__ = ["PruneEmpty", "dump_model_for_wire", "prune_dict"]
++__all__ = ["PruneEmpty", "dump_model_for_wire", "is_empty", "prune_dict"]
+diff --git a/packages/lean-wire/tests/test_lean_wire.py b/packages/lean-wire/tests/test_lean_wire.py
+index 3a0b553..77ceb85 100644
+--- a/packages/lean-wire/tests/test_lean_wire.py
++++ b/packages/lean-wire/tests/test_lean_wire.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ from decimal import Decimal
+ 
+-from lean_wire import PruneEmpty, derive_columns, dump_model_for_wire, encode_tsv, prune_dict
++from lean_wire import PruneEmpty, derive_columns, dump_model_for_wire, encode_tsv, is_empty, prune_dict
+ from pydantic import BaseModel, Field
+ 
+ 
+@@ -108,6 +108,16 @@ def test_prune_empty_cascades_through_nested_non_pruning_parent() -> None:
+     assert Outer(inner=Inner()).model_dump() == {"inner": {"b": 1}}
+ 
+ 
++def test_is_empty_is_the_public_emptiness_rule() -> None:
++    assert all(is_empty(v) for v in (None, "", [], {}))
++    assert not any(is_empty(v) for v in (0, False, (), frozenset(), Decimal(0), "x", [0], {"a": None}))
++
++
++def test_prune_dict_keeps_exactly_the_keys_where_is_empty_is_false() -> None:
++    payload = {"a": None, "b": "", "c": [], "d": {}, "e": 0, "f": False, "g": (), "h": frozenset(), "i": "x"}
++    assert set(prune_dict(payload)) == {k for k, v in payload.items() if not is_empty(v)}
++
++
+ def test_prune_dict_is_top_level_only() -> None:
+     payload = {"a": None, "b": "", "c": [], "d": {}, "keep": 0, "nested": {"x": None}}
+     # top-level empties dropped; nested dict is non-empty so it stays as-is.

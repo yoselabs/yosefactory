@@ -1,0 +1,1 @@
+{"trial": "direct-git-porcelain-commit-paths-moved-ignored", "gate": {"ok": true, "summary": "31 passed in 26.61s"}, "hidden": {"pass": true, "passed": 23, "failed": 0, "errors": 0, "seconds": 9.6, "tail": ".......................                                                  [100%]\n23 passed in 8.86s"}}

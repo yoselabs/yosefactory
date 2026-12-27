@@ -1,0 +1,1 @@
+{"trial": "direct-child-env-strip-venv", "gate": {"ok": true, "summary": "67 passed in 0.70s"}, "hidden": {"pass": true, "passed": 12, "failed": 0, "errors": 0, "seconds": 4.19, "tail": "............                                                             [100%]\n12 passed in 0.17s\n"}}

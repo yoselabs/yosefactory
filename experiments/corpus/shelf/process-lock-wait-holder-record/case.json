@@ -1,0 +1,43 @@
+{
+  "slug": "process-lock-wait-holder-record",
+  "repo": "yoselabs/shelf",
+  "package": "process-lock",
+  "base": "cba649f4c9da2aec9377947ff2fdfb21f40957d3",
+  "solution": "874334d1db1cda0a746ff8e6c17872becbb54a3a",
+  "solution_subject": "feat(process-lock): v0.2.0 - timeout and waiting callback, JSON holder record, stale break, non-reentrant mode",
+  "solution_date": "2026-10-28",
+  "task": "`process_lock.ProcessLock.acquire(path)` refuses at once when another holder has the lock, and the lock file holds only a bare pid. Extend it four ways, keeping today's behaviour as the default. (1) Waiting: `acquire` can wait up to a timeout in seconds (0 refuses at once, `None` waits forever) and calls a callback on every poll while it waits, telling it the path, the seconds elapsed and who holds the lock; at the timeout it raises `LockHeldError`, which now also carries the holder record. (2) Holder record: the lock file holds one JSON object written by the holder (its pid, an opaque token for when that process started, the time the lock was taken, and a caller-supplied label and metadata dict), and a module function reads that record without taking the lock (a file holding only a bare pid, the old format, still reads as a record with that pid; absent or unreadable gives `None`). (3) Stale break: a record whose pid is dead, or whose pid is alive but started at a different time than recorded (a reused pid), is stale; a record naming the current process never is. When the lock cannot be taken because another open descriptor still holds the `flock` (for example a child that inherited it from a holder that was killed) and the record is stale, `acquire` breaks the lock (removes the file, locks a fresh one) and takes it. This is on by default and can be switched off. Two processes racing must never both hold the lock. (4) Non-reentrant mode: by default a second `acquire` of the same path in the same process is a second handle on the same lock, as today; with `reentrant=False` it waits or is refused like any other holder (the refusal names this process's pid), and it succeeds once the first handle is released, also when that happens from another thread.",
+  "interface": "In `process_lock`: `ProcessLock.acquire(path, *, timeout: float | None = 0.0, on_wait: Callable[[Waiting], None] | None = None, label: str | None = None, meta: Mapping[str, object] | None = None, reentrant: bool = True, break_stale: bool = True) -> ProcessLock`; frozen dataclass `Holder(pid: int, start: str | None = None, created: float = 0.0, label: str | None = None, meta: dict[str, object] = {})` with method `is_stale() -> bool`; frozen dataclass `Waiting(path: Path, elapsed: float, holder: Holder | None)`; `holder(path: Path) -> Holder | None`; `LockHeldError(path, pid, holder=None)` with attributes `path`, `pid`, `holder`. The lock file content is one JSON object with keys `pid` (int), `start` (str or null), `created` (float, epoch seconds), `label`, `meta`. Existing names stay: `held()`, `ProcessLock.release()`, `ProcessLock.path`, the context-manager form, and the private registry `process_lock._REGISTRY` (a dict keyed by the resolved path whose values have an `fd` attribute, the descriptor that holds the `flock`); existing callers read it.",
+  "kind": "feature",
+  "difficulty_guess": "hard",
+  "size": {
+    "files": 7,
+    "lines_added": 256,
+    "lines_removed": 56,
+    "class": "large",
+    "source_only": {
+      "files": 1,
+      "lines_added": 216,
+      "lines_removed": 46
+    },
+    "hidden_tests": {
+      "files": 4,
+      "lines_added": 306,
+      "lines_removed": 1
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/process-lock/tests/features/lock.feature",
+    "packages/process-lock/tests/test_lock_features.py",
+    "packages/process-lock/tests/test_lock_processes.py",
+    "packages/process-lock/tests/test_process_lock.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/process-lock/src python -m pytest -c /dev/null --rootdir packages/process-lock --confcutdir packages/process-lock -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/process-lock/tests/test_lock_features.py packages/process-lock/tests/test_lock_processes.py packages/process-lock/tests/test_process_lock.py",
+  "expected": {
+    "base": "3 errors in 0.55s | exit=2 wall=4s",
+    "solution": "17 passed in 8.58s | exit=0 wall=12s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain and differ across history. Validated with the shared venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0) on Linux x86_64, with `--basetemp <private mktemp dir>` added to the command. Install: `uv pip install pytest pytest-asyncio pytest-bdd`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

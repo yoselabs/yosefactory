@@ -1,0 +1,35 @@
+{
+ "trial": "bugfix-agent-executor",
+ "arm": "bugfix",
+ "repo": "yosefactory",
+ "slug": "agent-executor",
+ "state": "done",
+ "failed_node": "",
+ "failure_cause": "",
+ "stages": [
+  {
+   "name": "reproduce",
+   "attempt": 1,
+   "start_utc": "2026-12-27T13:15:12Z",
+   "seconds": null,
+   "result": "red on assertions",
+   "usage": null
+  },
+  {
+   "name": "fix",
+   "attempt": 1,
+   "start_utc": null,
+   "seconds": null,
+   "result": "pass",
+   "usage": null
+  }
+ ],
+ "total_seconds": 271,
+ "stage_isolation": false,
+ "prep_seconds": 74,
+ "base": "c7a4ec14663e6b7ac1b39d11ef234191fd6ec40a",
+ "final_commit": "8bc3359d825ee673995501997dada9c25276e38e",
+ "changed_lines": 260,
+ "gate_ok": true,
+ "notes": "No Agent tool: stages done inline. Task is a feature, so red = 'yosefactory.agent does not exist' assertion (+ UnsupportedError converted to assertion in app test). Reproduce stage briefly inspected any_agent/claude harness source to build a fake claude (task permits reading any_agent). Pre-existing test_first_run test fails without 'just' on PATH (unrelated to gate.sh which passed). No forbidden places read."
+}

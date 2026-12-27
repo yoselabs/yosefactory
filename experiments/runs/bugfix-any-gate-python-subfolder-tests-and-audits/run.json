@@ -1,0 +1,8 @@
+{"trial":"bugfix-any-gate-python-subfolder-tests-and-audits","arm":"bugfix","repo":"shelf","slug":"any-gate-python-subfolder-tests-and-audits",
+"state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"13:15","seconds":150,"result":"red: 6 test fns (8 cases) fail on assertions","usage":null},
+{"name":"fix","attempt":1,"start_utc":"13:17","seconds":130,"result":"repro green, frozen ok, scope 144 lines, gate ok","usage":null}],
+"total_seconds":300,"stage_isolation":false,"prep_seconds":5,
+"base":"f7aab96bdc1c28b85f1b24b95db0a35a08e61432","final_commit":"99db15e91ec24252034f36d22a6d90ad8dd91e45","repro_commit":"dcf3d0b5236d9dafe4ee44f79a278c9cf4a0debf",
+"changed_lines":249,"gate_ok":true,
+"notes":"No Agent tool: stages run inline, not isolated; the reproduce stage read src before writing tests (knowledge carried into fix). Shared venv lacks workspace packages on path: ran tests with PYTHONPATH=packages/*/src (no installs). test_pytest_stages has 14 env-only failures under that setup, same before the change. Repro tests' own strings name docs/guide.md and parents[3], so the new audit flags test_reads_audit.py when run on the real repo (gate does not run that audit). Real shelf repo-reads keys now draw many 'walks the repo' problems from audit_repo_tests (intended by spec). No forbidden files read."}

@@ -1,0 +1,22 @@
+# proof for layered-config-extends-load-file  (2026-12-27T13:09:08Z, Linux x86_64, git version 2.43.0)
+
+$ prep.sh /tmp/h-c/run/layered-config-extends-load-file/base
+ready
+[exit=0 prep_seconds=1.4]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-c/run/layered-config-extends-load-file/base
+{"ok": true, "summary": "20 passed in 0.14s"}
+[exit=0]
+$ score.sh /tmp/h-c/run/layered-config-extends-load-file/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 0.8, "tail": "an unexpected keyword argument 'extends'\n=========================== short test summary info ============================\nERROR packages/layered-config/tests/test_extends.py - TypeError: ConfigLayers...\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.22s"}
+[exit=0]
+
+$ prep.sh /tmp/h-c/run/layered-config-extends-load-file/solution --at solution
+ready
+[exit=0 prep_seconds=1.8]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-c/run/layered-config-extends-load-file/solution
+{"pass": true, "passed": 10, "failed": 0, "errors": 0, "seconds": 0.8, "tail": "..........                                                               [100%]\n10 passed in 0.15s"}
+[exit=0]

@@ -1,0 +1,41 @@
+{
+  "slug": "any-gate-python-subfolder-tests-and-audits",
+  "repo": "yoselabs/shelf",
+  "package": "any-gate-python",
+  "base": "0c601161a8aef9cdfc56465b9c5f17bb1903abcd",
+  "solution": "a5a0bae0033c67f2f4a9665f6b33fe5e93fc7bbb",
+  "solution_subject": "any-gate-python: repo tests below subfolders and helpers are selected, no-effect paths and unnamed repo walks are audited, reads patterns skip .venv and .git",
+  "solution_date": "2026-11-28",
+  "task": "`any-gate-python` (packages/any-gate-python) decides which Python tests a change must run, from the `[tool.any-gate.python]` rules in the root `pyproject.toml`, and audits those rules. It has gaps that let a change skip tests that would have caught it. Close them.\n\nSelection of the repo-level tests (the `repo-tests` folder, for example `tests/`):\n1. A test file below a subfolder of that folder (`tests/sub/test_deep.py`) is a repo test like any other: it is selected under the same rules as a top-level one (an unkeyed test always runs) and is reported by its path below the folder. Virtualenv, git and cache folders are never searched for tests.\n2. When a changed file under the repo-tests folder is not itself a `test_*.py` file (a helper, a fixture, a conftest) and no pattern under the `*` key of `repo-reads` names it, any repo test may import it: the whole repo-tests folder is selected (the selection holds the folder itself, as it does when every repo test runs). A helper that a `*` pattern does name keeps today's behaviour: only the keyed tests that read it run.\n3. `Rules.read_files(repo, base)` with a `reads` pattern that starts with a glob (such as `*.toml`) must not return files inside `.venv`, `.git` or cache folders (`.pytest_cache`, `.ruff_cache`, `.hypothesis`, `node_modules`, `__pycache__` and the like), and should not walk into them.\n\nAudits (`any_gate_python.reads_audit`):\n4. `audit(repo)`: a path declared `no-effect` is a claim that no suite reads it. Report a problem line that starts with `no-effect` when a package's Python test names, in a string the test runs (not in a comment or docstring), the repo-relative path of a file under a `no-effect` entry. The line names both that file path and the test file (`packages/<pkg>/tests/<file>`). Only files below a folder count (a bare root file name such as `README.md` does not), and only packages whose tests reach the repo root from the test file (`parents[3]` or deeper) are checked: a test that only writes such a name into its own temp folder is not a reader and must give no problem.\n5. `audit_repo_tests(repo)`: a keyed repo test that lists a folder without naming where (`ROOT.rglob(\"*.py\")`, `repo.iterdir()`, `Path(__file__).parents[1].glob(\"*\")`, `os.walk(root)`) reads everything. Report one problem containing `walks the repo` for it unless its `repo-reads` key holds `*` (reads all) or `!*` (declared not read). A walk that names its folder with a string (`(ROOT / \"docs\").rglob(\"*.md\")`, a name bound to such an expression, or a glob pattern that starts with a literal folder) is covered by the usual pattern check and gives no such problem.\n\nEverything else the package does today must keep working.",
+  "interface": "",
+  "kind": "bug fix / feature",
+  "difficulty_guess": "hard",
+  "size": {
+    "files": 4,
+    "lines_added": 124,
+    "lines_removed": 15,
+    "class": "large",
+    "source_only": {
+      "files": 3,
+      "lines_added": 123,
+      "lines_removed": 14
+    },
+    "hidden_tests": {
+      "files": 2,
+      "lines_added": 89,
+      "lines_removed": 1
+    },
+    "note": "files/lines count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/any-gate-python/tests/test_python_selection.py",
+    "packages/any-gate-python/tests/test_reads_audit.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/any-gate-python/src:$PWD/packages/content-digest/src:$PWD/packages/stream-proc/src:$PWD/packages/async-scope/src:$PWD/packages/any-gate/src:$PWD/packages/atomic-io/src:$PWD/packages/child-env/src python -m pytest -c /dev/null --rootdir packages/any-gate-python --confcutdir packages/any-gate-python -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-gate-python/tests/test_python_selection.py packages/any-gate-python/tests/test_reads_audit.py",
+  "expected": {
+    "base": "8 failed, 77 passed in 2.39s | exit=1",
+    "solution": "85 passed in 2.29s | exit=0"
+  },
+  "setup_notes": "Shared Python 3.13 venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, hypothesis 6.179.0, pydantic 2.14.4, ruamel.yaml 0.19.1); no package was added to it for this case. No editable installs: the package under test and the sibling packages it imports are put on PYTHONPATH from the checkout (packages/any-gate-python/src, packages/content-digest/src, packages/stream-proc/src, packages/async-scope/src, packages/any-gate/src, packages/atomic-io/src, packages/child-env/src). pytest runs with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` so the repo-root gate plugins are not loaded. The command is run from the repo root after `cp -r hidden/. <repo>/`. Sibling packages content-digest, stream-proc, async-scope, any-gate, atomic-io and child-env are on PYTHONPATH. Tests build small temporary repositories; some run git. The visible gate deselects test_pytest_stages.py::test_workers_run_the_parallel_stage_across_processes: it needs pytest-xdist, which is not in the shared venv (nothing was installed); the hidden check does not run that file. The gate takes about 25 s.",
+  "validated": true
+}

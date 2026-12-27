@@ -1,0 +1,1 @@
+{"trial": "bugfix-verb-cli-choice-flags-of", "gate": {"ok": true, "summary": "29 passed in 1.29s"}, "hidden": {"pass": true, "passed": 9, "failed": 0, "errors": 0, "seconds": 3.9, "tail": ".........                                                                [100%]\n9 passed in 0.92s"}}

@@ -1,0 +1,41 @@
+{
+  "slug": "test-reach-record-drift",
+  "repo": "yoselabs/shelf",
+  "package": "test-reach",
+  "base": "172b805a6c6107d677f2e964803f43c331bff3a5",
+  "solution": "c59af14ebf8dc8c8c83a053f77775df53d970757",
+  "solution_subject": "test-reach: record reach per test file over time, flag widening (shelf-0huw)",
+  "solution_date": "2026-12-02",
+  "task": "test-reach measures, for named pytest tests, which source files and functions each one executed (`test_reach.run`, returning a `Reach` per node id). Wanted on top of it: the reach of whole test files, recorded and compared over time, so a test file that starts to reach many more source files is noticed. (1) Fold per-test reaches (keyed `path::name`) into one entry per test file: the union of the source files its tests executed. (2) Record: given a project root and repo-relative test file paths, find every test in those files, measure them, and return test file -> source files executed; a file that has no tests or does not exist still appears, with an empty set. (3) Drift: given an old and a new map and a threshold, report every test file of the new map that gained more than `threshold` source files, with the count before, the count after and the sorted files added; shrinking is never reported and a test file missing from the old map is judged from zero. (4) Save and load the map as JSON that is stable under diff: test files sorted, each with its sorted list of source files, indented by 2, with a final newline; missing parent folders are created. (5) A command line, `python -m test_reach`, with `record <root> --out <file> <test files...>` (writes the map, exit 0) and `drift <root> --baseline <file> [--threshold N, default 0] <test files...>` (measures again, prints one line per flagged test file, exits 1 when any is flagged, else 0); both take a repeatable `--import-root` (default `src`). Measuring the same project again in the same process after a test file changed must see the new content.",
+  "interface": "In `test_reach` (exported from the package root): `to_file_map(reaches: Mapping[str, Reach]) -> dict[str, frozenset[str]]`; `record(root: Path, test_files: Iterable[str], *, import_roots: Iterable[str] = (\"src\",)) -> dict[str, frozenset[str]]`; `drift(old, new, *, threshold: int) -> list[Growth]`, sorted by test file; frozen dataclass `Growth(test_file: str, before: int, after: int, added: tuple[str, ...])`; `save(path: Path, data) -> None`; `load(path: Path) -> dict[str, frozenset[str]]`. `test_reach.__main__.main(argv: Sequence[str] | None = None) -> int` returns the exit code. The saved file is exactly `json.dumps({test_file: sorted(files)}, indent=2) + \"\\n\"` with sorted keys. A drift line is `<test file>: <before> -> <after> source files (+<added files joined by \", +\">)`, for example `tests/test_m.py: 1 -> 2 source files (+src/n.py)`. Source files are named as `Reach.files` names them (relative to the root, e.g. `src/m.py`).",
+  "kind": "feature",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 6,
+    "lines_added": 139,
+    "lines_removed": 2,
+    "class": "medium",
+    "source_only": {
+      "files": 3,
+      "lines_added": 124,
+      "lines_removed": 2
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 77,
+      "lines_removed": 0
+    },
+    "note": "files/lines count every non-test path of the solution commit (docs, catalog, lock, other packages included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/test-reach/tests/test_reach_record.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/test-reach/src:$(ls -d $PWD/packages/*/src | paste -sd:) python -m pytest -c /dev/null --rootdir packages/test-reach --confcutdir packages/test-reach -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/test-reach/tests/test_reach_record.py",
+  "expected": {
+    "base": "0 passed, 0 failed, 1 errors in 1.32s",
+    "solution": "6 passed, 0 failed, 0 errors in 3.41s",
+    "gate_on_base": "5 passed, 3 warnings in 1.78s"
+  },
+  "setup_notes": "Shared venv /tmp/w/venv-shelf (Python 3.12.3, pytest 9.2.0, pytest-asyncio 1.5.0). No editable installs: every packages/*/src of the checkout is put on PYTHONPATH (the package under test first), because the package imports sibling shelf packages. pytest runs with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain. In check_command `python` is the venv interpreter, run from the repo root after `cp -r hidden/. <repo>/`, with `--basetemp <private mktemp dir>` added. Needs coverage (7.15.0, added to the shared venv). The tests run pytest inside pytest (test_reach.run) on small generated projects; about 3 s.",
+  "validated": true
+}

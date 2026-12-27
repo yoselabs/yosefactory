@@ -1,0 +1,235 @@
+diff --git a/packages/test-reach/src/test_reach/__init__.py b/packages/test-reach/src/test_reach/__init__.py
+index 9d239d7..253a47d 100644
+--- a/packages/test-reach/src/test_reach/__init__.py
++++ b/packages/test-reach/src/test_reach/__init__.py
+@@ -1,5 +1,6 @@
+ """Which functions each named pytest test executed, measured per test call only."""
+ 
+ from test_reach.reach import Reach, run, union
++from test_reach.record import Growth, drift, load, record, save, to_file_map
+ 
+-__all__ = ["Reach", "run", "union"]
++__all__ = ["Growth", "Reach", "drift", "load", "record", "run", "save", "to_file_map", "union"]
+diff --git a/packages/test-reach/src/test_reach/__main__.py b/packages/test-reach/src/test_reach/__main__.py
+new file mode 100644
+index 0000000..9860040
+--- /dev/null
++++ b/packages/test-reach/src/test_reach/__main__.py
+@@ -0,0 +1,39 @@
++"""`python -m test_reach record|drift`: record the reach of test files, and flag test files whose reach grew."""
++
++import argparse
++import sys
++from collections.abc import Sequence
++from pathlib import Path
++
++from test_reach.record import drift, load, record, save
++
++
++def _parser() -> argparse.ArgumentParser:
++    parser = argparse.ArgumentParser(prog="test_reach")
++    parser.add_argument("command", choices=("record", "drift"))
++    parser.add_argument("root", type=Path)
++    parser.add_argument("test_files", nargs="*")
++    parser.add_argument("--import-root", dest="import_roots", action="append", default=None)
++    parser.add_argument("--out", type=Path, help="record: where to write the map")
++    parser.add_argument("--baseline", type=Path, help="drift: the map to compare against")
++    parser.add_argument("--threshold", type=int, default=0, help="drift: report growth by more than this many files")
++    return parser
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    """Run the command line; the exit code is 0, or 1 when `drift` flags a test file."""
++    parser = _parser()
++    args = parser.parse_intermixed_args(argv)
++    if args.command == "drift" and args.baseline is None:
++        parser.error("drift needs --baseline")
++    measured = record(args.root, args.test_files, import_roots=args.import_roots or ("src",))
++    if args.command == "record":
++        if args.out is None:
++            parser.error("record needs --out")
++        save(args.out, measured)
++        return 0
++    flagged = drift(load(args.baseline), measured, threshold=args.threshold)
++    for growth in flagged:
++        added = ", ".join(f"+{name}" for name in growth.added)
++        sys.stdout.write(f"{growth.test_file}: {growth.before} -> {growth.after} source files ({added})" + "\n")
++    return 1 if flagged else 0
+diff --git a/packages/test-reach/src/test_reach/record.py b/packages/test-reach/src/test_reach/record.py
+new file mode 100644
+index 0000000..0898fef
+--- /dev/null
++++ b/packages/test-reach/src/test_reach/record.py
+@@ -0,0 +1,82 @@
++"""Record which source files each test file reaches, and report the test files whose reach grew."""
++
++import ast
++import json
++from collections.abc import Iterable, Mapping
++from dataclasses import dataclass
++from pathlib import Path
++
++from test_reach.reach import Reach, run
++
++FileMap = dict[str, frozenset[str]]
++
++
++@dataclass(frozen=True)
++class Growth:
++    """A test file that reached more source files than before: counts and the sorted files it gained."""
++
++    test_file: str
++    before: int
++    after: int
++    added: tuple[str, ...]
++
++
++def to_file_map(reaches: Mapping[str, Reach]) -> FileMap:
++    """Fold per-test reaches keyed `path::name` into one entry per test file: the union of the source files."""
++    folded: dict[str, set[str]] = {}
++    for node_id, reach in reaches.items():
++        folded.setdefault(node_id.split("::")[0], set()).update(reach.files)
++    return {name: frozenset(files) for name, files in folded.items()}
++
++
++def _tests_in(path: Path) -> list[str]:
++    """Names of the tests a file defines: `test*` functions and the `test*` methods of `Test*` classes."""
++    try:
++        tree = ast.parse(path.read_text(encoding="utf-8"))
++    except (OSError, SyntaxError, ValueError):
++        return []
++    found: list[str] = []
++    for node in tree.body:
++        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test"):
++            found.append(node.name)
++        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
++            found.extend(
++                f"{node.name}::{item.name}"
++                for item in node.body
++                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef) and item.name.startswith("test")
++            )
++    return found
++
++
++def record(root: Path, test_files: Iterable[str], *, import_roots: Iterable[str] = ("src",)) -> FileMap:
++    """Measure every test of the given repo-relative test files; test file -> source files its tests executed.
++
++    A file with no tests, or that does not exist, still appears, with an empty set.
++    """
++    names = sorted(set(test_files))
++    node_ids = [f"{name}::{test}" for name in names for test in _tests_in(root / name)]
++    reached = to_file_map(run(root, node_ids, import_roots=tuple(import_roots)))
++    return {name: reached.get(name, frozenset()) for name in names}
++
++
++def drift(old: Mapping[str, frozenset[str]], new: Mapping[str, frozenset[str]], *, threshold: int) -> list[Growth]:
++    """Every test file of `new` that gained more than `threshold` source files; a file missing from `old` starts at zero."""
++    grown: list[Growth] = []
++    for name in sorted(new):
++        before = old.get(name, frozenset())
++        added = sorted(new[name] - before)
++        if len(new[name]) - len(before) > threshold:
++            grown.append(Growth(name, len(before), len(new[name]), tuple(added)))
++    return grown
++
++
++def save(path: Path, data: Mapping[str, Iterable[str]]) -> None:
++    """Write the map as JSON that is stable under diff, creating missing parent folders."""
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(json.dumps({name: sorted(data[name]) for name in sorted(data)}, indent=2) + "\n", encoding="utf-8")
++
++
++def load(path: Path) -> FileMap:
++    """Read a map written by `save`."""
++    raw = json.loads(path.read_text(encoding="utf-8"))
++    return {name: frozenset(files) for name, files in raw.items()}
+diff --git a/packages/test-reach/tests/test_record_drift.py b/packages/test-reach/tests/test_record_drift.py
+new file mode 100644
+index 0000000..2bc749e
+--- /dev/null
++++ b/packages/test-reach/tests/test_record_drift.py
+@@ -0,0 +1,84 @@
++"""Whole test files: their reach folded, recorded, saved, compared over time, and driven from the command line."""
++
++from pathlib import Path
++
++import pytest
++
++from test_reach import Growth, Reach, drift, load, record, save, to_file_map
++from test_reach.__main__ import main
++
++
++def write(root: Path, files: dict[str, str]) -> None:
++    for rel, text in files.items():
++        (root / rel).parent.mkdir(parents=True, exist_ok=True)
++        (root / rel).write_text(text)
++
++
++def project(root: Path) -> None:
++    write(
++        root,
++        {
++            "src/m.py": "def f():\n    return 1\n",
++            "src/n.py": "def g():\n    return 2\n",
++            "tests/test_m.py": "from m import f\n\n\ndef test_f():\n    assert f() == 1\n",
++            "tests/test_none.py": "X = 1\n",
++        },
++    )
++
++
++def test_to_file_map_unions_the_tests_of_one_file() -> None:
++    reaches = {
++        "t/a.py::one": Reach(frozenset({"s/x.py"}), frozenset(), True),
++        "t/a.py::K::two": Reach(frozenset({"s/y.py"}), frozenset(), True),
++        "t/b.py::one": Reach(frozenset(), frozenset(), False),
++    }
++    assert to_file_map(reaches) == {"t/a.py": frozenset({"s/x.py", "s/y.py"}), "t/b.py": frozenset()}
++
++
++def test_record_lists_every_test_file_even_without_tests(tmp_path: Path) -> None:
++    project(tmp_path)
++    got = record(tmp_path, ["tests/test_m.py", "tests/test_none.py", "tests/test_gone.py"])
++    assert got == {"tests/test_m.py": frozenset({"src/m.py"}), "tests/test_none.py": frozenset(), "tests/test_gone.py": frozenset()}
++
++
++def test_record_sees_a_test_file_that_changed(tmp_path: Path) -> None:
++    project(tmp_path)
++    assert record(tmp_path, ["tests/test_m.py"]) == {"tests/test_m.py": frozenset({"src/m.py"})}
++    write(tmp_path, {"tests/test_m.py": "from m import f\nfrom n import g\n\n\ndef test_f():\n    assert f() + g() == 3\n"})
++    assert record(tmp_path, ["tests/test_m.py"]) == {"tests/test_m.py": frozenset({"src/m.py", "src/n.py"})}
++
++
++def test_drift_reports_growth_over_the_threshold_only() -> None:
++    old = {"a.py": frozenset({"x"}), "b.py": frozenset({"x", "y"}), "c.py": frozenset({"x"})}
++    new = {
++        "a.py": frozenset({"x", "z", "w"}),
++        "b.py": frozenset({"x"}),
++        "c.py": frozenset({"x", "q"}),
++        "d.py": frozenset({"p"}),
++    }
++    assert drift(old, new, threshold=0) == [
++        Growth("a.py", 1, 3, ("w", "z")),
++        Growth("c.py", 1, 2, ("q",)),
++        Growth("d.py", 0, 1, ("p",)),
++    ]
++    assert [g.test_file for g in drift(old, new, threshold=1)] == ["a.py"]
++
++
++def test_save_is_stable_and_load_reads_it_back(tmp_path: Path) -> None:
++    target = tmp_path / "deep" / "map.json"
++    data = {"b.py": frozenset({"y", "x"}), "a.py": frozenset()}
++    save(target, data)
++    assert target.read_text() == '{\n  "a.py": [],\n  "b.py": [\n    "x",\n    "y"\n  ]\n}\n'
++    assert load(target) == data
++
++
++def test_cli_records_then_flags_growth(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
++    project(tmp_path)
++    baseline = tmp_path / "out" / "base.json"
++    assert main(["record", str(tmp_path), "--out", str(baseline), "tests/test_m.py"]) == 0
++    assert main(["drift", str(tmp_path), "--baseline", str(baseline), "tests/test_m.py"]) == 0
++    write(tmp_path, {"tests/test_m.py": "from m import f\nfrom n import g\n\n\ndef test_f():\n    assert f() + g() == 3\n"})
++    capsys.readouterr()
++    assert main(["drift", str(tmp_path), "--baseline", str(baseline), "tests/test_m.py"]) == 1
++    assert capsys.readouterr().out == "tests/test_m.py: 1 -> 2 source files (+src/n.py)\n"
++    assert main(["drift", str(tmp_path), "--baseline", str(baseline), "--threshold", "1", "tests/test_m.py"]) == 0

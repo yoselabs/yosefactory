@@ -1,0 +1,1 @@
+Added 2 tests to tests/test_any_markdown.py (anchors after unclosed opener; replace_wikilinks leaves broken text). Red: AssertionError ['x','also'] == ['real','also']. Assumption: unclosed opener text stays verbatim.

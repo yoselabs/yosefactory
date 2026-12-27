@@ -1,0 +1,1 @@
+{"trial": "direct-any-lease-pacer-penalize", "gate": {"ok": false, "summary": "1 failed, 59 passed in 35.64s"}, "hidden": {"pass": true, "passed": 17, "failed": 0, "errors": 0, "seconds": 6.6, "tail": ".................                                                        [100%]\n17 passed in 1.41s"}}

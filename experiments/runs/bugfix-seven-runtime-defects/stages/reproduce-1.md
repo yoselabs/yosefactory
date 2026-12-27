@@ -1,0 +1,1 @@
+Reproduce stage (self-run): 10 tests across test_verify, test_runner, test_agent, test_app, test_executors; all fail on assertions. Assumption: compose filters by direct depends_on; existing test_agent compose test edited to give its node depends_on plan.

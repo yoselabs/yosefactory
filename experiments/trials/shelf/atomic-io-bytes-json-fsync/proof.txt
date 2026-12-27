@@ -1,0 +1,23 @@
+proof for atomic-io-bytes-json-fsync (2026-12-27T12:40:38Z); real output, commands run from the trial directory
+
+$ bash prep.sh /tmp/h-b/proof/atomic-io-bytes-json-fsync/base
+ready
+(prep took 2.968215498 s)
+$ git -C base log --oneline | wc -l ; git -C base remote ; git -C base status --short | wc -l
+1 commit(s); remotes: []; dirty files: 0
+
+$ bash gate.sh /tmp/h-b/proof/atomic-io-bytes-json-fsync/base
+{"ok": true, "summary": "9 passed in 11.79s"}
+
+$ bash score.sh /tmp/h-b/proof/atomic-io-bytes-json-fsync/base        # expected pass:false
+{"pass": false, "passed": 0, "failed": 0, "errors": 2, "seconds": 2.01, "tail": "te_text'?\n=========================== short test summary info ============================\nERROR packages/atomic-io/tests/test_atomic_io.py\nERROR packages/atomic-io/tests/test_atomic_write_features.py\n!!!!!!!!!!!!!!!!!!! Interrupted: 2 errors during collection !!!!!!!!!!!!!!!!!!!!\n2 errors in 0.11s\n"}
+
+$ bash prep.sh /tmp/h-b/proof/atomic-io-bytes-json-fsync/sol --at solution
+ready
+(prep took .937467983 s)
+
+$ bash score.sh /tmp/h-b/proof/atomic-io-bytes-json-fsync/sol         # expected pass:true
+{"pass": true, "passed": 13, "failed": 0, "errors": 0, "seconds": 1.34, "tail": ".............                                                            [100%]\n13 passed in 0.09s\n"}
+
+$ bash gate.sh /tmp/h-b/proof/atomic-io-bytes-json-fsync/sol          # the gate on the solution tree, for reference
+{"ok": true, "summary": "18 passed in 4.05s"}

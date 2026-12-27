@@ -1,0 +1,1 @@
+Rewrote capture_bytes: wait on child (p.wait), reader/feeder threads with bounded drain, stdin passthrough + ValueError 'not both', legacy 'devnull'/'inherit' strings kept as alias because frozen old test uses 'inherit'. capture() NOT changed (run() already waits on child). Gate ok.

@@ -1,0 +1,1 @@
+{"trial": "direct-task-spec-linked-files", "gate": {"ok": true, "summary": "52 passed in 10.17s"}, "hidden": {"pass": true, "passed": 15, "failed": 0, "errors": 0, "seconds": 9.38, "tail": "...............                                                          [100%]\n15 passed in 2.03s\n"}}

@@ -1,0 +1,33 @@
+{
+ "trial": "bugfix-falsified-is-terminal",
+ "arm": "bugfix",
+ "repo": "yosefactory",
+ "slug": "falsified-is-terminal",
+ "state": "failed",
+ "failed_node": "gate",
+ "failure_cause": "The fix is correct and all 8 repro tests pass, but the pre-existing frozen test test_backlog_round_trip.py::test_falsified_item_stays_readable asserts terminal is False for a falsified item, contradicting the task; the gate fails on it and tests are frozen in the fix stage.",
+ "stages": [
+  {
+   "name": "reproduce",
+   "attempt": 1,
+   "seconds": null,
+   "result": "ok (red verified)",
+   "usage": null
+  },
+  {
+   "name": "fix",
+   "attempt": 1,
+   "seconds": null,
+   "result": "gate failed",
+   "usage": null
+  }
+ ],
+ "total_seconds": 224,
+ "stage_isolation": false,
+ "prep_seconds": 15,
+ "base": "226203e47252a866b759066e1db14cf6e8dfb973",
+ "final_commit": "cf5c765475d2be8529afc81d01e73fd904414a8b",
+ "changed_lines": 66,
+ "gate_ok": false,
+ "notes": "No Agent tool; stages inline. Did not stop-and-retry fix attempts 2/3 since failure is a stale frozen test. 3 test_turn_cycle trailer/identity tests fail on base too. Nothing forbidden read. Did grep decisions/0022 (inside checkout, not forbidden)."
+}

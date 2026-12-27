@@ -1,0 +1,391 @@
+diff --git a/src/yosefactory/agent.py b/src/yosefactory/agent.py
+index 98013e1..8842e0b 100644
+--- a/src/yosefactory/agent.py
++++ b/src/yosefactory/agent.py
+@@ -25,7 +25,7 @@ _TAIL = 4000
+ def compose(node: Node, ctx: Context) -> str:
+     """The prompt: the node's prompt file, the task, what earlier nodes said and what the last attempt failed on."""
+     parts = [(ctx.slot / node.prompt).read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
+-    parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if text.strip()]
++    parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if name in node.depends_on and text.strip()]
+     if ctx.feedback:
+         parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}")
+     return "\n\n".join(parts)
+@@ -35,7 +35,16 @@ def agent(node: Node, ctx: Context) -> Outcome:
+     """Run the node's prompt as one Claude Code run with the slot as its working folder."""
+     env = {k: os.environ[k] for k in _KEEP if k in os.environ}
+     harness = ClaudeHarness(env=env)
+-    inputs = LaunchInputs(exe="claude", cwd=str(ctx.slot), model=node.model, effort="", prompt=compose(node, ctx), env=env, write=True)
++    inputs = LaunchInputs(
++        exe="claude",
++        cwd=str(ctx.slot),
++        model=node.model,
++        effort="",
++        prompt=compose(node, ctx),
++        env=env,
++        write=True,
++        budget_usd=ctx.budget_usd,
++    )
+ 
+     def execute() -> RunOutcome:
+         return run(harness, harness.launch_spec(inputs), float(node.timeout_s))
+@@ -43,4 +52,7 @@ def agent(node: Node, ctx: Context) -> Outcome:
+     result = finish_attempt(harness, execute, env)
+     ok = result.outcome.state == "done"
+     text = result.summary.text or result.outcome.detail or result.outcome.reason
+-    return Outcome(ok=ok, output=text[-_TAIL:] if ok else f"{result.outcome.state}: {result.outcome.reason} {text}"[-_TAIL:])
++    if ok:
++        return Outcome(ok=True, output=text[-_TAIL:])
++    head = f"{result.outcome.state}: {result.outcome.reason} "[:_TAIL]
++    return Outcome(ok=False, output=head + text[-(_TAIL - len(head)) :] if len(head) < _TAIL else head)
+diff --git a/src/yosefactory/app.py b/src/yosefactory/app.py
+index 22199e6..445c33a 100644
+--- a/src/yosefactory/app.py
++++ b/src/yosefactory/app.py
+@@ -59,11 +59,21 @@ class Verbs:
+         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
+ 
+     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
+-    async def run(self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main") -> Plain:
++    async def run(
++        self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main", *, budget_usd: float | None = None
++    ) -> Plain:
+         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died."""
+         plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+         result = await run_plan(
+-            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell, "prompt": agent}
++            plan,
++            task=task,
++            run_id=run_id,
++            pool=pool,
++            base=base,
++            journal=journal,
++            guard=guard,
++            executors={"shell": shell, "prompt": agent},
++            budget_usd=budget_usd,
+         )
+         return {
+             "state": result.state,
+diff --git a/src/yosefactory/executors.py b/src/yosefactory/executors.py
+index 06280e8..0337091 100644
+--- a/src/yosefactory/executors.py
++++ b/src/yosefactory/executors.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import os
++import re
+ import subprocess
+ from typing import TYPE_CHECKING
+ 
+@@ -25,7 +26,8 @@ def shell(node: Node, ctx: Context) -> Outcome:
+     A node whose argv is ``just check`` is the repo's gate: it runs as blueprint's gate and a failure carries each failed step's
+     log tail. Any other command is ok when it exits 0, and its output (last 4000 characters) is the node's output.
+     """
+-    argv = tuple(a.replace("{task}", ctx.task).replace("{slot}", str(ctx.slot)).replace("{run}", ctx.run) for a in node.argv)
++    fill = {"task": ctx.task, "slot": str(ctx.slot), "run": ctx.run}
++    argv = tuple(re.sub(r"\{(task|slot|run)\}", lambda m: fill[m.group(1)], a) for a in node.argv)
+     if argv == _GATE_ARGV:
+         result = verify(ctx.slot)
+         return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
+diff --git a/src/yosefactory/runner.py b/src/yosefactory/runner.py
+index 98657c7..c31178c 100644
+--- a/src/yosefactory/runner.py
++++ b/src/yosefactory/runner.py
+@@ -47,6 +47,7 @@ class Context:
+     feedback: str
+     attempt: int
+     run: str
++    budget_usd: float | None = None
+ 
+ 
+ type Executor = Callable[[Node, Context], Outcome]
+@@ -72,6 +73,7 @@ async def run_plan(
+     journal: Journal,
+     guard: Callable[[], None],
+     executors: Mapping[str, Executor],
++    budget_usd: float | None = None,
+ ) -> RunResult:
+     """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends."""
+     for step in plan.steps:
+@@ -82,7 +84,9 @@ async def run_plan(
+             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
+             raise UnsupportedError(message)
+     with await _lease(pool, base, run_id, journal, guard) as lease:
+-        return await _loop(plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors)
++        return await _loop(
++            plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd
++        )
+ 
+ 
+ async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
+@@ -109,6 +113,7 @@ async def _loop(
+     journal: Journal,
+     guard: Callable[[], None],
+     executors: Mapping[str, Executor],
++    budget_usd: float | None,
+ ) -> RunResult:
+     kept = {e.fingerprint: e for e in await journal.read(run_id)}
+     steps = plan.steps
+@@ -127,12 +132,12 @@ async def _loop(
+             continue
+         attempt = attempts.get(node.id, 0) + 1
+         attempts[node.id] = attempt
+-        fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt_input": attempt > 1})
++        fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
+         entry = kept.get(fp)
+         if entry is not None:
+             outcome = Outcome(**json.loads(entry.value))
+         else:
+-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id))
++            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd))
+             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
+             ran.append((node.id, attempt, outcome.ok))
+         if outcome.ok:
+@@ -140,17 +145,20 @@ async def _loop(
+             feedback = ""
+             i += 1
+             continue
+-        failed_node = failed_node or node.id
+         if step.back_to and attempt < step.max_tries:
+             if last_failure.get(node.id) == outcome.output and node.retry and node.retry.stop_if_same:
+                 failure_state = "stuck"
++                failed_node = failed_node or node.id
+             else:
+                 last_failure[node.id] = outcome.output
+                 feedback = _feedback(node, outcome.output)
+                 i = index_of[step.back_to]
++                for redo in steps[i : index_of[node.id] + 1]:
++                    outputs.pop(redo.node.id, None)
+                 continue
+         else:
+             failure_state = failure_state or "failed"
++            failed_node = failed_node or node.id
+         i += 1
+     return RunResult(failure_state or "done", tuple(ran), outputs, failed_node)
+ 
+diff --git a/src/yosefactory/verify.py b/src/yosefactory/verify.py
+index 955eb75..c901c64 100644
+--- a/src/yosefactory/verify.py
++++ b/src/yosefactory/verify.py
+@@ -45,7 +45,7 @@ class GateResult:
+ 
+     @property
+     def failed(self) -> tuple[StepResult, ...]:
+-        return tuple(step for step in self.steps if step.status == "fail")
++        return tuple(step for step in self.steps if step.status.lower() == "fail")
+ 
+ 
+ def read_summary(text: str) -> GateResult:
+diff --git a/tests/test_agent.py b/tests/test_agent.py
+index bda1927..fe3cecb 100644
+--- a/tests/test_agent.py
++++ b/tests/test_agent.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import dataclasses
+ import json
+ import os
+ from typing import TYPE_CHECKING
+@@ -62,7 +63,8 @@ def _fake_claude(tmp_path: Path, body: str, monkeypatch: pytest.MonkeyPatch) ->
+ 
+ def test_the_prompt_is_the_file_then_the_task_the_earlier_outputs_and_the_last_failure(tmp_path: Path) -> None:
+     ctx = Context("fix the bug", _slot(tmp_path), {"plan": "step one"}, "gate red: lint", 2, "run-1")
+-    text = compose(_node(), ctx)
++    plan_first = WORKFLOW.replace("nodes:\n", "nodes:\n  - id: plan\n    kind: agent\n    exec: prompt\n    prompt: prompts/implement.md\n")
++    text = compose(compile_plan(load(plan_first.replace("timeout_s: 60", "timeout_s: 60\n    depends_on: [plan]"))).steps[1].node, ctx)
+     assert text.startswith("Implement the task.")
+     assert text.index("## Task\nfix the bug") < text.index("## Output of plan\nstep one") < text.index("gate red: lint")
+     assert "attempt 1" in text
+@@ -80,3 +82,29 @@ def test_a_run_that_dies_is_not_ok_and_says_why(tmp_path: Path, monkeypatch: pyt
+     outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+     assert not outcome.ok
+     assert outcome.output
++
++
++def test_a_prompt_carries_only_the_outputs_of_the_nodes_it_depends_on(tmp_path: Path) -> None:
++    text = WORKFLOW + "  - id: review\n    kind: agent\n    exec: prompt\n    prompt: prompts/implement.md\n    depends_on: [implement]\n"
++    node = compile_plan(load(text)).steps[1].node
++    ctx = Context("t", _slot(tmp_path), {"implement": "wrote it", "unrelated": "noise"}, "", 1, "run-1")
++    prompt = compose(node, ctx)
++    assert "wrote it" in prompt
++    assert "noise" not in prompt
++
++
++def test_a_long_failure_keeps_its_state_and_stays_within_the_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    _fake_claude(tmp_path, "yes 'x' | head -n 9000 >&2; exit 3", monkeypatch)
++    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
++    assert not outcome.ok
++    assert outcome.output.startswith("failed")
++    assert len(outcome.output) <= 4000
++
++
++def test_the_budget_is_passed_to_the_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    assert "budget_usd" in {f.name for f in dataclasses.fields(Context)}
++    args = tmp_path / "args.txt"
++    _fake_claude(tmp_path, f"echo \"$@\" > {args}; echo '{RESULT}'", monkeypatch)
++    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", budget_usd=1.5))
++    assert outcome.ok
++    assert "--max-budget-usd 1.5" in args.read_text(encoding="utf-8")
+diff --git a/tests/test_app.py b/tests/test_app.py
+index 0e35e47..8693d9a 100644
+--- a/tests/test_app.py
++++ b/tests/test_app.py
+@@ -71,3 +71,8 @@ async def test_the_mcp_server_offers_the_same_verbs() -> None:
+     server = await app.server()
+     names = {tool.name for tool in await server.list_tools()}
+     assert {"slot_status", "workflow_plan", "gate_verify"} <= names
++
++
++async def test_the_run_command_takes_a_budget(capsys: pytest.CaptureFixture[str]) -> None:
++    await (await app.cli(aliases=ALIASES)).run(["run", "--help"])
++    assert "--budget-usd" in capsys.readouterr().out
+diff --git a/tests/test_executors.py b/tests/test_executors.py
+new file mode 100644
+index 0000000..bca6870
+--- /dev/null
++++ b/tests/test_executors.py
+@@ -0,0 +1,31 @@
++"""The shell executor fills its placeholders once."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++from any_workflow import compile_plan, load
++
++from yosefactory.executors import shell
++from yosefactory.runner import Context
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++WORKFLOW = """\
++schema: factory.workflow/2
++name: w
++version: 1
++nodes:
++  - id: say
++    kind: tool
++    exec: shell
++    argv: [echo, "{task}|{run}"]
++"""
++
++
++def test_a_placeholder_written_inside_the_task_is_not_filled_in_again(tmp_path: Path) -> None:
++    node = compile_plan(load(WORKFLOW)).steps[0].node
++    outcome = shell(node, Context("keep {run} as written", tmp_path, {}, "", 1, "run-9"))
++    assert outcome.ok
++    assert outcome.output.strip() == "keep {run} as written|run-9"
+diff --git a/tests/test_runner.py b/tests/test_runner.py
+index 7637c3c..e8ef1ee 100644
+--- a/tests/test_runner.py
++++ b/tests/test_runner.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import inspect
+ import os
+ import subprocess
+ from typing import TYPE_CHECKING
+@@ -180,3 +181,80 @@ async def test_a_plan_the_runner_cannot_run_is_refused_before_anything_starts(tm
+             executors=fakes.executors(),
+         )
+     assert fakes.calls == []
++
++
++WORKFLOW_3 = WORKFLOW.replace("retry: {max: 2, goto: implement}", "retry: {max: 3, goto: implement, feedback: none}")
++BUDGETED = WORKFLOW.replace("retry: {max: 2, goto: implement}", "retry: {max: 3, goto: implement}")
++
++
++class Recorder:
++    """Executors that record what each call was handed; the gate fails ``reds`` times (the same text each time)."""
++
++    def __init__(self, reds: int = 0, die_at: tuple[str, int] = ("", 0)) -> None:
++        self.reds = reds
++        self.die_at = die_at
++        self.seen: list[tuple[str, int, tuple[str, ...], float | None]] = []
++
++    def prompt(self, node: Node, ctx: Context) -> Outcome:
++        self.seen.append((node.id, ctx.attempt, tuple(ctx.outputs), getattr(ctx, "budget_usd", None)))
++        if (node.id, ctx.attempt) == self.die_at:
++            message = "killed"
++            raise RuntimeError(message)
++        return Outcome(ok=True, output=f"{node.id} done")
++
++    def shell(self, node: Node, ctx: Context) -> Outcome:
++        self.seen.append((node.id, ctx.attempt, tuple(ctx.outputs), getattr(ctx, "budget_usd", None)))
++        if self.reds > 0:
++            self.reds -= 1
++            return Outcome(ok=False, output=f"red {self.reds}")
++        return Outcome(ok=True, output="green")
++
++    def executors(self) -> dict[str, Executor]:
++        return {"prompt": self.prompt, "shell": self.shell}
++
++
++async def _run_text(tmp_path: Path, text: str, rec: Recorder, journal: Journal, pool: Pool, **extra: object) -> RunResult:
++    return await run_plan(
++        compile_plan(load(text)),
++        task="t1",
++        run_id="run-1",
++        pool=pool,
++        base="HEAD",
++        journal=journal,
++        guard=lambda: None,
++        executors=rec.executors(),
++        **extra,  # type: ignore[arg-type]
++    )
++
++
++async def test_every_attempt_of_a_retried_node_has_its_own_journal_key(tmp_path: Path) -> None:
++    path = tmp_path / "j.sqlite"
++    pool = _pool(tmp_path)
++    first = Recorder(reds=2, die_at=("implement", 3))
++    with pytest.raises(RuntimeError, match="killed"):
++        await _run_text(tmp_path, WORKFLOW_3, first, SqliteJournal(path), pool)
++    second = Recorder()
++    await _run_text(tmp_path, WORKFLOW_3, second, SqliteJournal(path), pool)
++    assert ("implement", 3) in [(n, a) for n, a, _, _ in second.seen]  # attempt 3 ran; attempt 2 was not read back in its place
++
++
++async def test_a_node_the_retry_goes_back_over_is_handed_no_stale_outputs(tmp_path: Path) -> None:
++    rec = Recorder(reds=1)
++    await _run_text(tmp_path, BUDGETED, rec, MemoryJournal(), _pool(tmp_path))
++    second_implement = next(s for s in rec.seen if s[:2] == ("implement", 2))
++    assert second_implement[2] == ("plan",)
++    second_checks = next(s for s in rec.seen if s[:2] == ("checks", 2))
++    assert second_checks[2] == ("plan", "implement")
++
++
++async def test_a_run_a_retry_recovered_names_no_failed_node(tmp_path: Path) -> None:
++    result = await _run_text(tmp_path, BUDGETED, Recorder(reds=1), MemoryJournal(), _pool(tmp_path))
++    assert result.state == "done"
++    assert result.failed_node == ""
++
++
++async def test_the_budget_reaches_every_executor(tmp_path: Path) -> None:
++    rec = Recorder()
++    assert "budget_usd" in inspect.signature(run_plan).parameters
++    await _run_text(tmp_path, BUDGETED, rec, MemoryJournal(), _pool(tmp_path), budget_usd=2.5)
++    assert {s[3] for s in rec.seen} == {2.5}
+diff --git a/tests/test_verify.py b/tests/test_verify.py
+index 50b2a5b..af96e85 100644
+--- a/tests/test_verify.py
++++ b/tests/test_verify.py
+@@ -70,3 +70,12 @@ def test_a_gate_that_leaves_no_new_summary_is_an_error(tmp_path: Path) -> None:
+     (repo / ".git" / "gate-logs" / "summary.json").write_text(_summary(tmp_path / "x.log", "ok"), encoding="utf-8")
+     with pytest.raises(VerifyError, match="no new summary"):
+         verify(repo, spawn=lambda _argv, _cwd: 0)
++
++
++def test_a_step_the_gate_runner_marks_upper_case_fail_is_a_failed_step(tmp_path: Path) -> None:
++    log = tmp_path / "test.log"
++    log.write_text("boom", encoding="utf-8")
++    text = _summary(log).replace('"status": "fail"', '"status": "FAIL"')
++    result = read_summary(text)
++    assert [s.name for s in result.failed] == ["test"]
++    assert "boom" in failure_report(result)

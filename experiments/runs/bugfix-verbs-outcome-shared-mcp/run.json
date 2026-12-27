@@ -1,0 +1,4 @@
+{"trial":"bugfix-verbs-outcome-shared-mcp","arm":"bugfix","repo":"shelf","slug":"verbs-outcome-shared-mcp","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T13:15:12Z","seconds":null,"result":"13 red on assertions","usage":null},{"name":"fix","attempt":1,"start_utc":null,"seconds":null,"result":"13 green, frozen ok, scope 175 lines, gate ok","usage":null}],
+"total_seconds":256,"stage_isolation":false,"prep_seconds":6,"base":"f16e8a19abe76281be85cfed9a1b62710a7d4650","final_commit":"9d98d6984c9acc72bcb1f6ea137b0ae3b1c6ccf6","changed_lines":348,"gate_ok":true,
+"notes":"No Agent tool: conductor did both stages itself. Needed PYTHONPATH=packages/*/src to run pytest from the venv (blueprint module); no private venv. test_importing_verbs_pulls_in_neither... fails under my manual pytest (python -I ignores PYTHONPATH) but is deselected/passing in gate.sh. No forbidden places read."}

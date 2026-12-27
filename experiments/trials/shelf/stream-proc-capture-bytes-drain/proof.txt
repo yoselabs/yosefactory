@@ -1,0 +1,24 @@
+# proof for stream-proc-capture-bytes-drain, run 2026-12-27T13:10:19Z on Linux x86_64, Python 3.12.3, git version 2.43.0
+
+$ bash prep.sh /tmp/h-d/p/stream-proc-capture-bytes-drain/base
+ready
+prep seconds: .849991995
+$ git -C base log --oneline | wc -l; git -C base status --short | wc -l
+1
+0
+
+$ bash gate.sh /tmp/h-d/p/stream-proc-capture-bytes-drain/base
+{"ok": true, "summary": "63 passed, 5 skipped in 14.35s"}
+
+$ bash score.sh /tmp/h-d/p/stream-proc-capture-bytes-drain/base
+{"pass": false, "passed": 8, "failed": 4, "errors": 0, "seconds": 39.43, "tail": "bytes.py::test_the_drain_bounds_a_pipe_holder_outside_the_tree\nFAILED packages/stream-proc/tests/test_capture_bytes.py::test_input_and_stdin_together_are_refused\nFAILED packages/stream-proc/tests/test_capture_bytes.py::test_stdin_devnull_reads_eof_but_inherit_reads_ours\n4 failed, 8 passed in 38.79s\n"}
+
+$ bash prep.sh /tmp/h-d/p/stream-proc-capture-bytes-drain/sol --at solution
+ready
+prep seconds: 1.073186378
+
+$ bash score.sh /tmp/h-d/p/stream-proc-capture-bytes-drain/sol
+{"pass": true, "passed": 12, "failed": 0, "errors": 0, "seconds": 9.94, "tail": "............                                                             [100%]\n12 passed in 8.91s\n"}
+
+$ bash gate.sh /tmp/h-d/p/stream-proc-capture-bytes-drain/sol   (after score: hidden tests are in place)
+{"ok": true, "summary": "66 passed, 5 skipped in 18.15s"}

@@ -1,0 +1,1 @@
+{"trial": "direct-llm-wobble-optional-tolerance", "gate": {"ok": true, "summary": "29 passed in 0.28s"}, "hidden": {"pass": true, "passed": 30, "failed": 0, "errors": 0, "seconds": 5.0, "tail": "..............................                                           [100%]\n30 passed in 0.79s"}}

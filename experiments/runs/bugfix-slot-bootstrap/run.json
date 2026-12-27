@@ -1,0 +1,4 @@
+{"trial":"bugfix-slot-bootstrap","arm":"bugfix","repo":"yosefactory","slug":"slot-bootstrap","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"12:57:40","seconds":28,"result":"red on assertion","usage":null},{"name":"fix","attempt":1,"start_utc":"12:58:08","seconds":60,"result":"gate ok","usage":null}],
+"total_seconds":190,"stage_isolation":false,"prep_seconds":50,"base":"1563878aeec47802e2763e22368c9f4bfc5c2bc1","final_commit":"271d3cef57fa1870f8b0713e10d36e6f93e3e9f9","changed_lines":170,"gate_ok":true,
+"notes":"Task is a new module, not a bug; red was made an assertion via find_spec check. uv run fails (uv version); used .venv/bin/python -m pytest. No forbidden places read; I read the same context in both stages (no isolation)."}

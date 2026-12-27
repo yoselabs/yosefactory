@@ -1,0 +1,23 @@
+proof for process-lock-wait-holder-record (2026-12-27T12:40:38Z); real output, commands run from the trial directory
+
+$ bash prep.sh /tmp/h-b/proof/process-lock-wait-holder-record/base
+ready
+(prep took 2.580310554 s)
+$ git -C base log --oneline | wc -l ; git -C base remote ; git -C base status --short | wc -l
+1 commit(s); remotes: []; dirty files: 0
+
+$ bash gate.sh /tmp/h-b/proof/process-lock-wait-holder-record/base
+{"ok": true, "summary": "8 passed in 1.18s"}
+
+$ bash score.sh /tmp/h-b/proof/process-lock-wait-holder-record/base        # expected pass:false
+{"pass": false, "passed": 0, "failed": 0, "errors": 3, "seconds": 3.31, "tail": "nfo ============================\nERROR packages/process-lock/tests/test_lock_features.py\nERROR packages/process-lock/tests/test_lock_processes.py\nERROR packages/process-lock/tests/test_process_lock.py\n!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!!\n3 errors in 0.33s\n"}
+
+$ bash prep.sh /tmp/h-b/proof/process-lock-wait-holder-record/sol --at solution
+ready
+(prep took 2.708531378 s)
+
+$ bash score.sh /tmp/h-b/proof/process-lock-wait-holder-record/sol         # expected pass:true
+{"pass": true, "passed": 17, "failed": 0, "errors": 0, "seconds": 11.21, "tail": ".................                                                        [100%]\n17 passed in 7.48s\n"}
+
+$ bash gate.sh /tmp/h-b/proof/process-lock-wait-holder-record/sol          # the gate on the solution tree, for reference
+{"ok": true, "summary": "18 passed in 7.25s"}

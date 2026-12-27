@@ -1,0 +1,22 @@
+# proof for http-fetch-breaker-never-opens  (2026-12-27T12:36:46Z, Linux x86_64, git 2.43.0)
+
+$ prep.sh /tmp/h-shelfA/run/http-fetch-breaker-never-opens/base 
+ready
+[exit=0 prep_seconds=1.8]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-shelfA/run/http-fetch-breaker-never-opens/base
+{"ok": true, "summary": "38 passed in 0.62s"}
+[exit=0]
+$ score.sh /tmp/h-shelfA/run/http-fetch-breaker-never-opens/base
+{"pass": false, "passed": 38, "failed": 2, "errors": 0, "seconds": 3.6, "tail": "\n=========================== short test summary info ============================\nFAILED packages/http-fetch/tests/test_http_fetch.py::test_a_transport_failure_is_recorded_by_the_breaker\nFAILED packages/http-fetch/tests/test_http_fetch.py::test_the_sentinel_never_escapes\n2 failed, 38 passed in 0.72s"}
+[exit=0]
+
+$ prep.sh /tmp/h-shelfA/run/http-fetch-breaker-never-opens/solution --at solution
+ready
+[exit=0 prep_seconds=2.2]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-shelfA/run/http-fetch-breaker-never-opens/solution
+{"pass": true, "passed": 40, "failed": 0, "errors": 0, "seconds": 1.8, "tail": "........................................                                 [100%]\n40 passed in 0.26s"}
+[exit=0]

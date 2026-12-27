@@ -1,0 +1,1 @@
+reproduce (self-run): edited packages/verb-cli/tests/test_verbs.py (split old test into 4; 3 red) and tests/test_arch_bool_modes.py (removed allowlist row for verb-cli:flags_of:choices). Red: assert 'choices' not in signature; assert hasattr(verb_cli,'choice_flags_of') False.

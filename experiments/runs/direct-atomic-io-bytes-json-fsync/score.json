@@ -1,0 +1,1 @@
+{"trial": "direct-atomic-io-bytes-json-fsync", "gate": {"ok": true, "summary": "14 passed in 4.22s"}, "hidden": {"pass": true, "passed": 13, "failed": 0, "errors": 0, "seconds": 4.33, "tail": ".............                                                            [100%]\n13 passed in 0.26s\n"}}

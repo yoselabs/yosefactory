@@ -1,0 +1,1 @@
+Fix stage (self-run): verify.py status case-insensitive; runner attempt key, budget, pop re-run outputs, failed_node only on stop; agent depends_on filter, budget flag, failure head kept; shell single-pass regex; app --budget-usd (keyword-only). Gate 40 passed.

@@ -1,0 +1,478 @@
+diff --git a/packages/verbs/src/verbs/__init__.py b/packages/verbs/src/verbs/__init__.py
+index 51df95d..2861cb5 100644
+--- a/packages/verbs/src/verbs/__init__.py
++++ b/packages/verbs/src/verbs/__init__.py
+@@ -25,7 +25,7 @@ if TYPE_CHECKING:
+         UnknownSurfaceError,
+         require_declared,
+     )
+-    from verbs._reply import Reply
++    from verbs._reply import Outcome, Reply
+     from verbs._schema import lean
+     from verbs._shape import drop_params
+     from verbs._surface import Only, shared, surface
+@@ -45,6 +45,7 @@ __all__ = [
+     "ErrorWire",
+     "ForeignToolError",
+     "Only",
++    "Outcome",
+     "Reply",
+     "Surface",
+     "UnboundVerbError",
+@@ -81,6 +82,7 @@ _HOME = {
+     "DeclarationError": "_registry",
+     "ForeignToolError": "_registry",
+     "CliHooks": "_cli",
++    "Outcome": "_reply",
+     "Reply": "_reply",
+     "Only": "_surface",
+     "shared": "_surface",
+diff --git a/packages/verbs/src/verbs/_app.py b/packages/verbs/src/verbs/_app.py
+index 4a8bb2a..f720cb1 100644
+--- a/packages/verbs/src/verbs/_app.py
++++ b/packages/verbs/src/verbs/_app.py
+@@ -254,10 +254,12 @@ class App:
+         """The registry's tools, checked; those on `surface` when given (a parameter marked `verbs.Only` for another surface is gone)."""
+         return await self._surface_tools(surface)
+ 
+-    async def server(self, *, surface: Surface = "mcp", name: str | None = None, **fastmcp: Any) -> FastMCP:  # pyrefly: ignore[explicit-any]  # boundary: FastMCP's own keywords (`lifespan`, `auth`, ...), passed through
++    async def server(self, *, surface: Surface = "mcp", name: str | None = None, shared: object | None = None, **fastmcp: Any) -> FastMCP:  # pyrefly: ignore[explicit-any]  # boundary: FastMCP's own keywords (`lifespan`, `auth`, ...), passed through
+         """A FastMCP server of the verbs on `surface` (the MCP surface unless asked).
+ 
+-        `fastmcp` keywords go to `FastMCP(...)` (`lifespan=`, `auth=`).
++        `fastmcp` keywords go to `FastMCP(...)` (`lifespan=`, `auth=`). `shared`, given a class, adds its parameters as optional
++        arguments of every tool (a call builds the instance from those it sent; `verbs.shared()` answers it); given an instance,
++        fixes the options: the tools do not take them. An option named like a verb's parameter is a `DeclarationError`.
+ 
+         `surface` names any surface the app knows (an app's own `spoke`, say) and `name` the server's own name: the verbs keep their
+         registry names there, and `shape` (the agent's) applies to the MCP surface only.
+@@ -270,7 +272,7 @@ class App:
+         from verbs._registry import require_declared as check  # noqa: PLC0415
+ 
+         tools = await self.tools(surface=surface)
+-        server = self._server_of(tools, surface, name, fastmcp)
++        server = self._server_of(tools, surface, name, fastmcp, shared)
+         await check(server)
+         return server
+ 
+@@ -278,22 +280,26 @@ class App:
+         """`tools()` for a caller that is not async: the verbs on `surface` (all when none), built from the declarations alone."""
+         return self._on_surface([self._tool_of(entry) for entry in self._entries], surface)
+ 
+-    def build_server(self, *, surface: Surface = "mcp", name: str | None = None, **fastmcp: Any) -> FastMCP:  # pyrefly: ignore[explicit-any]  # boundary: FastMCP's own keywords, passed through
++    def build_server(self, *, surface: Surface = "mcp", name: str | None = None, shared: object | None = None, **fastmcp: Any) -> FastMCP:  # pyrefly: ignore[explicit-any]  # boundary: FastMCP's own keywords, passed through
+         """`server()` for a caller that is not async (a composition root, a test): built from the declarations alone.
+ 
+         The registry is not read, so a raw tool in it is not seen here (`verbs.lint` bans adding one); every verb declares its
+         four hints by construction, so nothing is left to check.
+         """
+-        return self._server_of(self.build_tools(surface=surface), surface, name, fastmcp)
++        return self._server_of(self.build_tools(surface=surface), surface, name, fastmcp, shared)
+ 
+-    def _server_of(self, tools: list[Tool], surface: Surface, name: str | None, fastmcp: dict[str, Any]) -> FastMCP:  # pyrefly: ignore[explicit-any]  # boundary: FastMCP's own keywords, passed through
++    def _server_of(
++        self, tools: list[Tool], surface: Surface, name: str | None, fastmcp: dict[str, Any], shared: object | None = None
++    ) -> FastMCP:  # pyrefly: ignore[explicit-any]  # boundary: FastMCP's own keywords, passed through
+         from fastmcp import FastMCP  # noqa: PLC0415
+         from fastmcp.tools import FunctionTool  # noqa: PLC0415
+ 
+         from verbs._arg_errors import ArgumentErrorMiddleware  # noqa: PLC0415
+         from verbs._middleware import ErrorMiddleware, UnknownToolMiddleware  # noqa: PLC0415
+         from verbs._problem import render_fault  # noqa: PLC0415
++        from verbs._reply import outcome_schema  # noqa: PLC0415
+         from verbs._schema import lean  # noqa: PLC0415
++        from verbs._shared import share  # noqa: PLC0415
+ 
+         wire = self.wire
+         own = tuple(fastmcp.pop("middleware", ()))
+@@ -306,8 +312,11 @@ class App:
+             if shaped is None:
+                 continue
+             if isinstance(shaped, FunctionTool):
+-                guarded = wire.guard(_tagged(shaped.fn, surface))
+-                shaped = shaped.model_copy(update={"fn": guarded, "parameters": lean(shaped.parameters), "output_schema": None})
++                fn, parameters = shaped.fn, lean(shaped.parameters)
++                if shared is not None:
++                    fn, parameters = share(fn, parameters, shared, what=shaped.name)
++                guarded = wire.guard(_tagged(fn, surface))
++                shaped = shaped.model_copy(update={"fn": guarded, "parameters": parameters, "output_schema": outcome_schema(shaped.fn)})
+             require_unique(seen, shaped.name, surface)
+             server.add_tool(_advertised(shaped))
+         server.add_middleware(ErrorMiddleware(wire))
+@@ -359,10 +368,37 @@ class App:
+         non-verb commands (`serve`, `health`); `hooks` is how the app runs,
+         prints and exits (`CliHooks`); `lenient` forgives an agent's spellings.
+         """
+-        from verbs._cli import Cli  # noqa: PLC0415
+-
+         if self._registry is not None:
+             await self._declared_tools()  # a raw tool in the registry is refused here too
++        return self.build_cli(
++            shared=shared,
++            description=description,
++            epilog=epilog,
++            aliases=aliases,
++            shortcuts=shortcuts,
++            commands=commands,
++            hooks=hooks,
++            lenient=lenient,
++        )
++
++    def build_cli(
++        self,
++        *,
++        shared: type | None = None,
++        description: str | None = None,
++        epilog: str | None = None,
++        aliases: Mapping[str, tuple[str | None, str]] | None = None,
++        shortcuts: Mapping[str, tuple[str, str]] | None = None,
++        commands: Mapping[str, Callable[..., object]] | None = None,
++        hooks: CliHooks | None = None,
++        lenient: Lenient | None = None,
++    ) -> Cli:
++        """`cli()` for a caller that is not async (a composition root, a test): the same keywords, built from the declarations alone.
++
++        The registry is not read, so a raw tool in it is not seen here (`verbs.lint` bans adding one).
++        """
++        from verbs._cli import Cli  # noqa: PLC0415
++
+         verbs, names = self._cli_verbs(aliases or {})
+         return Cli(
+             verbs,
+diff --git a/packages/verbs/src/verbs/_cli.py b/packages/verbs/src/verbs/_cli.py
+index 6121ba4..fbb31af 100644
+--- a/packages/verbs/src/verbs/_cli.py
++++ b/packages/verbs/src/verbs/_cli.py
+@@ -12,7 +12,7 @@ from pydantic import TypeAdapter, ValidationError
+ from verb_cli import GroupedCli, VerbCliError
+ 
+ from verbs._registry import DeclarationError
+-from verbs._reply import Reply
++from verbs._reply import Outcome, Reply
+ from verbs._surface import in_shared, in_surface
+ 
+ if TYPE_CHECKING:
+@@ -168,9 +168,16 @@ class Cli(GroupedCli):
+             return self._fail(exc)
+         reply = value if isinstance(value, Reply) else Reply(value)
+         text = hooks.render(name, reply.value) if hooks.render is not None else None
+-        if text is None:
+-            text = reply.value if isinstance(reply.value, str) else _JSON.dump_json(reply.value).decode()
+-        sys.stdout.write(text + "\n")
++        outcome = reply.value if isinstance(reply.value, Outcome) else None
++        if text is None and outcome is not None:
++            text = outcome.output  # the verdict's text as it is: nothing at all, not even a newline, when it is empty
++            sys.stdout.write(f"{text}\n" if text else "")
++        else:
++            if text is None:
++                text = reply.value if isinstance(reply.value, str) else _JSON.dump_json(reply.value).decode()
++            sys.stdout.write(text + "\n")
+         if reply.exit_code is not None:
+             return reply.exit_code
++        if outcome is not None:
++            return outcome.exit_code
+         return hooks.exit_for(name, reply.value) if hooks.exit_for is not None else 0
+diff --git a/packages/verbs/src/verbs/_reply.py b/packages/verbs/src/verbs/_reply.py
+index d80e582..4374c6d 100644
+--- a/packages/verbs/src/verbs/_reply.py
++++ b/packages/verbs/src/verbs/_reply.py
+@@ -2,8 +2,16 @@
+ 
+ from __future__ import annotations
+ 
++import typing
+ from dataclasses import dataclass
+-from typing import Generic, TypeVar
++from typing import TYPE_CHECKING, Generic, TypeVar
++
++from pydantic import BaseModel
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
++
++    from verbs._jsondoc import JsonObject
+ 
+ T = TypeVar("T")
+ 
+@@ -16,6 +24,28 @@ class Reply(Generic[T]):
+     exit_code: int | None = None
+ 
+ 
++class Outcome(BaseModel):
++    """A verdict every surface carries: `output` is the text the CLI prints as it is, `exit_code` its process exit code.
++
++    MCP and the API answer both fields (a verb declared to return an `Outcome`, or a `Reply` of one, advertises them as its
++    output schema on MCP). A `Reply` that wraps an `Outcome` and gives an exit code of its own keeps that code on the CLI.
++    """
++
++    exit_code: int
++    output: str
++
++
++def outcome_schema(fn: Callable[..., object]) -> JsonObject | None:
++    """The output schema of `fn` when it is declared to return an `Outcome` (or a `Reply` of one), else `None`."""
++    try:
++        hint = typing.get_type_hints(fn).get("return")
++    except (NameError, TypeError):
++        return None
++    if typing.get_origin(hint) is Reply:
++        hint = typing.get_args(hint)[0]
++    return Outcome.model_json_schema() if hint is Outcome else None
++
++
+ def unwrap(value: object) -> object:
+     """The value a surface without exit codes sends: a `Reply`'s own, else the value."""
+     return value.value if isinstance(value, Reply) else value
+diff --git a/packages/verbs/src/verbs/_shared.py b/packages/verbs/src/verbs/_shared.py
+new file mode 100644
+index 0000000..9adc809
+--- /dev/null
++++ b/packages/verbs/src/verbs/_shared.py
+@@ -0,0 +1,68 @@
++"""`shared` on the MCP server: a class adds its parameters to every tool; an instance is fixed for every call."""
++
++from __future__ import annotations
++
++import functools
++import inspect
++import typing
++from typing import TYPE_CHECKING
++
++from pydantic import create_model
++
++from verbs._invoke import invoke
++from verbs._registry import DeclarationError
++from verbs._surface import in_shared
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
++
++    from verbs._jsondoc import JsonObject
++
++
++def _options(cls: type) -> list[inspect.Parameter]:
++    """The parameters of `cls`'s constructor, as keyword-only optional ones (a shared option is never required)."""
++    try:
++        hints = typing.get_type_hints(cls.__init__, include_extras=True)
++    except (NameError, TypeError):
++        hints = {}
++    out: list[inspect.Parameter] = []
++    for name, param in inspect.signature(cls).parameters.items():
++        if param.kind in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD}:
++            continue
++        default = None if param.default is inspect.Parameter.empty else param.default
++        out.append(param.replace(kind=inspect.Parameter.KEYWORD_ONLY, default=default, annotation=hints.get(name, param.annotation)))
++    return out
++
++
++def share(fn: Callable[..., object], schema: JsonObject, shared: object, *, what: str) -> tuple[Callable[..., object], JsonObject]:
++    """`fn` and its input schema for a server given `shared`: the class's options as arguments, or the instance's, fixed."""
++    if not isinstance(shared, type):
++
++        @functools.wraps(fn)
++        async def _fixed(**kwargs: object) -> object:
++            with in_shared(shared):
++                return await invoke(fn, kwargs)
++
++        setattr(_fixed, "__signature__", inspect.signature(fn))  # noqa: B010 - PEP 362's introspection target, read by FastMCP
++        return _fixed, schema
++
++    options = _options(shared)
++    sig = inspect.signature(fn)
++    for option in options:
++        if option.name in sig.parameters:
++            msg = f"{what}: the shared option {option.name!r} is also a parameter of the verb"
++            raise DeclarationError(msg)
++    names = [o.name for o in options]
++
++    @functools.wraps(fn)
++    async def _shared(**kwargs: object) -> object:
++        sent = {name: kwargs.pop(name) for name in names if name in kwargs}
++        with in_shared(shared(**sent)):
++            return await invoke(fn, kwargs)
++
++    setattr(_shared, "__signature__", sig.replace(parameters=[*sig.parameters.values(), *options]))  # noqa: B010 - PEP 362's target
++    model = create_model("shared", **{o.name: (o.annotation, o.default) for o in options}).model_json_schema()  # type: ignore[call-overload]
++    merged: JsonObject = {**schema, "properties": {**schema.get("properties", {}), **model.get("properties", {})}}
++    if model.get("$defs"):
++        merged["$defs"] = {**schema.get("$defs", {}), **model["$defs"]}
++    return _shared, merged
+diff --git a/packages/verbs/tests/test_outcome_shared.py b/packages/verbs/tests/test_outcome_shared.py
+new file mode 100644
+index 0000000..a7e13c0
+--- /dev/null
++++ b/packages/verbs/tests/test_outcome_shared.py
+@@ -0,0 +1,173 @@
++"""`verbs.Outcome` (a verdict on every surface), `shared` on the MCP server, and `App.build_cli`."""
++
++from __future__ import annotations
++
++import inspect
++from dataclasses import dataclass
++from typing import Annotated, Any
++
++import pytest
++import verbs
++from fastmcp import Client
++from httpx import ASGITransport, AsyncClient
++from pydantic import Field
++
++
++@dataclass(frozen=True)
++class Opts:
++    region: Annotated[str, Field(description="the region")] = "eu"
++    retries: int = 3
++
++
++def _outcome(code: int, text: str) -> Any:
++    assert hasattr(verbs, "Outcome"), "verbs exports no Outcome"
++    return verbs.Outcome(exit_code=code, output=text)
++
++
++def _app(*, wrapped: bool = False, empty: bool = False, reply_code: int | None = None) -> verbs.App:
++    _outcome(0, "")  # fails here, in the test, when `verbs.Outcome` is missing
++    app = verbs.App("chk", version="1")
++
++    class Verdicts:
++        @verbs.read(open_world=False)
++        async def verdict(self) -> Any:
++            """A verdict."""
++            outcome = _outcome(1, "" if empty else "red\nlines")
++            return verbs.Reply(outcome, exit_code=reply_code) if wrapped else outcome
++
++        @verbs.read(open_world=False)
++        async def plain(self) -> str:
++            """No outcome."""
++            return "x"
++
++    _annotate(Verdicts, wrapped)
++    app.include(Verdicts(), group=None)
++    return app
++
++
++def _annotate(cls: type, wrapped: bool) -> None:
++    """Declare the return type the task describes: `Outcome`, or `Reply[Outcome]`."""
++    outcome = getattr(verbs, "Outcome", None)
++    if outcome is not None:
++        cls.verdict.__annotations__["return"] = verbs.Reply[outcome] if wrapped else outcome
++
++
++def test_outcome_is_a_pydantic_model_with_exit_code_and_output() -> None:
++    outcome = _outcome(2, "text")
++    assert (outcome.exit_code, outcome.output) == (2, "text")
++    assert set(type(outcome).model_fields) == {"exit_code", "output"}
++
++
++async def test_cli_prints_the_outcome_text_as_it_is_and_exits_with_its_code(capsys: pytest.CaptureFixture[str]) -> None:
++    code = await (await _app().cli()).run(["verdict"], prog="t")
++    assert (code, capsys.readouterr().out) == (1, "red\nlines\n")
++
++
++async def test_cli_prints_nothing_at_all_for_an_empty_outcome(capsys: pytest.CaptureFixture[str]) -> None:
++    code = await (await _app(empty=True).cli()).run(["verdict"], prog="t")
++    assert (code, capsys.readouterr().out) == (1, "")
++
++
++async def test_a_reply_exit_code_beats_the_outcomes_and_the_text_is_still_printed(capsys: pytest.CaptureFixture[str]) -> None:
++    code = await (await _app(wrapped=True, reply_code=0).cli()).run(["verdict"], prog="t")
++    assert (code, capsys.readouterr().out) == (0, "red\nlines\n")
++
++
++async def test_mcp_answers_both_fields_as_structured_content() -> None:
++    async with Client(await _app().server()) as client:
++        reply = await client.call_tool("verdict", {})
++    assert reply.structured_content == {"exit_code": 1, "output": "red\nlines"}
++
++
++async def test_mcp_advertises_an_output_schema_for_an_outcome_and_for_a_reply_of_one_only() -> None:
++    for wrapped in (False, True):
++        async with Client(await _app(wrapped=wrapped).server()) as client:
++            tools = {t.name: t for t in await client.list_tools()}
++        schema = tools["verdict"].outputSchema
++        assert schema is not None, f"no output schema (wrapped={wrapped})"
++        assert set(schema["properties"]) == {"exit_code", "output"}
++        assert tools["plain"].outputSchema is None
++
++
++async def test_the_api_answers_the_two_fields_as_the_json_reply() -> None:
++    api = await _app().api(auth=lambda a: a)
++    async with AsyncClient(transport=ASGITransport(app=api), base_url="http://t") as client:
++        reply = await client.get("/v1/verdict")
++    assert reply.json() == {"exit_code": 1, "output": "red\nlines"}
++
++
++def _build(app: verbs.App, **kwargs: Any) -> Any:
++    """`app.build_server(**kwargs)`, a refused keyword being a failed assertion of the test."""
++    try:
++        return app.build_server(**kwargs)
++    except TypeError as exc:
++        msg = f"build_server refused {sorted(kwargs)}: {exc}"
++        raise AssertionError(msg) from exc
++
++
++def _shared_app() -> verbs.App:
++    app = verbs.App("sh", version="1")
++
++    class Where:
++        @verbs.read(open_world=False)
++        async def where(self, what: str = "w") -> str:
++            """Where."""
++            opts = verbs.shared()
++            return f"{what}:{getattr(opts, 'region', None)}:{getattr(opts, 'retries', None)}"
++
++    app.include(Where(), group=None)
++    return app
++
++
++def test_server_and_build_server_take_shared() -> None:
++    assert "shared" in inspect.signature(verbs.App.server).parameters
++    assert "shared" in inspect.signature(verbs.App.build_server).parameters
++
++
++async def test_a_shared_class_adds_optional_arguments_to_every_tool() -> None:
++    server = _build(_shared_app(), shared=Opts)
++    async with Client(server) as client:
++        schema = (await client.list_tools())[0].inputSchema
++    assert set(schema["properties"]) == {"what", "region", "retries"}
++    assert schema["properties"]["region"]["description"] == "the region"
++    assert schema["properties"]["region"]["default"] == "eu"
++    assert "region" not in schema.get("required", [])
++    assert "retries" not in schema.get("required", [])
++
++
++async def test_a_call_builds_the_shared_instance_from_the_arguments_it_sent() -> None:
++    server = _build(_shared_app(), shared=Opts)
++    async with Client(server) as client:
++        sent = await client.call_tool("where", {"region": "us"})
++        none = await client.call_tool("where", {})
++    assert str(sent.content[0].text) == "w:us:3"  # type: ignore[union-attr]
++    assert str(none.content[0].text) == "w:eu:3"  # type: ignore[union-attr]
++
++
++async def test_a_shared_instance_is_fixed_not_listed_and_refused_when_sent() -> None:
++    server = _build(_shared_app(), shared=Opts("ap", 9), strict_input_validation=True)
++    async with Client(server) as client:
++        schema = (await client.list_tools())[0].inputSchema
++        assert set(schema["properties"]) == {"what"}
++        assert str((await client.call_tool("where", {})).content[0].text) == "w:ap:9"  # type: ignore[union-attr]
++        refused = await client.call_tool("where", {"region": "us"}, raise_on_error=False)
++    assert refused.is_error
++
++
++def test_a_shared_option_named_like_a_verb_parameter_is_refused_naming_it() -> None:
++    @dataclass(frozen=True)
++    class Clash:
++        what: str = "x"
++
++    with pytest.raises(verbs.DeclarationError, match="what"):
++        _build(_shared_app(), shared=Clash)
++
++
++async def test_build_cli_is_the_cli_without_an_event_loop(capsys: pytest.CaptureFixture[str]) -> None:
++    app = _shared_app()
++    assert hasattr(app, "build_cli"), "App has no build_cli"
++    built = app.build_cli(shared=Opts, description="d")
++    awaited = await app.cli(shared=Opts, description="d")
++    assert type(built) is type(awaited)
++    assert await built.run(["--region", "us", "where"], prog="t") == 0
++    assert "w:us:3" in capsys.readouterr().out

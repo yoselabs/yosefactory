@@ -1,0 +1,1 @@
+{"trial": "bugfix-any-lease-pacer-penalize", "gate": {"ok": true, "summary": "64 passed in 26.55s"}, "hidden": {"pass": true, "passed": 17, "failed": 0, "errors": 0, "seconds": 7.5, "tail": ".................                                                        [100%]\n17 passed in 2.24s"}}

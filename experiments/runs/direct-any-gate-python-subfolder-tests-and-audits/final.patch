@@ -1,0 +1,361 @@
+diff --git a/packages/any-gate-python/src/any_gate_python/reads_audit.py b/packages/any-gate-python/src/any_gate_python/reads_audit.py
+index 06fd72f..2d36903 100644
+--- a/packages/any-gate-python/src/any_gate_python/reads_audit.py
++++ b/packages/any-gate-python/src/any_gate_python/reads_audit.py
+@@ -20,7 +20,7 @@ import re
+ from typing import TYPE_CHECKING
+ 
+ from any_gate_python.graph import workspace
+-from any_gate_python.rules import Rules, _glob
++from any_gate_python.rules import Rules, _glob, repo_test_files, walk_files
+ 
+ if TYPE_CHECKING:
+     from pathlib import Path
+@@ -112,6 +112,7 @@ def audit(repo: Path, rules: Rules | None = None) -> list[str]:
+         ]
+         reached = _covered(graph, readers)
+         problems += [f"{pattern}: {found}" for package in sorted(graph) if (found := _naming(repo, package, tokens, reached))]
++    problems += _no_effect_readers(repo, rules, graph)
+     mapped_anywhere = {n for names in rules.reads.values() for n in names}
+     for package in sorted(graph.keys() - mapped_anywhere):
+         for where, text in _texts(repo / "packages" / package / "tests").items():
+@@ -121,6 +122,114 @@ def audit(repo: Path, rules: Rules | None = None) -> list[str]:
+     return problems
+ 
+ 
++def _run_strings(source: str) -> list[str]:
++    """The string constants a Python test can run: every one but a docstring or a bare string statement."""
++    tree = ast.parse(source)
++    unused = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
++    return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in unused]
++
++
++def _no_effect_readers(repo: Path, rules: Rules, graph: dict[str, set[str]]) -> list[str]:
++    """`no-effect` claims no suite reads the path: a test that reaches the repo root and names a file below one says otherwise."""
++    files: set[str] = set()
++    for entry in rules.no_effect:
++        if "/" not in entry:
++            continue  # a bare root file name: a test writing it into its own folder is no reader
++        if entry.endswith("/"):
++            files.update(p.relative_to(repo).as_posix() for p in walk_files(repo / entry) if p.is_file())
++        elif (repo / entry).is_file():
++            files.add(entry)
++    problems: list[str] = []
++    for package in sorted(graph):
++        for test in walk_files(repo / "packages" / package / "tests"):
++            if test.suffix != ".py" or "__pycache__" in test.parts:
++                continue
++            source = test.read_text(encoding="utf-8", errors="replace")  # lossy-ok: detect: a name search, never written back
++            if not _ROOT_HOP.search(source):
++                continue
++            try:
++                strings = _run_strings(source)
++            except SyntaxError:
++                continue
++            where = test.relative_to(repo).as_posix()
++            problems.extend(
++                f"no-effect {file} is named by {where}, which reaches the repo root: a suite reads it"
++                for file in sorted(files)
++                if any(_names(file, text) for text in strings)
++            )
++    return problems
++
++
++_LISTING = frozenset({"rglob", "glob", "iterdir"})
++
++
++def _bindings(tree: ast.AST) -> dict[str, list[ast.expr]]:
++    """Each name the source binds -> the expressions it is bound to (assignment, loop, comprehension, `with`, walrus)."""
++    bound: dict[str, list[ast.expr]] = {}
++
++    def bind(target: ast.AST, value: ast.expr | None) -> None:
++        if value is None:
++            return
++        for name in ast.walk(target):
++            if isinstance(name, ast.Name):
++                bound.setdefault(name.id, []).append(value)
++
++    for node in ast.walk(tree):
++        if isinstance(node, ast.Assign):
++            for target in node.targets:
++                bind(target, node.value)
++        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
++            bind(node.target, node.value)
++        elif isinstance(node, (ast.For, ast.comprehension)):
++            bind(node.target, node.iter)
++        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
++            bind(node.optional_vars, node.context_expr)
++    return bound
++
++
++def _names_folder(node: ast.AST, bound: dict[str, list[ast.expr]], seen: frozenset[str] = frozenset()) -> bool:
++    """Whether the expression holds a string naming a folder, directly or through a name bound to one."""
++    for sub in ast.walk(node):
++        if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and sub.value.strip("./\\"):  # "." names no folder
++            return True
++        if (
++            isinstance(sub, ast.Name)
++            and sub.id not in seen
++            and any(_names_folder(v, bound, seen | {sub.id}) for v in bound.get(sub.id, ()))
++        ):
++            return True
++    return False
++
++
++def _literal_folder(pattern: ast.AST, bound: dict[str, list[ast.expr]]) -> bool:
++    """Whether a glob pattern starts with a literal folder (`docs/*.md`), written out or through a name bound to a string."""
++    if isinstance(pattern, ast.Name):
++        return any(_literal_folder(v, bound) for v in bound.get(pattern.id, ()))
++    return isinstance(pattern, ast.Constant) and isinstance(pattern.value, str) and re.match(r"[^*?\[/\\]+/", pattern.value) is not None
++
++
++def _walks_the_repo(source: str) -> bool:
++    """Whether the test lists a folder without naming it by a string: `ROOT.rglob("*.py")`, `repo.iterdir()`, `os.walk(root)`."""
++    tree = ast.parse(source)
++    bound = _bindings(tree)
++    for node in ast.walk(tree):
++        if not isinstance(node, ast.Call):
++            continue
++        func = node.func
++        if not isinstance(func, ast.Attribute):
++            continue
++        if func.attr in _LISTING and not _names_folder(func.value, bound) and not (node.args and _literal_folder(node.args[0], bound)):
++            return True
++        if (
++            func.attr == "walk"
++            and isinstance(func.value, ast.Name)
++            and func.value.id == "os"
++            and not (node.args and _names_folder(node.args[0], bound))
++        ):
++            return True
++    return False
++
++
+ _SKIPPED_TOPS = frozenset(
+     {".git", ".venv", ".pytest_cache", ".ruff_cache", ".hypothesis", ".import_linter_cache", ".coverage", "node_modules"}
+ )
+@@ -170,17 +279,17 @@ def audit_repo_tests(repo: Path, rules: Rules | None = None) -> list[str]:
+     if not rules.repo_tests:
+         return []
+     problems: list[str] = []
+-    for test in sorted((repo / rules.repo_tests).glob("test_*.py")):
+-        patterns = [p for key, paths in rules.repo_reads.items() if key == "*" or fnmatch.fnmatchcase(test.name, key) for p in paths]
+-        if not rules.keyed(test.name):
+-            problems.append(f"{test.name} is not keyed in [tool.any-gate.python.repo-reads]: it runs on every change")
++    for path in repo_test_files(repo, rules.repo_tests):
++        test = path.relative_to(repo / rules.repo_tests).as_posix()
++        patterns = [p for key, paths in rules.repo_reads.items() if key == "*" or fnmatch.fnmatchcase(path.name, key) for p in paths]
++        if not rules.keyed(path.name):
++            problems.append(f"{test} is not keyed in [tool.any-gate.python.repo-reads]: it runs on every change")
+             continue
+-        uncovered = [
+-            probe
+-            for probe in sorted(_probes(repo, test.read_text(encoding="utf-8")))
+-            if not any(_glob(probe, p.removeprefix("!")) for p in patterns)
+-        ]
++        source = path.read_text(encoding="utf-8")
++        if _walks_the_repo(source) and not {"*", "!*"} & set(patterns):
++            problems.append(f"{test} walks the repo (it lists a folder without naming where): key it `*` (reads all) or `!*` (not read)")
++        uncovered = [probe for probe in sorted(_probes(repo, source)) if not any(_glob(probe, p.removeprefix("!")) for p in patterns)]
+         problems.extend(
+-            f"{test.name} names {probe.split('/')[0]!r} ({probe}), which no pattern of its repo-reads key covers" for probe in uncovered
++            f"{test} names {probe.split('/')[0]!r} ({probe}), which no pattern of its repo-reads key covers" for probe in uncovered
+         )
+     return problems
+diff --git a/packages/any-gate-python/src/any_gate_python/rules.py b/packages/any-gate-python/src/any_gate_python/rules.py
+index 427130f..e5a4ad1 100644
+--- a/packages/any-gate-python/src/any_gate_python/rules.py
++++ b/packages/any-gate-python/src/any_gate_python/rules.py
+@@ -29,12 +29,32 @@ The reads map is a claim about the tests: `reads_audit` fails the gate when a te
+ from __future__ import annotations
+ 
+ import fnmatch
++import os
+ import tomllib
+ from dataclasses import dataclass, field
+-from typing import TYPE_CHECKING, Any
++from pathlib import Path
++from typing import Any
+ 
+-if TYPE_CHECKING:
+-    from pathlib import Path
++SKIPPED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", ".hypothesis", ".tox", ".nox"})
++
++
++def skipped(name: str) -> bool:
++    """A folder no search walks into: virtualenv, git, tool caches (`.pytest_cache`, `.ruff_cache`, `__pycache__`, `*_cache`)."""
++    return name in SKIPPED_DIRS or name.endswith("_cache") or (name.startswith(".") and name.endswith("cache"))
++
++
++def walk_files(start: Path) -> list[Path]:
++    """Every file below `start`, sorted, never entering a skipped folder (a pruned walk, not a filtered one)."""
++    found: list[Path] = []
++    for here, dirs, files in os.walk(start):
++        dirs[:] = sorted(d for d in dirs if not skipped(d))
++        found.extend(Path(here, f) for f in files)
++    return sorted(found)
++
++
++def repo_test_files(repo: Path, folder: str) -> list[Path]:
++    """The `test_*.py` files anywhere below the `repo-tests` folder `folder`, sorted."""
++    return [p for p in walk_files(repo / folder) if fnmatch.fnmatchcase(p.name, "test_*.py")]
+ 
+ 
+ def matches(path: str, entries: tuple[str, ...]) -> bool:
+@@ -122,5 +142,5 @@ def _walk(repo: Path, base: str, pattern: str) -> list[str]:
+     start = repo / base if base else repo
+     if not start.is_dir():
+         return []
+-    rels = (p.relative_to(repo).as_posix() for p in sorted(start.rglob("*")) if p.is_file())
++    rels = (p.relative_to(repo).as_posix() for p in walk_files(start))
+     return [r for r in rels if _glob(r, pattern)]
+diff --git a/packages/any-gate-python/src/any_gate_python/select.py b/packages/any-gate-python/src/any_gate_python/select.py
+index 76d8fd4..1e23956 100644
+--- a/packages/any-gate-python/src/any_gate_python/select.py
++++ b/packages/any-gate-python/src/any_gate_python/select.py
+@@ -25,7 +25,7 @@ from any_gate_python.graph import (
+     touched_between,
+     workspace,
+ )
+-from any_gate_python.rules import Rules, matches
++from any_gate_python.rules import Rules, _glob, matches, repo_test_files, skipped
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Callable
+@@ -41,14 +41,26 @@ def _fitness(repo: Path, changed: list[str], rules: Rules) -> list[str]:
+     if any(matches(p, rules.gated_inputs) for p in changed):
+         return [root]
+ 
+-    def runs(name: str) -> bool:
+-        reads = (f"{root}/{name}", *rules.gated_reads.get(name, ()))
++    def runs(name: str, rel: str) -> bool:
++        reads = (f"{root}/{rel}", *rules.gated_reads.get(name, ()))
+         if rules.is_gated(name):
+             return any(p.startswith(reads) for p in changed)
+-        return not rules.keyed(name) or rules.reads_changed(name, f"{root}/{name}", changed)
++        return not rules.keyed(name) or rules.reads_changed(name, f"{root}/{rel}", changed)
+ 
+-    every = sorted((repo / root).glob("test_*.py"))
+-    return [p.relative_to(repo).as_posix() for p in every if runs(p.name)] if every else [root]
++    if any(_unnamed_helper(p, root, rules) for p in changed):
++        return [root]
++    every = repo_test_files(repo, root)
++    return [p.relative_to(repo).as_posix() for p in every if runs(p.name, p.relative_to(repo / root).as_posix())] if every else [root]
++
++
++def _unnamed_helper(path: str, root: str, rules: Rules) -> bool:
++    """A changed file below the repo-tests folder that is no test and that no `*` pattern of `repo-reads` names: any test may import it."""
++    if not path.startswith(f"{root}/"):
++        return False
++    parts = path.removeprefix(f"{root}/").split("/")
++    if any(skipped(d) for d in parts[:-1]) or (parts[-1].startswith("test_") and parts[-1].endswith(".py")):
++        return False
++    return not any(_glob(path, p.removeprefix("!")) for p in rules.repo_reads.get("*", ()))
+ 
+ 
+ def affected_packages(
+diff --git a/packages/any-gate-python/tests/test_python_selection.py b/packages/any-gate-python/tests/test_python_selection.py
+index bd31389..562dccd 100644
+--- a/packages/any-gate-python/tests/test_python_selection.py
++++ b/packages/any-gate-python/tests/test_python_selection.py
+@@ -453,3 +453,30 @@ def test_a_file_moved_out_of_a_package_selects_the_package_it_left(committed: Pa
+ 
+ def test_the_merge_base_is_none_without_an_upstream(committed: Path) -> None:
+     assert select.merge_base(committed) is None
++
++
++# --- repo tests below a subfolder, and helpers no `*` pattern names ---
++
++
++def test_a_repo_test_in_a_subfolder_is_selected_like_a_top_level_one_and_caches_are_not_searched(keyed: Path) -> None:
++    for sub in ("sub", ".venv/lib", ".pytest_cache", "sub/__pycache__"):
++        (keyed / "tests" / sub).mkdir(parents=True, exist_ok=True)
++        (keyed / "tests" / sub / "test_deep.py").write_text("")
++    assert _ran(keyed, ["ci.yaml"]) == ["sub/test_deep.py", "test_unlisted.py"]
++
++
++def test_a_helper_no_star_pattern_names_selects_the_whole_repo_tests_folder(keyed: Path) -> None:
++    for changed in ("tests/fixtures/data.json", "tests/util.py", "tests/sub/conftest.py"):
++        assert affected.affected(keyed, [changed])[0] == "tests", changed
++    assert affected.affected(keyed, ["tests/helper.py"])[0] != "tests"  # a `*` pattern names it: keyed tests only
++    assert affected.affected(keyed, ["tests/.pytest_cache/x.json"])[0] != "tests"
++
++
++def test_read_files_skips_virtualenv_git_and_cache_folders(tmp_path: Path) -> None:
++    for folder in (".venv/lib", ".git", ".ruff_cache", "node_modules/m", "real"):
++        (tmp_path / folder).mkdir(parents=True)
++        (tmp_path / folder / "x.toml").write_text("")
++    (tmp_path / "pyproject.toml").write_text('[tool.any-gate.python.reads]\n"*.toml" = ["a"]\n')
++    from any_gate_python.rules import Rules  # noqa: PLC0415 -- local to the one test
++
++    assert Rules.load(tmp_path).read_files(tmp_path, "a") == ["pyproject.toml", "real/x.toml"]
+diff --git a/packages/any-gate-python/tests/test_reads_audit.py b/packages/any-gate-python/tests/test_reads_audit.py
+index 9f79ff5..33865d4 100644
+--- a/packages/any-gate-python/tests/test_reads_audit.py
++++ b/packages/any-gate-python/tests/test_reads_audit.py
+@@ -124,3 +124,65 @@ def test_a_package_folder_beside_src_needs_its_own_pattern(tmp_path: Path) -> No
+     repo = _repo_tests(tmp_path, '"test_a.py" = ["packages/*/src/*", "tests/*"]\n', **{"test_a.py": 'p / "packages" / "src"; q = "tests"'})
+     [problem] = reads_audit.audit_repo_tests(repo)
+     assert "packages/x/tests/x.py" in problem
++
++
++# --- `no-effect` is a claim no suite reads the path ---
++
++
++def _no_effect(tmp_path: Path, test: str) -> list[str]:
++    repo = _repo(tmp_path, "", a=test)
++    rules = '[tool.any-gate.python]\nno-effect = ["docs/", "README.md"]\n[tool.any-gate.python.reads]\n"ci.yaml" = ["a"]\n'
++    (repo / "pyproject.toml").write_text(rules)
++    (repo / "docs").mkdir()
++    (repo / "docs" / "guide.md").write_text("")
++    return reads_audit.audit(repo)
++
++
++def test_a_test_naming_a_file_under_a_no_effect_folder_is_a_reader(tmp_path: Path) -> None:
++    [problem] = _no_effect(tmp_path, 'ROOT = Path(__file__).parents[3]\n(ROOT / "docs/guide.md").read_text()\n')
++    assert problem.startswith("no-effect")
++    assert "docs/guide.md" in problem
++    assert "packages/a/tests/test_x.py" in problem
++
++
++@pytest.mark.parametrize(
++    "test",
++    [
++        'ROOT = Path(__file__).parents[3]\n# docs/guide.md\n"""docs/guide.md"""\n',  # comment and docstring run nothing
++        'tmp_path.joinpath("README.md").write_text("")\nPath(__file__).parents[3]\n',  # a bare root file name
++        '(tmp_path / "docs/guide.md").write_text("")\n',  # never leaves its temp folder
++    ],
++)
++def test_a_name_in_a_comment_a_bare_root_file_or_a_temp_folder_is_no_reader(tmp_path: Path, test: str) -> None:
++    assert _no_effect(tmp_path, test) == []
++
++
++@pytest.mark.parametrize(
++    "walk",
++    ['ROOT.rglob("*.py")', "repo.iterdir()", 'Path(__file__).parents[1].glob("*")', "os.walk(root)"],
++)
++def test_a_keyed_repo_test_that_lists_a_folder_without_naming_it_walks_the_repo(tmp_path: Path, walk: str) -> None:
++    repo = _repo_tests(tmp_path, '"test_a.py" = ["docs/*"]\n', **{"test_a.py": f"x = {walk}\n"})
++    [problem] = reads_audit.audit_repo_tests(repo)
++    assert "walks the repo" in problem
++    (repo / "pyproject.toml").write_text(
++        '[tool.any-gate.python]\nrepo-tests = "tests"\n[tool.any-gate.python.repo-reads]\n"test_a.py" = ["!*"]\n'
++    )
++    assert reads_audit.audit_repo_tests(repo) == []
++
++
++@pytest.mark.parametrize(
++    "walk",
++    ['(ROOT / "docs").rglob("*.md")', 'DOCS = ROOT / "docs"\nx = DOCS.rglob("*.md")', 'ROOT.rglob("docs/*.md")', 'os.walk(ROOT / "docs")'],
++)
++def test_a_walk_that_names_its_folder_is_left_to_the_pattern_check(tmp_path: Path, walk: str) -> None:
++    repo = _repo_tests(tmp_path, '"test_a.py" = ["docs/*"]\n', **{"test_a.py": f"x = {walk}\n"})
++    assert reads_audit.audit_repo_tests(repo) == []
++
++
++def test_a_repo_test_in_a_subfolder_is_audited_by_its_path_below_the_folder(tmp_path: Path) -> None:
++    repo = _repo_tests(tmp_path, '"test_a.py" = []\n', **{"test_a.py": ""})
++    (repo / "tests" / "sub").mkdir()
++    (repo / "tests" / "sub" / "test_deep.py").write_text("")
++    [problem] = reads_audit.audit_repo_tests(repo)
++    assert problem.startswith("sub/test_deep.py is not keyed")

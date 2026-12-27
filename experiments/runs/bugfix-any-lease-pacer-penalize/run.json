@@ -1,0 +1,4 @@
+{"trial":"bugfix-any-lease-pacer-penalize","arm":"bugfix","repo":"shelf","slug":"any-lease-pacer-penalize","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"result":"red","usage":null},{"name":"fix","attempt":1,"result":"green","usage":null}],
+"total_seconds":153,"stage_isolation":false,"prep_seconds":4,"base":"7bb7a43d027fb3c58d54a1be2395349047996692","repro_commit":"b4d31160364908c9f46b7c1ec671e5afcf452c92","final_commit":"788e7cc","changed_lines":210,"gate_ok":true,
+"notes":"No Agent tool; stages run inline. Task is a feature, so red tests fail with AttributeError/ImportError (missing API), not assertion errors. Tests run with PYTHONPATH of packages/*/src since workspace pkgs not installed in shared venv (no install). No forbidden paths read."}

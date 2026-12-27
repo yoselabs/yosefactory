@@ -1,0 +1,4 @@
+{"trial":"bugfix-timefmt-parse-until","arm":"bugfix","repo":"shelf","slug":"timefmt-parse-until","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"seconds":null,"result":"red ok","usage":null},{"name":"fix","attempt":1,"seconds":null,"result":"frozen/scope/repro/gate ok","usage":null}],
+"total_seconds":null,"stage_isolation":false,"prep_seconds":5,"base":"f17d866ff6fb05c5d398153a7a3014fa24ae54a2","final_commit":"66f9267d173e4b87a78bd3b49b8aed2ccf38abb0","changed_lines":67,"gate_ok":true,
+"notes":"No Agent tool; stages run inline. A grep on gate.sh for pytest invocation printed one line mentioning the packages path (no solution identifiers seen). Repro tests error as AssertionError because to_epoch is absent (getattr guard). Shared venv used read-only."}

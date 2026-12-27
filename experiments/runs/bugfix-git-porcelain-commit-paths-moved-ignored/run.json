@@ -1,0 +1,5 @@
+{"trial":"bugfix-git-porcelain-commit-paths-moved-ignored","arm":"bugfix","repo":"shelf","slug":"git-porcelain-commit-paths-moved-ignored","state":"done","failed_node":null,"failure_cause":"",
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T12:49:28Z","seconds":150,"result":"3 tests red (1 assertion, 2 GitError raised from git add = the reported bug)","usage":null},
+{"name":"fix","attempt":1,"start_utc":null,"seconds":60,"result":"repro 3 pass, gate ok (32 passed), scope 17 src lines","usage":null}],
+"total_seconds":245,"stage_isolation":false,"prep_seconds":4,"base":"9502f447fd29bd45b0b6f1bf2a5d0dbd5967a1fe","repro_commit":"65fc25567cd1e4088b7153452d743a55b75c2678","final_commit":"d45b7b89322681b310e000912d7a5610122b4d28","changed_lines":55,"gate_ok":true,
+"notes":"No Agent tool: conductor did both stages itself. dest/.venv had no pytest (shared venv not linked); installed pytest+pytest-asyncio into dest/.venv via uv (network) so tests/gate could run. Two red tests fail with GitError rather than AssertionError (the task's symptom). Read only task.md, gate.sh, arms files, and the package source/tests; no forbidden paths."}

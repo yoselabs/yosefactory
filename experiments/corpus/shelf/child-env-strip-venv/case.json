@@ -1,0 +1,40 @@
+{
+  "slug": "child-env-strip-venv",
+  "repo": "yoselabs/shelf",
+  "package": "child-env",
+  "base": "18d3164893f95dc82e391a7226652d286d9c4663",
+  "solution": "0378d34a67b09557449f204c2c35d5e5a8890b08",
+  "solution_subject": "feat(child-env): opt-in virtualenv strip (without_venv, VENV_NAMES, scrub strip_venv=True)",
+  "solution_date": "2026-11-05",
+  "task": "A child process started from inside a Python virtualenv inherits it: `VIRTUAL_ENV` and friends, and the venv's `bin` folder at the front of `PATH`, so the child's `python` is ours. Give `child_env` an opt-in way to strip the active virtualenv from an environment mapping. It removes the variables a virtualenv or its launcher sets (`VIRTUAL_ENV`, `VIRTUAL_ENV_PROMPT`, `PYTHONHOME`, `__PYVENV_LAUNCHER__`, `PYTHONEXECUTABLE`) and, when `VIRTUAL_ENV` is set, the one `PATH` entry that is exactly `$VIRTUAL_ENV/bin`; every other entry (including `.../bin2`, `.../bin/` and other venvs) stays, in order. Without `VIRTUAL_ENV` the `PATH` is left alone, a missing `PATH` is fine, other variables such as `PYTHONPATH` are untouched, and the input mapping is never mutated. It is available on its own and as a switch on `scrub` / `scrub_current`, off by default (the default result is unchanged). With the switch on, the strip wins over `keep`, and the `PATH` entry is still removed when `drop` already removed `VIRTUAL_ENV`.",
+  "interface": "In `child_env`: `VENV_NAMES: tuple[str, ...]` (the five variable names above); `without_venv(env: Mapping[str, str]) -> dict[str, str]`; keyword `strip_venv: bool = False` on `scrub(env, *, keep=(), drop=(), strip_venv=False)` and on `scrub_current(*, keep=(), drop=(), strip_venv=False)`.",
+  "kind": "feature",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 3,
+    "lines_added": 59,
+    "lines_removed": 5,
+    "class": "small",
+    "source_only": {
+      "files": 1,
+      "lines_added": 43,
+      "lines_removed": 5
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 67,
+      "lines_removed": 1
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/child-env/tests/test_child_env.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/child-env/src python -m pytest -c /dev/null --rootdir packages/child-env --confcutdir packages/child-env -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/child-env/tests/test_child_env.py",
+  "expected": {
+    "base": "1 error in 0.29s | exit=2 wall=4s",
+    "solution": "12 passed in 0.13s | exit=0 wall=3s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain and differ across history. Validated with the shared venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0) on Linux x86_64, with `--basetemp <private mktemp dir>` added to the command. Install: `uv pip install pytest pytest-asyncio pytest-bdd`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

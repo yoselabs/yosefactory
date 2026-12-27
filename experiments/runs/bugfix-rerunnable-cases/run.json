@@ -1,0 +1,5 @@
+{"trial":"bugfix-rerunnable-cases","arm":"bugfix","repo":"yosefactory","slug":"rerunnable-cases","state":"done","failed_node":null,"failure_cause":"",
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T13:16:30Z","seconds":300,"result":"red on assertion (9 tests), committed a0dbbed","usage":null},
+{"name":"fix","attempt":1,"start_utc":"2026-12-27T13:21:30Z","seconds":240,"result":"frozen ok, scope ok, repro pass, gate ok (after lint fix recommit)","usage":null}],
+"total_seconds":480,"stage_isolation":false,"prep_seconds":66,"base":"5ecbbd5995d5773a6bd6c9560f0dc4fe5eac87f8","final_commit":"e77a9579268cba210c29e720a4f8fdfebd392771","changed_lines":"267","gate_ok":true,
+"notes":"Task is a feature, not a bug; red stage used find_spec assertion to fail on assertion instead of ImportError. Stages run by conductor itself. No forbidden paths read. Did not read gate.sh."}

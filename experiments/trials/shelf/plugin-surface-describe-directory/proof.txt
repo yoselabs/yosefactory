@@ -1,0 +1,23 @@
+proof for plugin-surface-describe-directory (2026-12-27T12:40:36Z); real output, commands run from the trial directory
+
+$ bash prep.sh /tmp/h-b/proof/plugin-surface-describe-directory/base
+ready
+(prep took .969005179 s)
+$ git -C base log --oneline | wc -l ; git -C base remote ; git -C base status --short | wc -l
+1 commit(s); remotes: []; dirty files: 0
+
+$ bash gate.sh /tmp/h-b/proof/plugin-surface-describe-directory/base
+{"ok": true, "summary": "9 passed in 0.22s"}
+
+$ bash score.sh /tmp/h-b/proof/plugin-surface-describe-directory/base        # expected pass:false
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 3.99, "tail": "e/packages/plugin-surface/src/plugin_surface/__init__.py)\n=========================== short test summary info ============================\nERROR packages/plugin-surface/tests/test_describe_directory.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.64s\n"}
+
+$ bash prep.sh /tmp/h-b/proof/plugin-surface-describe-directory/sol --at solution
+ready
+(prep took 1.924344024 s)
+
+$ bash score.sh /tmp/h-b/proof/plugin-surface-describe-directory/sol         # expected pass:true
+{"pass": true, "passed": 9, "failed": 0, "errors": 0, "seconds": 2.78, "tail": ".........                                                                [100%]\n9 passed in 0.08s\n"}
+
+$ bash gate.sh /tmp/h-b/proof/plugin-surface-describe-directory/sol          # the gate on the solution tree, for reference
+{"ok": true, "summary": "18 passed in 0.31s"}

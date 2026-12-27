@@ -1,0 +1,83 @@
+diff --git a/packages/llm-wobble/README.md b/packages/llm-wobble/README.md
+index 2f5056f..47cdb80 100644
+--- a/packages/llm-wobble/README.md
++++ b/packages/llm-wobble/README.md
+@@ -36,7 +36,8 @@ payload = unwrap(wobbled)           # MyPayload
+   becomes a deliberate `type: ignore`, not an accident.
+ - **Recovery is per-field and declared, not ad hoc.** `STRICT` raises `ParseError`
+   on a miss; `DERIVE` computes from the rest of the payload; `DEFAULT` substitutes
+-  a constant; `SKIP` raises `WobbleSkip` so the caller can short-circuit. Every
++  a constant; `OPTIONAL` substitutes a constant silently (absent is normal: no event,
++  not in `recovered_fields`); `SKIP` raises `WobbleSkip` so the caller can short-circuit. Every
+   non-STRICT recovery fires exactly one `llm_wobble` log event.
+ - **Arrays too.** `parse_list_with_policy` expects a JSON array and filters entries
+   through `item(dict) -> T | None`; malformed entries are dropped inside the funnel
+diff --git a/packages/llm-wobble/src/llm_wobble/__init__.py b/packages/llm-wobble/src/llm_wobble/__init__.py
+index c114042..5de41f9 100644
+--- a/packages/llm-wobble/src/llm_wobble/__init__.py
++++ b/packages/llm-wobble/src/llm_wobble/__init__.py
+@@ -9,7 +9,8 @@ Every site that consumes such output SHOULD funnel through `parse_with_policy`
+   2. Calls `json.loads` — the single decode site a consumer can then ban
+      everywhere else, so no hand-rolled parse can bypass the policy.
+   3. Applies a per-field `WobblePolicy` (STRICT raises, DERIVE/DEFAULT/SKIP
+-     recover, each recovery firing one structured `llm_wobble` log event).
++     recover, each recovery firing one structured `llm_wobble` log event;
++     OPTIONAL substitutes its default silently, since absent is normal).
+   4. Constructs the typed payload and wraps it in `Wobbled`.
+ 
+ `Wobbled` is an opaque `NewType` whose only constructor is the funnel — code
+@@ -48,6 +49,7 @@ class WobbleTolerance(StrEnum):
+     STRICT = "strict"
+     DERIVE = "derive"
+     DEFAULT = "default"
++    OPTIONAL = "optional"
+     SKIP = "skip"
+ 
+ 
+@@ -55,7 +57,7 @@ class WobbleTolerance(StrEnum):
+ class WobblePolicy:
+     """One field's wobble-tolerance policy.
+ 
+-    `default` is meaningful only when `tolerance == DEFAULT`.
++    `default` is meaningful only when `tolerance` is DEFAULT or OPTIONAL.
+     `derive` is meaningful only when `tolerance == DERIVE`.
+     """
+ 
+@@ -234,6 +236,9 @@ def _apply_field(
+     if policy.tolerance is WobbleTolerance.DEFAULT:
+         emit_wobble(boundary=boundary, field=field, tolerance=policy.tolerance, model=model, raw_excerpt=raw_excerpt, logger=logger)
+         return policy.default, True
++    if policy.tolerance is WobbleTolerance.OPTIONAL:
++        # Absent is normal: substitute the default without a wobble event or recovery.
++        return policy.default, False
+     if policy.tolerance is WobbleTolerance.SKIP:
+         emit_wobble(boundary=boundary, field=field, tolerance=policy.tolerance, model=model, raw_excerpt=raw_excerpt, logger=logger)
+         raise WobbleSkip(field)
+diff --git a/packages/llm-wobble/tests/test_llm_wobble.py b/packages/llm-wobble/tests/test_llm_wobble.py
+index c50828c..0207cdc 100644
+--- a/packages/llm-wobble/tests/test_llm_wobble.py
++++ b/packages/llm-wobble/tests/test_llm_wobble.py
+@@ -81,6 +81,23 @@ def test_default_substitutes_and_logs(caplog: pytest.LogCaptureFixture) -> None:
+     assert events[0].fields["tolerance"] == "default"  # ty: ignore[unresolved-attribute]
+ 
+ 
++def test_optional_absent_substitutes_default_silently(caplog: pytest.LogCaptureFixture) -> None:
++    policies = {"x": WobblePolicy(WobbleTolerance.OPTIONAL, default="fallback")}
++    for raw in ("{}", '{"x": null}'):
++        with caplog.at_level(logging.WARNING, logger=_TEST_LOGGER.name):
++            wobbled = parse_with_policy(raw, policies=policies, into=lambda d: d["x"], boundary="test", model="m", logger=_TEST_LOGGER)
++        assert unwrap(wobbled) == "fallback"
++        assert recovered_fields(wobbled) == ()
++    assert _events(caplog) == []
++
++
++def test_optional_present_value_is_never_overwritten(caplog: pytest.LogCaptureFixture) -> None:
++    with caplog.at_level(logging.WARNING, logger=_TEST_LOGGER.name):
++        out = _resolve({"x": 0}, "x", WobblePolicy(WobbleTolerance.OPTIONAL, default="fallback"))
++    assert out == 0
++    assert _events(caplog) == []
++
++
+ def test_skip_raises_wobbleskip_and_logs(caplog: pytest.LogCaptureFixture) -> None:
+     with caplog.at_level(logging.WARNING, logger=_TEST_LOGGER.name), pytest.raises(WobbleSkip):
+         _resolve({}, "x", WobblePolicy(WobbleTolerance.SKIP))

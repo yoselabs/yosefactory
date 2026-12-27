@@ -1,0 +1,4 @@
+{"trial":"direct-any-yaml-escaped-blocks-and-keys","arm":"direct","repo":"shelf","slug":"any-yaml-escaped-blocks-and-keys","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"implement","attempt":1,"start_utc":"2026-12-27T13:15:04Z","seconds":304,"result":"scope ok, gate ok","usage":null}],
+"total_seconds":304,"stage_isolation":false,"prep_seconds":2,"base":"6603d283b282511eb3a060c83fb86866d3c79479","final_commit":"74847e04f20f1653817a24a6d60ebcb7d2ef746d","changed_lines":172,"gate_ok":true,
+"notes":"No Agent tool; stages run inline. Used .venv python with PYTHONPATH of package src dirs; ruff/pyright from PATH. Did not open gate.sh/score.sh/proof.txt."}

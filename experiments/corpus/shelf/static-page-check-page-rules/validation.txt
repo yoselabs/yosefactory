@@ -1,0 +1,24 @@
+# proof for static-page-check-page-rules, run 2026-12-27T13:09:41Z on Linux x86_64, Python 3.12.3, git version 2.43.0
+
+$ bash prep.sh /tmp/h-d/p/static-page-check-page-rules/base
+ready
+prep seconds: 3.006440254
+$ git -C base log --oneline | wc -l; git -C base status --short | wc -l
+1
+0
+
+$ bash gate.sh /tmp/h-d/p/static-page-check-page-rules/base
+{"ok": true, "summary": "12 passed in 0.14s"}
+
+$ bash score.sh /tmp/h-d/p/static-page-check-page-rules/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 1.38, "tail": "static_page_check/__init__.py). Did you mean: 'page_problems'?\n=========================== short test summary info ============================\nERROR packages/static-page-check/tests/test_page_rules.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.16s\n"}
+
+$ bash prep.sh /tmp/h-d/p/static-page-check-page-rules/sol --at solution
+ready
+prep seconds: 2.378671853
+
+$ bash score.sh /tmp/h-d/p/static-page-check-page-rules/sol
+{"pass": true, "passed": 7, "failed": 0, "errors": 0, "seconds": 1.38, "tail": ".......                                                                  [100%]\n7 passed in 0.08s\n"}
+
+$ bash gate.sh /tmp/h-d/p/static-page-check-page-rules/sol   (after score: hidden tests are in place)
+{"ok": true, "summary": "19 passed in 0.25s"}

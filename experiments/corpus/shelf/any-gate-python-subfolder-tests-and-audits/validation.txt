@@ -1,0 +1,79 @@
+Validation of any-gate-python-subfolder-tests-and-audits (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf, Linux x86_64
+method: tree of base with ONLY the hidden test files copied over from the solution, then tree of the solution; same command on both.
+run 1: base = 8 failed, 77 passed in 2.39s | exit=1 ; solution = 85 passed in 2.29s | exit=0
+run 2: base = 8 failed, 77 passed in 2.04s | exit=1 ; solution = 85 passed in 1.83s | exit=0
+run 3: base = 8 failed, 77 passed in 1.82s | exit=1 ; solution = 85 passed in 1.57s | exit=0
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+base: 0c601161a8aef9cdfc56465b9c5f17bb1903abcd
+solution: a5a0bae0033c67f2f4a9665f6b33fe5e93fc7bbb
+hidden_tests: packages/any-gate-python/tests/test_python_selection.py packages/any-gate-python/tests/test_reads_audit.py
+check_command: PYTHONPATH=$PWD/packages/any-gate-python/src:$PWD/packages/content-digest/src:$PWD/packages/stream-proc/src:$PWD/packages/async-scope/src:$PWD/packages/any-gate/src:$PWD/packages/atomic-io/src:$PWD/packages/child-env/src python -m pytest -c /dev/null --rootdir packages/any-gate-python --confcutdir packages/any-gate-python -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-gate-python/tests/test_python_selection.py packages/any-gate-python/tests/test_reads_audit.py
+
+===== base, run 1 (last 60 lines) =====
+    )
+    def test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang(tmp_path: Path, text: str) -> None:
+        repo = _repo_tests(tmp_path, '"test_a.py" = ["packages/*/src/*"]\n', **{"test_a.py": text})
+>       [problem] = reads_audit.audit_repo_tests(repo)
+        ^^^^^^^^^
+E       ValueError: not enough values to unpack (expected 1, got 0)
+
+packages/any-gate-python/tests/test_reads_audit.py:157: ValueError
+_ test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang[Path(__file__).parents[1].glob("*")] _
+
+tmp_path = PosixPath('/tmp/h-c/val/a5a0bae003/bt0base/test_a_repo_test_walking_the_r2')
+text = 'Path(__file__).parents[1].glob("*")'
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            'list(ROOT.rglob("*.py"))',
+            "list(repo.iterdir())",
+            'Path(__file__).parents[1].glob("*")',
+            "import os\nlist(os.walk(root))",
+        ],
+    )
+    def test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang(tmp_path: Path, text: str) -> None:
+        repo = _repo_tests(tmp_path, '"test_a.py" = ["packages/*/src/*"]\n', **{"test_a.py": text})
+>       [problem] = reads_audit.audit_repo_tests(repo)
+        ^^^^^^^^^
+E       ValueError: not enough values to unpack (expected 1, got 0)
+
+packages/any-gate-python/tests/test_reads_audit.py:157: ValueError
+_ test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang[import os\nlist(os.walk(root))] _
+
+tmp_path = PosixPath('/tmp/h-c/val/a5a0bae003/bt0base/test_a_repo_test_walking_the_r3')
+text = 'import os\nlist(os.walk(root))'
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            'list(ROOT.rglob("*.py"))',
+            "list(repo.iterdir())",
+            'Path(__file__).parents[1].glob("*")',
+            "import os\nlist(os.walk(root))",
+        ],
+    )
+    def test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang(tmp_path: Path, text: str) -> None:
+        repo = _repo_tests(tmp_path, '"test_a.py" = ["packages/*/src/*"]\n', **{"test_a.py": text})
+>       [problem] = reads_audit.audit_repo_tests(repo)
+        ^^^^^^^^^
+E       ValueError: not enough values to unpack (expected 1, got 0)
+
+packages/any-gate-python/tests/test_reads_audit.py:157: ValueError
+=========================== short test summary info ============================
+FAILED packages/any-gate-python/tests/test_python_selection.py::test_a_repo_test_in_a_subfolder_is_selected_like_any_other
+FAILED packages/any-gate-python/tests/test_python_selection.py::test_a_changed_helper_no_key_names_runs_every_repo_test
+FAILED packages/any-gate-python/tests/test_python_selection.py::test_a_leading_glob_reads_pattern_does_not_walk_the_virtualenv_or_git
+FAILED packages/any-gate-python/tests/test_reads_audit.py::test_a_package_test_reading_a_no_effect_path_is_reported
+FAILED packages/any-gate-python/tests/test_reads_audit.py::test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang[list(ROOT.rglob("*.py"))]
+FAILED packages/any-gate-python/tests/test_reads_audit.py::test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang[list(repo.iterdir())]
+FAILED packages/any-gate-python/tests/test_reads_audit.py::test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang[Path(__file__).parents[1].glob("*")]
+FAILED packages/any-gate-python/tests/test_reads_audit.py::test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang[import os\nlist(os.walk(root))]
+8 failed, 77 passed in 2.39s
+
+===== solution, run 1 (last 15 lines) =====
+........................................................................ [ 84%]
+.............                                                            [100%]
+85 passed in 2.29s

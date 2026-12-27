@@ -1,0 +1,36 @@
+diff --git a/packages/any-clock/src/any_clock/clock.py b/packages/any-clock/src/any_clock/clock.py
+index 838c49d..8e011b6 100644
+--- a/packages/any-clock/src/any_clock/clock.py
++++ b/packages/any-clock/src/any_clock/clock.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import math
+ import threading
+ from contextlib import contextmanager
+ from typing import TYPE_CHECKING
+@@ -40,8 +41,8 @@ class PhaseClock:
+         self._limits = dict(limits or {})
+         self._exempt = frozenset(exempt)
+         self._budget = budget
+-        if not elapsed >= 0:
+-            msg = f"elapsed must be a non-negative number of seconds, got {elapsed!r}"
++        if not 0 <= elapsed < math.inf:
++            msg = f"elapsed must be a finite, non-negative number of seconds, got {elapsed!r}"
+             raise ValueError(msg)
+         self._lock = threading.Lock()
+         start = self._last = now()
+diff --git a/packages/any-clock/tests/test_phase_clock.py b/packages/any-clock/tests/test_phase_clock.py
+index 50eddee..2bc393f 100644
+--- a/packages/any-clock/tests/test_phase_clock.py
++++ b/packages/any-clock/tests/test_phase_clock.py
+@@ -278,7 +278,7 @@ def test_book_after_restore_is_capped_at_elapsed() -> None:
+     assert clock.totals() == {"run": 0, "wait": 30}
+ 
+ 
+-@pytest.mark.parametrize("elapsed", [-1.0, float("nan")])
++@pytest.mark.parametrize("elapsed", [-1.0, float("nan"), float("inf")])
+ def test_elapsed_must_be_a_non_negative_number(elapsed: float) -> None:
+     with pytest.raises(ValueError, match="elapsed"):
+         PhaseClock(Tick(), elapsed=elapsed)

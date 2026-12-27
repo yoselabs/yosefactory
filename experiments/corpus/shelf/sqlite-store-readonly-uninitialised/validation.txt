@@ -1,0 +1,130 @@
+Validation of sqlite-store-readonly-uninitialised (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf (python 3.13), Linux x86_64
+method: `git archive` of base P into an empty dir, plus ONLY the hidden test files from C; then `git archive` of C into another dir; same command on both, private --basetemp. 3 runs each.
+result: base = 2 failed, 15 passed in 10.46s | exit=1 wall=14s
+        solution = 17 passed in 0.35s | exit=0 wall=4s
+repeat 2: base = 2 failed, 15 passed in 10.29s | exit=1 wall=13s ; solution = 17 passed in 0.19s | exit=0 wall=2s
+repeat 3: base = 2 failed, 15 passed in 10.23s | exit=1 wall=11s ; solution = 17 passed in 0.19s | exit=0 wall=1s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+A replay from this case directory through prep.sh/score.sh is in trials/shelf/sqlite-store-readonly-uninitialised/proof.txt
+
+----- full output (last 30 lines per side, all 3 runs) -----
+base:     df729c9d9963ebe77d77a53ac42147d14a751911
+solution: bf97aba8c13426f488ccb5ddd74c8432d5840781
+hidden_tests: packages/sqlite-store/tests/test_store.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/sqlite-store/src python -m pytest -c /dev/null --rootdir packages/sqlite-store --confcutdir packages/sqlite-store -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/sqlite-store/tests/test_store.py
+
+===== run 1 base =====
+>           assert open_ro(tmp_path / "journal.db", schema) is None
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+packages/sqlite-store/tests/test_store.py:244: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+packages/sqlite-store/src/sqlite_store/store.py:171: in open_ro
+    return _open(path, schema, _CHECKED, readonly=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/sqlite-store/src/sqlite_store/store.py:140: in _open
+    _validate_version(version, schema, readonly=readonly)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+version = 0
+schema = Schema(version=2, ddl='\n        CREATE TABLE item (id TEXT PRIMARY KEY, value TEXT, rev INTEGER NOT NULL DEFAULT 0);\...       ', steps={}, name='test journal', revisioned=frozenset({'item'}), quarantine_versions=frozenset({1}), checks=())
+readonly = True
+
+    def _validate_version(version: int, schema: Schema, *, readonly: bool) -> None:
+        if version > schema.version:
+            message = f"{schema.name} is schema v{version}, this code knows v{schema.version}: update it"
+            raise SchemaError(message)
+        if readonly and version < schema.version:
+            message = f"{schema.name} is schema v{version}, this code knows v{schema.version}: the writer has not upgraded it yet"
+>           raise SchemaError(message)
+E           sqlite_store.migrate.SchemaError: test journal is schema v0, this code knows v2: the writer has not upgraded it yet
+
+packages/sqlite-store/src/sqlite_store/store.py:77: SchemaError
+=========================== short test summary info ============================
+FAILED packages/sqlite-store/tests/test_store.py::test_readonly_open_of_an_uninitialised_file_is_none_not_a_schema_error
+FAILED packages/sqlite-store/tests/test_store.py::test_reader_during_first_creation_sees_not_there_yet
+2 failed, 15 passed in 10.46s
+exit=1 wall=14s
+
+===== run 1 solution =====
+.................                                                        [100%]
+17 passed in 0.35s
+exit=0 wall=4s
+
+===== run 2 base =====
+>           assert open_ro(tmp_path / "journal.db", schema) is None
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+packages/sqlite-store/tests/test_store.py:244: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+packages/sqlite-store/src/sqlite_store/store.py:171: in open_ro
+    return _open(path, schema, _CHECKED, readonly=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/sqlite-store/src/sqlite_store/store.py:140: in _open
+    _validate_version(version, schema, readonly=readonly)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+version = 0
+schema = Schema(version=2, ddl='\n        CREATE TABLE item (id TEXT PRIMARY KEY, value TEXT, rev INTEGER NOT NULL DEFAULT 0);\...       ', steps={}, name='test journal', revisioned=frozenset({'item'}), quarantine_versions=frozenset({1}), checks=())
+readonly = True
+
+    def _validate_version(version: int, schema: Schema, *, readonly: bool) -> None:
+        if version > schema.version:
+            message = f"{schema.name} is schema v{version}, this code knows v{schema.version}: update it"
+            raise SchemaError(message)
+        if readonly and version < schema.version:
+            message = f"{schema.name} is schema v{version}, this code knows v{schema.version}: the writer has not upgraded it yet"
+>           raise SchemaError(message)
+E           sqlite_store.migrate.SchemaError: test journal is schema v0, this code knows v2: the writer has not upgraded it yet
+
+packages/sqlite-store/src/sqlite_store/store.py:77: SchemaError
+=========================== short test summary info ============================
+FAILED packages/sqlite-store/tests/test_store.py::test_readonly_open_of_an_uninitialised_file_is_none_not_a_schema_error
+FAILED packages/sqlite-store/tests/test_store.py::test_reader_during_first_creation_sees_not_there_yet
+2 failed, 15 passed in 10.29s
+exit=1 wall=13s
+
+===== run 2 solution =====
+.................                                                        [100%]
+17 passed in 0.19s
+exit=0 wall=2s
+
+===== run 3 base =====
+>           assert open_ro(tmp_path / "journal.db", schema) is None
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+packages/sqlite-store/tests/test_store.py:244: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+packages/sqlite-store/src/sqlite_store/store.py:171: in open_ro
+    return _open(path, schema, _CHECKED, readonly=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/sqlite-store/src/sqlite_store/store.py:140: in _open
+    _validate_version(version, schema, readonly=readonly)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+version = 0
+schema = Schema(version=2, ddl='\n        CREATE TABLE item (id TEXT PRIMARY KEY, value TEXT, rev INTEGER NOT NULL DEFAULT 0);\...       ', steps={}, name='test journal', revisioned=frozenset({'item'}), quarantine_versions=frozenset({1}), checks=())
+readonly = True
+
+    def _validate_version(version: int, schema: Schema, *, readonly: bool) -> None:
+        if version > schema.version:
+            message = f"{schema.name} is schema v{version}, this code knows v{schema.version}: update it"
+            raise SchemaError(message)
+        if readonly and version < schema.version:
+            message = f"{schema.name} is schema v{version}, this code knows v{schema.version}: the writer has not upgraded it yet"
+>           raise SchemaError(message)
+E           sqlite_store.migrate.SchemaError: test journal is schema v0, this code knows v2: the writer has not upgraded it yet
+
+packages/sqlite-store/src/sqlite_store/store.py:77: SchemaError
+=========================== short test summary info ============================
+FAILED packages/sqlite-store/tests/test_store.py::test_readonly_open_of_an_uninitialised_file_is_none_not_a_schema_error
+FAILED packages/sqlite-store/tests/test_store.py::test_reader_during_first_creation_sees_not_there_yet
+2 failed, 15 passed in 10.23s
+exit=1 wall=11s
+
+===== run 3 solution =====
+.................                                                        [100%]
+17 passed in 0.19s
+exit=0 wall=1s

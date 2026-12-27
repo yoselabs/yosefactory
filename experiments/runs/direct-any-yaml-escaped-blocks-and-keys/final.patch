@@ -1,0 +1,289 @@
+diff --git a/packages/any-yaml/src/any_yaml/append.py b/packages/any-yaml/src/any_yaml/append.py
+index a571667..46c45ea 100644
+--- a/packages/any-yaml/src/any_yaml/append.py
++++ b/packages/any-yaml/src/any_yaml/append.py
+@@ -1,21 +1,47 @@
+ """Append an item to a top-level block list of a YAML file as text: what is above the new item is never rewritten, so
+ Git sees one added block and a ledger that must stay append-only can be checked by prefix."""
+ 
++import io
+ import re
+ from pathlib import Path
+ 
+ from atomic_io import atomic_replace_text
+ from ruamel.yaml.error import YAMLError
+ 
++from any_yaml.emitter import InlineKeyEmitter, _needs_escape
+ from any_yaml.read import load
+-from any_yaml.write import dump
++from any_yaml.write import dump, writer
+ 
+ _ITEM = re.compile(r"^( *)- ")
++_COLON = re.compile(r":(?:\s|$)")
+ 
+ 
+-def _is_top_key(line: str, key: str) -> bool:
+-    rendered = dump({key: None}).removesuffix(":\n")
+-    return re.match(rf"^(?:{re.escape(rendered)}|{re.escape(key)}|\"{re.escape(key)}\"|'{re.escape(key)}'):(?:\s|$)", line) is not None
++def _key_text(key: str) -> str:
++    """The key and its colon as a new entry is written: one line, except an explicit key (`? "x\\ny"` then `:`)."""
++    if _needs_escape(key):
++        yaml = writer()
++        yaml.Emitter = InlineKeyEmitter
++        out = io.StringIO()
++        yaml.dump({key: None}, out)
++        return out.getvalue()
++    raw = f"{key}:\n"
++    if "\n" not in key:
++        try:
++            if load(raw) == {key: None}:
++                return raw
++        except YAMLError:
++            pass
++    return dump({key: None})
++
++
++def _find_key(lines: list[str], key: str) -> int | None:
++    """Index of the line that holds the colon of top-level `key`, or None."""
++    head = _key_text(key).splitlines()
++    if len(head) > 1:
++        return next((i + 1 for i in range(len(lines) - 1) if lines[i] == f"{head[0]}\n" and _COLON.match(lines[i + 1])), None)
++    rendered = head[0].removesuffix(":")
++    pattern = rf"^(?:{re.escape(rendered)}|{re.escape(key)}|\"{re.escape(key)}\"|'{re.escape(key)}'):(?:\s|$)"
++    return next((i for i, line in enumerate(lines) if re.match(pattern, line)), None)
+ 
+ 
+ def _block_end(lines: list[str], start: int) -> int:
+@@ -48,12 +74,12 @@ def append_item(text: str, key: str, item: object) -> str:
+     lines = text.splitlines(keepends=True)
+     if lines and not lines[-1].endswith("\n"):
+         lines[-1] += "\n"
+-    at = next((i for i, line in enumerate(lines) if _is_top_key(line, key)), None)
++    at = _find_key(lines, key)
+     if at is None:
+-        lines.append(dump({key: None}))
++        lines.extend(_key_text(key).splitlines(keepends=True))
+         at = len(lines) - 1
+     elif current is not None and not current:
+-        lines[at] = dump({key: None})
++        lines[at] = _key_text(key).splitlines(keepends=True)[-1]
+     end = _block_end(lines, at)
+     found = next((m for m in map(_ITEM.match, lines[at + 1 : end]) if m), None)
+     indent = found.group(1) if found else "  "
+diff --git a/packages/any-yaml/src/any_yaml/emitter.py b/packages/any-yaml/src/any_yaml/emitter.py
+index 880e384..c8a04f7 100644
+--- a/packages/any-yaml/src/any_yaml/emitter.py
++++ b/packages/any-yaml/src/any_yaml/emitter.py
+@@ -2,14 +2,20 @@
+ 
+ from __future__ import annotations
+ 
++import re
+ from typing import override
+ 
+ from ruamel.yaml.emitter import RoundTripEmitter, ScalarAnalysis
++from ruamel.yaml.events import ScalarEvent
++
++_BREAKS = re.compile("[\r\x85\u2028\u2029]")
++_SURROGATE = re.compile("[\ud800-\udfff]")
+ 
+ 
+ def _needs_escape(text: str) -> bool:
+     # LF already has lossless styles; changing those loses folds and header comments.
+-    return any(char in text for char in "\r\x85\u2028\u2029")
++    # A lone surrogate is out of scope: such text is left to ruamel exactly as it is.
++    return _BREAKS.search(text) is not None and _SURROGATE.search(text) is None
+ 
+ 
+ class LosslessEmitter(RoundTripEmitter):
+@@ -25,15 +31,39 @@ class LosslessEmitter(RoundTripEmitter):
+         if _needs_escape(scalar):
+             # Escaped breaks fit on one physical line, including in a simple key.
+             analysis.multiline = False
++            if self.event.style == ">":
++                # A folded block carries ruamel's fold markers in its text; a quoted scalar must not write them.
++                analysis.scalar = scalar.replace("\a", "")
+         return analysis
+ 
+     @override
+     def process_scalar(self) -> None:
+         # ruamel's width wrapping can insert a space immediately after an escape.
+         width = self.best_width
++        escaped = _needs_escape(self.event.value)
+         try:
+-            if _needs_escape(self.event.value):
++            if escaped:
+                 self.best_width = float("inf")
+             super().process_scalar()
+         finally:
+             self.best_width = width
++        if escaped and self.event.style in ("|", ">"):
++            # The header comment of a block scalar (`v: | # keep`) follows the quoted scalar instead.
++            try:
++                header = self.event.comment[1][0]
++            except (IndexError, TypeError):
++                return
++            if isinstance(header, str) and header.strip():
++                self.write_indicator(header.strip(), need_whitespace=True)
++
++
++class InlineKeyEmitter(LosslessEmitter):
++    """Writes every top-level scalar key on its own line (`key: ...`), however long, instead of `? key`."""
++
++    @override
++    def check_simple_key(self) -> bool:
++        if super().check_simple_key():
++            return True
++        if not isinstance(self.event, ScalarEvent) or self.flow_level or self.analysis is None or self.analysis.empty:
++            return False
++        return _SURROGATE.search(self.event.value) is None
+diff --git a/packages/any-yaml/src/any_yaml/flow.py b/packages/any-yaml/src/any_yaml/flow.py
+index fcda608..8efbf6a 100644
+--- a/packages/any-yaml/src/any_yaml/flow.py
++++ b/packages/any-yaml/src/any_yaml/flow.py
+@@ -7,7 +7,7 @@ from collections.abc import Mapping
+ from ruamel.yaml import YAML
+ from ruamel.yaml.comments import CommentedMap, CommentedSeq
+ 
+-from any_yaml.emitter import LosslessEmitter
++from any_yaml.emitter import InlineKeyEmitter
+ 
+ 
+ def _flow(value: object) -> object:
+@@ -27,7 +27,7 @@ def flow_lines(mapping: Mapping[str, object]) -> str:
+ 
+     The result parses back to `mapping`; every line ends with a newline; empty input gives an empty string."""
+     yaml = YAML(typ="rt")
+-    yaml.Emitter = LosslessEmitter
++    yaml.Emitter = InlineKeyEmitter
+     yaml.width = 10**9
+     out = io.StringIO()
+     for key in sorted(mapping):
+diff --git a/packages/any-yaml/src/any_yaml/write.py b/packages/any-yaml/src/any_yaml/write.py
+index 33ba477..9b09f34 100644
+--- a/packages/any-yaml/src/any_yaml/write.py
++++ b/packages/any-yaml/src/any_yaml/write.py
+@@ -3,12 +3,16 @@ blank lines and key order (yaml-merge). The file writers replace the file atomic
+ 
+ import io
+ from pathlib import Path
++from typing import TypeVar, cast
+ 
+ from atomic_io import atomic_replace_text
+ from ruamel.yaml import YAML
++from ruamel.yaml.scalarstring import FoldedScalarString, LiteralScalarString
+ from yaml_merge import merge3, merge_into
+ 
+-from any_yaml.emitter import LosslessEmitter
++from any_yaml.emitter import LosslessEmitter, _needs_escape
++
++_T = TypeVar("_T")
+ 
+ 
+ def writer() -> YAML:
+@@ -30,15 +34,28 @@ def dump(data: object) -> str:
+     return _text(writer(), data)
+ 
+ 
++def _keep_escaped_blocks(document: object, data: _T) -> _T:
++    """`data` with each block scalar of `document` that holds an escaped break and keeps its value put back as the
++    document's own node, so its anchor, its aliases and its header comment are not lost with the style."""
++    if isinstance(document, (LiteralScalarString, FoldedScalarString)):
++        return cast("_T", document) if isinstance(data, str) and data == str(document) and _needs_escape(data) else data
++    if isinstance(document, dict) and isinstance(data, dict):
++        pairs = {k: _keep_escaped_blocks(document[k], v) if k in document else v for k, v in data.items()}
++        return cast("_T", pairs) if any(pairs[k] is not v for k, v in data.items()) else data
++    if isinstance(document, list) and isinstance(data, list):
++        items = [_keep_escaped_blocks(document[i], v) if i < len(document) else v for i, v in enumerate(data)]
++        return cast("_T", items) if any(a is not b for a, b in zip(items, data, strict=True)) else data
++    return data
++
++
+ def merge_text(existing: str, data: object) -> str:
+     """`data` written over the document `existing`: changed values change, everything the author wrote around them stays.
+ 
+     A scalar `data` replaces the document."""
+     yaml = writer()
+-    if isinstance(data, dict):
+-        return _text(yaml, merge_into(yaml.load(existing), data))
+-    if isinstance(data, list):
+-        return _text(yaml, merge_into(yaml.load(existing), data))
++    if isinstance(data, (dict, list)):
++        document = yaml.load(existing)
++        return _text(yaml, merge_into(document, _keep_escaped_blocks(document, data)))
+     return dump(data)
+ 
+ 
+diff --git a/packages/any-yaml/tests/test_escaped_blocks_and_keys.py b/packages/any-yaml/tests/test_escaped_blocks_and_keys.py
+new file mode 100644
+index 0000000..faa22ad
+--- /dev/null
++++ b/packages/any-yaml/tests/test_escaped_blocks_and_keys.py
+@@ -0,0 +1,67 @@
++"""Block scalars and keys that hold NEL, CR, LS or PS: written as one escaped line, found again, never lost."""
++
++from __future__ import annotations
++
++import pytest
++from any_yaml import append_item, flow_lines, load, merge3_text, merge_text
++
++_BREAKS = ["\x85", "\r", "\u2028", "\u2029"]
++
++
++@pytest.mark.parametrize("indicator", ["|", "|-", ">"])
++@pytest.mark.parametrize("char", ["\u2028", "\u2029"])
++def test_block_with_line_separator_keeps_anchor_alias_and_header_comment(indicator: str, char: str) -> None:
++    doc = f"v: {indicator} # keep\n  one two\n  three{char}\n  four\nw: &words {indicator}\n  a b\n  c{char}\n  d\nalias: *words\n"
++    for out in (merge3_text(doc, doc, doc), merge_text(doc, load(doc))):
++        assert out is not None
++        assert load(out) == load(doc)
++        assert out.count("# keep") == 1
++        assert "&words" in out
++        assert "alias: *words" in out
++        assert "\a" not in out
++
++
++@pytest.mark.parametrize("key", ["k" * 128, "---x"])
++def test_plain_key_is_written_raw_and_found_again(key: str) -> None:
++    first = append_item("", key, "item")
++    assert first == f"{key}:\n  - item\n"
++    assert append_item(first, key, "next") == f"{key}:\n  - item\n  - next\n"
++
++
++@pytest.mark.parametrize("char", _BREAKS)
++@pytest.mark.parametrize("length", [1, 128, 1000])
++def test_key_with_break_is_one_escaped_line_and_found_again(char: str, length: int) -> None:
++    key = "a" + char + "b" * length
++    first = append_item("", key, "item")
++    assert len(first.splitlines()) == 2
++    assert first.startswith('"')
++    second = append_item(first, key, "next")
++    assert second.startswith(first)
++    assert load(second) == {key: ["item", "next"]}
++    flowed = flow_lines({key: {"a": 1}})
++    assert len(flowed.splitlines()) == 1
++    assert load(flowed) == {key: {"a": 1}}
++
++
++def test_key_with_newline_is_an_explicit_key_and_found_again() -> None:
++    first = append_item("", "x\ny", "item")
++    assert first == '? "x\\ny"\n:\n  - item\n'
++    second = append_item(first, "x\ny", "next")
++    assert second == '? "x\\ny"\n:\n  - item\n  - next\n'
++    assert load(flow_lines({"x\ny": [1]})) == {"x\ny": [1]}
++    assert len(flow_lines({"x\ny": [1]}).splitlines()) == 1
++
++
++@pytest.mark.parametrize("length", [128, 1000])
++def test_flow_lines_long_key_is_one_line(length: int) -> None:
++    key = "k" * length
++    assert flow_lines({key: [1]}) == f"{key}: [1]\n"
++
++
++def test_lone_surrogate_with_break_is_left_to_ruamel() -> None:
++    assert load(flow_lines({"k": "ok\u2028"})) == {"k": "ok\u2028"}
++    # a lone surrogate is out of scope: the emitter must not take the escape path for it
++    from any_yaml.emitter import _needs_escape  # noqa: PLC0415
++
++    assert not _needs_escape("a\ud800\u2028")
++    assert _needs_escape("a\u2028")

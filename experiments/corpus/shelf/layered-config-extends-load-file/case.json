@@ -1,0 +1,40 @@
+{
+  "slug": "layered-config-extends-load-file",
+  "repo": "yoselabs/shelf",
+  "package": "layered-config",
+  "base": "58936fe2965ad1838a4f9b5c2f46d6918df3acc0",
+  "solution": "02a6f3dc2ea2dd9946aebaf5f30f14787c50abf8",
+  "solution_subject": "layered-config: extends key, load_file, origin_of (shelf-nbmm.105)",
+  "solution_date": "2026-12-18",
+  "task": "`layered_config.ConfigLayers` can only load one TOML text (`load(text, flags, home)`). Teams want a repo config file to inherit shared base files. Add file loading with inheritance to the `layered-config` package.\n\nA TOML file may carry a top-level `extends` key: one path or a list of paths, each relative to the directory of the file that names it. `extends` is not a model field and never reaches the model. Bases are read first, in the order listed, and each base may extend further files; the extending file is applied last. When layers meet on the same dotted key: tables merge key by key, lists concatenate (base items first) and drop items already present, scalars from the later layer replace the earlier ones. The merged result then goes through exactly the same validation, flag layering and `source_of` behaviour as `load` does for a single text (a key that came from any file in the chain is `Source.FILE`).\n\nThe loaded result also says which file set each key: for a dotted key it gives the path of the file (the top file or one of its bases) whose value won, built by joining the extending file's directory with the `extends` entry as written (no resolving, no normalising); it gives `None` for a key set by a flag, left at its default, or loaded from text through `load`.\n\nRefusals are values, as today (`Refused(reason, key, detail)`, with an empty `key` for these):\n- a file that extends itself directly or through other files: the detail ends with `cycle: <a> -> <b> -> <a>` (the paths of the chain in order, joined by ` -> `);\n- a chain longer than 8 files (the first file included): the detail contains `too deep` and the chain of paths joined by ` -> `;\n- a base (or the top file) that cannot be read: the detail contains the chain `<top> -> ... -> <unreadable file>`;\n- an `extends` value that is neither a string nor a list of strings.\nThese four use a new optional `extends` reason given when the `ConfigLayers` is built; when none was given they use its `default` reason. A TOML syntax error in any file of the chain keeps the `toml` reason and the detail names that file's path.\n\nThe existing `load` must behave exactly as before.",
+  "interface": "- `ConfigLayers(model, toml=..., default=..., by_error=..., extends=None)`: new optional keyword field `extends`, a member of the same reason enum.\n- `ConfigLayers.load_file(path: Path, flags: Mapping[str, object] | None = None, home: Path | None = None, read: Callable[[Path], str] = Path.read_text) -> Loaded[M] | Refused[R]`: `read` is the only file access.\n- `Loaded.origin_of(key: str) -> Path | None`.",
+  "kind": "feature",
+  "difficulty_guess": "medium-hard",
+  "size": {
+    "files": 3,
+    "lines_added": 126,
+    "lines_removed": 12,
+    "class": "medium",
+    "source_only": {
+      "files": 2,
+      "lines_added": 121,
+      "lines_removed": 12
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 123,
+      "lines_removed": 0
+    },
+    "note": "files/lines count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/layered-config/tests/test_extends.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/layered-config/src python -m pytest -c /dev/null --rootdir packages/layered-config --confcutdir packages/layered-config -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/layered-config/tests/test_extends.py",
+  "expected": {
+    "base": "1 error in 0.28s | exit=2",
+    "solution": "10 passed in 0.20s | exit=0"
+  },
+  "setup_notes": "Shared Python 3.13 venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, hypothesis 6.179.0, pydantic 2.14.4, ruamel.yaml 0.19.1); no package was added to it for this case. No editable installs: the package under test and the sibling packages it imports are put on PYTHONPATH from the checkout (packages/layered-config/src). pytest runs with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` so the repo-root gate plugins are not loaded. The command is run from the repo root after `cp -r hidden/. <repo>/`. ",
+  "validated": true
+}

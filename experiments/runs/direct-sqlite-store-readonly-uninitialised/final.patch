@@ -1,0 +1,47 @@
+diff --git a/packages/sqlite-store/src/sqlite_store/store.py b/packages/sqlite-store/src/sqlite_store/store.py
+index 3655bb5..7d0183f 100644
+--- a/packages/sqlite-store/src/sqlite_store/store.py
++++ b/packages/sqlite-store/src/sqlite_store/store.py
+@@ -137,6 +137,10 @@ def _open(
+         address = f"{resolved.as_uri()}?mode=ro" if readonly else os.fspath(path)
+         con = sqlite3.connect(address, uri=readonly, isolation_level=None, timeout=5.0, check_same_thread=not shared)
+         version = int(con.execute("PRAGMA user_version").fetchone()[0])
++        if readonly and version == 0 and con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None:
++            # A writer is still creating this file: answer like a missing one.
++            con.close()
++            return None
+         _validate_version(version, schema, readonly=readonly)
+         if not readonly and version < schema.version and version in schema.quarantine_versions:
+             con.close()
+diff --git a/packages/sqlite-store/tests/test_store.py b/packages/sqlite-store/tests/test_store.py
+index 979007b..cb81875 100644
+--- a/packages/sqlite-store/tests/test_store.py
++++ b/packages/sqlite-store/tests/test_store.py
+@@ -184,6 +184,27 @@ def test_failed_extra_check_is_not_cached_and_readers_skip_it(tmp_path: Path, sc
+     probe.assert_called_once_with(tmp_path)
+ 
+ 
++def test_reader_during_first_creation_sees_not_there_yet(tmp_path: Path, schema: Schema, monkeypatch: pytest.MonkeyPatch) -> None:
++    path = tmp_path / "journal.db"
++    begin = store_module.begin_immediate
++    seen: list[sqlite3.Connection | None] = []
++
++    @contextmanager
++    def observed(con: sqlite3.Connection) -> Generator[None]:
++        with begin(con):
++            seen.append(open_ro(path, schema))
++            yield
++
++    monkeypatch.setattr(store_module, "begin_immediate", observed)
++    writer = open_rw(path, schema)
++    assert writer is not None
++    writer.close()
++    assert seen == [None]
++    reader = open_ro(path, schema)
++    assert reader is not None
++    reader.close()
++
++
+ def test_concurrent_creation(tmp_path: Path, schema: Schema, monkeypatch: pytest.MonkeyPatch) -> None:
+     ready = Barrier(2, timeout=10)
+     begin = store_module.begin_immediate

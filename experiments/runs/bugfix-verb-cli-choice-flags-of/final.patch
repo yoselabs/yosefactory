@@ -1,0 +1,135 @@
+diff --git a/packages/verb-cli/README.md b/packages/verb-cli/README.md
+index bf55262..09e2959 100644
+--- a/packages/verb-cli/README.md
++++ b/packages/verb-cli/README.md
+@@ -66,8 +66,8 @@ cli.specs("show")                    # the verb's own FlagSpecs, for another sur
+ 
+ - `Annotated[T, POSITIONAL]` is a positional argument; with a default it is optional (`nargs="?"`);
+   on `*args` it is `nargs="*"`. Positional-only parameters are called by position.
+-- `flags_of(fn, choices=True)` maps `Literal[...]` and an `Enum` of one value type (by value) to argparse
+-  `choices`; off by default, so a Literal stays one JSON flag for existing callers. `VerbCli` turns it on.
++- `choice_flags_of(fn)` maps `Literal[...]` and an `Enum` of one value type (by value) to argparse
++  `choices`; `flags_of(fn)` keeps them as one JSON flag. `VerbCli` uses `choice_flags_of`.
+ - `shared` is a class whose signature names the shared parameters (dataclass or model); they become flags on
+   every verb, and a verb parameter annotated with that class receives the built instance. A clash raises
+   `VerbCliError`. The subparser help is the docstring's first line.
+diff --git a/packages/verb-cli/src/verb_cli/__init__.py b/packages/verb-cli/src/verb_cli/__init__.py
+index 9b178dc..5db1c83 100644
+--- a/packages/verb-cli/src/verb_cli/__init__.py
++++ b/packages/verb-cli/src/verb_cli/__init__.py
+@@ -5,7 +5,7 @@
+   outside the scalars (``str``, ``int``, ``float``, ``bool``, ``Path``) is one JSON flag.
+ - :func:`to_argparse` adds the flags to a parser; ``bool`` is a paired ``--flag/--no-flag``.
+   ``Annotated[T, POSITIONAL]`` is a positional argument (``*args`` too, as ``nargs="*"``);
+-  ``flags_of(fn, choices=True)`` maps a ``Literal`` or ``Enum`` to argparse choices.
++  ``choice_flags_of(fn)`` maps a ``Literal`` or ``Enum`` to argparse choices.
+ - :class:`VerbCli` turns ``{name: fn}`` into one parser with a subparser per verb, folds a shared
+   parameter class (``--repo``, ``--kb``) into every verb, and parses argv into an :class:`Invocation`.
+ - :func:`kwargs_of` turns the parsed namespace into keyword arguments, decoding JSON flags
+@@ -132,16 +132,24 @@ def _analyze(pname: str, ann: Any) -> tuple[str, Any, bool, str | None, bool]:
+     return flag, base, not is_scalar, help_text, positional
+ 
+ 
+-def flags_of(fn: Callable[..., Any], *, choices: bool = False) -> list[FlagSpec]:
++def flags_of(fn: Callable[..., Any]) -> list[FlagSpec]:
+     """One :class:`FlagSpec` per parameter of ``fn``, in signature order.
+ 
+     String annotations (``from __future__ import annotations``) are resolved with their
+     ``Annotated`` metadata. ``self`` and ``**kwargs`` are skipped, and so is ``*args`` unless it is
+     marked :data:`POSITIONAL`. A class works as well as a function (its ``__init__`` signature).
+ 
+-    ``choices=True`` turns a ``Literal`` or an ``Enum`` of one value type into argparse choices
+-    instead of a JSON flag. It is off by default so a caller built on the JSON flag is unchanged.
++    A ``Literal`` or an ``Enum`` stays one JSON flag; :func:`choice_flags_of` makes it argparse choices.
+     """
++    return _flags(fn, choices=False)
++
++
++def choice_flags_of(fn: Callable[..., Any]) -> list[FlagSpec]:
++    """Like :func:`flags_of`, but a ``Literal`` or an ``Enum`` of one value type becomes argparse choices, not a JSON flag."""
++    return _flags(fn, choices=True)
++
++
++def _flags(fn: Callable[..., Any], *, choices: bool) -> list[FlagSpec]:
+     hints = typing.get_type_hints(fn, include_extras=True)
+     specs: list[FlagSpec] = []
+     for pname, param in inspect.signature(fn).parameters.items():
+@@ -251,6 +259,7 @@ __all__ = [
+     "Invocation",
+     "VerbCli",
+     "VerbCliError",
++    "choice_flags_of",
+     "flags_of",
+     "kwargs_of",
+     "to_argparse",
+diff --git a/packages/verb-cli/src/verb_cli/verbs.py b/packages/verb-cli/src/verb_cli/verbs.py
+index 07d9fd0..9e6b5e6 100644
+--- a/packages/verb-cli/src/verb_cli/verbs.py
++++ b/packages/verb-cli/src/verb_cli/verbs.py
+@@ -46,10 +46,10 @@ class VerbCli:
+     def __init__(self, verbs: Mapping[str, Callable[..., Any]], *, shared: type | None = None) -> None:
+         self.verbs = dict(verbs)
+         self.shared = shared
+-        self._shared_specs = vc.flags_of(shared, choices=True) if shared is not None else []
++        self._shared_specs = vc.choice_flags_of(shared) if shared is not None else []
+         self._specs: dict[str, list[vc.FlagSpec]] = {}
+         for name, fn in self.verbs.items():
+-            specs = [s for s in vc.flags_of(fn, choices=True) if shared is None or s.base is not shared]
++            specs = [s for s in vc.choice_flags_of(fn) if shared is None or s.base is not shared]
+             clash = {s.dest for s in specs} & {s.dest for s in self._shared_specs}
+             if clash:
+                 message = f"{name}: parameter {sorted(clash)} is also a shared parameter"
+diff --git a/packages/verb-cli/tests/test_verbs.py b/packages/verb-cli/tests/test_verbs.py
+index b571794..14d28ec 100644
+--- a/packages/verb-cli/tests/test_verbs.py
++++ b/packages/verb-cli/tests/test_verbs.py
+@@ -3,10 +3,12 @@
+ from __future__ import annotations
+ 
+ import enum
++import inspect
+ from dataclasses import dataclass
+ from typing import Annotated, Literal
+ 
+ import pytest
++import verb_cli
+ from pydantic import Field
+ from verb_cli import POSITIONAL, VerbCli, VerbCliError, flags_of
+ from verb_cli.testing import assert_help_tree
+@@ -96,6 +98,19 @@ def test_a_verb_parameter_that_clashes_with_a_shared_one_is_refused() -> None:
+         VerbCli({"bad": bad}, shared=Target)
+ 
+ 
+-def test_choices_are_off_by_default_so_a_literal_stays_one_json_flag() -> None:
++def test_flags_of_keeps_a_literal_as_one_json_flag() -> None:
+     assert flags_of(show)[2].needs_json is True
+-    assert flags_of(show, choices=True)[2].choices == ("short", "full")
++
++
++def test_flags_of_takes_no_choices_parameter() -> None:
++    assert "choices" not in inspect.signature(flags_of).parameters
++
++
++def test_choice_flags_of_turns_a_literal_into_choices() -> None:
++    assert hasattr(verb_cli, "choice_flags_of")
++    assert verb_cli.choice_flags_of(show)[2].choices == ("short", "full")
++
++
++def test_choice_flags_of_turns_an_enum_into_choices() -> None:
++    assert hasattr(verb_cli, "choice_flags_of")
++    assert verb_cli.choice_flags_of(paint)[0].choices == ("red", "blue")
+diff --git a/tests/test_arch_bool_modes.py b/tests/test_arch_bool_modes.py
+index 8da9ad3..8729bb3 100644
+--- a/tests/test_arch_bool_modes.py
++++ b/tests/test_arch_bool_modes.py
+@@ -47,10 +47,6 @@ def _rows(reason: str, *keys: str) -> dict[str, str]:
+ 
+ _ALLOWED: dict[str, str] = {
+     # --- split: the flag chooses between behaviours; a separate type or function is the fix ---
+-    **_rows(
+-        "split: choices=True is a compatibility switch between two flag shapes; ogy consumes verb-cli",
+-        "verb-cli:flags_of:choices",
+-    ),
+     **_rows(
+         "split: capture=False inherits stdio instead of capturing; a second operation",
+         "stream-proc:capture_bytes:capture",

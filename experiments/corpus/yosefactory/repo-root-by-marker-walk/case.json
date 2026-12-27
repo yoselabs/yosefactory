@@ -25,7 +25,7 @@
     "tests/test_paths.py"
   ],
   "check_command": "uv run --frozen pytest -p no:cacheprovider tests/test_paths.py",
-  "setup_notes": "Older codebase (yosefactory v1, Aug 2026 layout: src/yosefactory/{protocol,runtime,executor,board}). Python 3.11+, `uv sync --frozen` installs from PyPI (claude-agent-sdk, fastmcp, pytest); nothing is called at test time. No network, model, docker or gh needed by these tests. Coupling to know about: one hidden test simulates 'no marker anywhere' by monkeypatching `Path.exists` to return False, so a solution that probes markers with `is_file()`/`is_dir()`/`os.path` instead of `Path.exists()` fails that one test although it is correct. Another test asserts that `openspec/specs/backlog-item-format/spec.md` and `ledger/` exist in the checkout (they do on the base).",
+  "setup_notes": "Older codebase (yosefactory v1, Aug 2026 layout: src/yosefactory/{protocol,runtime,executor,board}). Python 3.11+, `uv sync --frozen` installs from PyPI (claude-agent-sdk, fastmcp, pytest); nothing is called at test time. No network, model, docker or gh needed by these tests. Hidden test changed after the first validation (hidden-test-change.diff): `test_no_marker_anywhere_raises_rather_than_guessing` used to monkeypatch `Path.exists`, which failed correct solutions that probe markers another way; it now calls `repo_root` on a path under pytest's tmp dir and asserts for itself that no `pyproject.toml` or `.git` sits above that dir, so the check must run with a --basetemp that has no marker above it (any dir under /tmp here). Another test asserts that `openspec/specs/backlog-item-format/spec.md` and `ledger/` exist in the checkout (they do on the base).",
   "solution_subject": "paths: resolve openspec/ and ledger/ by marker walk, not a fixed parents[N] depth",
   "validated": true,
   "validation": {
@@ -33,5 +33,11 @@
     "base_summary": "1 error",
     "solution_exit": "0",
     "solution_summary": "5 passed"
+  },
+  "hidden_test_change": {
+    "file": "tests/test_paths.py",
+    "diff": "hidden-test-change.diff",
+    "why": "removed dependence on how the solution probes the filesystem",
+    "revalidated_rounds": 3
   }
 }

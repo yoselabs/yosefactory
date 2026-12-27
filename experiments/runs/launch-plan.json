@@ -1,0 +1,137 @@
+{
+ "seed": 20261227,
+ "plan": [
+  {
+   "repo": "shelf",
+   "slug": "page-tsv-encoder-guards",
+   "primary": true,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "shelf",
+   "slug": "sqlite-store-readonly-uninitialised",
+   "primary": true,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "git-porcelain-commit-paths-moved-ignored",
+   "primary": true,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "any-clock-infinite-elapsed",
+   "primary": true,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "any-markdown-unclosed-wikilink",
+   "primary": true,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "http-fetch-breaker-never-opens",
+   "primary": true,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "yosefactory",
+   "slug": "seven-runtime-defects",
+   "primary": true,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "yosefactory",
+   "slug": "trace-paths-explicit-workspace-root",
+   "primary": true,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "yosefactory",
+   "slug": "slot-bootstrap",
+   "primary": false,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "shelf",
+   "slug": "lean-wire-public-is-empty",
+   "primary": false,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "yosefactory",
+   "slug": "falsified-is-terminal",
+   "primary": false,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "child-env-strip-venv",
+   "primary": false,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "shelf",
+   "slug": "verb-cli-choice-flags-of",
+   "primary": false,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "shelf",
+   "slug": "timefmt-parse-until",
+   "primary": false,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "atomic-io-bytes-json-fsync",
+   "primary": false,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "process-lock-wait-holder-record",
+   "primary": false,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "shelf",
+   "slug": "plugin-surface-describe-directory",
+   "primary": false,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "yosefactory",
+   "slug": "workspace-config-loader",
+   "primary": false,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "any-proc-cpus",
+   "primary": false,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "yosefactory",
+   "slug": "repo-root-by-marker-walk",
+   "primary": false,
+   "first_arm": "direct"
+  },
+  {
+   "repo": "shelf",
+   "slug": "llm-wobble-optional-tolerance",
+   "primary": false,
+   "first_arm": "bugfix"
+  },
+  {
+   "repo": "shelf",
+   "slug": "yaml-merge-new-package",
+   "primary": false,
+   "first_arm": "bugfix"
+  }
+ ]
+}

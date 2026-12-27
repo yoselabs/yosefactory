@@ -1,0 +1,4 @@
+{"trial":"bugfix-any-clock-infinite-elapsed","arm":"bugfix","repo":"shelf","slug":"any-clock-infinite-elapsed","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T12:49:28Z","seconds":null,"result":"red on assertion (DID NOT RAISE)","usage":null},{"name":"fix","attempt":1,"start_utc":null,"seconds":null,"result":"gate ok, repro passes","usage":null}],
+"total_seconds":null,"stage_isolation":false,"prep_seconds":3,"base":"41c78286023393e8ceb69655e50a00cbe2c64c48","final_commit":"68209057ed80078e5e5fe910f5e7787e6c7bee96","changed_lines":"10","gate_ok":true,
+"notes":"No Agent tool; conductor did both stages itself. Gate run with SHELF_PY=python3 since shared venv lost pytest mid-run (not a forbidden-place access). Repro id relative to packages/any-clock."}

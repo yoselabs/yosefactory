@@ -1,0 +1,1 @@
+{"trial": "bugfix-lean-wire-public-is-empty", "gate": {"ok": true, "summary": "25 passed in 0.55s"}, "hidden": {"pass": true, "passed": 23, "failed": 0, "errors": 0, "seconds": 4.28, "tail": ".......................                                                  [100%]\n23 passed in 0.81s\n"}}

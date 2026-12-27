@@ -1,0 +1,88 @@
+Validation of child-env-strip-venv (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf (python 3.13), Linux x86_64
+method: `git archive` of base P into an empty dir, plus ONLY the hidden test files from C; then `git archive` of C into another dir; same command on both, private --basetemp. 3 runs each.
+result: base = 1 error in 0.29s | exit=2 wall=4s
+        solution = 12 passed in 0.13s | exit=0 wall=3s
+repeat 2: base = 1 error in 0.23s | exit=2 wall=2s ; solution = 12 passed in 0.24s | exit=0 wall=4s
+repeat 3: base = 1 error in 0.39s | exit=2 wall=4s ; solution = 12 passed in 0.03s | exit=0 wall=2s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+A replay from this case directory through prep.sh/score.sh is in trials/shelf/child-env-strip-venv/proof.txt
+
+----- full output (last 30 lines per side, all 3 runs) -----
+base:     18d3164893f95dc82e391a7226652d286d9c4663
+solution: 0378d34a67b09557449f204c2c35d5e5a8890b08
+hidden_tests: packages/child-env/tests/test_child_env.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/child-env/src python -m pytest -c /dev/null --rootdir packages/child-env --confcutdir packages/child-env -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/child-env/tests/test_child_env.py
+
+===== run 1 base =====
+
+==================================== ERRORS ====================================
+___________________ ERROR collecting tests/test_child_env.py ___________________
+ImportError while importing test module '/tmp/h-b/wt/child-env-base/packages/child-env/tests/test_child_env.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/child-env/tests/test_child_env.py:7: in <module>
+    from child_env import VENV_NAMES, scrub, scrub_current, without_venv
+E   ImportError: cannot import name 'VENV_NAMES' from 'child_env' (/tmp/h-b/wt/child-env-base/packages/child-env/src/child_env/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/child-env/tests/test_child_env.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.29s
+exit=2 wall=4s
+
+===== run 1 solution =====
+............                                                             [100%]
+12 passed in 0.13s
+exit=0 wall=3s
+
+===== run 2 base =====
+
+==================================== ERRORS ====================================
+___________________ ERROR collecting tests/test_child_env.py ___________________
+ImportError while importing test module '/tmp/h-b/wt/child-env-base/packages/child-env/tests/test_child_env.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/child-env/tests/test_child_env.py:7: in <module>
+    from child_env import VENV_NAMES, scrub, scrub_current, without_venv
+E   ImportError: cannot import name 'VENV_NAMES' from 'child_env' (/tmp/h-b/wt/child-env-base/packages/child-env/src/child_env/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/child-env/tests/test_child_env.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.23s
+exit=2 wall=2s
+
+===== run 2 solution =====
+............                                                             [100%]
+12 passed in 0.24s
+exit=0 wall=4s
+
+===== run 3 base =====
+
+==================================== ERRORS ====================================
+___________________ ERROR collecting tests/test_child_env.py ___________________
+ImportError while importing test module '/tmp/h-b/wt/child-env-base/packages/child-env/tests/test_child_env.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/child-env/tests/test_child_env.py:7: in <module>
+    from child_env import VENV_NAMES, scrub, scrub_current, without_venv
+E   ImportError: cannot import name 'VENV_NAMES' from 'child_env' (/tmp/h-b/wt/child-env-base/packages/child-env/src/child_env/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/child-env/tests/test_child_env.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.39s
+exit=2 wall=4s
+
+===== run 3 solution =====
+............                                                             [100%]
+12 passed in 0.03s
+exit=0 wall=2s

@@ -1,0 +1,22 @@
+# proof for llm-wobble-optional-tolerance  (2026-12-27T12:36:46Z, Linux x86_64, git 2.43.0)
+
+$ prep.sh /tmp/h-shelfA/run/llm-wobble-optional-tolerance/base 
+ready
+[exit=0 prep_seconds=2.1]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-shelfA/run/llm-wobble-optional-tolerance/base
+{"ok": true, "summary": "27 passed in 0.15s"}
+[exit=0]
+$ score.sh /tmp/h-shelfA/run/llm-wobble-optional-tolerance/base
+{"pass": false, "passed": 26, "failed": 4, "errors": 0, "seconds": 2.4, "tail": "wobble.py::test_optional_and_default_differ_on_the_same_absent_field\nFAILED packages/llm-wobble/tests/test_llm_wobble.py::test_optional_present_value_wins_over_the_default\nFAILED packages/llm-wobble/tests/test_llm_wobble.py::test_optional_absence_is_not_a_recovered_field\n4 failed, 26 passed in 0.30s"}
+[exit=0]
+
+$ prep.sh /tmp/h-shelfA/run/llm-wobble-optional-tolerance/solution --at solution
+ready
+[exit=0 prep_seconds=1.8]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-shelfA/run/llm-wobble-optional-tolerance/solution
+{"pass": true, "passed": 30, "failed": 0, "errors": 0, "seconds": 1.9, "tail": "..............................                                           [100%]\n30 passed in 0.06s"}
+[exit=0]
