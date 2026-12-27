@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import os
 import time
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from any_route import License, Routes, closed
+from any_usage import Ledger
 from any_workflow import compile_plan, load
 
 from yosefactory import usage
@@ -149,9 +151,15 @@ def test_the_routed_model_and_effort_reach_the_cli_and_the_launch_is_a_ledger_ro
     outcome = routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
     assert outcome.ok
     assert "--model claude-sonnet-5-6 --effort medium" in seen.read_text(encoding="utf-8")
-    (row,) = usage.read(ledger)
-    assert (row["license"], row["tier"], row["model"], row["state"], row["exhaustion"]) == ("first", "mid", "sonnet", "done", "none")
-    assert (row["run"], row["node"], row["attempt"], row["cost_usd"], row["output"]) == ("run-1", "implement", 1, 0.25, 40)
+    (row,) = Ledger(ledger).read()
+    assert (row.license, row.tier, row.model, row.state, row.exhaustion) == ("first", "mid", "sonnet", "done", "")
+    assert (row.run, row.node, row.attempt_id, row.cost_usd, row.output) == (
+        "run-1",
+        "implement",
+        "run-1:implement:1:0",
+        Decimal("0.25"),
+        40,
+    )
 
 
 def test_an_exhausted_license_hands_the_node_to_the_next_and_stays_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,12 +168,12 @@ def test_an_exhausted_license_hands_the_node_to_the_next_and_stays_closed(tmp_pa
     _second_claude(tmp_path, f"echo '{RESULT}'")
     execute = routed(TWO, ledger)
     assert execute(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
-    first, second = usage.read(ledger)
-    assert (first["license"], first["exhaustion"], first["window"], first["resets_at"]) == ("first", "window_exhausted", "five_hour", SOON)
-    assert (second["license"], second["state"]) == ("second", "done")
-    assert "first/sonnet is closed" in str(second["why"])
+    first, second = Ledger(ledger).read()
+    assert (first.license, first.exhaustion, first.window, first.resets_at) == ("first", "window_exhausted", "five_hour", SOON)
+    assert (second.license, second.state) == ("second", "done")
+    assert "first/sonnet is closed" in second.why
     assert routed(TWO, ledger)(_node(), Context("t", tmp_path / "slot", {}, "", 1, "run-2")).ok  # a new process reads the ledger
-    assert [r["license"] for r in usage.read(ledger)] == ["first", "second", "second"]
+    assert [r.license for r in Ledger(ledger).read()] == ["first", "second", "second"]
 
 
 def test_with_no_license_open_the_node_asks_to_wait_until_the_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -197,8 +205,8 @@ def test_a_codex_license_runs_codex_exec_with_its_model_effort_and_sandbox(tmp_p
     argv = seen.read_text(encoding="utf-8")
     assert argv.startswith("exec -m gpt-6.1-sol")
     assert "-s workspace-write" in argv
-    (row,) = usage.read(ledger)
-    assert (row["harness"], row["model"], row["effort"], row["input"], row["cached"], row["output"]) == (
+    (row,) = Ledger(ledger).read()
+    assert (row.provider, row.model, row.effort, row.input, row.cached, row.output) == (
         "codex",
         "sol",
         "medium",
@@ -221,12 +229,12 @@ def test_a_license_without_credits_is_stopped_when_the_plan_starts_billing_them(
     _fake_claude(tmp_path, f"echo '{CREDITS}'; sleep 50; echo '{RESULT}'", monkeypatch)
     _second_claude(tmp_path, f"echo '{RESULT}'")
     assert routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
-    first, second = usage.read(ledger)
-    assert (first["license"], first["exhaustion"], first["on_credits"], first["resets_at"]) == ("first", "usage_credits", True, SOON)
-    assert first["state"] != "done"
-    assert float(str(first["seconds"])) < 30  # stopped at the report, not at the end of the turn
-    assert second["license"] == "second"
-    assert closed(usage.read(ledger), time.time(), 1800) == {"first": SOON}
+    first, second = Ledger(ledger).read()
+    assert (first.license, first.exhaustion, first.on_credits, first.resets_at) == ("first", "usage_credits", True, SOON)
+    assert first.state != "done"
+    assert first.seconds is not None and first.seconds < 30  # stopped at the report, not at the end of the turn
+    assert second.license == "second"
+    assert closed([r.to_json() for r in Ledger(ledger).read()], time.time(), 1800) == {"first": SOON}
 
 
 def test_a_license_that_allows_credits_runs_on_and_the_row_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -234,9 +242,9 @@ def test_a_license_that_allows_credits_runs_on_and_the_row_says_so(tmp_path: Pat
     paid = Config(Routes(licenses=(License("first", "claude", credits=True),)))
     _fake_claude(tmp_path, f"echo '{CREDITS}'; echo '{RESULT}'", monkeypatch)
     assert routed(paid, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
-    (row,) = usage.read(ledger)
-    assert (row["state"], row["exhaustion"], row["on_credits"]) == ("done", "none", True)
-    assert usage.report([row], 1.0)[0]["on_credits"] == 1
+    (row,) = Ledger(ledger).read()
+    assert (row.state, row.exhaustion, row.on_credits) == ("done", "", True)
+    assert usage.summary([row], 1.0)[0]["on_credits"] == 1
 
 
 def test_a_refusal_whose_reset_is_already_over_is_not_launched_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

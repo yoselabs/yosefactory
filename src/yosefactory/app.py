@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import any_fence
 import any_workflow
 import verbs
+from any_usage import Ledger
 from sqlite_journal import SqliteJournal
 
 from yosefactory import usage
@@ -65,8 +66,9 @@ class Verbs:
 
     @verbs.read(open_world=False, title="Usage per license and model")
     def usage(self, repo: str = ".") -> list[Plain]:
-        """What the ledger recorded: launches, tokens, the CLI's own cost figure and which license is exhausted until when."""
-        return usage.report(usage.read(usage.ledger_path(Path(repo).resolve(), os.environ)), time.time())
+        """What the ledger recorded: launches, launches a gate accepted, tokens, the CLI's own cost figure and which license is
+        exhausted until when."""
+        return usage.summary(Ledger(usage.ledger_path(Path(repo).resolve(), os.environ)).read(), time.time())
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
     async def run(
@@ -89,7 +91,6 @@ class Verbs:
             executors={"shell": _judged(ledger), "prompt": prompt},
             budget_usd=budget_usd,
         )
-        usage.append(ledger, usage.run_row(run_id, result.state, time.time()))
         return {
             "state": result.state,
             "ran": [list(r) for r in result.ran],
@@ -114,12 +115,12 @@ def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool
 
 
 def _judged(ledger: Path) -> Executor:
-    """The shell executor, with every gate's verdict written to the usage ledger: accepted work is counted from it."""
+    """The shell executor, with every gate's verdict written on the launches it judged: accepted work is counted from them."""
 
     def execute(node: Node, ctx: Context) -> Outcome:
         outcome = shell(node, ctx)
         if node.kind == "gate":
-            usage.append(ledger, usage.gate_row(ctx.run, node.id, ctx.attempt, ok=outcome.ok, at=time.time()))
+            usage.judge(Ledger(ledger), ctx.run, ok=outcome.ok)
         return outcome
 
     return execute
