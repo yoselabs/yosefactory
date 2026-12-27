@@ -75,6 +75,7 @@ PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run st
 
 type Plain = dict[str, object]
 
+_FAILURE_CHARS = 4000  # of what the node that stopped the run said: enough to name the cause, short enough to print
 _EX_TEMPFAIL = 75  # as sysexits.h: not done, and running the same command again later is the way on
 
 
@@ -488,6 +489,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         "state": result.state,
         "ran": [list(r) for r in result.ran],
         "failed_node": result.failed_node,
+        "failure": result.failure[-_FAILURE_CHARS:],
         "wake_at": result.wake_at,
         "waiting_on": waiting_on,
         "parked": result.parked,

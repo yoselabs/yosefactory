@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 from yosefactory import proc
 from yosefactory.place import env_for
+from yosefactory.prior import gate
 from yosefactory.runner import Context, Outcome
-from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
     from any_workflow import Node
@@ -36,11 +36,7 @@ def shell(node: Node, ctx: Context) -> Outcome:
     fill = {"{task}": ctx.task, "{slot}": str(ctx.slot), "{run}": ctx.run, "{home}": str(ctx.home or ctx.slot)}
     argv = tuple(_PLACEHOLDER.sub(lambda m: fill[m.group(0)], a) for a in node.argv)  # one pass: text put in is never filled again
     if argv == _GATE_ARGV:
-        try:
-            result = verify(ctx.slot, timeout=node.timeout_s, slot=ctx.slot)
-        except VerifyError as err:  # no verdict is a failed node with the cause, never an exception out of the run
-            return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
-        return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
+        return gate(node, ctx)
     env = {**env_for("tool", os.environ), "YOSE_RECEIPTS": json.dumps(dict(ctx.receipts))}  # the checks' receipts, from the journal
     started = time.monotonic()
     code, output = proc.run(argv, ctx.slot, env=env, timeout=node.timeout_s, slot=ctx.slot)

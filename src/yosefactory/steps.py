@@ -13,10 +13,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from yosefactory import proc
+from yosefactory.install import install_command, recipes
 from yosefactory.place import env_for
+from yosefactory.prior import gate
 from yosefactory.review import review
 from yosefactory.runner import Context, Executor, Outcome
-from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,33 +32,6 @@ _MODULE = "yosefactory.steps"
 TYPES = ("bug", "feature", "refactor", "research", "chore")
 _TYPE = re.compile(rf"^\s*type\s*:\s*({'|'.join(TYPES)})\s*$", re.IGNORECASE | re.MULTILINE)
 _ANSWERED = "The owner answered:"
-
-
-def gate(node: Node, ctx: Context) -> Outcome:
-    """The repository's own gate (``just check`` through blueprint): each failed step's log tail is the failure."""
-    try:
-        result = verify(ctx.slot, timeout=node.timeout_s, slot=ctx.slot)
-    except VerifyError as err:
-        return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
-    return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
-
-
-def recipes(folder: Path) -> set[str]:
-    """The recipes ``just`` offers in ``folder`` (imports included); empty when there is no justfile or no ``just``."""
-    code, output = proc.run(("just", "--summary"), folder, env=env_for("check", os.environ), timeout=60)
-    return set(output.split()) if code == 0 else set()
-
-
-def install_command(place: Place, folder: Path) -> tuple[str, ...]:
-    """How this project makes a checkout ready: ``[run] install`` of its ``yose.toml``, else the first of ``just install``,
-    ``just bootstrap`` and ``uv sync`` that the checkout has; empty when it has none of them (nothing to install)."""
-    if place.install:
-        return place.install
-    have = recipes(folder)
-    for recipe in ("install", "bootstrap"):
-        if recipe in have:
-            return ("just", recipe)
-    return ("uv", "sync") if (folder / "uv.lock").is_file() else ()
 
 
 def install(node: Node, ctx: Context) -> Outcome:
