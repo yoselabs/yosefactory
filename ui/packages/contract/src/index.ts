@@ -15,6 +15,8 @@ export interface RunCard {
   cost: number | null;
   budgetUsd?: number;
   failedNode?: string;
+  /** Swim-lane row id (a slot, a sandbox pool, a license). Cards without one share the default row. */
+  swim?: string;
 }
 export type Lane = "ready" | "run" | "gate" | "hold" | "done";
 
@@ -38,6 +40,9 @@ export interface TranscriptEvent {
   parent?: string;
   status?: GroupStatus;
   cost?: number | null;
+  /** On a `tool` event: how it ended and how long it took. Absent while it is still running. */
+  ok?: boolean;
+  ms?: number;
 }
 
 /** The runner's journal Entry as any-pipeline stores it: stage is the node id (SLOT_NODE for the lease), at is a unix time. */
@@ -83,4 +88,57 @@ export function totalSpent(rows: CostRow[]): { known: number; unknown: number } 
 /** Lane from run state: failed/stuck go to hold (needs the owner), done to done. */
 export function laneOf(state: RunState, hasGateNode = false): Lane {
   return state === "done" ? "done" : state === "failed" || state === "stuck" || state === "hold" ? "hold" : hasGateNode ? "gate" : "run";
+}
+
+/**
+ * What the header of one running agent answers. All fields are facts the harness reports; health is derived.
+ * `quota` is for THIS agent's license or model only, never an account-wide total. Unknown numbers are null, not 0.
+ */
+export interface RunStatus {
+  harness: string; // "claude-code", "codex", ...
+  model: string;
+  license?: string; // which login or plan this run draws on
+  startedAt: number; // unix seconds
+  lastEventAt: number;
+  /** The command in flight, if any. */
+  running?: { text: string; startedAt: number };
+  turns: { last: number | null; median: number | null }; // seconds the model took to answer
+  tokens: { input: number | null; output: number | null; cacheRead: number | null; cacheCreate: number | null };
+  commands: { total: number; failed: number };
+  costUsd: number | null; // this run
+  sessionCostUsd?: number | null; // everything in the session so far
+  compactions: number;
+  context: { used: number | null; max: number | null };
+  quota?: { label: string; remaining: number | null; total: number | null; resetsAt?: number };
+}
+
+export type Health = "working" | "quiet" | "stuck" | "blocked" | "done";
+
+/** cache_read / (cache_read + cache_create + input); null when nothing is known. */
+export function cacheRatio(t: RunStatus["tokens"]): number | null {
+  if (t.cacheRead === null) return null;
+  const all = t.cacheRead + (t.cacheCreate ?? 0) + (t.input ?? 0);
+  return all > 0 ? t.cacheRead / all : null;
+}
+
+export function failureRate(c: RunStatus["commands"]): number | null {
+  return c.total > 0 ? c.failed / c.total : null;
+}
+
+export function contextShare(c: RunStatus["context"]): number | null {
+  return c.used !== null && c.max ? c.used / c.max : null;
+}
+
+/**
+ * Is it alive? Silence is judged against what is in flight: a running command earns more patience than a model that
+ * should be answering. Defaults: quiet after 30 s, stuck after 120 s of silence, ×3 patience while a command runs.
+ */
+export function health(s: RunStatus, now: number, opts: { quietAfter?: number; stuckAfter?: number; done?: boolean; blocked?: boolean } = {}): Health {
+  if (opts.done) return "done";
+  if (opts.blocked) return "blocked";
+  const patience = s.running ? 3 : 1;
+  const silent = now - s.lastEventAt;
+  if (silent >= (opts.stuckAfter ?? 120) * patience) return "stuck";
+  if (silent >= (opts.quietAfter ?? 30) * patience) return "quiet";
+  return "working";
 }

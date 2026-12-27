@@ -1,6 +1,8 @@
 import type { GroupStatus, ToolKind, TranscriptEvent } from "@yose/contract";
 
-export interface TranscriptOptions { max?: number; ellipsisAt?: number; /** output lines shown per tool call before "… +N lines" */ outputLines?: number }
+export interface TranscriptOptions { max?: number; ellipsisAt?: number; /** output lines shown per tool call before "… +N lines" */ outputLines?: number;
+  /** Live-focus: when a new tool call starts, fold the previous call's output to a one-line summary. */
+  focus?: boolean }
 export interface Transcript {
   push(ev: TranscriptEvent): void;
   pause(v: boolean): void;
@@ -70,7 +72,7 @@ interface Group { root: HTMLElement; head: HTMLElement; body: HTMLElement; title
  * ellipsis for long commands (the ⋯ button shows the full text); clicking a tool line folds its output. Subagent
  * events draw a collapsed nested group with status and cost. Raw PTY output is out of scope: use xterm.js for that.
  */
-export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, outputLines = 5 }: TranscriptOptions = {}): Transcript {
+export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, outputLines = 5, focus = false }: TranscriptOptions = {}): Transcript {
   let paused = false;
   let pinned = true;
   let hideRes = false;
@@ -78,6 +80,27 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, output
   const groups = new Map<string, Group>();
   el.classList.add("yt");
   el.addEventListener("scroll", () => { pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 8; });
+
+  /** Fold or unfold the output that follows a tool line; a folded call keeps a "· N lines" summary. */
+  function fold(s: HTMLElement, hide: boolean): void {
+    s.dataset.folded = hide ? "1" : "0";
+    let count = 0;
+    let n = s.nextElementSibling as HTMLElement | null;
+    while (n && (n.classList.contains("yt-res") || n.classList.contains("yt-moreln"))) {
+      if (n.classList.contains("yt-res")) count++;
+      n.hidden = hide || (n.classList.contains("yt-extra") && !extraOpen(n));
+      n = n.nextElementSibling as HTMLElement | null;
+    }
+    s.querySelector(".yt-sum")?.remove();
+    if (hide && count) {
+      const m = document.createElement("span");
+      m.className = "yt-sum";
+      m.textContent = ` · ${count} ${count === 1 ? "line" : "lines"}`;
+      s.append(m);
+    }
+  }
+
+  let lastTool: HTMLElement | null = null;
 
   function toolLine(ev: TranscriptEvent): HTMLElement {
     const s = document.createElement("span");
@@ -106,15 +129,14 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, output
       };
       s.append(more);
     }
-    s.onclick = () => {
-      const hide = s.dataset.folded !== "1";
-      s.dataset.folded = hide ? "1" : "0";
-      let n = s.nextElementSibling as HTMLElement | null;
-      while (n && (n.classList.contains("yt-res") || n.classList.contains("yt-moreln"))) {
-        n.hidden = hide || (n.classList.contains("yt-extra") && !extraOpen(n));
-        n = n.nextElementSibling as HTMLElement | null;
-      }
-    };
+    if (ev.ok !== undefined || ev.ms !== undefined) {
+      const r = document.createElement("span");
+      r.className = "yt-end";
+      r.dataset.ok = String(ev.ok !== false);
+      r.textContent = ` ${ev.ok === false ? "✗" : "✓"}${ev.ms !== undefined ? ` ${ev.ms >= 1000 ? `${(ev.ms / 1000).toFixed(ev.ms >= 10000 ? 0 : 1)}s` : `${ev.ms}ms`}` : ""}`;
+      s.append(r);
+    }
+    s.onclick = () => fold(s, s.dataset.folded !== "1");
     return s;
   }
 
@@ -202,7 +224,14 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, output
         placeResult(line(e), dest);
         continue;
       }
-      if (e.type === "tool") runs.delete(dest);
+      if (e.type === "tool") {
+        runs.delete(dest);
+        if (focus && lastTool && el.contains(lastTool) && lastTool.dataset.folded !== "1") { el.append(top); fold(lastTool, true); }
+        const tl = line(e);
+        lastTool = tl;
+        (target ?? top).append(tl);
+        continue;
+      }
       (target ?? top).append(line(e));
     }
     el.append(top);

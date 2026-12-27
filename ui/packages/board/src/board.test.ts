@@ -21,3 +21,17 @@ test("arrow right moves the card and reports it", () => {
   expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: "T-1", lane: "run" }), "ready", "run");
   expect(el.querySelector('[data-lane="run"] .yb-card')).not.toBeNull();
 });
+
+test("swim lanes: cards land in their row; dropping on another row reassigns swim", () => {
+  const el = document.createElement("div");
+  const onMove = vi.fn();
+  const cs: RunCard[] = [{ id: "A", title: "a", lane: "ready", cost: 0, swim: "slot-2" }, { id: "B", title: "b", lane: "ready", cost: 0 }];
+  board(el, { lanes, cards: cs, onMove, swimlanes: [{ id: "slot-1", title: "slot-1" }, { id: "slot-2", title: "slot-2" }] });
+  expect(el.querySelector('[data-swim="slot-2"][data-lane="ready"] [data-id="A"]')).not.toBeNull();
+  expect(el.querySelector('[data-swim="slot-1"][data-lane="ready"] [data-id="B"]')).not.toBeNull(); // no swim: first row
+  const drop = el.querySelector<HTMLElement>('[data-swim="slot-1"][data-lane="ready"]')!;
+  const ev = new Event("drop", { bubbles: true, cancelable: true }) as Event & { dataTransfer?: unknown };
+  ev.dataTransfer = { getData: () => "A" };
+  drop.dispatchEvent(ev);
+  expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: "A", swim: "slot-1" }), "ready", "ready");
+});

@@ -96,3 +96,21 @@ test("hide output also hides the marker and extras", () => {
   expect(el.querySelector<HTMLElement>(".yt-moreln")!.hidden).toBe(false);
   expect([...el.querySelectorAll<HTMLElement>(".yt-extra")].every((n) => n.hidden)).toBe(true);
 });
+
+test("focus mode folds the previous call to a one-line summary when the next one starts", () => {
+  const el = document.createElement("div");
+  const t = transcript(el, { focus: true });
+  t.push({ type: "tool", text: "ls", ok: true, ms: 300 });
+  t.push({ type: "result", text: "a" });
+  t.push({ type: "result", text: "b" });
+  t.push({ type: "tool", text: "pytest", ok: false, ms: 12000 });
+  t.push({ type: "result", text: "FAILED" });
+  const lines = [...el.querySelectorAll<HTMLElement>(".yt-ln")];
+  expect(lines[0].textContent).toBe("📖 ls ✓ 300ms · 2 lines");
+  expect(lines[1].hidden && lines[2].hidden).toBe(true);
+  expect(lines[3].textContent).toContain("✗ 12s");
+  expect(lines[4].hidden).toBe(false); // the live call keeps its output
+  lines[0].click();
+  expect(lines[1].hidden).toBe(false);
+  expect(lines[0].querySelector(".yt-sum")).toBeNull();
+});

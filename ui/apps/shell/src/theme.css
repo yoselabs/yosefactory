@@ -18,3 +18,5 @@ header{padding:10px 14px;border-bottom:1px solid var(--yose-line);font-weight:60
 .dialog{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--yose-panel);border:1px solid var(--yose-line);border-radius:8px;padding:16px;min-width:300px}
 .dialog h2{margin:0 0 8px;font-size:15px}
 .single{margin:12px;flex:1}
+.box>h2{display:flex;justify-content:space-between;align-items:center}
+.box>.ys{border-bottom:1px solid var(--yose-line)}

@@ -10,6 +10,7 @@
     "@yose/contract": "workspace:*",
     "@yose/cost": "workspace:*",
     "@yose/hold": "workspace:*",
+    "@yose/status": "workspace:*",
     "@yose/transcript": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

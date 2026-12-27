@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { laneOf, project, SLOT_NODE, totalSpent } from "./index";
+import { cacheRatio, contextShare, failureRate, health, laneOf, type RunStatus, project, SLOT_NODE, totalSpent } from "./index";
 
 test("totalSpent keeps unknown usage apart from zero", () => {
   expect(totalSpent([{ run: "a", spent: 1.5 }, { run: "b", spent: null }, { run: "c", spent: 0 }])).toEqual({ known: 1.5, unknown: 1 });
@@ -20,3 +20,27 @@ test("odd value becomes a system line", () => {
   expect(project([{ run: "r", fingerprint: fp("n"), value: "not json", at: 1 }])[0].type).toBe("system");
 });
 test("lane", () => { expect(laneOf("stuck")).toBe("hold"); expect(laneOf("done")).toBe("done"); });
+
+const base: RunStatus = {
+  harness: "claude-code", model: "m", startedAt: 0, lastEventAt: 100,
+  turns: { last: null, median: null }, tokens: { input: 100, output: 50, cacheRead: 700, cacheCreate: 200 },
+  commands: { total: 20, failed: 3 }, costUsd: null, compactions: 1, context: { used: 50_000, max: 200_000 },
+};
+test("derived ratios", () => {
+  expect(cacheRatio(base.tokens)).toBeCloseTo(0.7);
+  expect(cacheRatio({ ...base.tokens, cacheRead: null })).toBeNull();
+  expect(failureRate(base.commands)).toBeCloseTo(0.15);
+  expect(failureRate({ total: 0, failed: 0 })).toBeNull();
+  expect(contextShare(base.context)).toBe(0.25);
+  expect(contextShare({ used: 1, max: null })).toBeNull();
+});
+test("health judges silence against what is in flight", () => {
+  expect(health(base, 110)).toBe("working");
+  expect(health(base, 140)).toBe("quiet");
+  expect(health(base, 230)).toBe("stuck");
+  const running = { ...base, running: { text: "pytest", startedAt: 90 } };
+  expect(health(running, 230)).toBe("quiet"); // 130 s of silence, but a command is running
+  expect(health(running, 470)).toBe("stuck");
+  expect(health(base, 9999, { done: true })).toBe("done");
+  expect(health(base, 9999, { blocked: true })).toBe("blocked");
+});
