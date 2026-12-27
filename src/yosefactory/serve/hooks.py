@@ -2,7 +2,8 @@
 
 All of it is lines appended to the run's own event file (``.yose/events/<run>.jsonl``), next to the lines ``events.py`` writes:
 
-- ``run``: ``state: start`` with ``task``, ``workflow``, ``base``, ``budget_usd``; ``state: end`` with ``result`` and ``failed_node``;
+- ``run``: ``state: start`` with ``task``, ``workflow``, ``version``, ``base``, ``budget_usd``; ``state: end`` with ``result``
+  and ``failed_node``;
 - ``question``: ``id``, ``text``, ``options``, ``kind`` (question | gate): the run waits for the owner;
 - ``intent``: ``id``, ``state`` (applied | rejected), ``note``: the runner's word on an intent from the UI.
 """
@@ -46,12 +47,15 @@ class RunRecord:
     def _write(self, type_: str, **fields: object) -> None:
         append_line(self._path, {"at": self._clock(), "type": type_, **fields})
 
-    def start(self, *, task: str, workflow: str, base: str, budget_usd: float | None, steps: Sequence[str] = ()) -> None:
+    def start(self, *, task: str, workflow: str, base: str, budget_usd: float | None, steps: Sequence[str] = (), version: str = "") -> None:
         """Called when ``yose run`` starts or resumes the run. Running it again is the retry the owner asked for.
 
-        ``steps`` are the plan's node ids in order: what a view needs to draw the stages that have not run yet.
+        ``steps`` are the plan's node ids in order: what a view needs to draw the stages that have not run yet. ``version`` is the
+        workflow's version id (name, version number and the digest of the file, its prompts and its scripts).
         """
-        self._write("run", state="start", task=task, workflow=workflow, base=base, budget_usd=budget_usd, steps=list(steps))
+        self._write(
+            "run", state="start", task=task, workflow=workflow, base=base, budget_usd=budget_usd, steps=list(steps), version=version
+        )
         for intent in self.inbox.pending(self.run):
             if intent.kind == "retry":
                 self.inbox.confirm(intent, note="run started again", at=self._clock())

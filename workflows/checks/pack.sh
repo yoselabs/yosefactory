@@ -7,4 +7,5 @@ git diff "$base..HEAD" >.yose/diff.patch
 tree="$(git rev-parse 'HEAD^{tree}')"
 note pass "$tree"
 git diff --stat "$base..HEAD"
+echo "base $base"
 echo "tree $tree"
