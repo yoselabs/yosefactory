@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -426,7 +427,6 @@ def test_setup_does_not_need_the_network_to_resume(clone: Path, tmp_path: Path, 
 # --- 9. two first starts race on making the slots ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_two_first_starts_at_once_both_get_their_slots(repo: Path) -> None:
     """Two `yose run` processes started together on a fresh repo both come up: making the slots is safe to do twice at once."""
     code = (
@@ -445,3 +445,31 @@ def test_two_first_starts_at_once_both_get_their_slots(repo: Path) -> None:
         proc.stdin.flush()
     errors = [proc.communicate(timeout=60)[1] for proc in procs]
     assert [proc.returncode for proc in procs] == [0, 0, 0, 0], "\n".join(e[-300:] for e in errors if e)
+
+
+def test_a_slot_whose_folder_is_gone_is_made_again_and_nobody_elses_missing_checkout_is_touched(repo: Path, tmp_path: Path) -> None:
+    """``.yose`` deleted by hand: git still lists the slot, and refuses to add it again until that one record is dropped."""
+    Pool(repo, ENV).ensure(1, "main")
+    other = tmp_path / "someone-elses"
+    _git(repo, "worktree", "add", "-q", "--detach", str(other), "main")
+    shutil.rmtree(repo / ".yose")
+    shutil.rmtree(other)  # missing too, but not the factory's to clear
+    pool = Pool(repo, ENV)
+    assert pool.ensure(1, "main") == ("slot-1",)
+    with pool.acquire("main", label="run-2") as lease:
+        assert (lease.path / ".git").is_file()
+    assert str(other.resolve()) in _git(repo, "worktree", "list", "--porcelain")
+
+
+def test_a_repository_named_through_a_link_has_its_missing_slot_made_again(repo: Path, tmp_path: Path) -> None:
+    """macOS: /tmp is a link to /private/tmp, and git records the real path of a checkout."""
+    link = tmp_path / "link"
+    link.symlink_to(repo.parent, target_is_directory=True)
+    linked = link / repo.name
+    Pool(linked, ENV).ensure(1, "main")
+    shutil.rmtree(repo / ".yose")
+    pool = Pool(linked, ENV)
+    assert pool.ensure(1, "main") == ("slot-1",)
+    assert pool.status()[0].path == repo.resolve() / ".yose" / "slots" / "slot-1"  # named the way git names it
+    with pool.acquire("main", label="run-2"):
+        pass

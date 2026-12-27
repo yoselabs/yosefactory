@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from any_fence import Fence
+    from any_lease import Held
     from any_workflow import Node, Plan
 
     from yosefactory.runner import Context, Executor, Outcome, Slots
@@ -158,21 +159,30 @@ class Verbs:
         the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
+        mine = None
         try:
             check_run_id(run_id)  # before anything is named after it: the fence, the journal, the event file
             if not base or base.startswith("-"):
                 message = f"base {base!r} is not a git revision"
                 raise ValueError(message)
+            # The run's own lock before git is touched: of two starts of one run id, one goes on and the other is told so.
+            mine, where = await asyncio.to_thread(_claim, repo, run_id)
+            if mine is None:
+                raise RunLiveError(run_id, where)
             setup = await asyncio.to_thread(_setup, workflow, repo, base)
             slot = await recorded_slot(setup.journal, run_id)
             if slot is not None and setup.pool.held(slot):
                 raise RunLiveError(run_id, slot)
         except (*_NOT_STARTED, *_BAD_START) as exc:
+            if mine is not None:
+                mine.release()
             return _refused(exc)
         try:
             return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
         except _NOT_STARTED as exc:  # each is raised before the first node runs
             return _refused(exc)
+        finally:
+            mine.release()
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Freeze a task as a re-runnable case")
     def case_capture(self, repo: str, task: str, ref: str = "origin/main") -> Plain:
@@ -334,7 +344,8 @@ class RunLiveError(Exception):
     """A run with this id holds its slot right now; starting it again would do nothing but stop it."""
 
     def __init__(self, run_id: str, slot: str) -> None:
-        super().__init__(f"run {run_id} is running in {slot}; wait for it to end or stop it before resuming")
+        where = f"in {slot}" if slot else "in another process"
+        super().__init__(f"run {run_id} is running {where}; wait for it to end or stop it before resuming")
         self.run_id = run_id
         self.slot = slot
 
@@ -361,6 +372,17 @@ class _Setup:
     workflow: str = ""
 
 
+def _claim(repo: str, run_id: str) -> tuple[Held | None, str]:
+    """The run's lock, or ``None`` and the slot it runs in when another process holds it.
+
+    Only the lock and the slots' own notes are read: the journal is the going run's, and a second opener at the moment it is
+    made can break the first.
+    """
+    pool = Pool(Path(repo).resolve(), dict(os.environ))
+    mine = pool.claim_run(run_id)
+    return mine, "" if mine is not None else pool.slot_of(run_id)
+
+
 def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:
     root = Path(repo).resolve()
     state = root / ".yose"
@@ -368,8 +390,9 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
     plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8"))), home)
     pool = Pool(root, dict(os.environ))
     if fetch:
-        subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
-        pool.ensure(wanted_slots(root), base)
+        with pool.setting_up():  # one start at a time fetches and makes slots: git refuses two that touch the same checkout
+            subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
+            pool.ensure(wanted_slots(root), base)
     place = load_place(root, PLACE_REF)
     preflight(plan, place, root)
     routes_file = routes_path(os.environ)  # the owner's, outside every repository: a slot must not name the next run's program
