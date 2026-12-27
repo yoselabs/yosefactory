@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
     from any_workflow import Node, Plan
 
+    from yosefactory.events import EventLog
     from yosefactory.slots import Lease, Pool
 
 __all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
@@ -48,6 +49,7 @@ class Context:
     attempt: int
     run: str
     budget_usd: float | None = None
+    events: EventLog | None = None  # where an executor records what it does as it happens; None records nothing
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -75,8 +77,9 @@ async def run_plan(
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
     budget_usd: float | None = None,
+    events: EventLog | None = None,
 ) -> RunResult:
-    """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends.
+    """Run ``plan` for ``task`` in a leased slot and release the slot at the end, however the run ends.
 
     ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap.
     """
@@ -89,7 +92,15 @@ async def run_plan(
             raise UnsupportedError(message)
     with await _lease(pool, base, run_id, journal, guard) as lease:
         return await _loop(
-            plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd
+            plan,
+            task=task,
+            run_id=run_id,
+            lease=lease,
+            journal=journal,
+            guard=guard,
+            executors=executors,
+            budget_usd=budget_usd,
+            events=events,
         )
 
 
@@ -118,6 +129,7 @@ async def _loop(
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
     budget_usd: float | None,
+    events: EventLog | None = None,
 ) -> RunResult:
     kept = {e.fingerprint: e for e in await journal.read(run_id)}
     steps = plan.steps
@@ -141,7 +153,11 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd))
+            if events:
+                events.write("node", node=node.id, attempt=attempt, state="start")
+            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd, events))
+            if events:
+                events.write("node", node=node.id, attempt=attempt, state="end", ok=outcome.ok)
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:

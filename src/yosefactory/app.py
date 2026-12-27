@@ -16,6 +16,7 @@ from sqlite_journal import SqliteJournal
 
 from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
+from yosefactory.events import EventLog
 from yosefactory.executors import shell
 from yosefactory.runner import run_plan
 from yosefactory.slots import Blocked, Pool
@@ -77,6 +78,7 @@ class Verbs:
             guard=guard,
             executors={"shell": shell, "prompt": agent},
             budget_usd=budget_usd,
+            events=EventLog(Path(repo) / ".yose" / "events" / f"{run_id}.jsonl"),
         )
         return {
             "state": result.state,

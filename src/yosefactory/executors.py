@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 from typing import TYPE_CHECKING
 
 from yosefactory.runner import Context, Outcome
@@ -33,5 +34,20 @@ def shell(node: Node, ctx: Context) -> Outcome:
         result = verify(ctx.slot)
         return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
     env = {k: os.environ[k] for k in _KEEP if k in os.environ}
+    started = time.monotonic()
     done = subprocess.run(argv, cwd=ctx.slot, env=env, check=False, capture_output=True, text=True, timeout=node.timeout_s)
+    if ctx.events:
+        text = " ".join(argv)
+        ctx.events.write(
+            "tool",
+            node=node.id,
+            attempt=ctx.attempt,
+            id=f"{node.id}-{ctx.attempt}",
+            text=text,
+            done=True,
+            ok=done.returncode == 0,
+            exit=done.returncode,
+            ms=round((time.monotonic() - started) * 1000),
+            out=(done.stdout + done.stderr)[-_TAIL:],
+        )
     return Outcome(ok=done.returncode == 0, output=(done.stdout + done.stderr)[-_TAIL:])

@@ -50,7 +50,8 @@ def agent(node: Node, ctx: Context) -> Outcome:
     )
 
     def execute() -> RunOutcome:
-        return run(harness, harness.launch_spec(inputs), float(node.timeout_s))
+        live = ctx.events.sink(node.id, ctx.attempt, node.model or "") if ctx.events else None
+        return run(harness, harness.launch_spec(inputs), float(node.timeout_s), live=live)
 
     result = finish_attempt(harness, execute, env)
     ok = result.outcome.state == "done"
