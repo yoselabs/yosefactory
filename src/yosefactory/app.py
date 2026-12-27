@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
+import subprocess
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+import any_fence
 import any_workflow
 import verbs
+from sqlite_journal import SqliteJournal
 
+from yosefactory.bootstrap import wanted_slots
+from yosefactory.executors import shell
+from yosefactory.runner import run_plan
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from any_workflow import Plan
 
 __all__ = ["ALIASES", "app"]
 
@@ -43,6 +56,31 @@ class Verbs:
         """Run ``just check`` in ``repo`` and return the result blueprint recorded, with the failed steps' log tails."""
         result = verify(Path(repo).resolve())
         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
+    async def run(self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main") -> Plain:
+        """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died."""
+        plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+        result = await run_plan(
+            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell}
+        )
+        return {
+            "state": result.state,
+            "ran": [list(r) for r in result.ran],
+            "failed_node": result.failed_node,
+            "outputs": dict(result.outputs),
+        }
+
+
+def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
+    root = Path(repo).resolve()
+    plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
+    subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
+    pool = Pool(root, dict(os.environ))
+    pool.ensure(wanted_slots(root), base)
+    fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
+    claim = fence.take(run_id, "yose")
+    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim)
 
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")

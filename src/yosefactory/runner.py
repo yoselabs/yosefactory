@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 __all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
 
 _CAPPED = 4000
+SLOT_NODE = "__slot__"
 
 
 class UnsupportedError(Exception):
@@ -45,6 +46,7 @@ class Context:
     outputs: Mapping[str, str]
     feedback: str
     attempt: int
+    run: str
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -79,8 +81,23 @@ async def run_plan(
         if step.node.exec not in executors:
             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
             raise UnsupportedError(message)
-    with pool.acquire(base, label=run_id) as lease:
+    with await _lease(pool, base, run_id, journal, guard) as lease:
         return await _loop(plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors)
+
+
+async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
+    """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
+    fp = fingerprint(SLOT_NODE, "", run_id)
+    for entry in await journal.read(run_id):
+        if entry.fingerprint == fp:
+            return pool.reacquire(entry.value, label=run_id)
+    lease = pool.acquire(base, label=run_id)
+    try:
+        await journal.append(Entry(run_id, fp, lease.name, time.time()), guard=guard)
+    except BaseException:
+        lease.release()
+        raise
+    return lease
 
 
 async def _loop(
@@ -115,7 +132,7 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt))
+            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id))
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:

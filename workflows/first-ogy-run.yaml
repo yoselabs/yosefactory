@@ -1,0 +1,40 @@
+# The first yose run against yoselabs/ogy: a scripted change, no model. Proves slot, journal, resume, gate and PR.
+schema: factory.workflow/2
+name: first-ogy-run
+version: 1
+nodes:
+  - id: install
+    kind: tool
+    exec: shell
+    argv: [just, install]
+    timeout_s: 1200
+  - id: change
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, -c, "grep -qx '.yose/' .gitignore || printf '\\n# yose slots, leases and journal\\n.yose/\\n' >> .gitignore"]
+  - id: checks
+    kind: gate
+    exec: shell
+    depends_on: [change]
+    argv: [just, check]
+    timeout_s: 3000
+  - id: commit
+    kind: tool
+    exec: shell
+    depends_on: [checks]
+    argv: [bash, -c, "git checkout -B yose/{run} && git add .gitignore && git commit -m 'Ignore .yose/: the factory keeps slots, leases and its journal there' -m 'Made by yose run first-ogy-run.'"]
+  - id: push
+    kind: tool
+    exec: shell
+    depends_on: [commit]
+    argv: [git, push, -u, origin, "yose/{run}"]
+  - id: pull_request
+    kind: tool
+    exec: shell
+    depends_on: [push]
+    argv:
+      - bash
+      - -c
+      - |
+        gh pr create --draft --base main --head yose/{run} --title "Ignore .yose/ (first yose run)" --body "$(printf '<!-- claude-projects-attribution: {"github_login":"iorlas"} -->\n_Requested by **Deni** · [project thread](https://claude.ai/code/project/chan_01RMFWYPRauwj9GGxmTSkdDE?thread=cmsg_01RMFWYPRauwj9GGxmTSkdDE2APSFXZXCa3Zzu8RcbJuxd)_\n\n## Summary\n- Adds `.yose/` to `.gitignore`: the factory keeps its slots, leases and journal there.\n- Made by the first scripted `yose run first-ogy-run` (no model): slot lease, journal, gate, push, PR.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n')" | tee /dev/stderr
