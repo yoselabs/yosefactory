@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from yosefactory.app import ALIASES, _land_env, app
+from yosefactory.app import ALIASES, Verbs, _land_env, app
 from yosefactory.slots import Pool
 
 if TYPE_CHECKING:
@@ -72,6 +72,12 @@ async def test_the_mcp_server_offers_the_same_verbs() -> None:
     names = {tool.name for tool in await server.list_tools()}
     assert {"slot_status", "workflow_plan", "gate_verify"} <= names
     assert not {name for name in names if name.startswith("land")}  # landing is the owner's command line, never an agent's tool
+
+
+def test_the_verbs_that_push_are_declared_destructive_and_not_repeatable() -> None:
+    for verb in (Verbs.land_pr, Verbs.land_batch, Verbs.land_undo):
+        declared = verb.__verbs__  # type: ignore[attr-defined]
+        assert (declared.destructive, declared.idempotent) == (True, False)
 
 
 async def test_landing_is_on_the_command_line_and_refuses_a_repository_with_slots(

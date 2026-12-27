@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
@@ -56,8 +57,13 @@ def _name(side: dict[str, object]) -> object:
     return repo.get("full_name") if isinstance(repo, dict) else None
 
 
+#: Variables that point ``gh`` at another repository or host than the checkout's own remote.
+_REDIRECTS = ("GH_REPO", "GH_HOST")
+
+
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
-    done = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
+    env = {name: value for name, value in os.environ.items() if name not in _REDIRECTS}
+    done = subprocess.run(argv, cwd=cwd, env=env, check=False, capture_output=True, text=True)
     return done.returncode, done.stdout if done.returncode == 0 else done.stderr
 
 

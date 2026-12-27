@@ -16,6 +16,7 @@ refs, and pushes only to the place it fetched the policy from.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import subprocess
@@ -275,7 +276,8 @@ class Lander:
                 return at.end("rejected", detail="undo takes the full id of a landed commit")
             if self._repo.tree(f"{sha}^{{commit}}") is None or not (sha == base or self._repo.is_ancestor(sha, base)):
                 return at.end("rejected", detail=f"{target} does not hold this commit")
-            if _TRAILER not in self._git(self._root, "log", "-1", "--format=%B", sha).splitlines():
+            landings = self._git(self._root, "rev-list", "--first-parent", "--merges", base).split()
+            if sha not in landings or _TRAILER not in self._git(self._root, "log", "-1", "--format=%B", sha).splitlines():
                 return at.end("rejected", detail="not a commit this factory landed; the owner reverts it")
             done = self._revert(self._checkout(target, base), sha, at)
             if done is not None:
@@ -348,19 +350,15 @@ class Lander:
             out.write(json.dumps({"at": time.time(), **row}) + "\n")
 
     def _mark(self, sha: str, description: str) -> None:
-        try:
+        with contextlib.suppress(Exception):  # the push is done: whatever the mark does, the landing must still reach the log
             self._github.status(sha, description)
-        except GitHubError:
-            return  # an audit mark; the landing stands without it
 
     def _tell(self, number: int, done: Landing) -> None:
         """Comment the state and its reasons (paths, written by us). No gate output and no free text leaves this machine."""
         lines = [f"yose land: **{done.state}**" + (f" as {done.sha}" if done.sha else "")]
         lines += [f"- `{reason}`" for reason in done.reasons]
-        try:
+        with contextlib.suppress(Exception):  # the outcome is in the log; a comment that fails changes nothing
             self._github.comment(number, "\n".join(lines))
-        except GitHubError:
-            return  # the landing already happened or not; the log has it
 
 
 def _tracking(branch: str) -> str:
