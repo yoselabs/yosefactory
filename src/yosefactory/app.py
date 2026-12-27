@@ -18,7 +18,7 @@ import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory import usage
+from yosefactory import history, learn, lessons, usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.case import Case, CasePool, capture, next_number, save_result
@@ -54,6 +54,10 @@ ALIASES = {
     "gate_verify": ("gate", "verify"),
     "land_pr": ("land", "pr"),
     "land_undo": ("land", "undo"),
+    "lesson_accept": ("lesson", "accept"),
+    "lesson_decline": ("lesson", "decline"),
+    "lesson_fixed": ("lesson", "fixed"),
+    "lesson_prune": ("lesson", "prune"),
 }
 
 PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run started from another base cannot pick a looser one
@@ -242,6 +246,42 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
     )
 
 
+class OwnerVerbs:
+    """The loop that learns from finished runs. Reading is open to any caller; deciding is the owner's, on the command line only."""
+
+    @verbs.read(open_world=False, title="What the run history suggests changing, and how each accepted lesson is doing")
+    def learn(self, repo: str = ".") -> Plain:
+        """Count repeated causes in ``repo``'s run history and list at most a few proposals; nothing is written or changed."""
+        root = Path(repo).resolve()
+        return learn.report(history.read(root / learn.HISTORY), lessons.load(root / learn.LESSONS), time.time())
+
+    @verbs.write(destructive=False, idempotent=False, open_world=False, surfaces=("cli",), title="Accept a proposal")
+    def lesson_accept(self, proposal: str, by: str, repo: str = ".", text: str = "") -> Plain:
+        """Accept ``proposal`` (an id from ``learn``) into the tracked lessons file; ``text`` replaces a rule's wording."""
+        return _lesson(learn.accept(Path(repo).resolve(), proposal, by, text=text))
+
+    @verbs.write(destructive=False, idempotent=False, open_world=False, surfaces=("cli",), title="Decline a proposal")
+    def lesson_decline(self, proposal: str, by: str, repo: str = ".") -> Plain:
+        """Say no to ``proposal``; the same cause is not proposed again for three months."""
+        return _lesson(learn.decline(Path(repo).resolve(), proposal, by))
+
+    @verbs.write(destructive=False, idempotent=True, open_world=False, surfaces=("cli",), title="A ticket's fix has landed")
+    def lesson_fixed(self, lesson: str, repo: str = ".") -> Plain:
+        """Mark a ticket lesson fixed; if its cause comes back afterwards it is proposed again."""
+        return _lesson(learn.fixed(Path(repo).resolve(), lesson))
+
+    @verbs.write(destructive=True, idempotent=True, open_world=False, surfaces=("cli",), title="Delete ended lessons")
+    def lesson_prune(self, repo: str = ".") -> list[str]:
+        """Delete from the lessons file every entry that ended more than three months ago; returns the ids deleted."""
+        return learn.prune(Path(repo).resolve())
+
+
+def _lesson(lesson: lessons.Lesson) -> Plain:
+    out: Plain = {}
+    out.update(asdict(lesson))
+    return out
+
+
 def _judged(ledger: Path) -> Executor:
     """The shell executor, with every gate's verdict written to the usage ledger: accepted work is counted from it."""
 
@@ -259,6 +299,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
     record = RunRecord(setup.root, run_id)  # the run's own account of itself in its event file, which the UI server reads
     steps = [step.node.id for step in setup.plan.steps]
     await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd, steps=steps))
+    session = await asyncio.to_thread(learn.Session, setup.root, Path(setup.workflow).stem, task, run_id)  # the run's history row
     try:
         result = await run_plan(
             setup.plan,
@@ -268,7 +309,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
             base=base,
             journal=setup.journal,
             guard=lambda: setup.fence.check(claim),
-            executors=stoppable({"shell": _judged(setup.ledger), **asking({"prompt": setup.prompt}, record)}, record),
+            executors=stoppable(session.wrap({"shell": _judged(setup.ledger), **asking({"prompt": setup.prompt}, record)}), record),
             budget_usd=budget_usd,
             events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
             place=setup.place,
@@ -280,6 +321,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         await asyncio.to_thread(record.end, "failed")  # no verdict from the plan: say so, so no view shows it as running
         raise
     await asyncio.to_thread(record.end, result.state, result.failed_node)
+    await asyncio.to_thread(partial(session.finish, result.state, base=base))
     await asyncio.to_thread(usage.append, setup.ledger, usage.run_row(run_id, result.state, time.time()))
     waiting_on = None
     if result.state == "waiting":  # for whoever starts runs: an owner wait ends with an answer, a quota wait at wake_at
@@ -298,3 +340,4 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")
 app.include(Verbs(), group=None)
+app.include(OwnerVerbs(), group=None)
