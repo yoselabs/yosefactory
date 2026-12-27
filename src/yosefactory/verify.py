@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from dataclasses import dataclass, replace
@@ -89,17 +90,28 @@ def _gate_dir(repo: Path) -> Path:
     return Path(out) / "gate-logs"
 
 
+def _snapshot(repo: Path) -> str:
+    """HEAD plus a hash of the tracked changes: what a gate run is a verdict on."""
+    head = subprocess.run(("git", "rev-parse", "HEAD"), cwd=repo, check=False, capture_output=True, text=True).stdout.strip()
+    diff = subprocess.run(("git", "diff", "HEAD"), cwd=repo, check=False, capture_output=True).stdout
+    return f"{head}:{hashlib.sha256(diff).hexdigest()}"
+
+
 def verify(repo: Path, *, spawn: Callable[[tuple[str, ...], Path], int] = _spawn) -> GateResult:
     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
 
     A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
     never read as this one. Green needs exit 0 (``check-extra`` runs after the summary).
-    A gate with no new result is a :class:`VerifyError`.
+    A gate with no new result, or one that ran while HEAD or the tracked files changed, is a :class:`VerifyError`.
     """
     gate_dir = _gate_dir(repo)
     summary = gate_dir / "summary.json"
     before = summary.stat().st_mtime_ns if summary.exists() else 0
+    snapshot = _snapshot(repo)
     code = spawn(GATE, repo)
+    if _snapshot(repo) != snapshot:
+        message = "the tree changed while the gate ran; its result is not for the code being verified"
+        raise VerifyError(message)
     if not summary.exists() or summary.stat().st_mtime_ns == before:
         message = f"the gate left no new summary in {gate_dir}"
         raise VerifyError(message)
