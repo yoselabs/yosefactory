@@ -87,3 +87,42 @@ def test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback(
     result = read_summary((folder / "summary.json").read_text(encoding="utf-8"))
     assert [s.name for s in result.failed] == ["lint"]
     assert "E501 line too long" in failure_report(result)
+
+
+def test_an_ok_summary_with_a_failing_exit_code_is_not_green(tmp_path: Path) -> None:
+    """check-extra runs after the summarized steps: ok summary, then a non-zero exit, must be rejected."""
+    repo = _repo(tmp_path)
+    gate_dir = repo / ".git" / "gate-logs"
+    gate_dir.mkdir()
+
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+        steps = {"lint": {"step": "lint", "status": "pass", "why": "ran", "seconds": 1, "log": ""}}
+        (gate_dir / "summary.json").write_text(json.dumps({"run": "r1", "state": "ok", "seconds": 1, "steps": steps}), encoding="utf-8")
+        return 1
+
+    result = verify(repo, spawn=spawn)
+    assert not result.ok
+    assert "exit 1" in failure_report(result)
+
+
+def test_an_ok_state_with_a_failed_step_is_not_green() -> None:
+    steps = {"t": {"step": "t", "status": "FAIL", "why": "x", "seconds": 1, "log": ""}}
+    assert not read_summary(json.dumps({"run": "r", "state": "ok", "seconds": 1, "steps": steps})).ok
+
+
+def test_a_gate_that_ran_while_head_moved_is_an_error(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    git = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo))
+    (repo / "a.txt").write_text("1", encoding="utf-8")
+    subprocess.run((*git, "add", "a.txt"), check=True)
+    subprocess.run((*git, "commit", "-q", "-m", "one"), check=True)
+    gate_dir = repo / ".git" / "gate-logs"
+    gate_dir.mkdir()
+
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+        (repo / "a.txt").write_text("2", encoding="utf-8")  # the tree moves under the gate
+        (gate_dir / "summary.json").write_text(_summary(tmp_path / "x.log", "ok"), encoding="utf-8")
+        return 0
+
+    with pytest.raises(VerifyError, match="tree changed"):
+        verify(repo, spawn=spawn)
