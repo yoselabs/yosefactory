@@ -10,23 +10,25 @@ vendor refused for an exhausted window moves the node to the next license; with 
 
 from __future__ import annotations
 
+import datetime as dt
 import os
+import tempfile
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from any_agent import AttemptResult, ClaudeHarness, CodexHarness, LaunchInputs, RunHooks, RunOutcome, finish_attempt, run
 from any_agent import Outcome as Classified
+from any_agent import RunHooks
 
 from yosefactory import usage, writers
+from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.place import claude_settings, env_for
 from yosefactory.routing import DEFAULT, Pick, Routes, Wait, pick, spare, tier_of
 from yosefactory.runner import Context, Executor, Outcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
-    from any_agent import Harness
     from any_agent.procs import Worker
     from any_workflow import Node
 
@@ -74,13 +76,16 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
                 choice = pick(routes, tier, usage.blocked(rows, now, routes.retry_unknown_s), now, _spare(routes, env, now))
             if isinstance(choice, Wait):
                 return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
-            result = _launch(node, ctx, choice, prompt, env)
-            row = _row(node, ctx, choice, result, at=now, seconds=clock() - now)
+            try:
+                report = _launch(node, ctx, choice, prompt, env)
+            except ValueError as refusal:  # an agent the factory does not know, or a place this agent cannot run in
+                return Outcome(ok=False, output=f"no launch: {refusal}")
+            row = _row(node, ctx, choice, report, at=now, seconds=clock() - now)
             memory.append(row)
             if ledger is not None:
                 usage.append(ledger, row)
             if row["exhaustion"] == "none" or pinned is not None:
-                return _outcome(result)
+                return _outcome(report)
 
     return execute
 
@@ -90,41 +95,28 @@ def agent(node: Node, ctx: Context) -> Outcome:
     return routed()(node, ctx)
 
 
-def _harness(kind: str, env: dict[str, str]) -> Harness:
-    if kind == "claude":
-        return ClaudeHarness(env=env)
-    if kind == "codex":
-        return CodexHarness(env=env)
-    message = f"no harness {kind!r}: claude or codex"
-    raise ValueError(message)
-
-
 def _spare(routes: Routes, env: dict[str, str], now: float) -> set[str]:
     """Licenses whose newest quota report shows a weekly window about to expire unused (today only Codex reports one)."""
     out: set[str] = set()
     for lic in routes.licenses:
-        readings = _harness(lic.harness, env).quota(env, _QUOTA_DAYS)
+        try:
+            readings = adapter(lic.harness).harness(env, Path(tempfile.gettempdir())).quota(env, _QUOTA_DAYS)
+        except ValueError:  # a license for an agent the factory does not know: the launch says so, the quota check stays quiet
+            continue
         if readings and any(spare(w.used_percent, w.window_minutes, w.resets_at, now) for w in readings[-1].windows):
             out.add(lic.name)
     return out
 
 
-def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, str]) -> AttemptResult:
+def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, str]) -> AgentReport:
+    """One launch through the license's adapter. The project's place decides where Claude runs; Codex stays in its own sandbox
+    unless the license names ``danger-full-access``, since Codex reviews nothing without one; Pi runs direct or not at all."""
     lic = choice.license
-    harness = _harness(lic.harness, env)
-    codex = lic.harness == "codex"
-    inputs = LaunchInputs(
-        exe=lic.exe or lic.harness,
-        cwd=str(ctx.slot),
-        model=choice.choice.model,
-        effort=choice.choice.effort,
-        prompt=prompt,
-        env=env,
-        write=True,
-        settings="" if codex else claude_settings(ctx.place),
-        sandbox=(lic.sandbox or "workspace-write") if codex else "",
-        budget_usd=None if codex else ctx.budget_usd,
-    )
+    chosen = adapter(lic.harness)
+    if lic.harness == "codex":
+        place = "direct" if lic.sandbox == "danger-full-access" else "sandbox"
+    else:
+        place = "sandbox" if ctx.place.where == "sandbox" else "direct"
     live = ctx.events.sink(node.id, ctx.attempt, choice.choice.model) if ctx.events else None
     started: list[int] = []
 
@@ -132,11 +124,21 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
         started.append(worker.pgid)
         writers.note(ctx.slot, worker.pgid)  # the slot is in use for as long as this group lives, whatever happens to the runner
 
-    def execute() -> RunOutcome:
-        return run(harness, harness.launch_spec(inputs), float(node.timeout_s), RunHooks(started=note), live=live)
-
+    launch = Launch(
+        cwd=ctx.slot,
+        prompt=prompt,
+        timeout_s=float(node.timeout_s),
+        model=choice.choice.model,
+        effort=choice.choice.effort,
+        budget_usd=ctx.budget_usd,
+        place=place,
+        settings=claude_settings(ctx.place),
+        live=live,
+        hooks=RunHooks(started=note),
+        codex_sandbox="" if place == "direct" else lic.sandbox,
+    )
     try:
-        return finish_attempt(harness, execute, env)
+        return chosen.start(launch, os.environ, exe=lic.exe, base=env)
     finally:
         for pgid in started:
             if not _group_alive(pgid):
@@ -151,10 +153,12 @@ def _group_alive(pgid: int) -> bool:
     return True
 
 
-def _row(node: Node, ctx: Context, choice: Pick, result: AttemptResult, *, at: float, seconds: float) -> usage.Row:
-    summary, cls = result.summary, result.outcome.classification
-    counts = summary.usage()
-    limit = next((r for r in summary.rate_limits if r.exhausted), None)
+def _row(node: Node, ctx: Context, choice: Pick, report: AgentReport, *, at: float, seconds: float) -> usage.Row:
+    """The ledger row: what routing needs (license, exhaustion, reset) and what the owner compares agents by (verdict, counts,
+    cost, context, the session to resume). A count or a cost the CLI did not report is ``null``, never 0."""
+    result = report.raw
+    cls = result.outcome.classification if result else None
+    limit = next((r for r in result.summary.rate_limits if r.exhausted), None) if result else None
     return {
         "at": at,
         "run": ctx.run,
@@ -164,32 +168,46 @@ def _row(node: Node, ctx: Context, choice: Pick, result: AttemptResult, *, at: f
         "harness": choice.license.harness,
         "tier": choice.tier,
         "model": choice.choice.model,
-        "answered_by": summary.model,
+        "answered_by": report.model,
         "effort": choice.choice.effort,
         "why": choice.why,
-        "state": result.outcome.state,
-        "reason": result.outcome.reason,
+        "state": report.state,
+        "verdict": report.verdict,
+        "reason": report.reason,
         "exhaustion": cls.exhaustion if isinstance(cls, Classified) else "none",
         "window": limit.window if limit else None,
-        "resets_at": limit.resets_at if limit else None,
-        "input": counts.input if counts else None,
-        "cached": counts.cached if counts else None,
-        "output": counts.output if counts else None,
-        "reasoning": counts.reasoning if counts else None,
-        "requests": counts.requests if counts else None,
-        "incomplete": counts.incomplete if counts else None,
-        "cost_usd": summary.cost,
+        "resets_at": report.resets_at,
+        "input": report.usage.input,
+        "cached": report.usage.cached,
+        "output": report.usage.output,
+        "reasoning": report.usage.reasoning,
+        "requests": report.usage.requests,
+        "incomplete": report.usage.incomplete,
+        "cost_usd": report.cost_usd,
+        "context_tokens": report.context.tokens,
+        "context_peak": report.context.peak_tokens,
+        "context_window": report.context.window_tokens,
+        "compactions": report.context.compactions,
+        "denials": list(report.denials),
+        "session": report.ref,
         "seconds": round(seconds, 3),
-        "cli": summary.harness_version,
+        "cli": report.harness_version,
     }
 
 
-def _outcome(result: AttemptResult) -> Outcome:
-    if result.outcome.state == "done" and result.summary.res.get("usage_incomplete"):
+def _outcome(report: AgentReport) -> Outcome:
+    """A run that did not finish leads its output with the verdict (``refused``, ``denied``, ``limit``, ``credit``, ``budget``,
+    ``login``, ``timeout``, ``stopped``, ``failed``), so a retry rule and a person can tell the cases apart by the first word."""
+    result = report.raw
+    if report.ok and result is not None and result.summary.res.get("usage_incomplete"):
         # Exit 0 with no result event: the run ended before it answered, and what it printed is raw stream, not an answer.
         return Outcome(ok=False, output="no result: the agent run ended without its result event")
-    text = result.summary.text or result.outcome.detail or result.outcome.reason
-    if result.outcome.state == "done":
-        return Outcome(ok=True, output=text[-_TAIL:])
-    head = f"{result.outcome.state}: {result.outcome.reason} "
-    return Outcome(ok=False, output=head + text[-(_TAIL - len(head)) :])  # state and reason lead; only the text is cut from its tail
+    if report.ok:
+        return Outcome(ok=True, output=(report.text or report.detail)[-_TAIL:])
+    text = report.detail or report.text or report.reason  # the error first: a dead CLI's "text" is the tail of its raw stream
+    until = ""
+    if report.verdict == "limit" and report.resets_at:
+        until = " until " + dt.datetime.fromtimestamp(report.resets_at, dt.UTC).strftime("%Y-%m-%dT%H:%MZ")
+    reason = f" {report.reason}" if report.reason and report.reason != report.verdict else ""
+    head = f"{report.verdict}:{reason}{until} "
+    return Outcome(ok=False, output=head + text[-(_TAIL - len(head)) :])  # the verdict leads; only the text is cut from its tail
