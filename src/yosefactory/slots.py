@@ -7,7 +7,10 @@ slot, and a holder that dies frees it. A slot with leftovers is blocked, never c
 
 from __future__ import annotations
 
+import contextlib
+import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
@@ -125,29 +128,46 @@ class Pool:
         return self._leases.probe_claim(f"slot/{name}").held
 
     def acquire(self, base: str, *, label: str) -> Lease:
-        """Lease the first free clean slot and move it to ``base``; blocked ones are skipped, never cleaned."""
+        """Lease the first free clean slot and move it to ``base``; blocked ones are skipped, never cleaned.
+
+        A slot git cannot move to the base, or that is not clean once it is there, is given back and counted as blocked:
+        the next free slot is tried. A ``base`` that names no commit raises git's error.
+        """
         blocked: list[Blocked] = []
-        for slot in self.status():
+        # A slot a waiting run left is offered last: the dependencies it installed there are not in what it saved.
+        for slot in sorted(self.status(), key=lambda s: self._has(f"refs/heads/yose/waiting/{self._last(s.name)}")):
             if slot.state == "blocked":
                 blocked.append(Blocked(slot.name, slot.path, slot.files))
             elif slot.state == "free":
                 held = self._leases.try_claim(f"slot/{slot.name}", label=label)
                 if held is None:
                     continue  # another run took it between the status read and now
-                files = self._leftovers(slot.path)
-                if files:  # became dirty before we got the lock
-                    held.release()
-                    blocked.append(Blocked(slot.name, slot.path, files))
-                    continue
                 try:
-                    # Detached at the base: a reset would move the branch the last run left checked out, and drop its commits.
-                    self._repo.worktree(slot.path).checkout(str(self._repo.commit(base)))
-                    self._owner(slot.name).write_text(label, encoding="utf-8")
+                    files = self._leftovers(slot.path)  # may have become dirty before we got the lock
+                    if not files:
+                        files = self._move(slot.path, str(self._repo.commit(base)))
+                    if not files:
+                        self._owner(slot.name).write_text(label, encoding="utf-8")
                 except BaseException:
                     held.release()
                     raise
+                if files:
+                    held.release()
+                    blocked.append(Blocked(slot.name, slot.path, files))
+                    continue
                 return Lease(slot.name, slot.path, held)
         raise NoFreeSlotError(tuple(blocked))
+
+    def _move(self, path: Path, commit: str) -> tuple[str, ...]:
+        """Detach the slot at ``commit``; returns why it cannot be leased: git's refusal, or what is left over there. Empty when clean.
+
+        Detached: a reset would move the branch the last run left checked out, and drop its commits.
+        """
+        try:
+            self._repo.worktree(path).checkout(commit)
+        except git_porcelain.GitError as exc:  # e.g. the ``index.lock`` of a git that was killed in this slot
+            return (f"git cannot check it out: {' '.join(str(exc).split())[:200]}",)
+        return self._leftovers(path)  # e.g. the folder of a nested repository, which the checkout leaves behind
 
     def reacquire(self, name: str, *, label: str) -> Lease:
         """Take back the slot ``name`` as it was left, for a resumed run: no reset, and its own leftovers do not block it.
@@ -159,8 +179,7 @@ class Pool:
         held = self._leases.try_claim(f"slot/{name}", label=label) if path.is_dir() else None
         if held is None:
             raise NoFreeSlotError(())
-        owner = self._owner(name)
-        last = owner.read_text(encoding="utf-8") if owner.is_file() else ""
+        last = self._last(name)
         if last != label:
             held.release()
             raise SlotReusedError(name, label, last)
@@ -171,29 +190,110 @@ class Pool:
         """Where the label of the run that last took a fresh lease of ``name`` is kept, beside the slot."""
         return self._root / f"{name}.owner"
 
+    def _last(self, name: str) -> str:
+        owner = self._owner(name)
+        return owner.read_text(encoding="utf-8") if owner.is_file() else ""
+
     def park(self, lease: Lease, label: str, why: str) -> str:
         """Commit what an ended run left in its slot to the branch ``yose/parked/<label>`` and return that name; "" when clean.
 
         A run that ended (done, failed or stuck) will not come back for its leftovers, and a slot with leftovers is blocked
         for every later run. Nothing is thrown away: tracked edits and untracked files are all in the commit, on a branch
-        of their own, and the next lease starts detached at its base. Hooks do not run. When the commit cannot be made
-        the slot is left as it is, blocked, for a person to look at.
+        of their own, and the next lease starts detached at its base. A nested repository (a folder with its own ``.git``) is
+        parked as its files, not as a link to a commit only that folder has; its ``.git`` stays in the slot. Hooks do not run.
+        When the commit cannot be made the slot is left as it is, blocked, for a person to look at.
         """
         if not self._leftovers(lease.path):
             return ""
         branch = f"yose/parked/{label}"
-        git = ("git", "-c", "user.name=yose", "-c", "user.email=yose@localhost", "-c", "core.hooksPath=/dev/null")
-        steps = (
-            ("checkout", "-q", "-B", branch),
-            ("add", "-A"),
-            ("commit", "-q", "--no-verify", "-m", f"Parked: left by run {label} ({why})"),
-        )
         try:
-            for args in steps:
-                subprocess.run((*git, *args), cwd=lease.path, check=True, capture_output=True, env=dict(self._ambient))
+            self._git(lease.path, "checkout", "-q", "-B", branch)
+            self._stage(lease.path, None)
+            self._git(lease.path, "commit", "-q", "--no-verify", "-m", f"Parked: left by run {label} ({why})")
         except (subprocess.CalledProcessError, OSError):
             return ""
         return branch
+
+    def shelve(self, lease: Lease, label: str) -> str:
+        """Save what a waiting run has in its slot as one commit on ``yose/waiting/<label>`` and leave the slot clean; "" on failure.
+
+        A run that waits (for quota, for its owner) gives its lease back, maybe for a night, and any other run may take the
+        slot meanwhile. The commit holds every tracked edit and untracked file on top of the run's own ``HEAD`` and names the
+        branch that was checked out, so :meth:`resume` can put the work back in any slot. The branch appears only once the
+        commit is whole (it is built beside the slot's index), so a kill at any point loses nothing. Files git ignores
+        (installed dependencies, caches) are not in it: they stay in this slot and are there again only when the run gets
+        this slot back, which :meth:`acquire` favours by offering it to other runs last. When the commit cannot be made the
+        slot is left as it is: blocked if it has leftovers, for this run to come back to.
+        """
+        branch = f"yose/waiting/{label}"
+        try:
+            head = self._git(lease.path, "symbolic-ref", "-q", "HEAD", check=False).decode().strip()
+            with tempfile.TemporaryDirectory() as tmp:
+                index = str(Path(tmp) / "index")
+                self._stage(lease.path, index)
+                tree = self._git(lease.path, "write-tree", index=index).decode().strip()
+            message = f"Waiting: the work of run {label}\n\nhead: {head}"
+            commit = self._git(lease.path, "commit-tree", tree, "-p", "HEAD", "-m", message).decode().strip()
+            self._git(lease.path, "update-ref", f"refs/heads/{branch}", commit)
+        except (subprocess.CalledProcessError, OSError):
+            return ""
+        with contextlib.suppress(subprocess.CalledProcessError, OSError):  # saved all the same: the slot stays blocked for this run
+            self._git(lease.path, "checkout", "-q", "-f", "--detach", commit)  # clean: the slot now holds exactly the commit
+        return branch
+
+    def resume(self, name: str, base: str, *, label: str) -> Lease:
+        """The slot for a run that comes back: ``name`` as it was left, or, after a wait, any slot with the saved work put back.
+
+        A run that did not wait (its runner died) gets :meth:`reacquire`, unchanged. A run with work saved by :meth:`shelve`
+        gets its own slot when no other run took it, else a fresh one at ``base``; the saved commit's files are laid out as
+        uncommitted work on the run's own ``HEAD``, on the branch it had checked out. Doing it twice gives the same slot, so
+        the saved branch is kept until the caller has recorded the slot and calls :meth:`settled`.
+        """
+        saved = f"refs/heads/yose/waiting/{label}"
+        if not self._has(saved):
+            return self.reacquire(name, label=label)
+        try:
+            lease = self.reacquire(name, label=label)
+        except NoFreeSlotError:  # taken by another run since, or gone
+            lease = self.acquire(base, label=label)
+        try:
+            head = self._git(lease.path, "log", "-1", "--format=%b", saved).decode().strip().removeprefix("head:").strip()
+            parent = self._git(lease.path, "rev-parse", f"{saved}^").decode().strip()
+            self._git(lease.path, "checkout", "-q", "-f", "--detach", saved)
+            self._git(lease.path, "reset", "-q", "--mixed", parent)
+            if head and self._git(lease.path, "rev-parse", "-q", "--verify", head, check=False).decode().strip() == parent:
+                self._git(lease.path, "symbolic-ref", "HEAD", head)
+        except BaseException:
+            lease.release()
+            raise
+        return lease
+
+    def settled(self, label: str) -> None:
+        """Drop the work :meth:`shelve` saved for ``label``: the run has it in its slot again and the slot is recorded."""
+        self._git(self._repo_path, "update-ref", "-d", f"refs/heads/yose/waiting/{label}", check=False)
+
+    def _has(self, ref: str) -> bool:
+        done = subprocess.run(
+            ("git", "rev-parse", "-q", "--verify", ref), cwd=self._repo_path, capture_output=True, env=self._ambient, check=False
+        )
+        return done.returncode == 0
+
+    def _git(self, cwd: Path, *args: str, stdin: bytes | None = None, index: str | None = None, check: bool = True) -> bytes:
+        """Git as the factory, with no hooks; ``index`` names another index file than the checkout's own."""
+        git = ("git", "-c", "user.name=yose", "-c", "user.email=yose@localhost", "-c", "core.hooksPath=/dev/null")
+        env = {**self._ambient, "GIT_INDEX_FILE": index} if index else dict(self._ambient)
+        return subprocess.run((*git, *args), cwd=cwd, check=check, capture_output=True, env=env, input=stdin).stdout
+
+    def _stage(self, path: Path, index: str | None) -> None:
+        """Put every tracked edit and untracked file of ``path`` in the index; a nested repository goes in as its files."""
+        self._git(path, "add", "-A", index=index)
+        added = self._git(path, "diff", "--cached", "--raw", "-z", "--no-renames", "--diff-filter=A", "HEAD", index=index).split(b"\0")
+        for meta, name in zip(added[::2], added[1::2], strict=False):
+            if meta.split()[1] == b"160000":  # a nested repository: ``add -A`` recorded a link to it, not its files
+                files = self._git(path / os.fsdecode(name), "ls-files", "-co", "-z")
+                self._git(path, "rm", "-q", "-f", "--cached", "--", os.fsdecode(name), index=index)
+                paths = b"".join(name + b"/" + f + b"\0" for f in files.split(b"\0") if f)
+                self._git(path, "update-index", "--add", "-z", "--stdin", stdin=paths, index=index)
 
     def _leftovers(self, path: Path) -> tuple[str, ...]:
         dirty = self._repo.worktree(path).dirty()

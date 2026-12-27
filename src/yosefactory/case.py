@@ -176,6 +176,16 @@ class CasePool:
         """Nothing to park: a trial's checkout is its own and is collected from where it is."""
         return ""
 
+    def shelve(self, lease: Lease, label: str) -> str:  # noqa: ARG002
+        """Nothing to save: no other run takes a trial's checkout while it waits."""
+        return ""
+
+    def resume(self, name: str, base: str, *, label: str) -> Lease:  # noqa: ARG002
+        return self.reacquire(name, label=label)
+
+    def settled(self, label: str) -> None:
+        """Nothing was saved."""
+
     def reacquire(self, name: str, *, label: str) -> Lease:
         """Take back the checkout ``name`` as the dead run left it (a resumed trial keeps its own work)."""
         folder = self._root / self._case.id
