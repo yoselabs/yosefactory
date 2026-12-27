@@ -1,4 +1,4 @@
-"""The little of GitHub a landing needs: read one pull request, leave one comment. Merging itself is a git push, not an API call."""
+"""The little of GitHub a landing needs: read a pull request, leave a comment, mark a commit. Merging itself is a git push."""
 
 from __future__ import annotations
 
@@ -40,6 +40,10 @@ class GitHub(Protocol):
         """Leave ``body`` on the pull request."""
         ...
 
+    def status(self, sha: str, description: str) -> None:
+        """Mark commit ``sha`` with a success status ``yose/land``: the record on GitHub that the gate passed on it here."""
+        ...
+
 
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
     done = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
@@ -75,6 +79,10 @@ class GhCli:
 
     def comment(self, number: int, body: str) -> None:
         self._api(f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}")
+
+    def status(self, sha: str, description: str) -> None:
+        fields = ("-f", "state=success", "-f", "context=yose/land", "-f", f"description={description[:140]}")
+        self._api(f"repos/{{owner}}/{{repo}}/statuses/{sha}", "-X", "POST", *fields)
 
     def _api(self, path: str, *args: str) -> str:
         code, out = self._run(("gh", "api", path, *args), self._repo)
