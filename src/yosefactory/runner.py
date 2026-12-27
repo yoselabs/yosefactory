@@ -1,0 +1,143 @@
+"""Run a compiled workflow plan: a leased slot, each node by its executor, every finished node journaled, retries back to earlier nodes.
+
+The runner decides order, retries and what is kept; executors decide what a node does. A run that dies is resumed by running
+it again with the same ``run_id``: a node whose input is unchanged is read back from the journal and not run twice.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from any_pipeline import Entry, Journal, fingerprint
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
+
+    from any_workflow import Node, Plan
+
+    from yosefactory.slots import Lease, Pool
+
+__all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
+
+_CAPPED = 4000
+
+
+class UnsupportedError(Exception):
+    """The plan uses something the runner does not run yet; nothing was started."""
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    ok: bool
+    output: str
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    """What an executor is given: the task, the slot it works in, earlier outputs and what the last failure said."""
+
+    task: str
+    slot: Path
+    outputs: Mapping[str, str]
+    feedback: str
+    attempt: int
+
+
+type Executor = Callable[[Node, Context], Outcome]
+
+
+@dataclass(frozen=True, slots=True)
+class RunResult:
+    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row)."""
+
+    state: str
+    ran: tuple[tuple[str, int, bool], ...]  # (node id, attempt, ok), in order, journal hits excluded
+    outputs: Mapping[str, str] = field(default_factory=dict)
+    failed_node: str = ""
+
+
+async def run_plan(
+    plan: Plan,
+    *,
+    task: str,
+    run_id: str,
+    pool: Pool,
+    base: str,
+    journal: Journal,
+    guard: Callable[[], None],
+    executors: Mapping[str, Executor],
+) -> RunResult:
+    """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends."""
+    for step in plan.steps:
+        if step.node.when or step.node.foreach:
+            message = f"node {step.node.id}: when/foreach are not run yet"
+            raise UnsupportedError(message)
+        if step.node.exec not in executors:
+            message = f"node {step.node.id}: no executor for {step.node.exec!r}"
+            raise UnsupportedError(message)
+    with pool.acquire(base, label=run_id) as lease:
+        return await _loop(plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors)
+
+
+async def _loop(
+    plan: Plan,
+    *,
+    task: str,
+    run_id: str,
+    lease: Lease,
+    journal: Journal,
+    guard: Callable[[], None],
+    executors: Mapping[str, Executor],
+) -> RunResult:
+    kept = {e.fingerprint: e for e in await journal.read(run_id)}
+    steps = plan.steps
+    index_of = {s.node.id: i for i, s in enumerate(steps)}
+    outputs: dict[str, str] = {}
+    ran: list[tuple[str, int, bool]] = []
+    attempts: dict[str, int] = {}
+    last_failure: dict[str, str] = {}
+    feedback, failure_state, failed_node = "", "", ""
+    i = 0
+    while i < len(steps):
+        step = steps[i]
+        node = step.node
+        if failure_state and not node.final:
+            i += 1
+            continue
+        attempt = attempts.get(node.id, 0) + 1
+        attempts[node.id] = attempt
+        fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt_input": attempt > 1})
+        entry = kept.get(fp)
+        if entry is not None:
+            outcome = Outcome(**json.loads(entry.value))
+        else:
+            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt))
+            await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
+            ran.append((node.id, attempt, outcome.ok))
+        if outcome.ok:
+            outputs[node.id] = outcome.output
+            feedback = ""
+            i += 1
+            continue
+        failed_node = failed_node or node.id
+        if step.back_to and attempt < step.max_tries:
+            if last_failure.get(node.id) == outcome.output and node.retry and node.retry.stop_if_same:
+                failure_state = "stuck"
+            else:
+                last_failure[node.id] = outcome.output
+                feedback = _feedback(node, outcome.output)
+                i = index_of[step.back_to]
+                continue
+        else:
+            failure_state = failure_state or "failed"
+        i += 1
+    return RunResult(failure_state or "done", tuple(ran), outputs, failed_node)
+
+
+def _feedback(node: Node, output: str) -> str:
+    mode = node.retry.feedback if node.retry else "none"
+    return "" if mode == "none" else output if mode == "full" else output[-_CAPPED:]
