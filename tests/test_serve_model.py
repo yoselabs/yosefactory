@@ -265,3 +265,112 @@ def test_a_different_answer_while_one_waits_is_refused_not_dropped(tmp_path: Pat
     with pytest.raises(IntentError) as refused:
         inbox.submit({"run": "r", "kind": "answer", "question": "q", "value": "b"}, model)
     assert refused.value.status == 409
+
+
+def test_stages_follow_the_plan_with_time_cost_and_retries(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1", steps=["fix", "check", "publish"])
+    run.node_start("fix", model="sonnet")
+    run.node_end("fix", cost_usd=0.5)
+    run.node_start("check")
+    run.node_end("check", ok=False, output="red")
+    run.node_start("fix", 2, model="sonnet")
+    model = _model(tmp_path)
+    model.refresh()
+    stages = model.snapshot(clock.now + 10)["stages"]["r"]  # type: ignore[index]
+    assert [(s["id"], s["state"], s["attempts"]) for s in stages] == [
+        ("fix", "running", 2),
+        ("check", "back", 1),
+        ("publish", "pending", 0),
+    ]
+    assert (stages[0]["label"], stages[0]["cost"], stages[1]["fails"]) == ("Fix", 0.5, 1)
+    assert stages[0]["ms"] > 10_000  # the attempt in flight counts up to now
+
+
+def test_a_run_waiting_for_quota_is_a_wait_not_a_failure(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("claude-max", "opus", exhaustion="window_exhausted", resets_at=T0 + 3000)
+    run._event("node", node="fix", attempt=1, state="start")
+    run._event("node", node="fix", attempt=1, state="waiting", until=T0 + 3000)
+    run.finish("waiting", "fix")
+    model = _model(tmp_path)
+    model.refresh()
+    snap = model.snapshot(clock.now)
+    assert snap["waitingRuns"] == [{"run": "r", "wakeAt": T0 + 3000, "plan": "claude-max", "node": "fix"}]
+    assert (snap["cards"][0]["lane"], snap["needRuns"]) == ("hold", [])  # type: ignore[index]
+    assert snap["stages"]["r"][0]["attempts"] == 0  # type: ignore[index]
+
+
+def test_a_held_landing_is_a_needs_you_item_with_its_github_address_until_github_says_merged(tmp_path: Path) -> None:
+    log = tmp_path / ".yose" / "land.jsonl"
+    log.parent.mkdir(parents=True)
+    rows: list[dict[str, object]] = [
+        {"at": T0, "state": "landed", "change": "#7", "head": "a" * 40, "sha": "b" * 40},
+        {"at": T0 + 1, "state": "held", "change": "#8", "head": "c" * 40, "reasons": ["touches runner config"]},
+        {"at": T0 + 2, "state": "red", "change": "#9", "head": "d" * 40, "detail": "3 tests failed"},
+        {"at": T0 + 3, "state": "landed", "change": "#6", "head": "e" * 40, "sha": "f" * 40},
+        {"at": T0 + 4, "state": "landed", "change": "undo ffffffffffff", "sha": "0" * 40},
+        {"at": T0 + 5, "state": "off", "change": "#10"},
+    ]
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    (tmp_path / "yose.toml").write_text('[land]\nenabled = true\ntarget = "main"\n', encoding="utf-8")
+    github: dict[str, object] = {"state": "open", "merged": False, "title": "Rename profile flag", "url": "https://github.com/o/r/pull/8"}
+    model = ReadModel(tmp_path, pulls=lambda number: github if number == 8 else None)
+    model.refresh()
+    snap = model.snapshot(T0 + 10)
+    landing = snap["landing"]
+    assert (landing["enabled"], landing["target"]) == (True, "main")  # type: ignore[index]
+    assert [(i["pr"], i["state"]) for i in landing["items"]] == [(6, "undone"), (9, "sent_back"), (8, "held"), (7, "landed")]  # type: ignore[index]
+    assert snap["questions"] == [
+        {
+            "id": "land-8",
+            "run": "",
+            "kind": "gate",
+            "prompt": "Rename profile flag waits for you to merge it on GitHub (touches runner config).",
+            "options": [],
+            "since": T0 + 1,
+            "url": "https://github.com/o/r/pull/8",
+        }
+    ]
+    with pytest.raises(IntentError):  # nothing in the factory lifts a hold: there is no intent to send
+        Inbox(tmp_path).submit({"run": "", "kind": "approve", "question": "land-8"}, model)
+
+    github["merged"], github["state"] = True, "closed"
+    model.refresh()
+    snap = model.snapshot(T0 + 20)
+    assert snap["questions"] == []
+    assert next(i for i in snap["landing"]["items"] if i["pr"] == 8)["state"] == "landed"  # type: ignore[index]
+
+
+def test_the_trials_of_a_case_are_listed_for_comparison(tmp_path: Path) -> None:
+    clock = Clock()
+    trials = tmp_path / ".yose" / "cases" / "abc123" / "trials"
+    trials.mkdir(parents=True)
+    (trials.parent / "case.json").write_text(json.dumps({"id": "abc123", "task": "Fix retry backoff\nmore"}), encoding="utf-8")
+    for number, ok in ((1, True), (2, False)):
+        (trials / f"{number:03d}.json").write_text("{}", encoding="utf-8")
+        run = FakeRun(tmp_path, f"case-abc123-t{number:03d}", clock=clock)
+        run.start("Fix retry backoff", f"slot-{number}", workflow=f"/w/flow-{number}.yaml", steps=["change", "verify"])
+        run.node_start("change", model="sonnet")
+        run.tokens("change", input_=1000, cached=0, output=10)
+        run.node_end("change", cost_usd=0.4)
+        run.node_start("verify")
+        run.node_end("verify", ok=ok)
+        run.finish("done" if ok else "failed", "" if ok else "verify")
+    model = _model(tmp_path)
+    model.refresh()
+    (case,) = model.snapshot(clock.now)["cases"]  # type: ignore[misc]
+    assert (case["caseId"], case["title"]) == ("abc123", "Fix retry backoff")
+    a, b = case["trials"]
+    assert (a["id"], a["n"], a["workflow"], a["outcome"], a["costUsd"], a["freshTokens"]) == (
+        "case-abc123-t001",
+        1,
+        "flow-1",
+        "landed",
+        0.4,
+        1000.0,
+    )
+    assert (b["outcome"], b["failedAt"], [s["state"] for s in b["stages"]]) == ("failed", "Verify", ["ok", "failed"])

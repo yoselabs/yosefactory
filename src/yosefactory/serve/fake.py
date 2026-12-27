@@ -54,8 +54,10 @@ class FakeRun:
         entry = Entry(self.run, fingerprint(stage, "v1", f"{self.run}-{self._n}"), value, self.clock())
         asyncio.run(self._journal.append(entry, guard=lambda: None))
 
-    def start(self, task: str, slot: str, *, budget_usd: float | None = None) -> None:
-        self.record.start(task=task, workflow="workflows/fake.yaml", base="origin/main", budget_usd=budget_usd)
+    def start(
+        self, task: str, slot: str, *, budget_usd: float | None = None, workflow: str = "workflows/fake.yaml", steps: Sequence[str] = ()
+    ) -> None:
+        self.record.start(task=task, workflow=workflow, base="origin/main", budget_usd=budget_usd, steps=steps)
         self._held = Leases(self.repo / ".yose" / "leases").try_claim(f"slot/{slot}", label=self.run)
         self._entry(SLOT_NODE, slot)
 
@@ -103,7 +105,7 @@ def lease_slots(repo: Path, names: Sequence[str]) -> Callable[[], Sequence[SlotR
 def _play(repo: Path, index: int, seconds: float) -> None:
     run = FakeRun(repo, f"demo-{index}")
     step = seconds / 8
-    run.start(f"Demo task {index}: tidy module {index}", f"slot-{index}", budget_usd=2.0)
+    run.start(f"Demo task {index}: tidy module {index}", f"slot-{index}", budget_usd=2.0, steps=["implement", "gate"])
     run.node_start("implement", model="sonnet")
     run.usage("claude" if index % 2 else "codex", "sonnet" if index % 2 else "gpt-5")
     for n in range(4):
