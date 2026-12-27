@@ -17,6 +17,8 @@ export interface SummaryInput {
   done?: { sec: number; costUsd: number | null };
   stopped?: { stage: string; reason: string };
   wait?: QuotaWait;
+  /** Leave the "now" clause out when a status sentence next to the line already says what is running. Default true. */
+  withNow?: boolean;
 }
 
 const dur = (s: number): string => (s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`);
@@ -60,8 +62,10 @@ export function summary(i: SummaryInput): string {
   if ((i.attempt ?? 1) > 1) clauses.push(`Attempt ${i.attempt}${i.maxAttempts ? ` of ${i.maxAttempts}` : ""}`);
   if (i.failedNode) clauses.push(`${i.failedNode} failed`);
   else if ((i.failedCommands ?? 0) >= 2) clauses.push(`${i.failedCommands} commands failed`);
-  const n = nowClause(i);
-  clauses.push(clauses.length === 0 ? n.charAt(0).toUpperCase() + n.slice(1) : n);
+  if (i.withNow !== false) {
+    const n = nowClause(i);
+    clauses.push(clauses.length === 0 ? n.charAt(0).toUpperCase() + n.slice(1) : n);
+  }
   return clauses.join(" · ");
 }
 

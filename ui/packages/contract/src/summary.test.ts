@@ -30,3 +30,8 @@ test("seen store keeps the last look per ticket; unseen counts newer attention o
   expect(unseen([{ kind: "failure", at: 40 }, { kind: "failure", at: 60 }, { kind: "question", at: 70 }], store.get("T-1"))).toEqual({ failures: 1, questions: 1 });
   expect(unseen(undefined, 0)).toEqual({ failures: 0, questions: 0 });
 });
+
+test("the now clause can be left out when a status sentence already says it", () => {
+  expect(summary({ ...base, attempt: 2, maxAttempts: 3, failedNode: "gate", withNow: false })).toBe("Attempt 2 of 3 · gate failed");
+  expect(summary({ ...base, withNow: false })).toBe("");
+});

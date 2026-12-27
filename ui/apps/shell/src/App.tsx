@@ -7,7 +7,7 @@ import { floor } from "@yose/floor";
 import "@yose/floor/src/floor.css";
 import { compare, type Compare } from "@yose/compare";
 import "@yose/compare/src/compare.css";
-import { health, needsYou, project, seenStore, summary, type JournalEntry, type RunCard, type RunControl, type Ticket } from "@yose/contract";
+import { floorCounts, health, needsYou, project, seenStore, summary, type JournalEntry, type RunCard, type RunControl, type Ticket } from "@yose/contract";
 import { inferKind } from "@yose/transcript";
 import { landing, type LandingState } from "@yose/landing";
 import "@yose/landing/src/landing.css";
@@ -51,13 +51,12 @@ const SWIM: Record<string, { id: string; title: string; note?: string }[]> = {
 };
 
 /** The right-hand side for one ticket: Work (what are we doing) first, Execution (what is the agent doing) second. */
-function TicketView({ card, tab, onTab, newSince, onControl }: { card: RunCard; tab: string; onTab: (t: string) => void; newSince?: number; onControl: (c: RunControl) => void }) {
+function TicketView({ card, tab, onTab, newSince }: { card: RunCard; tab: string; onTab: (t: string) => void; newSince?: number }) {
   const work = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const sum = useRef<HTMLDivElement>(null);
   const stg = useRef<HTMLDivElement>(null);
   const place = useRef<HTMLSpanElement>(null);
-  const [steer, setSteer] = useState("");
   const tr = useRef<HTMLDivElement>(null);
   const t = useRef<Transcript | null>(null);
   const [paused, setPaused] = useState(false);
@@ -103,11 +102,13 @@ function TicketView({ card, tab, onTab, newSince, onControl }: { card: RunCard; 
       const now = Date.now() / 1000;
       const h = health(st, now, { quietAfter: 6, stuckAfter: 15 });
       const r = st.running;
-      sum.current!.textContent = summary({
-        now, health: h, attempt: 2, maxAttempts: 3, failedNode: "gate",
+      const text = summary({
+        now, health: h, attempt: 2, maxAttempts: 3, failedNode: "gate", withNow: false,
         running: r ? { text: r.text, kind: inferKind(r.text), startedAt: r.startedAt } : undefined,
         silentFor: now - st.lastEventAt,
       });
+      sum.current!.textContent = text;
+      sum.current!.parentElement!.hidden = text === "" && !place.current?.childElementCount;
     };
     line();
     const tick = setInterval(() => { sb.tick(Date.now() / 1000); line(); }, 1000);
@@ -118,18 +119,6 @@ function TicketView({ card, tab, onTab, newSince, onControl }: { card: RunCard; 
     <>
     <div ref={bar} />
     <div className="summary"><span ref={sum} /><span ref={place} className="place" /></div>
-    {(card.lane === "run" || card.lane === "gate") && (
-      <details className="controls">
-        <summary>Steer this run</summary>
-        <div className="controls-row">
-          <button className="btn" onClick={() => onControl({ kind: "park", ticket: card.id })} title="Pause this run and free its slot">Park</button>
-          <button className="btn" onClick={() => { if (window.confirm(`Stop ${card.id}? The agent ends and the slot is released.`)) onControl({ kind: "stop", ticket: card.id }); }}>Stop</button>
-          <input className="steer" value={steer} placeholder="Tell the agent…" aria-label="tell the agent"
-            onChange={(e) => setSteer(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && steer.trim()) { onControl({ kind: "steer", ticket: card.id, text: steer.trim() }); setSteer(""); } }} />
-        </div>
-      </details>
-    )}
     <div ref={stg} />
     <Tabs.Root className="tabs inner" value={tab} onValueChange={(v) => onTab(String(v))}>
       <Tabs.List className="tablist">
@@ -139,7 +128,7 @@ function TicketView({ card, tab, onTab, newSince, onControl }: { card: RunCard; 
       <Tabs.Panel className="panel" value="work" keepMounted><div ref={work} /></Tabs.Panel>
       <Tabs.Panel className="panel" value="exec" keepMounted>
         <div ref={tr} />
-        <div className="bar demo">
+        {new URLSearchParams(location.search).has("demo") && <div className="bar demo">
           <span>demo controls</span>
           <button className="btn" onClick={() => { const p = !paused; t.current?.pause(p); setPaused(p); }}>{paused ? "resume feed" : "pause feed"}</button>
           <button className="btn" onClick={() => { silent.current = !silent.current; }}>simulate silence</button>
@@ -156,11 +145,28 @@ function TicketView({ card, tab, onTab, newSince, onControl }: { card: RunCard; 
               } catch { alert("That file is not a journal export."); }
             }} />
           </label>
-        </div>
+        </div>}
       </Tabs.Panel>
     </Tabs.Root>
     </>
   );
+}
+
+/** The factory's sign of life, visible on every tab: how many are working, stuck or waiting, and how long since anything moved. */
+function Alive() {
+  const c = floorCounts(slots);
+  const [last, setLast] = useState(Date.now() / 1000);
+  const [now, setNow] = useState(Date.now() / 1000);
+  useEffect(() => {
+    // demo: the factory's event stream is simulated; with a real server this is the newest event's time
+    const beat = setInterval(() => setLast(Date.now() / 1000), 3500);
+    const tick = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => { clearInterval(beat); clearInterval(tick); };
+  }, []);
+  const age = Math.max(0, Math.round(now - last));
+  const tone = c.stuck > 0 ? "bad" : age > 20 ? "warn" : "ok";
+  const bits = [`${c.running} working`, c.stuck ? `${c.stuck} stuck` : "", c.waiting ? `${c.waiting} waiting` : ""].filter(Boolean);
+  return <span className="alive" data-tone={tone} title="Everything the factory is doing right now"><i />{bits.join(" · ")} · last activity {age}s ago</span>;
 }
 
 function Cubes({ pick, notify }: { pick?: string; notify: Notify }) {
@@ -169,9 +175,10 @@ function Cubes({ pick, notify }: { pick?: string; notify: Notify }) {
   const [selected, setSelected] = useState<RunCard>(cards[0]);
   const [tab, setTab] = useState("work");
   const [mode, setMode] = useState("slots");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [lastSeen, setLastSeen] = useState(() => seen.get(cards[0].id));
   const [comparing, setComparing] = useState(false);
+  const ctl = (c: RunControl) => notify(`Sent: ${c.kind} ${c.ticket}${"text" in c ? ` "${c.text}"` : ""}. The runner does not take it yet.`);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("yose-drawer")) || 0);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
@@ -232,11 +239,29 @@ function Cubes({ pick, notify }: { pick?: string; notify: Notify }) {
       {open && (
       <section className="box drawer">
         <div className="grip" onPointerDown={drag} onDoubleClick={() => { setWidth(0); localStorage.removeItem("yose-drawer"); }} title="drag to resize, double-click to reset" />
-        <h2>{selected.id}{selected.id === "T-101" && <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setComparing(true)} title="Same ticket, two workflows, side by side">Compare trials</button>}<button className="btn" style={selected.id === "T-101" ? undefined : { marginLeft: "auto" }} onClick={() => setOpen(false)} aria-label="close drawer" title="close (Esc)">✕</button></h2>
-        <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} onControl={(c) => notify(`Sent: ${c.kind} ${c.ticket}${"text" in c ? ` "${c.text}"` : ""}. The runner does not take it yet.`)} />
+        <h2>{selected.id} <span className="ttl">{selected.title}</span><span className="grow" />{(selected.lane === "run" || selected.lane === "gate" || selected.id === "T-101") && <TicketMenu card={selected} onControl={ctl} onCompare={() => setComparing(true)} />}<button className="btn" onClick={() => setOpen(false)} aria-label="close drawer" title="close (Esc)">✕</button></h2>
+        <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} />
       </section>
       )}
     </div>
+  );
+}
+
+/** The ticket's less common actions, behind one menu so the drawer stays calm. They send intents; nothing changes until the runner reports it. */
+function TicketMenu({ card, onControl, onCompare }: { card: RunCard; onControl: (c: RunControl) => void; onCompare: () => void }) {
+  const [steer, setSteer] = useState("");
+  const live = card.lane === "run" || card.lane === "gate";
+  return (
+    <details className="menu">
+      <summary className="btn" aria-label="more actions">⋯</summary>
+      <div className="menu-pop">
+        {live && <button className="btn" onClick={() => onControl({ kind: "park", ticket: card.id })} title="Pause this run and free its slot">Park</button>}
+        {live && <button className="btn" onClick={() => { if (window.confirm(`Stop ${card.id}? The agent ends and the slot is released.`)) onControl({ kind: "stop", ticket: card.id }); }}>Stop</button>}
+        {live && <input className="steer" value={steer} placeholder="Tell the agent…" aria-label="tell the agent" onChange={(e) => setSteer(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && steer.trim()) { onControl({ kind: "steer", ticket: card.id, text: steer.trim() }); setSteer(""); } }} />}
+        {card.id === "T-101" && <button className="btn" onClick={onCompare} title="Same ticket, two workflows, side by side">Compare trials</button>}
+      </div>
+    </details>
   );
 }
 
@@ -301,7 +326,7 @@ function Floor({ onOpen }: { onOpen: (id: string) => void }) {
 function Capacity({ onOpen }: { onOpen: (id: string) => void }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => { capacity(el.current!, lanes, { onTicket: onOpen, waitingRuns }); }, []);
-  return <section className="box single"><h2>Capacity</h2><div ref={el} /></section>;
+  return <section className="box single"><h2>Plans</h2><div ref={el} /></section>;
 }
 
 function Cost() {
@@ -320,6 +345,7 @@ export function App() {
     <>
       <header>
         Yose factory
+        <Alive />
         <button className="btn need" onClick={() => setTop("hold")} title="Things waiting for you">🙋 {NEEDS.length} need you</button>
       </header>
       <Tabs.Root className="tabs" value={top} onValueChange={(v) => setTop(String(v))}>
@@ -328,15 +354,13 @@ export function App() {
           <Tabs.Tab className="tab" value="floor">Floor</Tabs.Tab>
           <Tabs.Tab className="tab" value="landing">Landing</Tabs.Tab>
           <Tabs.Tab className="tab" value="hold">Needs you ({NEEDS.length})</Tabs.Tab>
-          <Tabs.Tab className="tab" value="capacity">Capacity</Tabs.Tab>
-          <Tabs.Tab className="tab" value="cost">Cost</Tabs.Tab>
+          <Tabs.Tab className="tab" value="capacity">Budget</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel className="panel" value="board"><Cubes pick={pick} notify={notify} /></Tabs.Panel>
         <Tabs.Panel className="panel" value="floor"><Floor onOpen={open} /></Tabs.Panel>
         <Tabs.Panel className="panel" value="landing"><Landing notify={notify} /></Tabs.Panel>
         <Tabs.Panel className="panel" value="hold"><Hold /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="capacity"><Capacity onOpen={open} /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="cost"><Cost /></Tabs.Panel>
+        <Tabs.Panel className="panel" value="capacity"><Capacity onOpen={open} /><Cost /></Tabs.Panel>
       </Tabs.Root>
       {toast && <div className="toast" role="status">{toast}</div>}
     </>

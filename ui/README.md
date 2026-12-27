@@ -44,3 +44,12 @@ Only what the journal holds is shown: stages with their attempt number counted i
 Opens the UI on `.yose/events/<run>.jsonl` (written by the runner, yosefactory PR 44) and follows it as it grows: commands with time and result, tokens, cost, model. Anything the file does not report (context window, compactions) shows as `?`, never 0. Silence turns the run quiet after `--quiet` seconds and "maybe stuck" after `--stuck`; a command in flight gets more patience.
 
 `ui/tools/fake_run.py` writes a fake run with a silent stretch, and `node ui/tools/check_follow.cjs` (needs Playwright) follows it in a browser and prints the states seen: working, quiet, stuck, working.
+
+## Landing, plans, stages, compare, controls
+
+- `@yose/landing`: merge queue, held for approval (Approve / Keep held), sent back with reason, landed with Undo (draft PR 46 as the model). Intents only.
+- `@yose/stages`: the workflow's stages as chips above the drawer tabs, with the proof stage (fails before, passes after) and a filter of the execution list; `runPlace` is the direct/sandbox badge (PR 47, PR 48).
+- `@yose/compare`: one ticket, two workflow trials side by side with a shared scale, what differed, and a suggested winner (PR 42).
+- Waiting for quota (`QuotaWait`, `waitText`) and plans in policy order on the capacity view (PR 45).
+- Contract: `summary()` (one line: attempt, last failure, now), `seenStore()` and `unseen()` (the "new since you last looked" dot and divider), `RunControl` (stop, park, resume, retry, steer: intents only; the server carries them, the runner does not take them yet).
+- The header shows the factory's sign of life on every tab. In the demo its event stream is simulated.
