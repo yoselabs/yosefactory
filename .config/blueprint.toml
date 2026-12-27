@@ -1,3 +1,15 @@
 [settings]
 # Fresh-clone gate budget: 2x the 31 s measured on 2026-12-03 (blueprint gate.clean-clone).
 clean-clone-seconds = 62
+
+# The UI is its own code base: a pnpm workspace under ui/, built into ui/built and served by the Python server.
+[[module]]
+path = "ui"
+stack = "node"
+
+# The one contact between the two: the server's snapshot and event lines, which the UI reads through its contract package.
+[[edge]]
+from = "node"
+to = "python-uv"
+via = "ui/packages/contract/src/index.ts"
+reason = "the UI reads the snapshot and event lines that yosefactory.serve writes; the contract package names their shapes"

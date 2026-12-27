@@ -1,4 +1,4 @@
-# rendered by `blueprint gate render` sha256=4c1115be5bd9ef96: never edit
+# rendered by `blueprint gate render` sha256=bcf9b7784ab650cf: never edit
 # Rendered by `blueprint gate render` -- never edit. The files each gate step reads (gate-runner):
 # a step none of whose inputs changed is not started.
 # The repo's .config/gate-inputs.toml holds only its exceptions: a list there widens a step, `[narrow]` with a reason narrows it.
@@ -11,6 +11,8 @@ test = ["*"]
 stdlib-shadow = ["*.py", "*.config/stdlib-shadow/*"]
 dep-audit = ["*uv.lock", "*pyproject.toml", "*.config/dep-audit/*"]
 arch = ["*.py", "*.pyi", "*pyproject.toml", "*uv.lock", "*.importlinter"]
+scripts = ["*.sh", "*.shellcheckrc"]
+"ui::dep-audit" = ["ui/pnpm-lock.yaml", "ui/package.json", "ui/pnpm-workspace.yaml", "ui/.npmrc", "*.config/dep-audit/*", "mise.*", "*config/mise.*"]
 size = ["*.py", "*pyproject.toml"]
 
 [wide]

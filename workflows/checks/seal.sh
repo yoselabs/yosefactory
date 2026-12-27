@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # seal <run>: start from a clean slot on the run's own branch and record the base commit every later proof is measured against.
+set -euo pipefail
 NODE=seal
 . "$(dirname "$0")/lib.sh"
 exclude="$(git rev-parse --git-common-dir)/info/exclude"

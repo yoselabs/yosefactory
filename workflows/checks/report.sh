@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # report <run> <max words>: nothing in the tree changed and the report's citations hold at the base commit. Then the report alone is committed.
+set -euo pipefail
 NODE=report_check
 . "$(dirname "$0")/lib.sh"
 run="$1" max="$2" base="$(receipt base)" kept="docs/investigations/$1.md"

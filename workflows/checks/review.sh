@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # review: the reviewer changed nothing, and what it found is printed in the pull request. It is advisory: a verdict never fails this
 # check and never sends work back. A review that is missing or about another tree is asked for once more, then reported as unavailable.
+set -euo pipefail
 NODE=review_check
 . "$(dirname "$0")/lib.sh"
 [ -z "$(git status --porcelain)" ] || die "the reviewer must not change the tree; put every file back as it was" "$(git status --porcelain)"

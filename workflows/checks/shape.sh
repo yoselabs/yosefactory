@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # shape <run>: only docs/intake/<run>/ changed, the stored message is untouched and the shape gate finds nothing wrong with the record.
 # Then the intake folder alone is committed. A ticket held behind a question passes: the question goes into the pull request.
+set -euo pipefail
 NODE=shape_check
 . "$(dirname "$0")/lib.sh"
 run="$1" base="$(receipt base)" kept="docs/intake/$1" here="$(cd "$(dirname "$0")" && pwd)"
