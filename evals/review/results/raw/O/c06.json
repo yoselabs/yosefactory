@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The change does what the ticket asks: Context and session_id are gone, the description asks for self-contained reports, the session-id test is replaced by a stricter exact-attribute check, and a direct-call test is added. Only a documentation nit remains.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/mcp-feedback/pyproject.toml",
+      "line": 25,
+      "what": "The new comment cites a 'design D5 addendum' for dropping Context, but no such addendum exists in the design document. A reader who follows the reference finds D5 still stating that ctx.session_id is attached to every report, the opposite of the new behaviour.",
+      "evidence": "Read openspec/changes/add-mcp-feedback-package/design.md section D5 ('Correlation: session_id only, explicitly a stopgap'): it has no addendum and runs straight into D6. The spec in the same folder (specs/mcp-feedback-tool/spec.md line 55) also still says the tool SHALL attach session_id. Neither file is in the diff."
+    }
+  ]
+}

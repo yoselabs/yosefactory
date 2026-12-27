@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "verify() looks for summary.json directly in gate-logs, while the repo's own documentation places it in a per-run subdirectory, and it discards the gate's exit code, so a gate that fails outside its steps can be reported green.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 95,
+      "what": "verify() reads only <git-dir>/gate-logs/summary.json, but the repo documents the gate-runner layout as .git/gate-logs/<run>/summary.json. With that layout an ordinary run, green or red, finds no file at the fixed path and raises VerifyError('the gate left no new summary'), so neither a verdict nor failure feedback is ever returned. It should locate the summary.json written by this run in its run directory.",
+      "evidence": "skills/yose-run/SKILL.md: 'read `.git/gate-logs/<run>/summary.json`'. The summary carries a 'run' id, and the ticket says 'under the git dir's gate-logs'. The tests create the flat file themselves, so they do not confirm the real layout. The gate_runner source is not in the tree, so whether it also leaves a top-level copy could not be checked."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 97,
+      "what": "The exit code from spawn() is discarded and ok is just state == 'ok'. The summary is written by the `steps` recipe, but `just check` runs `check-extra` and `gate_runner passed` after it. If all steps pass and a repo's check-extra then fails, `just check` exits non-zero while summary.json says ok, and verify() reports green. Green should also require exit code 0 (a non-zero exit with an ok summary should be red or an error).",
+      "evidence": ".config/blueprint/base.just: `check: gate-start beads-lint (steps ...) check-extra` followed by `uv run python -m gate_runner passed --gate check`, with check-extra documented as the repo's extension point. verify.py calls `spawn(GATE, repo)` without using the return value. The ticket requires green 'only when the gate as a whole passed'."
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "summary": "The four encoder changes (presence, pre-encoded string, non-tabular shape, union of columns) match the changelog, are covered by new tests, and I found no caller they break from reading the code (nothing was executed).",
+  "findings": []
+}

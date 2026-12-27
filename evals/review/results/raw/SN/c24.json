@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The diff coherently removes the workflow `trigger` field and computes who starts a workflow from actor, schedule, event and caller links; the repo knowledge base and fixtures I read remain consistent with the new rule. The only defect found is a broken sentence in the README.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "README.md",
+      "line": 183,
+      "what": "Removing the scheduled-workflow example also removed the verb of the sentence. It now reads \"So an attribute of type `one` its `of`, and an effect's `do` names what its `on` may be\", so a reader is not told that an attribute of type `one` names its `of`. It should read \"So an attribute of type `one` names its `of`, ...\".",
+      "evidence": "README.md lines 183-184 in the changed tree; the removed text \"a workflow with `trigger: schedule` names its `schedule`,\" carried the only \"names\" that the next clause relied on."
+    }
+  ]
+}

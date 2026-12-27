@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The hard-coded SECTIONS list is gone and the area page and tile counts follow the groups declared in ontology.yml, with the area kind left out and a per-kind fallback when no groups are declared. Two minor points: the new test's order assertion can never fail, so the claimed group-order test does not test order, and entries of a kind in no declared group are silently left off the page.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_view.py",
+      "line": 109,
+      "what": "The author claims a test for the group order, but the order assertion is always true. `shown` is built by iterating `groups` in declared order and only filtering on presence in the page, so it is already sorted by `groups.index` wherever the headings appear. If `sections()` returned the groups reversed, or a heading were printed twice in an area, the test would still pass. The test should compare the positions of the headings within one area's section.",
+      "evidence": "Lines 107-109: `groups = list(...declared.groups)`; `shown = [group for group in groups if f\"<h3>{group} <small>\" in page]`; `assert shown and shown == sorted(shown, key=groups.index)`. Only `assert shown` and the `<h4>workflow</h4>` / no `Workflows` checks on line 110 can fail. The no-groups fallback, the group count and the tile order have no test either. Reading the code shows the order itself is correct, and no existing test was loosened."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/view.py",
+      "line": 28,
+      "what": "When the ontology declares groups but a standalone kind is in none of them (for example a new `kinds/metric.yml` added without editing `groups:`), that kind's entries appear neither on the area page nor in the tile counts, with no notice. The ticket does not say what to do with such kinds, and the shipped ontology has none, so this only affects a changed ontology. `ogy kinds --map` prints them under \"in no group\".",
+      "evidence": "`sections()` returns only the kinds in `declared.groups`, and both `area()` and `order` in `render()` use only that. The `group_problems` docstring in src/ogy/declared.py says a kind in no group is allowed to load and is printed apart by the map; `_groups` in src/ogy/kindmap.py does so with `ungrouped(...)`. In the shipped ontology.yml all 17 non-inline kinds are in a group."
+    }
+  ]
+}

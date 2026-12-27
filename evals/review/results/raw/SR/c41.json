@@ -1,0 +1,30 @@
+{
+  "verdict": "approve",
+  "summary": "verify() snapshots HEAD and a hash of `git diff HEAD` before and after the gate and raises VerifyError when they differ, as the ticket asks, with a test that modifies a tracked file; the 12 relevant tests pass. Only minor points remain.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 95,
+      "what": "_snapshot ignores git failures (check=False, return code never read). In a repo with no commits yet, a file is staged and the gate rewrites it: `git diff HEAD` fails both times with empty stdout, the two snapshots are equal, and the result is returned instead of VerifyError.",
+      "evidence": "Lines 95-97: both subprocess calls use check=False and only stdout is used; with an unborn HEAD, `git diff HEAD` exits non-zero and prints nothing to stdout."
+    },
+    {
+      "severity": "minor",
+      "kind": "out-of-scope",
+      "file": "src/yosefactory/verify.py",
+      "line": 17,
+      "what": "The module constant GATE was renamed to GATE_ARGV, which the ticket does not call for. The test import and assertion were updated to match, and behaviour is unchanged.",
+      "evidence": "Diff hunk `-GATE = ...` / `+GATE_ARGV = ...`; grep for the word GATE in the repo found no remaining users."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_verify.py",
+      "line": 113,
+      "what": "The test is named for HEAD moving, but the spawned gate only rewrites a.txt and HEAD stays put. The HEAD half of the snapshot has no test (for example a gate that commits, leaving `git diff HEAD` empty before and after).",
+      "evidence": "The spawn function in the new test only writes a.txt and summary.json; no commit or checkout."
+    }
+  ]
+}

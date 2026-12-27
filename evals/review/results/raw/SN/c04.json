@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The bounded-wait change to _wait matches its changelog line, but the diff also silently raises capture()'s default drain from 2 s to 5 s, a behaviour change unrelated to deadline handling.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "packages/stream-proc/src/stream_proc/capture.py",
+      "line": 63,
+      "what": "The default of capture(drain=) changed from 2.0 to 5.0, unrelated to the deadline fix. For capture(['sh','-c','sleep 30 & echo hi'], timeout=20), or any child that leaves a process holding a pipe, the result now arrives after about 5 s instead of 2 s. This applies to every caller that relies on the default (gate-runner git calls, any-agent version and auth probes, and others). It also reverses the choice recorded in CHANGELOG 0.13.0 (drain 5.0 -> 2.0), while the new 0.20.1 entry does not mention it and says there is no API change. README.md still documents drain=2.0. The default should stay 2.0, or the change should be made and documented on purpose.",
+      "evidence": "Patch hunk at capture.py:63 (`drain: float = 2.0` -> `5.0`); packages/stream-proc/README.md:69 says `drain=2.0`; CHANGELOG.md:30 records 5.0 -> 2.0; the grep for capture callers shows production calls that do not pass drain."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/stream-proc/src/stream_proc/runner.py",
+      "line": 80,
+      "what": "After a wait slice times out, the loop checks stop without polling the child. If the child exits normally just after the slice expires and the stop event is set before the check, run() reports timed_out='stopped' and runs stop_tree on an already finished child. The old loop polled first and reported a normal exit. The docstring says an already exited child succeeds.",
+      "evidence": "runner.py:71-90: p.poll() runs only once, before the loop. Each later iteration checks the deadlines and stop.is_set() before p.wait()."
+    }
+  ]
+}

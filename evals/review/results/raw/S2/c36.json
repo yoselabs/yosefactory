@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The reason-only skip works only for cited entries that the answer event recorded in `before`, that is, those it wrote or held. Adding, changing or removing `because` on any other dependency, or on an entry the answer created, still reopens the answered card.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/ogy/review_history.py",
+      "line": 141,
+      "what": "reason_only_change takes the reviewed form only from event.child(\"before\"), which lists just the answer's transition targets (the decision plus the chosen option's set targets, and held targets). A dependency cited only through `uses`, `applies_to`, an unchosen option's `sets`, `accepts` or a delegate condition is not there. So `image` is not a string, the helper returns False, and the card reopens. Example: decision/policy has `uses: [parameter/limit]` and is answered; adding `because: [pain/need]` to parameter/limit reports 'parameter/limit changed since <answer>'. The same happens for an entry the answer's sets created, whose before image is None. The card should stay closed in all these cases.",
+      "evidence": "transitions.answer_transition returns targets {decision, *incoming} (plus prior or held targets). answers.answer_data builds `before` only from those. review_dependencies.relevant_targets puts applies_to, uses, delegate reads, accepts calls and all options' sets into the receipt targets. The added test covers only parameter/duration, which is a set target of the chosen option and present in `before`."
+    }
+  ]
+}

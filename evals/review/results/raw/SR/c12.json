@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The readiness marker is shared by every slot in the pool, so only the first slot is bootstrapped for a given set of inputs. A failed bootstrap also keeps the previous marker, so a slot can later be treated as ready.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 52,
+      "what": "The marker is lease.path.parent / \"bootstrap.ready\". Pool slots are siblings under .yose/slots, so all slots share one file. After prepare(slot-1) succeeds, prepare(slot-2) with the same uv.lock and justfile returns False and slot-2 is never bootstrapped, although the ticket requires once per slot. A removed and recreated slot also inherits the old marker. The marker should be kept per slot, somewhere that does not make the slot count as dirty. The tests only use one slot.",
+      "evidence": "Pool.ensure in slots.py creates self._root / \"slot-N\". A script with two sibling slot directories holding identical inputs printed: s1 True, s2 False."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 57,
+      "what": "A failed bootstrap leaves an earlier success marker in place. Bootstrap succeeds with inputs A, then fails with inputs B (for example on another base, possibly after partly changing the environment). When the slot returns to A, prepare returns False and the half-bootstrapped slot is used as ready. The ticket says a failure leaves the slot unready, so the marker should be removed before running.",
+      "evidence": "A script ran success with uv.lock=A, then failure with B, then prepare with A again: it returned False. The failure test only covers a slot that never had a marker."
+    }
+  ]
+}

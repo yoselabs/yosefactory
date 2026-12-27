@@ -1,0 +1,62 @@
+{
+  "verdict": "request_changes",
+  "summary": "The 7 tests pass, but retries show nodes stale outputs, a recovered run still names a failed node, and resume can skip an attempt that never ran. Stuck detection, retry budgets and resuming slot state are also wrong.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/runner.py",
+      "line": 133,
+      "what": "Jumping back to the goto node does not remove the outputs of the nodes about to be redone. In plan -> impl -> chk(goto impl), when chk fails once, impl attempt 2 receives outputs['impl']='impl#1', which is what the redone attempt produced. The ticket says rerun nodes must see only outputs that are still current. The outputs of the goto node and everything after it should be dropped.",
+      "evidence": "A script with fake executors showed: ('impl', 2, 'chk#1', {'plan': 'plan#1', 'impl': 'impl#1'}). Nothing in _loop ever deletes from outputs."
+    },
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 126,
+      "what": "failed_node is set on the first failure and never cleared when the retry succeeds. An ordinary run where chk fails once and then passes returns state='done' with failed_node='chk'. The ticket requires it to be empty when the run ends done.",
+      "evidence": "The script returned RunResult(state='done', ..., failed_node='chk'). The retry test checks only state and calls."
+    },
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 113,
+      "what": "The fingerprint records only attempt > 1, so attempts 2 and 3 with the same outputs and feedback collide (for example retry feedback: none). With impl -> chk(max 3, goto impl, feedback none, stop_if_same false), kill the run during impl attempt 3 and resume. Attempt 2's journal entries are replayed as attempt 3, impl attempt 3 is never run, and the run ends 'failed' with ran=(). An uninterrupted run would have run it and passed. The attempt number should be part of the key.",
+      "evidence": "Reproduced: the first run died after [impl1, chk1, impl2, chk2, impl3 (raised)]. The resume returned RunResult(state='failed', ran=(), failed_node='chk') with no executor calls."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 127,
+      "what": "The identical-failure check runs only while retries remain (attempt < max_tries). With retry {max: 1} and the gate returning 'red' twice, the run ends 'failed' instead of 'stuck'. The same happens on the last attempt for any max. The ticket says two identical failures in a row stop the run as stuck.",
+      "evidence": "A script with max 1 and the same output on both failures printed state 'failed'."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 128,
+      "what": "last_failure is not cleared when the node succeeds, so failures that are not consecutive count as 'in a row'. lint fails 'red', passes on attempt 2, a later chk sends the run back to impl, and lint fails 'red' on attempt 3. The run is declared stuck even though lint passed in between.",
+      "evidence": "Reproduced with impl -> lint(goto impl) -> chk(goto impl): state='stuck' after lint fail, pass, fail."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 127,
+      "what": "The retry budget is compared with the total number of visits to a node, including successful runs forced by another node's retry. In impl -> lint(max 1, goto impl) -> chk(max 1, goto impl), lint passes, chk fails, impl is redone, and lint then fails for the first time as attempt 2. 2 < 2 is false, so the run fails without ever using lint's retry.",
+      "evidence": "The script returned state='failed' after [impl1, lint1, chk1, impl2, lint2]."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 116,
+      "what": "Resume replays journaled outputs but not the slot's contents. acquire() leases another clean slot, or hard-resets one to base, so work done by finished nodes is absent. impl writes work.txt and the process dies in chk. On resume impl is not rerun, chk runs in a tree without work.txt, and the run can report done against untouched base. If the only slot was left dirty, resume instead raises NoFreeSlotError. The ticket asks to resume exactly where the dead run stopped.",
+      "evidence": "Reproduced with a real Pool of 2 slots: on resume it printed 'chk in slot-2 work.txt exists: False' and returned state='done'."
+    }
+  ]
+}

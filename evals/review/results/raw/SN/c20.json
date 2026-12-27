@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The new config= option on push and fetch is wired through correctly, but the README also says lfs_push and lfs_fetch accept it, and they do not.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/git-porcelain/README.md",
+      "line": 40,
+      "what": "The README says \"same on lfs_push/lfs_fetch\" for config=, but neither function takes it. A caller who follows the docs, e.g. git.lfs_push(repo, \"origin\", \"main\", config={\"core.hooksPath\": \"/dev/null\"}), gets TypeError: unexpected keyword argument 'config'. Either both functions should accept config and pass it to _remote, or the sentence should be removed.",
+      "evidence": "packages/git-porcelain/src/git_porcelain/lfs.py:87-95 defines lfs_push(repo, remote, ref, *, timeout=600) and lfs_fetch(repo, remote, ref, *, timeout=600), both calling _remote without config. git status shows lfs.py is not modified."
+    }
+  ]
+}

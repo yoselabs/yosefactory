@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The reason-changed rows and the exclusion of reopened cards from `settled` in `ogy check` behave as the module and tests describe on the inputs traced. One minor inconsistency remains with the work counts shown by the other caller of `computed_work`.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/show/show_views.py",
+      "line": 30,
+      "what": "The opening context view calls `computed_work` without `reopened`, so its counts disagree with `ogy check`. After cause=five, reader=yes, cause=three (the scenario in test_check_does_not_call_settled_a_card_review_reopened), `check` counts `reader` as to ask, while the context view still counts it as settled and omits the `#reopened` item from to ask. The reason-changed rows do appear there, so only the reopened half is missing.",
+      "evidence": "context_view calls computed_work(snapshot, check(snapshot)).counts_line(), so reopened defaults to () in src/ogy/check/work.py:202. Only src/ogy/adapters/cli_check.py:65 passes changed_cards(snapshot)."
+    }
+  ]
+}

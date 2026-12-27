@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The new any_proc.cpus module does everything the ticket and the claim state, with tests covering v1, v2, rounding, the no-quota cases, the affinity fallback and the CGROUP_DIR default. One minor robustness gap on undecodable cgroup v1 files.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-proc/src/any_proc/cpus.py",
+      "line": 43,
+      "what": "If a v1 cpu.cfs_quota_us or cpu.cfs_period_us file holds bytes that are not valid UTF-8 (e.g. b'\\xff'), cgroup_quota raises UnicodeDecodeError instead of returning None as for other unreadable content. The kernel never writes such content, so this needs absurd input.",
+      "evidence": "By reading: the v1 loop catches only OSError around read_text(encoding='utf-8'), and UnicodeDecodeError is a ValueError. The v2 branch catches (OSError, ValueError), so the same bytes in cpu.max are handled."
+    }
+  ]
+}

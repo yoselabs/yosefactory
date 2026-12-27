@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The ledger, verdicts and pricing are in place and the 23 package tests pass, but a caller-supplied cached-token rate of zero is silently replaced by the full input rate.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-budget/src/any_budget/__init__.py",
+      "line": 74,
+      "what": "`cached_rate = self.cached or self.input` treats Decimal(0) as no cached rate. With Rates(input=3, output=15, cached=0), which the constructor accepts, price(input=1_000_000, output=0, cached=1_000_000) returns 3 instead of 0, so free cached tokens are billed at the input rate and can trip a ceiling falsely. The fallback should apply only when `self.cached is None`.",
+      "evidence": "Ran that call against the change and it printed 3. The ticket says the input rate applies only without a cached rate."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-budget/src/any_budget/__init__.py",
+      "line": 98,
+      "what": "Row.from_json accepts amounts that record() refuses, such as 'NaN' or a negative value, from a damaged or hand-edited store. A rebuilt Budget with a 'NaN' row raises decimal.InvalidOperation from admit(); a negative row lowers the run's spend.",
+      "evidence": "Ran Row.from_json with amount 'NaN', then Budget(Ceiling(run=1), ..., [row]).admit('r'), which raised InvalidOperation. from_json checks no amount value."
+    }
+  ]
+}

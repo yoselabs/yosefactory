@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "On real gate-runner output a red gate returns no failed steps and an empty report, because gate-runner records \"FAIL\" and the code matches \"fail\". A gate that fails after its steps pass is also reported green. The 4 tests pass only because their fixture uses an invented lowercase status.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 48,
+      "what": "`failed` keeps only steps with status == \"fail\", but gate-runner records a failed step as \"FAIL\". For any ordinary red gate, `result.failed` is () and `failure_report()` returns '', so the next attempt gets no step, reason or log tail. tests/test_verify.py (line 22) hard-codes \"fail\", which hides this.",
+      "evidence": "Ran the real `python -m gate_runner steps` with a stub runner (one passing step, one failing) and passed it through verify(). summary.json had \"status\": \"FAIL\" for the bad step; the result was ok=False, state='FAIL (exit 1)', failed=(), report=''."
+    },
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 97,
+      "what": "The exit code of `uv run just check` is discarded, and `ok` depends only on the state written by `gate-runner steps`. The `check` recipe runs more after the steps (`check-extra`, then `gate_runner passed`). If all steps pass and `check-extra` fails, just exits non-zero but summary.json still says \"ok\", so verify() reports green although the gate as a whole failed. A non-zero exit should not yield ok=True.",
+      "evidence": ".config/blueprint/base.just: `check: gate-start beads-lint (steps ...) check-extra` followed by `gate_runner passed`; `check-extra` is the documented extension point for one more step. Ran verify() with a spawn that ran real passing steps and then returned 1: ok=True, state='ok'."
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The injected circuit breaker never sees a failure, because every timeout, connection error, proxy error and bad status is turned into a normal return inside the `async with breaker` block. A failing host is therefore never taken out of service, which the ticket explicitly asks for.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 146,
+      "what": "The breaker cannot trip. With breaker=<purgatory breaker> and a host where every GET times out, raises a connection or proxy error, or returns 503, `_do()` catches the exception (or maps the status) and returns a FetchOutcome. `async with breaker` then exits cleanly and the breaker records a success on every call. The host is never taken out of service, and earlier failure counts may be reset. The failure should reach the breaker's `__aexit__`, for example by raising inside the context and converting to an outcome outside it.",
+      "evidence": "fetch.py lines 116-123 return `_failure(...)` for ce.Timeout and ce.RequestException, and lines 138-145 return normally for any status. Lines 145-147 are `async with breaker: return await _do()`. The tests only cover a breaker that is entered successfully or raises on entry; none checks that a failed fetch is reported to it."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 127,
+      "what": "`response_headers = dict(response.headers)` keeps Set-Cookie, and FetchOutcome is a dataclass with the default repr. When a server sets or refreshes a session cookie (`Set-Cookie: sid=SECRET`), logging the outcome prints the cookie value.",
+      "evidence": "models.py FetchOutcome does not exclude or redact `headers` in its repr. `test_cookies_not_in_outcome_diagnostic_repr` uses a fake response with only content-type, so the sent cookie could never appear and the test does not exercise this."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 128,
+      "what": "Any 304 is reported as verdict=ok with conditional_hit=True and an empty body, even when no conditional headers were sent (conditional_extras=None). A caller with no cached body then treats an empty response as a successful cache hit. The docstring and the models say this applies only to a 304 answering conditional headers.",
+      "evidence": "`if response.status_code == 304:` does not check `conditional_extras` or the request headers."
+    }
+  ]
+}

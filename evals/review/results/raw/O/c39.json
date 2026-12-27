@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "summary": "The split is complete and behaviour-preserving: flags_of(fn) keeps the JSON-flag default, choice_flags_of(fn) does what choices=True did, VerbCli uses the latter in both places, and no compatibility parameter remains. The test keeps both original assertions, and the README, changelog, allowlist row and triage row are updated as asked.",
+  "findings": []
+}

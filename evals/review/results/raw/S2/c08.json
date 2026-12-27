@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The per-removal legal_returns fix and the parametrized null/set_by test do what the ticket asks. The diff also raises the repository-wide complexity limit in pyproject.toml, which the ticket does not call for and the claim does not mention.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 223,
+      "what": "[tool.ruff.lint.mccabe] max-complexity is raised from 12 to 15, loosening a check for the whole repository: any function with complexity 13-15 now passes lint. The limit should stay at 12.",
+      "evidence": "The diff hunk in pyproject.toml is a change to a check setting, not package metadata or a version bump. The source changes do not need it: history.py only moves the legal_returns call into the inner loop (no new branch), and the new legal_returns is a single set comprehension. Neither the ticket nor the author's claim mentions it."
+    }
+  ]
+}

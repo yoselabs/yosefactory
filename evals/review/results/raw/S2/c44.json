@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "Locking, the shared phase stack, restore and `started` work as asked, but an infinite `elapsed` is accepted although the ticket says anything that is not a real duration must raise ValueError. README.md and CONTRACT.md also still describe the old single-threaded behaviour.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-clock/src/any_clock/clock.py",
+      "line": 43,
+      "what": "`PhaseClock(now, elapsed=float(\"inf\"))` is accepted instead of raising ValueError. `started` is then -inf, `wall()` and the root total are inf, and `book(\"wait\", float(\"inf\"))` sets root to inf - inf = nan, so totals no longer sum to `wall()`. The check should also require a finite value.",
+      "evidence": "The guard is only `if not elapsed >= 0`, and `inf >= 0` is True. It then does `self._t0 = start - elapsed` and `self._totals = {root: elapsed}`. The invalid-value test is parametrized only with -1.0 and nan."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/any-clock/CONTRACT.md",
+      "line": 11,
+      "what": "CONTRACT.md still says `phase()` or `book()` from another thread raises RuntimeError, and README.md line 32 says the same. Neither file, including its constructor signature, mentions `elapsed=` or `started`. A caller reading the contract gets the opposite of the actual threading behaviour.",
+      "evidence": "Read CONTRACT.md lines 5 and 11 and README.md lines 20 and 32. Neither file is in the diff."
+    }
+  ]
+}

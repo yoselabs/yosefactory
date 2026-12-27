@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The executor is wired in, but a failed run with long text loses the state and reason from its output, and the prompt includes outputs of nodes the node does not depend on. Both contradict explicit ticket requirements.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/agent.py",
+      "line": 46,
+      "what": "On failure the code builds f\"{state}: {reason} {text}\" and keeps the LAST 4000 characters. If the run fails with 4000 or more characters of answer text, the state and reason at the front are cut off, so the output and the retry feedback are only the tail of the text and do not say why the run failed. The ticket requires the output to begin with state and reason, followed by as much text as fits: keep the header and truncate only the text.",
+      "evidence": "Line 46: f\"{result.outcome.state}: {result.outcome.reason} {text}\"[-_TAIL:] slices from the end of the combined string, header included."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/agent.py",
+      "line": 29,
+      "what": "compose() adds every entry of ctx.outputs and never looks at node.depends_on. In a workflow where an agent node runs after nodes it does not depend on (a sibling branch, or an earlier step further up the chain), their outputs are put in its prompt. After a retry jumps back, the node's own earlier output and those of later nodes can also appear. The ticket asks for the outputs of the nodes this node depends on.",
+      "evidence": "Line 29 iterates ctx.outputs.items() unfiltered. runner.py _loop passes dict(outputs), which holds every node that has succeeded so far and is not cleared when i goes back to step.back_to. Workflows declare depends_on (workflows/first-ogy-run.yaml, tests/test_runner.py)."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_agent.py",
+      "line": 82,
+      "what": "test_a_run_that_dies_is_not_ok_and_says_why only asserts that the output is non-empty. It does not check that the output begins with the state and reason, or the long-text case, so the truncation defect passes.",
+      "evidence": "The last assertion is `assert outcome.output`."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The refusals of abbreviations and repeated single-value flags work, but an existing, unrelated lenient-parsing test was deleted although it still passes with the change. The verbs package also still documents that the first of a repeated shared option wins.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "packages/verb-cli/tests/test_lenient.py",
+      "line": 95,
+      "what": "test_a_number_for_a_str_or_list_flag_stays_the_word was deleted. It pinned that `pick --version 2024` (or `true`) on a `str | list[str]` flag stays the string under lenient parsing. It gives the flag once and involves no abbreviation, so the ticket does not call for removing it, and the author's claim does not mention it.",
+      "evidence": "The diff removes the whole test. On the changed code the same calls still return {'version': '2024'} and {'version': 'true'}, so it would still pass. The behaviour lives in _is_text in lenient.py, and a grep of the tests found no other use of '2024' with such a flag."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/verbs/src/verbs/_app.py",
+      "line": 365,
+      "what": "The docstring of the CLI builder still says a shared option given twice means the first wins, and packages/verbs/README.md line 97 states the same rule and cites the pinned test that this change replaced. `--repo first where --repo later` now exits 2.",
+      "evidence": "Read both lines. test_a_shared_option_given_twice_is_refused passes and asserts exit 2 with '--repo was given twice'."
+    }
+  ]
+}

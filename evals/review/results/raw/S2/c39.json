@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "summary": "The split is complete: flags_of and choice_flags_of reproduce the old False and True paths, VerbCli uses choice_flags_of for both shared and verb specs, and the test, README, changelog, allowlist row and triage row are all updated. A search of the tree's Python, Markdown and TOML files found no remaining caller passing choices= to flags_of; no tests were run, as instructed.",
+  "findings": []
+}

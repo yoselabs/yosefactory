@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The module reads the gate result from <git-dir>/gate-logs/summary.json, but the repository's own documentation places it at .git/gate-logs/<run>/summary.json, and the tests only confirm the path the code assumes. Confirm the real gate-runner layout before merging; its source was not readable in this review.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 101,
+      "what": "verify() looks only at <git-dir>/gate-logs/summary.json. With the documented per-run layout (.git/gate-logs/<run>/summary.json), an ordinary `uv run just check`, passing or failing, leaves nothing at that path, so every call raises VerifyError('the gate left no new summary'). The newest run's summary should be located and read. This rests on the repository's documentation; if gate-runner also writes a top-level summary.json, the finding does not apply.",
+      "evidence": "skills/yose-run/SKILL.md:15 says to read `.git/gate-logs/<run>/summary.json`. verify.py:85 and :101 build <git-dir>/gate-logs/summary.json with no run component. tests/test_verify.py writes the fake summary to that same assumed path, so it cannot detect a mismatch. No other file in the tree shows the layout, and nothing was executed."
+    }
+  ]
+}

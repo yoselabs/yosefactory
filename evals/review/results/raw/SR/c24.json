@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The computed-start logic does what the ticket asks and the full suite (368 tests) and `ogy check` pass, but the shared test helper now hides every `orphan` finding by default, which loosens the assertions of existing tests.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "tests/conftest.py",
+      "line": 62,
+      "what": "Kb.findings() now drops Problem.ORPHAN unless a test passes started=True, so every existing `findings() == set()` or exact-set assertion ignores orphans. A regression that wrongly reports a workflow as an orphan passes all of them; only the few tests that ask for orphans would notice. The small workflows that are now unstarted could instead have been given a root (a schedule or an actor step).",
+      "evidence": "Read the helper diff. With the suppression turned off by a temporary monkeypatch, 7 tests in tests/test_v5_check.py fail on ORPHAN findings (e.g. test_cases_are_ordered_by_data, test_guard_else_reaches_an_end, test_calling_step_covers_every_callee_end)."
+    },
+    {
+      "severity": "minor",
+      "kind": "out-of-scope",
+      "file": "docs/kb/software/ontology/decision/trigger-computed.yml",
+      "line": 17,
+      "what": "The change adds a decision and a rule the ticket does not ask for, including an answer attributed to the owner (`from: human`, said 'Yes, drop trigger', dated 2026-11-19). The merger should confirm the owner really said this; AGENTS.md says never to answer for the owner.",
+      "evidence": "Both files are untracked additions in git status. The ticket only asks to remove `trigger:` from the knowledge base; nothing in it or the author's claim mentions recording a decision."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "README.md",
+      "line": 183,
+      "what": "Removing the schedule example also removed the verb: the sentence now reads 'So an attribute of type `one` its `of`, and an effect's `do` names what its `on` may be', which is broken.",
+      "evidence": "README diff: the deleted clause 'a workflow with `trigger: schedule` names its `schedule`' carried the verb 'names' for the next clause."
+    }
+  ]
+}

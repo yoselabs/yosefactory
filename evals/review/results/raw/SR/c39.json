@@ -1,0 +1,1 @@
+{"verdict": "approve", "summary": "The split is complete: flags_of keeps the old default, choice_flags_of does what choices=True did, VerbCli uses it, and the test, README, changelog, allowlist row and triage row are updated. The verb-cli tests (26) and tests/test_arch_bool_modes.py (5) pass, and no remaining caller of choices= was found.", "findings": []}

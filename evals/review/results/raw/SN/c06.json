@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "Removing the Context parameter and the session_id attribute is complete and consistent across code, docstrings, README and tests. The only finding is that the OpenSpec documents still describe the old behaviour.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "openspec/changes/add-mcp-feedback-package/specs/mcp-feedback-tool/spec.md",
+      "line": 55,
+      "what": "The still-open OpenSpec change says the tool SHALL attach the session's session_id to every report, and design.md D5 says the same, but the code now does the opposite. The new comment in packages/mcp-feedback/pyproject.toml cites a \"design D5 addendum\" that does not exist, so a reader following it finds only the old session_id decision.",
+      "evidence": "Read spec.md (requirement \"Session-scoped correlation only\" and its scenario \"Report carries session_id\") and design.md D5. A search of openspec/ for \"addendum\" found none for this change."
+    }
+  ]
+}

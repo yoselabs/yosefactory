@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The reason-only skip works only for dependencies the answer itself recorded in the event's `before` (the targets its options set). An answered card still reopens when a reason is added to an entry it only cites, such as through `uses` or `applies_to`.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/ogy/review_history.py",
+      "line": 141,
+      "what": "reason_only_change takes the stored image from event.child(\"before\"), which holds only the decision and the answer transition's targets. A dependency that is in the receipt but not set by the answer has no entry there, so image is not a str, the helper returns False and the card reopens. Example: decision/policy has `uses: [parameter/other]` (or `applies_to`), is answered, then only `because: [pain/need]` is added to parameter/other. review_changes returns ('parameter/other changed since approved',). The ticket requires the card to stay closed. The added test only covers parameter/duration, which the chosen option sets.",
+      "evidence": "A throwaway test, run for both `uses` and `applies_to`: the event `before` keys were ['decision/policy', 'parameter/duration'], the receipt targets included parameter/other, and after the reason-only patch the result was ('parameter/other changed since approved',). src/ogy/answers.py answer_data fills `before` only from transition.targets."
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The new any-budget package is coherent and tested, but Rates.price treats an explicit cached rate of 0 as unset and bills cached tokens at the full input rate. That can raise a false ceiling stop.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-budget/src/any_budget/__init__.py",
+      "line": 78,
+      "what": "`cached_rate = self.cached or self.input` falls back to the input rate when cached is Decimal(0), because a zero Decimal is falsy. Rates(input=3, output=15, cached=0).price(input=1_000_000, output=0, cached=1_000_000) returns 3 instead of 0. The inflated cost can trip the turn or run ceiling. It should fall back only when `self.cached is None`.",
+      "evidence": "Read __post_init__, which accepts a zero rate (`value < 0` is the only lower bound), and line 78. No test covers cached=Decimal(0)."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-budget/src/any_budget/__init__.py",
+      "line": 100,
+      "what": "Row.from_json does not apply the amount check that record() applies. A stored amount of \"-5\" loads and lowers the run's spend, so admit allows turns it should refuse. A stored \"NaN\" loads, then admit with a run ceiling raises decimal.InvalidOperation on `spent >= ceiling.run` instead of the row being rejected at load.",
+      "evidence": "from_json only type-checks turn, at and run_id, then calls Decimal(str(amount)). The finite and non-negative check exists only in record()."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/any-budget/README.md",
+      "line": 38,
+      "what": "The README says to price any_agent usage with Rates and that a price is never an underestimate. For claude runs, any_agent's `input` includes cache_creation tokens, which the provider bills above the base input rate. Rates has no cache-write rate, so a turn with many cache writes is priced too low and can pass a ceiling it exceeded.",
+      "evidence": "packages/any-agent/src/any_agent/harnesses/claude.py:67 sums input_tokens, cache_read_input_tokens and cache_creation_input_tokens into `in`. Rates.price bills everything not cached at self.input."
+    }
+  ]
+}

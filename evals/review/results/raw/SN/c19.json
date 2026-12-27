@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The change's central fix is missing: connect() is documented to checkpoint on open to survive WAL replay, but it never issues a CHECKPOINT. The new is_index_drift helper is present.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py",
+      "line": 67,
+      "what": "connect() returns duckdb.connect(target) without running CHECKPOINT, although its docstring and README section 5 say it does. Situation: a writer is SIGKILLed with inserts only in the WAL, the next process calls connect(path), which replays the WAL, and later closes normally. That close checkpoint writes the ART indexes without the replayed rows (duckdb/duckdb#26106, as the change describes it), and a later DELETE of those rows fails fatally. It should execute CHECKPOINT on the file connection before returning it.",
+      "evidence": "Read lines 47-67 of __init__.py and the patch: the only change to the body splits the ':memory:' branch into an early return; both paths just return duckdb.connect(target), and no execute(\"CHECKPOINT\") appears in connect(). If test_rows_replayed_from_a_wal_survive_the_next_close reproduces the defect it should fail on this code, so either it was not run or it does not detect the defect (not executed here)."
+    }
+  ]
+}

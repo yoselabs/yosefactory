@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The deadline-bounded wait in runner.py does what the ticket asks for all four entry points, but the change also raises capture()'s default drain from 2 s to 5 s, which neither the ticket nor the author's claim or changelog mentions.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "packages/stream-proc/src/stream_proc/capture.py",
+      "line": 63,
+      "what": "The default of capture()'s `drain` changed from 2.0 to 5.0. For example, capture(['sh', '-c', 'sleep 30 &'], timeout=10), or any child that leaves a process holding stdout/stderr, now returns after about 5 s instead of about 2 s. The same applies after a timeout when a survivor still holds a pipe. The ticket only calls for the process-wait fix, and the changelog line says 'no API change' without mentioning this. The old default of 2.0 should be kept.",
+      "evidence": "The patch hunk for capture.py changes `drain: float = 2.0` to `drain: float = 5.0`. `_run` passes it to `pump.drain(drain)`, and the capture() docstring says a lingering pipe holder delays the result by `drain`."
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "Pending answers and confirmations now merge beside target edits, and a failed load clears its forks. But an answer never changes its own decision's content, so competing answers to one decision also count as loose observations, and once the decision has a base their fork is silently dropped, which the ticket explicitly forbids.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/ogy/events/history_chain.py",
+      "line": 48,
+      "what": "Two sessions choosing differently for the same decision are no longer reported as a fork once that decision has a base. Situation: decision/policy has options x, y, z that set nothing (or set different targets). Shared history: choose x (event A), then switch to y (event B). Copy the entries; session 1 switches to z (C), session 2 switches back to x (D); merge the histories. C and D both follow B on decision/policy and both have before == after for it, so both are 'hanging': they are removed from the chain nodes (no competing successors, no extra tips) and from the pairwise check in validate_order. snapshot.forks stays empty and two contradictory effective answers load as healthy. Expected: a fork for decision/policy naming C and D, as before the change. The same loss occurs when one session switches to an option that changes a target and the other confirms the current option: the target has only one real change, so nothing else reports the conflict.",
+      "evidence": "answer_transition (review/transitions.py) always includes the decision in the answer's targets, and an answer does not edit the decision entry, so observation(event, decision) is true for every ordinary answer. event_bases (events/bases.py:69-79) gives the decision a base on the second effective answer (effective_answer and unbased_follows) and makes every later answer carry that base and follow the head. chain_shape line 48 then puts both C and D in `hanging`; loose_observations returns them; history.py:290-291 subtracts them from participants. Nothing in observation() or loose_observations() exempts the event's own choice.decision. Previously C and D were both successors of B (competing) and an unordered pair in validate_order."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/ogy/events/history_chain.py",
+      "line": 74,
+      "what": "Competing first answers to a decision are also hidden when one session answers again. Situation: an unanswered decision with no-effect options; session 1 chooses x (A1) and then y (B1, which becomes the decision's base root); session 2 independently chooses z (A2); merge. A1 and A2 are unbased, have before == after for the decision, and equal B1's before-image, so both count as loose. The A1/A2 and A2/B1 pairs are never compared, and A2 is also excused from the base check. The history loads with no error and no fork. Expected: a fork for the decision, because the sessions chose apart from each other.",
+      "evidence": "loose_observations: started = {B1.before[decision]}, and the unedited decision has the same fingerprint in A1, A2 and B1, so unbased = {A1, A2}. validate_order (history.py:291) is left with only {B1}; validate_chains sees one root and one tip, and line 106 skips A2. The unbased rule checks neither whether the event is pending nor whether the target is the decision being chosen."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/events/test_v3_concurrent_observers.py",
+      "line": 43,
+      "what": "The only new check touching the ticket's 'choosing for the same decision must still be reported as a fork' cannot fail when that fork is lost. The comment says the two answers are a real fork, but `set(snapshot.forks) <= {\"decision/policy\"}` also passes with no forks. No new test has two sessions choosing differently for an already answered decision, so the regression above goes unnoticed.",
+      "evidence": "The assertion is a subset check, and the empty set satisfies it. The other new tests assert `not snapshot.forks`, or cover a failed load."
+    }
+  ]
+}

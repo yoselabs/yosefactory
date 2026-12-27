@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "config= was added to push and fetch only; lfs_push and lfs_fetch are unchanged and raise TypeError when given it, although the author's claim and the new README line say they accept it. The existing tests pass (75 passed, 1 deselected).",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/git-porcelain/src/git_porcelain/lfs.py",
+      "line": 87,
+      "what": "lfs_push and lfs_fetch (line 92) have no config= parameter. git.lfs_push(repo, 'origin', 'main', config={'lfs.url': ...}), the override the ticket names, raises TypeError, and so does lfs_fetch. The claim that all four calls pass config through is false, and the README's 'same on lfs_push/lfs_fetch' documents an argument that does not exist. Both should accept config: Mapping[str, str] | None = None and pass it to _remote.",
+      "evidence": "lfs.py is not in the diff; both functions call _remote(..., timeout=timeout) with no config. Calling each with config= gave \"lfs_push() got an unexpected keyword argument 'config'\" and \"lfs_fetch() got an unexpected keyword argument 'config'\"."
+    },
+    {
+      "severity": "minor",
+      "kind": "not-done",
+      "file": "packages/git-porcelain/tests/test_server_commits.py",
+      "line": 236,
+      "what": "The ticket asks for tests of all four calls and the author claims default and override tests, but only fetch and push have new tests. Nothing exercises config= on lfs_push or lfs_fetch.",
+      "evidence": "The added tests are two for fetch and two for push; test_lfs.py is unchanged."
+    }
+  ]
+}

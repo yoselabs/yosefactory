@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "Whole-entry reason changes and reopened cards are handled in `ogy check`, but the ticket's explicitly named case of citing a part of a decision (such as an option) in `because` is not handled.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "not-done",
+      "file": "src/ogy/check/reason_changes.py",
+      "line": 54,
+      "what": "A part citation is never matched. With `decision/citer` having `because: [decision/cause#options/five]`, answered cause=five, citer=keep, then cause=three, the loop does `current.get(\"decision/cause#options/five\")`. `current` is keyed by whole decision addresses, so it gets None and skips. No `#reason-changed` row is listed and citer still prints as settled. The ticket says a citation of the entry itself or one of its parts counts, so the part suffix should be stripped to find the cited decision (with self-citation excluded after stripping).",
+      "evidence": "reason_changes.py:54-57 uses the raw `strings(\"because\")` values as keys into `current`, which `answered()` builds from `answer.decision`. No `#` handling exists and no test cites a part. Note that the link checker also flags such a citation (effective/links.py `valid_link`, and tests/show/test_v3_show_views.py, 'a reference the checker refuses'), but the ticket names this form explicitly and `check` still computes work for it."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "src/ogy/show/show_views.py",
+      "line": 30,
+      "what": "The context view still calls `computed_work` without `reopened`. For a card review has reopened, its counts line counts it as settled and omits the `#reopened` to-ask row, so it disagrees with `ogy check` on the same base. The ticket only names `check`.",
+      "evidence": "show_views.py:30 is `computed_work(snapshot, check(snapshot)).counts_line()`, and the new `reopened` parameter defaults to an empty tuple (work.py:202)."
+    }
+  ]
+}

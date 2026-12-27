@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The main paths work, but a failed re-bootstrap keeps the previous ready marker, so a slot can be treated as prepared right after a failure.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 56,
+      "what": "The old ready marker is not removed before bootstrap runs again. Bootstrap succeeds with lock v1, then the slot is leased at a base with lock v2 and bootstrap fails partway (for example a half-finished dependency sync). The marker still records v1. When the next lease resets the slot to a v1 base, prepare() returns False and skips bootstrap on an environment the failed run may have left half-changed. The ticket says a failed bootstrap leaves the slot unprepared so the next call runs it again. The marker should be deleted before running the command and written only on success.",
+      "evidence": "Lines 54-60: when code != 0 the function raises without touching the existing marker. slots.py acquire() does a hard reset to any base and keeps ignored files such as .venv. The failure test only covers a slot that had no earlier marker."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 52,
+      "what": "The marker lives beside the slot (slots/slot-1.ready), so it outlives the slot. If someone removes a blocked slot-1 worktree and Pool.ensure recreates it from the same base, prepare() returns False and the fresh checkout, which has no installed dependencies, is never bootstrapped.",
+      "evidence": "The marker path is lease.path.parent / f\"{lease.name}.ready\". Pool.ensure adds a new worktree when the path is missing and nothing clears the marker."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 36,
+      "what": "wanted_slots parses stdout and stderr joined together. If just exits 0 with yose_slots = \"3\" but also writes a warning to stderr, the text is not all digits and the helper returns 1 instead of 3.",
+      "evidence": "_run returns done.stdout + done.stderr, and wanted_slots applies isdigit() to the whole stripped string."
+    }
+  ]
+}

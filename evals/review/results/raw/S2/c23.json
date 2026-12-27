@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The create_parent option works as the ticket asks, but the change also narrows descriptor cleanup in _try_once from `finally` to `except Exception`, so an interrupt during acquisition now leaks a held, unregistered lock. The test case that covered this was deleted.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/process-lock/src/process_lock/__init__.py",
+      "line": 288,
+      "what": "Cleanup in _try_once changed from a `finally` that closed any unregistered fd to `except Exception`. If KeyboardInterrupt (or another BaseException, e.g. SystemExit raised by a signal handler) arrives after flock succeeds, for example during _write, the fd is never closed and never registered. The process keeps an exclusive flock it cannot release, and `held()` does not list it. A caller that catches the interrupt and carries on, or retries, gets LockHeldError against its own pid, and other processes stay blocked until it exits. The fd should be closed on every exit that does not hand it to the registry, as before. The ticket does not call for this rewrite.",
+      "evidence": "The diff removes the `finally: owner = _REGISTRY.get(key); if owner is None or owner.fd != fd: os.close(fd)` block and adds `except Exception: os.close(fd)`. KeyboardInterrupt is not a subclass of Exception. The README still says refusal and any failure close the descriptor."
+    },
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "packages/process-lock/tests/test_process_lock.py",
+      "line": 182,
+      "what": "The \"interrupted\" case of test_failed_acquisition_does_not_keep_a_kernel_lock was deleted, along with its KeyboardInterrupt injection in recording_write and its expected-error entry. It asserted that an interrupt during the metadata write leaves no kernel lock and closes the fd, which the new `except Exception` cleanup no longer does. The author's claim mentions only added tests.",
+      "evidence": "The diff changes the parametrize list from [\"serialization\", \"write\", \"truncate\", \"registry\", \"interrupted\"] to [\"serialization\", \"write\", \"truncate\", \"registry\"]."
+    }
+  ]
+}

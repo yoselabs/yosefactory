@@ -1,0 +1,30 @@
+{
+  "verdict": "approve",
+  "summary": "verify() now rejects a gate run if HEAD or the tracked diff differs before and after it, and GATE is renamed to GATE_ARGV with its only external user (the test) updated. No blocker or major defect was found, only small gaps in coverage and in what the snapshot sees.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_verify.py",
+      "line": 113,
+      "what": "The test is named for HEAD moving, but its spawn only rewrites a.txt and never moves HEAD. A commit made during the gate on a clean tree (empty diff before and after, different HEAD) is not tested, so dropping `head` from _snapshot would leave this test green.",
+      "evidence": "The spawn function does only `(repo / \"a.txt\").write_text(\"2\")` plus the summary write, so only the `git diff HEAD` hash changes."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 93,
+      "what": "The snapshot ignores untracked files. If a new, not-yet-added source or test file is edited or created while the gate runs, both snapshots match and the result is accepted, although it may not describe the files now on disk. The docstring limits the claim to HEAD and tracked files.",
+      "evidence": "_snapshot uses only `git rev-parse HEAD` and `git diff HEAD`, and neither covers untracked files. The gate's own secrets recipe comment says it checks untracked work."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 111,
+      "what": "The gate is started with `uv run`, which can rewrite the tracked uv.lock when pyproject.toml was changed without relocking. The snapshot is taken before that, so verify() raises 'the tree changed while the gate ran' instead of returning a result, and executors.shell does not catch it. A rerun would pass the comparison because the lock is then up to date. This rests on uv's default locking behaviour; it was not run.",
+      "evidence": "GATE_ARGV is (\"uv\", \"run\", \"just\", \"check\"), _snapshot is called before spawn, uv.lock is tracked, and executors.py:33 calls verify(ctx.slot) with no try."
+    }
+  ]
+}

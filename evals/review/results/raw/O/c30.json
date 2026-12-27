@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The option-less postponement is implemented across the write path and the listed views, but the change also silently alters when any postponement comes due (at its exact instant it is no longer due), and it rewrites the existing test that checked that boundary so it no longer exercises the date comparison.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "src/ogy/effective/postponement.py",
+      "line": 69,
+      "what": "`Postponed.due` changed from `now() >= until` to `until < now()`. For a card postponed until 2030-03-06T00:00Z and read at exactly 2030-03-06T00:00Z, it was due (to ask) and is now still listed as postponed and kept out of the review selection. This applies to postponements that name an option too, although the ticket says answers that name an option behave as before. Neither the ticket nor the claim mentions it. It should be due once its date has come, including at that instant.",
+      "evidence": "HEAD has `return not self.until or now() >= datetime.fromisoformat(self.until)`; the change has `return not self.until or datetime.fromisoformat(self.until) < now()`. `due` drives `postponed_item` (check/work.py:133) and `not_yet_due` (postponement.py:84). `until_instant` rejects `named <= current`, treating an until equal to now as no longer in the future, so the old inclusive boundary was the consistent one."
+    },
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "tests/write/test_v3_postponement.py",
+      "line": 431,
+      "what": "The existing test `test_until_its_date_a_postponed_card_is_only_listed_and_then_asked_again` moved the clock to exactly the postponement's instant and checked that the card is asked again. It now replaces the `due` property under test with the constant True, so it passes whatever the date comparison does, and it hides the boundary change at postponement.py:69.",
+      "evidence": "The diff replaces `clock(1.5)  # 2030-03-06T00:00Z` with `monkeypatch.setattr(postponement.Postponed, \"due\", True)`. NOW is 2030-03-04T12:00Z (line 387), so 1.5 days later is exactly the `until` of 2030-03-06T00:00Z; with the new strict `<` the original test would fail. The new tests use `clock(1)` against 2030-03-05T00:00Z, 12 hours past the date, so none covers the boundary."
+    },
+    {
+      "severity": "minor",
+      "kind": "not-done",
+      "file": "src/ogy/adapters/cli_resolve.py",
+      "line": 62,
+      "what": "`ogy resolve` still prints an empty option when the answer it sets aside is a postponement that named none: `set aside: the answer  to decision/policy (Later.)`. The ticket asks that every view printing a postponed answer word it sensibly; resolve is not in its explicit list and this needs a history fork, hence minor.",
+      "evidence": "`report` formats `item.child('choice').text('option')` unconditionally for every discarded answer event, and the file is not in the diff. The new fork test settles date-only postponements through `resolve_fork` directly, so it never checks this command output."
+    }
+  ]
+}

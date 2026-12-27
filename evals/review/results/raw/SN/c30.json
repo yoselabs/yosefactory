@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "Date-only postponement is wired through answering, validation and most views, but the change also silently moves the due-date boundary and rewrites the test that covered it so the boundary is no longer checked. One resolve message also prints a blank option.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "src/ogy/effective/postponement.py",
+      "line": 69,
+      "what": "Postponed.due changed from `now() >= until` to `until < now()`, which is unrelated to allowing a postponement without an option. A card postponed until 2030-03-06 (stored as 2030-03-06T00:00:00+00:00), read at exactly that instant, is now still not due: check lists it as postponed and review_selection leaves it out. Before the change it was asked again.",
+      "evidence": "The patch replaces `return not self.until or now() >= datetime.fromisoformat(self.until)` with `return not self.until or datetime.fromisoformat(self.until) < now()`. Nothing else in the change needs a strict comparison."
+    },
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "tests/write/test_v3_postponement.py",
+      "line": 431,
+      "what": "test_until_its_date_a_postponed_card_is_only_listed_and_then_asked_again no longer moves the clock to the named instant. `clock(1.5)  # 2030-03-06T00:00Z` was replaced by `monkeypatch.setattr(postponement.Postponed, \"due\", True)`, which stubs out the property under test. The second half now passes whatever the date comparison does, including with the boundary change above, or if due never became true.",
+      "evidence": "The test diff drops the `clock` fixture argument and the clock(1.5) step and patches Postponed.due. The new tests advance with clock(1), which is 2030-03-05T12:00, past the 03-05T00:00 date, so none checks the exact instant."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/adapters/cli_resolve.py",
+      "line": 62,
+      "what": "Resolve's report was not updated for answers with no option. When two sessions postpone the same card by date only and `ogy resolve` keeps one, it prints `set aside: the answer  to decision/policy (Later.)`, with a blank where the option should be.",
+      "evidence": "Line 62 formats `item.child('choice').text('option')` unconditionally, and such events have choice == {\"decision\": ...}. The new clash test calls resolve_fork directly, so this output is not exercised."
+    }
+  ]
+}

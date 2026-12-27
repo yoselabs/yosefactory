@@ -1,0 +1,62 @@
+{
+  "verdict": "request_changes",
+  "summary": "The runner's happy path works, but a retry does not discard the redone attempt's outputs, a run that recovers by retry ends 'done' with a non-empty failed_node, and resume can replay an old failed attempt in place of one that never ran. An identical failure on the last allowed try is also reported as failed instead of stuck.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/runner.py",
+      "line": 133,
+      "what": "On a retry the run jumps back to the goto node without removing the outputs of the nodes about to be redone. With plan -> implement -> checks (retry goto implement), when checks fails once, implement attempt 2 is given outputs containing its own attempt-1 output. With an intermediate node between goto and the gate, that node's stale output is visible too. The ticket requires that re-run nodes see only outputs that are still current, not what the redone attempt produced.",
+      "evidence": "The retry branch (lines 131-134) sets last_failure, feedback and i, then continues. `outputs` is only ever added to (line 122), and line 118 passes dict(outputs) to the executor. The fake executors in the tests never record ctx.outputs, so no test shows this."
+    },
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 126,
+      "what": "failed_node is set on the first failure, even one that is retried, and is never cleared. When checks fails once and passes on retry, the result is state='done' with failed_node='checks'; the ticket says it must be empty when the run ended done. Likewise, if node A fails and recovers and a later node B then stops the run, the result names A instead of B.",
+      "evidence": "`failed_node = failed_node or node.id` runs before the retry decision, and line 137 returns failed_node unconditionally. test_a_red_gate_sends_the_run_back... exercises this case but asserts only state and calls, not failed_node."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 113,
+      "what": "The journal fingerprint holds `attempt > 1` rather than the attempt number, so attempts 2 and 3 of a node share a key when their inputs match. Example: implement always outputs 'done'; checks fails with 'A', then 'B', and the run dies during implement attempt 3. On resume implement 3 runs, but checks attempt 3 has the same outputs, empty feedback and attempt_input=True as checks attempt 2, so the journaled failure 'B' is replayed. The gate is never run on the new work and the run ends failed or stuck. The ticket requires that resume does not skip an attempt that never ran.",
+      "evidence": "Feedback is cleared after implement succeeds (line 123), so nothing distinguishes the two checks attempts. Lines 114-116 take any entry in `kept` with the same fingerprint, and `kept` (line 97) is keyed by fingerprint alone. The resume test covers only a death on a first attempt, not after a retry."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 127,
+      "what": "The identical-failure check sits inside the `attempt < step.max_tries` branch, so it is skipped on the last allowed try. If the gate fails with the same output on its last two tries (for example 'A', 'B', 'B' where three tries are allowed, or 'A', 'A' where two are), the state is 'failed'. The ticket says two identical failures in a row stop the run as stuck.",
+      "evidence": "When attempt == step.max_tries, control goes to the else at line 135, which sets 'failed' without comparing last_failure. The stuck test repeats the failure while a try is still left, so it does not reach this boundary."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 128,
+      "what": "last_failure is not cleared when the node succeeds. If checks fails with 'X', passes on retry, a later node then sends the run back, and checks fails with 'X' again, the run is declared stuck although a success came between the two failures.",
+      "evidence": "last_failure is written only at line 131; the success branch (lines 121-125) does not touch it."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 136,
+      "what": "Retry feedback leaks into final nodes when the re-run node itself fails with no retry left. Example: checks fails, implement attempt 2 runs with that feedback and fails; the final node reflect then receives the old checks feedback as its own.",
+      "evidence": "feedback is cleared only on success (line 123); the terminal failure path leaves it set and the loop goes on to final nodes with it."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "src/yosefactory/runner.py",
+      "line": 80,
+      "what": "Resume restores journaled outputs but not the working tree. If implement had finished with file edits when the run died, its slot is dirty and therefore blocked, so the resumed run gets another slot reset to base (or NoFreeSlotError with one slot). implement is then skipped and checks runs on a tree without its changes.",
+      "evidence": "Pool.acquire in slots.py skips slots with leftovers and hard-resets the chosen slot to base; run_plan always calls it anew and the journal entry stores only ok and output. The ticket does not say how slot contents survive, so this is reported as minor."
+    }
+  ]
+}

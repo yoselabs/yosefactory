@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The loader and a helper, _board_allowed_actors, were added, but main() never calls the helper and still rejects --board-repo without --board-allowed-actor. The config fallback that the ticket asks for and the author claims does not work from the command line.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/runtime/loop.py",
+      "line": 646,
+      "what": "The command line is not wired to the config. Running `loop <repo> --max-iterations 1 --board-repo owner/name` with a valid <repo>/.factory/config.json still exits with '--board-allowed-actor is required', and the file is never read. The new --board-allowed-actor help text describes the fallback, so it is false. main() should build BoardConfig.allowed_actors from _board_allowed_actors(args.board_allowed_actor, repo) and turn WorkspaceConfigError into parser.error.",
+      "evidence": "Lines 646-651 of main() are unchanged: `if not args.board_allowed_actor: parser.error(...)` followed by `allowed_actors=frozenset(args.board_allowed_actor)`. A grep shows _board_allowed_actors only at its definition (line 474); its only callers are tests."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/runtime/test_loop.py",
+      "line": 1095,
+      "what": "The new allowlist tests call only the private helper. None goes through main() with --board-repo, so they pass although the command line never uses the helper, and the usage-error exit is untested.",
+      "evidence": "All three new tests call loop_mod._board_allowed_actors directly."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 52,
+      "what": "A config file that is not valid UTF-8 (for example one saved as UTF-16) makes load() raise UnicodeDecodeError instead of WorkspaceConfigError.",
+      "evidence": "path.read_text(encoding='utf-8') is wrapped only in `except OSError`, and UnicodeDecodeError is a ValueError subclass, not an OSError."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 68,
+      "what": "A config with \"version\": true or \"version\": 1.0 is accepted as version 1 instead of being refused as an unknown version.",
+      "evidence": "The check is `version != SUPPORTED_VERSION`, and in Python True == 1 and 1.0 == 1."
+    }
+  ]
+}

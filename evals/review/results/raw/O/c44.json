@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "Locking, the shared stack, elapsed and started are implemented and tested, but elapsed=inf is accepted although the ticket says any elapsed that is not a real duration must raise ValueError. The infinite value then corrupts wall, totals and started.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-clock/src/any_clock/clock.py",
+      "line": 34,
+      "what": "PhaseClock(now, elapsed=float('inf')) is accepted instead of raising ValueError. The clock then has started == -inf, wall() == inf and totals() == {'run': inf}; a following book('wait', inf) leaves run as NaN, and with a budget set over() always reports it as exceeded. The ticket requires an elapsed that is not a real duration in seconds to be refused with ValueError, and infinity is not one.",
+      "evidence": "The only guard is `if not elapsed >= 0`; inf >= 0 is True, so it passes, and lines 39-42 compute start - inf and store inf in _totals. There is no math.isfinite check. The invalid-value test is parametrized with only -1.0 and nan, so infinity is untested."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-clock/src/any_clock/clock.py",
+      "line": 82,
+      "what": "With overlapping phases on two threads, leaving pops the top of the stack rather than the phase being left. Thread A enters 'a', thread B enters 'b', A leaves first: 'b' is popped, so current() is 'a' while only 'b' is still open. Time and book()'s donor then go to the closed phase 'a' until B leaves. Totals still sum to wall(), and the docstring documents this choice.",
+      "evidence": "The exit path calls self._stack.pop() without regard to name. The class docstring says 'exits pop the innermost open phase whichever thread leaves'. The concurrent test checks only sums and the final current(), not attribution."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/any-clock/CONTRACT.md",
+      "line": 11,
+      "what": "The package documentation now contradicts the code: CONTRACT.md still says phase() or book() from another thread raises RuntimeError, and README.md line 32 says 'Single-threaded by design; another thread calling phase() or book() raises'. Neither mentions elapsed or started.",
+      "evidence": "Searched README.md and CONTRACT.md in the changed tree; both old statements remain, while _check_thread was removed from clock.py."
+    }
+  ]
+}

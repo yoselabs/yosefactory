@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "Fix (5) is broken: a run that ends 'failed' (retries used up, or a node with no retry) now returns an empty failed_node, and the existing assertion that would have caught this was removed. No other blocker or major defect was found in the other six fixes.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 161,
+      "what": "failed_node is never set when the run ends 'failed'. The diff removed `failed_node = failed_node or node.id` and re-added it only in the 'stuck' branch; the else branch sets only failure_state. A gate that stays red with different output until retries run out, or any failing node without retry, returns state 'failed' with failed_node ''. The ticket says failed_node is the node that stopped the run. The else branch should set failed_node = failed_node or node.id.",
+      "evidence": "Ran the test workflow with Fakes(reds=9) through run_plan: the result was state 'failed', failed_node ''. `yose run` returns this value to the caller."
+    },
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "tests/test_runner.py",
+      "line": 133,
+      "what": "test_no_retries_left_fails_but_the_final_node_still_runs was loosened from `(result.state, result.failed_node) == (\"failed\", \"checks\")` to `result.state == \"failed\"`. This hides the failed_node regression above. The new failed_node test covers only the 'done' and 'stuck' outcomes, not 'failed'.",
+      "evidence": "Diff of tests/test_runner.py. The removed assertion would fail against the changed runner, which returns failed_node ''."
+    }
+  ]
+}

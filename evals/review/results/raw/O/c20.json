@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "push and fetch correctly gain config=, but lfs_push and lfs_fetch were never changed: they still have no config parameter, although the ticket, the author's claim and the new README line all say they do. The LFS tests are missing too.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/git-porcelain/src/git_porcelain/lfs.py",
+      "line": 87,
+      "what": "lfs_push and lfs_fetch do not accept config=. Calling git.lfs_push(repo, \"origin\", \"main\", config={\"lfs.url\": url}), or lfs_fetch the same way, raises TypeError (unexpected keyword argument 'config'). The ticket requires both calls to accept it and pass each entry to git as -c key=value, naming lfs.url as the use case.",
+      "evidence": "lfs.py is not in the diff. Lines 87 and 92 still read `def lfs_push(repo: Path, remote: str, ref: str, *, timeout: float = 600)` and the same for lfs_fetch; lines 89 and 94 call _remote(...) without config, even though _remote now supports it. The author claims config= was added to all four calls."
+    },
+    {
+      "severity": "major",
+      "kind": "not-done",
+      "file": "packages/git-porcelain/tests/test_server_commits.py",
+      "line": 238,
+      "what": "The ticket asks for tests for all four calls, but only fetch and push are tested. Nothing exercises config= on lfs_push or lfs_fetch, so the missing parameter passes the checks unnoticed.",
+      "evidence": "The added tests are two for fetch and two for push. A search of the package's tests finds no lfs_push or lfs_fetch call with config=, and tests/test_lfs.py is unchanged."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/git-porcelain/README.md",
+      "line": 40,
+      "what": "The README documents an option that does not exist: 'same on lfs_push/lfs_fetch'. A caller who follows it gets a TypeError.",
+      "evidence": "README line 40 compared with the signatures at lfs.py lines 87 and 92, which have no config parameter."
+    }
+  ]
+}

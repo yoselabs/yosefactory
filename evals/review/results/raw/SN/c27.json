@@ -1,0 +1,30 @@
+{
+  "verdict": "approve",
+  "summary": "The area pages and tile counts now follow the declared kind groups and work for the shipped ontology (grouped) and the toy ontology (ungrouped fallback). Only minor gaps remain: partially grouped ontologies, the filter box and a vacuous test assertion.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/view.py",
+      "line": 27,
+      "what": "When `groups` is declared, a standing kind that is in no group is left off the page. In a repository-local ontology that adds a kind (or omits e.g. `workflow`) from `groups`, its entries vanish from the area sections and tile counts with no notice, whereas `ogy kinds --map` prints such kinds under 'in no group'.",
+      "evidence": "`sections()` returns only the declared groups and never calls `declared.ungrouped`. `group_problems` in declared.py says a kind in no group still loads and is printed apart, and `kindmap._groups` does that."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/view.py",
+      "line": 49,
+      "what": "The group's description is now inside each area section, so the page filter matches words the area has no entry for. Typing 'pain' keeps every area with a 'why' group, even one holding only goals, and 'quantity'-like or 'person' queries can match the 'data' or 'flows' descriptions the same way.",
+      "evidence": "The script in viewpage.py filters on `a.textContent` of each `.area`, and the h3 now includes `group.says`, e.g. 'the reason anything is built: a pain, the goal that answers it, ...' in ontology.yml."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_view.py",
+      "line": 36,
+      "what": "The declared-order assertion cannot fail. `shown` is built by iterating `groups` in order, so `shown == sorted(shown, key=groups.index)` is always true. Groups rendered in reverse order or repeated within an area would still pass.",
+      "evidence": "`shown = [group for group in groups if ...]` checks only that each heading is present somewhere in the page, not where it is."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The main fix is missing: connect() never runs CHECKPOINT, although the ticket, the author's claim, the docstring and the README all say it does. is_index_drift() is implemented as asked.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py",
+      "line": 67,
+      "what": "connect() does not checkpoint a file target. The diff only splits off the ':memory:' early return; the file path still ends in a bare `return duckdb.connect(target)`. A store whose writer was killed with rows only in the WAL is opened, replayed and handed back without a CHECKPOINT, so the next close() can write indexes without those rows and a later DELETE fails with 'Failed to delete all rows from index' (duckdb/duckdb#26106). The connection should run `CHECKPOINT` before it is returned.",
+      "evidence": "Read __init__.py lines 52-67 and the patch: no statement is executed on the connection, and 'CHECKPOINT' appears only in prose. The docstring and README section 5 claim the opposite."
+    },
+    {
+      "severity": "major",
+      "kind": "other",
+      "file": "packages/duckdb-sidecar/tests/test_duckdb_sidecar.py",
+      "line": 273,
+      "what": "test_rows_replayed_from_a_wal_survive_the_next_close passes with no CHECKPOINT in connect(), so in the environment where it was run here it cannot detect that the fix is absent.",
+      "evidence": "Ran the package tests against the unfixed code: 18 passed, with duckdb 2.0.1 installed. The package pins duckdb>=1,<2 and uv.lock has 1.5.4, where the test was not run, so its behaviour on the pinned version is unverified."
+    }
+  ]
+}

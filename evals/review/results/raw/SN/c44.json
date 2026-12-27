@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The locking covers every read and write of shared state with no re-entrant acquisition, and `elapsed` back-dating keeps the totals equal to wall time on the traced cases. What remains is stale documentation and a possibly flaky assertion in the new concurrency test.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/any-clock/CONTRACT.md",
+      "line": 11,
+      "what": "The contract and README still say the clock is single-threaded and that `phase()` or `book()` from another thread raises `RuntimeError`. Both calls now succeed. A reader relying on the contract would expect misuse to be refused, but another thread's `phase()` now nests into the shared stack without any error. The new `elapsed` parameter and `started` property are also missing from the contract signature, the README table and the changelog.",
+      "evidence": "CONTRACT.md line 11 says 'Single-threaded: ... raises `RuntimeError`' and README.md says 'Single-threaded by design; another thread calling `phase()` or `book()` raises.' The diff removes `_check_thread` and changes neither file. CONTRACT.md line 5 lists the constructor without `elapsed`."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/any-clock/tests/test_phase_clock.py",
+      "line": 320,
+      "what": "The mid-run assertion `sum(totals().values()) == approx(wall(), abs=0.5)` can fail intermittently on correct code. `totals()` and `wall()` take the lock separately, and every `now()` read by any thread advances the fake clock by 0.001. If the asserting thread is preempted between the two calls while other threads make more than about 500 reads (the whole test makes several thousand), the difference exceeds 0.5.",
+      "evidence": "Read the test: 16 threads with 200 iterations each, a `now` that advances on every read, and two independently locked calls inside one assertion. Not executed."
+    }
+  ]
+}

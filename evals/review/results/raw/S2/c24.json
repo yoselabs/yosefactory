@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The field is dropped and marked for migrate, both `requires` rows are gone, and the computed-start check follows the ticket's rules, including not starting mutually-calling workflows. Only two minor issues: the test helper now hides orphan findings by default, and a README sentence was left without its verb.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "test-weakened",
+      "file": "tests/conftest.py",
+      "line": 65,
+      "what": "`Kb.findings()` now filters out `Problem.ORPHAN` unless `started=True`. A `findings() == set()` assertion such as test_good_base_has_no_findings would no longer notice if a base workflow that should be started by an actor on its first step were reported as an orphan. Only the new start test opts in.",
+      "evidence": "The conftest diff adds `hidden = {... (Problem.ORPHAN, started) ...}`. `started=True` appears only in test_a_workflow_is_started_by_a_root_or_by_a_started_caller. The example tests in tests/test_examples.py call `check` directly and so still see orphans."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "README.md",
+      "line": 183,
+      "what": "Removing the workflow example also removed the verb that the next clause relied on. The text now reads \"So an attribute of type `one` its `of`, and an effect's `do` names what its `on` may be\", so the first clause has no verb. It should say \"an attribute of type `one` names its `of`\".",
+      "evidence": "README diff: \"So a workflow with `trigger: schedule` names its `schedule`, an attribute of type `one` its `of`\" became \"So an attribute of type `one` its `of`\"."
+    }
+  ]
+}

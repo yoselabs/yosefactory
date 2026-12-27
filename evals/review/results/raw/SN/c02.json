@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The change adds a coherent `prompt` executor on any-agent and wires it into `run`; no blocking or major defect found. any-agent's source is not in the tree, so its API behaviour (including whether `run` is safe to call inside the running event loop of the async `run` verb) was not verified.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "src/yosefactory/agent.py",
+      "line": 22,
+      "what": "The environment allowlist drops ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_BASE_URL and proxy variables. On a host where claude authenticates or reaches the API only through these (for example a headless CI box with a token and no stored login), every agent node would fail, unless any-agent supplies them itself.",
+      "evidence": "_KEEP at line 22 and `env = {k: os.environ[k] for k in _KEEP if k in os.environ}` at line 37; that env is passed to both ClaudeHarness and LaunchInputs."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_agent.py",
+      "line": 82,
+      "what": "The test for a dying run claims it 'says why' but only asserts the output is non-empty. A failed outcome is always formatted as '<state>: <reason> <text>', so the assertion passes even if the cause (exit 3, 'boom') is lost. No test covers the `prompt` executor through `run_plan` or the async `run` verb either.",
+      "evidence": "tests/test_agent.py lines 78-82; agent.py line 46; app.py line 66 registers the executor but test_agent.py only calls agent() directly, outside an event loop."
+    }
+  ]
+}

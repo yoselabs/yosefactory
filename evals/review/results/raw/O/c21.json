@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "verify() discards the gate's exit code and takes its verdict only from a summary written midway through `just check`, so a gate that fails after the `steps` recipe is reported green. Staleness handling and the failed-step report otherwise look sound.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 97,
+      "what": "The return value of spawn(GATE, repo) is thrown away and GateResult.ok is only `state == \"ok\"`. The summary covers the steps run by the `steps` recipe, not the whole gate. If all those steps pass but `check-extra` (the documented extension point for one more gate step) or the final `gate_runner passed` command then fails, `just check` exits non-zero, yet a fresh summary with state ok exists and verify() returns ok=True. The ticket requires green only when the gate as a whole passed; a non-zero exit with an ok summary must not be green.",
+      "evidence": ".config/blueprint/base.just: `check: gate-start beads-lint (steps ...) check-extra` followed by `gate_runner passed --gate check`; `steps` is the recipe that runs the steps and logs them, and check-extra runs 'after the steps, before the record'. verify.py `_spawn` returns the return code, but verify() never uses it, and its docstring says 'The exit code is not the verdict'. Trace: spawn writes a new summary with state ok and returns 1 -> mtime differs -> read_summary -> ok is True. No test covers this combination."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "src/yosefactory/verify.py",
+      "line": 95,
+      "what": "The code reads gate-logs/summary.json, while the repo's own skill document says the file is gate-logs/<run>/summary.json. If gate-runner writes only the per-run file, every real verify() call raises 'the gate left no new summary'. Not confirmed: gate-runner's source is not in this repository, and it may write both. Check against one real gate run before merging.",
+      "evidence": "skills/yose-run/SKILL.md line 15: 'read `.git/gate-logs/<run>/summary.json`'. The tests create gate-logs/summary.json themselves through a fake spawn, so they do not show where the real gate-runner writes."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 101,
+      "what": "A new summary.json containing bytes that are not valid UTF-8 (for example a corrupted write) raises a raw UnicodeDecodeError instead of VerifyError, so a caller catching VerifyError for an unreadable result misses it.",
+      "evidence": "summary.read_text(encoding=\"utf-8\") is evaluated in verify() before read_summary() is entered, outside its try block that converts ValueError to VerifyError."
+    }
+  ]
+}

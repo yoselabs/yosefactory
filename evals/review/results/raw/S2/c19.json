@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The main fix is missing: connect() never runs CHECKPOINT, although its docstring, the README and the author's claim all say it does. The regression test meant to cover it evidently passes without the fix.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py",
+      "line": 67,
+      "what": "connect() does not run CHECKPOINT on file targets. The diff only restructures the ':memory:' branch into an early return, and the file path still ends in `return duckdb.connect(target)`. A store whose writer was killed with rows only in the WAL is opened, the WAL is replayed, and the next close or automatic checkpoint can write the ART indexes without those rows (duckdb/duckdb#26106). A later DELETE then fails with 'Failed to delete all rows from index'. It should open the connection, execute CHECKPOINT, then return it.",
+      "evidence": "Read connect() in the changed tree (lines 47-67): there is no execute call. A grep for CHECKPOINT in the Python files finds no call in the package source, only the one inside the new test's child script."
+    },
+    {
+      "severity": "major",
+      "kind": "other",
+      "file": "packages/duckdb-sidecar/tests/test_duckdb_sidecar.py",
+      "line": 273,
+      "what": "test_rows_replayed_from_a_wal_survive_the_next_close does not guard the fix. The automated checks passed while connect() runs no CHECKPOINT, so the scenario (500 rows inserted into an index on a table that was empty at the last checkpoint, then os._exit) passes with or without the behaviour it is meant to test. It should use a scenario that fails when connect() does not checkpoint.",
+      "evidence": "The connect() source has no CHECKPOINT, yet the repository checks are reported as passing and the author says all duckdb-sidecar tests pass. This is inferred from that; no code was run."
+    }
+  ]
+}

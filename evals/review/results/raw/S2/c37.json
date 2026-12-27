@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "All four fixes are present in render.py and the page.py fallback, the 0.2.0 bump and changelog are in the diff, and each defect has a test. I found no blocker or major defect by reading the code; no tests were run.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/page-tsv/tests/test_envelope_guards.py",
+      "line": 191,
+      "what": "test_model_rows_still_use_declared_field_order passes Row(...).model_dump(), a dict, so it never reaches the BaseModel branch of _derive_columns that its name and docstring say it guards. A regression in that branch for model-instance rows would not fail this test.",
+      "evidence": "Line 191 builds {\"rows\": [Row(id=1, title=\"Alpha\").model_dump()]}; _derive_columns in render.py takes the isinstance(row, dict) branch for it."
+    }
+  ]
+}

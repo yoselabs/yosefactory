@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The change adds a self-contained any_proc.cpus module with docs and tests, and the quota parsing, rounding and fallbacks behave as described on ordinary inputs. Only one unlikely edge case was found.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-proc/src/any_proc/cpus.py",
+      "line": 49,
+      "what": "In the cgroup v1 branch only OSError is caught around read_text. If cpu.cfs_quota_us or cpu.cfs_period_us holds bytes that are not valid UTF-8, cgroup_quota raises UnicodeDecodeError instead of returning None as the docstring and README say for unreadable or garbage files.",
+      "evidence": "Lines 46-51 use `except OSError: continue`. UnicodeDecodeError is a ValueError, and the later `except (ValueError, ZeroDivisionError)` covers only the int conversion."
+    }
+  ]
+}

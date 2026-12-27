@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The fetch, verdict mapping and conditional GET are sound, but the injected circuit breaker never sees a failure, so a failing host is never taken out of service. The outcome's repr also exposes Set-Cookie values.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 146,
+      "what": "The breaker cannot count failures. With a purgatory-style breaker and a host that times out or refuses every connection, each call to fetch_bytes exits the breaker context cleanly, so the breaker records a success (which may also reset its failure count) and never opens. The ticket requires that a host which keeps failing gets taken out of service. The failure should propagate through the breaker's __aexit__ and be mapped to a verdict outside the `async with breaker` block; a decision is also needed for 5xx results, which likewise return normally.",
+      "evidence": "_do() catches ce.Timeout and ce.RequestException internally (lines 114-119) and returns _failure(...). `async with breaker: return await _do()` (lines 146-147) therefore always calls __aexit__(None, None, None) for these failures. An async-context-manager breaker learns of a failure only through the exception passed to __aexit__. The tests miss this: _FakeBreaker.__aexit__ ignores its arguments, and the breaker is only tested with a 200 response and with a pre-opened breaker, never with a failing fetch."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/models.py",
+      "line": 37,
+      "what": "Cookie values leak through the outcome's repr. If a server responds with `Set-Cookie: sid=supersecret`, repr(outcome), and so any log line or assertion output that formats the outcome, contains `supersecret`. The ticket says cookie values must never appear in diagnostic output. The headers field should be excluded from or redacted in the repr.",
+      "evidence": "fetch.py line 122 copies all response headers with dict(response.headers) into FetchOutcome.headers, which is a plain dataclass field with the default repr. The author's own test test_cookies_not_in_outcome_diagnostic_repr treats repr(result) as the diagnostic output, but its fake response carries only a content-type header, so it cannot detect this. No redaction exists anywhere in the package."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 43,
+      "what": "Proxy failures are recognised only by the words proxy/socks/tunnel in the message. When the configured proxy is simply down (for example proxy_url=http://127.0.0.1:8080 with nothing listening), libcurl typically reports a generic 'Failed to connect to 127.0.0.1 port 8080' error, which would be classified as connection_error instead of proxy_unavailable. The result is still a closed verdict, so nothing raises.",
+      "evidence": "_is_proxy_error matches only those three substrings, and line 117 uses it as the sole test. The tests use hand-written messages that already contain the keywords. The libcurl wording is from general knowledge; it was not run here."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 123,
+      "what": "Any 304 sets conditional_hit=True with verdict ok, even when no conditional headers were sent (for example conditional_extras=None and a misbehaving server or cache returning 304). The caller is told to reuse a cached body it may not have. The docstrings say the flag is True only for a 304 served against conditional headers.",
+      "evidence": "The branch tests only response.status_code == 304 and never checks conditional_extras or the request headers, contrary to the fetch_bytes docstring and the FetchOutcome docstring."
+    }
+  ]
+}

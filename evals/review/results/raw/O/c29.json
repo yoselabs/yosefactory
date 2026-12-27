@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The feature is implemented as described and wanted_slots() is sound on ordinary input, but a failed bootstrap does not invalidate an earlier success marker. A slot whose last bootstrap failed can therefore be reported as ready.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 57,
+      "what": "A failed bootstrap leaves the previous success marker in place. Situation: a slot is bootstrapped successfully with uv.lock A (marker = A). The slot is then leased at a base with uv.lock B, and `just bootstrap` fails partway, for example with the environment half changed. The next prepare() is for a base with uv.lock A again: the marker still says A, so it returns False without running anything, and the run gets a slot whose last bootstrap failed. The ticket says a failed bootstrap leaves the slot unprepared so the next call runs it again. The old marker should be removed before the command runs, or on failure.",
+      "evidence": "prepare() raises BootstrapError on code != 0 without touching the marker, and the skip test only compares the stored digest with the current one. Slots are reused across bases: Pool.acquire in slots.py hard-resets the same worktree to whatever base is given, keeping ignored files such as .venv, so inputs going A -> B -> A is normal use. The failure test only covers a slot that never had a marker."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 52,
+      "what": "The marker is stored beside the slot, not in it, so it outlives the slot. If slot-1 is removed (for example with `git worktree remove`) and Pool.ensure creates it again with the same uv.lock and justfile, prepare() returns False and the fresh checkout, with no installed dependencies, is never bootstrapped.",
+      "evidence": "marker = lease.path.parent / f\"{lease.name}.ready\". Pool.ensure recreates any missing slot path under the same name and does not know about or delete the .ready file. Minor because nothing in the repository removes slots itself."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 43,
+      "what": "wanted_slots() parses stdout and stderr joined together. If `just --evaluate yose_slots` succeeds with 3 on stdout but anything is written to stderr, such as a warning, the text is no longer all digits and the repo silently gets one slot instead of three.",
+      "evidence": "_run returns done.stdout + done.stderr, and wanted_slots applies text.isdigit() to that whole string. The tests inject a fake run, so the real _run is not exercised."
+    }
+  ]
+}

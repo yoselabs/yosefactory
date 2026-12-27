@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The move, the reference updates, the .config-first lookup in init, the `prek install -c` message and the new tests are all in place; tests/test_hooks.py and tests/test_init.py pass (59 passed, 1 deselected). Only two minor gaps remain.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "not-done",
+      "file": ".config/pre-commit-config.yaml",
+      "line": 4,
+      "what": "The moved config's own header still says `Install: `prek install``. Someone who follows it on a fresh clone runs a command that does not find a config under .config/. It should say `prek install -c .config/pre-commit-config.yaml`.",
+      "evidence": "The file was renamed with 100% similarity, and line 4 still has the old command. The new `prek.install_command` docstring and docs/agents/gate.md:137-138 both say prek finds a .config/ config only when it is named."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_hooks.py",
+      "line": 255,
+      "what": "The 'exactly one hook config' test checks only `hook_config.MOVED` and `hook_config.ROOT`. A second config at root `.pre-commit-config.yml`, which `prek.CONFIGS` also recognises, would leave the test passing.",
+      "evidence": "Line 255 builds `present` from those two names only. src/ogy/prek.py:12 lists `.pre-commit-config.yml` as a third accepted config."
+    }
+  ]
+}

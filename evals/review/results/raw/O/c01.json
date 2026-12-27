@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The lean-wire part is sound, but the page-tsv refactor also deletes encode_envelope's shape guard, so an envelope with one non-tabular field now raises TypeError, and the test that pins this was skipped. The page fallback also changes emitted bytes for some model rows, which the ticket forbids.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "packages/page-tsv/src/page_tsv/render.py",
+      "line": 107,
+      "what": "The shape guard (_is_tsv_shaped and its `continue`) was removed from encode_envelope; it is not a column derivation and the ticket did not ask for its removal. For encode_envelope({\"headings\": [[1, \"Title\"]], \"rows\": [{\"id\": 1}]}, (\"headings\", \"rows\")), the old code left headings as JSON and encoded rows as TSV. Now encode_tsv(rows) raises TypeError on the list row and the whole envelope fails. render() and render_plain() with an envelope plan hit the same failure.",
+      "evidence": "The diff deletes _is_tsv_shaped and the `if rows and not _is_tsv_shaped(rows): continue` block. lean_wire._tsv._row_cells still raises TypeError for a row that is neither BaseModel nor dict, and derive_columns only skips such rows. No try/except surrounds the call in encode_envelope, render_plain or render. The function's docstring still lists letting one untabulatable field void the envelope as something the loop must not do."
+    },
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "packages/page-tsv/tests/test_envelope_guards.py",
+      "line": 90,
+      "what": "test_one_untabulatable_field_does_not_void_the_whole_envelope is now marked skip. It is the regression test for the removed shape guard and would fail with TypeError on this change. The skip hides a real regression, and neither the claim nor the CHANGELOG mentions it.",
+      "evidence": "Added `@pytest.mark.skip(reason=\"row-shape handling moved to lean_wire.encode_tsv with derive_columns; revisit once it lands there\")`. The reason is untrue: encode_tsv in this change has no such handling and still raises TypeError. The test's input includes `headings: [[1, \"Title\"], [2, \"Section\"]]`, which reaches that raise."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/page-tsv/src/page_tsv/page.py",
+      "line": 40,
+      "what": "The _item_columns fallback changes emitted bytes for model items, although the ticket says page-tsv's bytes must not change. It used the keys of item.model_dump(mode=\"json\"); derive_columns uses the class's declared model_fields. For encode_page_tsv on a bare Page or Page[Any] holding a PruneEmpty model with a=1, b=None, items was \"a\\n1\\n\" and is now \"a\\tb\\n1\\t\\n\". For a model with a @computed_field, or a serializer that adds a key, that column was emitted and is now silently dropped. Passing dumped items to derive_columns would keep the old bytes while still using the shared rule.",
+      "evidence": "The removed code was `columns.update(dict.fromkeys(item.model_dump(mode=\"json\")))`; the new path runs `columns.update(dict.fromkeys(type(row).model_fields))` in lean_wire/_tsv.py. model_fields excludes computed fields and ignores PruneEmpty's serializer. The existing fallback test uses only dict items, so it does not catch this, and the page-tsv CHANGELOG states \"no byte change\"."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/lean-wire/README.md",
+      "line": 6,
+      "what": "The README still documents `encode_tsv(rows, *, columns)` as if columns were required and does not mention derive_columns, so a reader of the package docs will not find the new public API.",
+      "evidence": "README.md line 6 heading is unchanged, and a search for derive_columns finds no match in that file."
+    }
+  ]
+}

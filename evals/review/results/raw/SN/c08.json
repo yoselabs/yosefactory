@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The legal_returns fix, which judges each return against the specific removal, holds up on the traced cases (undone, chosen again, then removed by null or withdrawal). The change also raises the repository-wide complexity limit, which the fix does not need.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 223,
+      "what": "The ruff mccabe max-complexity is raised from 12 to 15 for the whole repository. From now on a function with complexity 13 to 15 anywhere in the codebase passes the check that used to reject it. It should stay at 12.",
+      "evidence": "The patch changes [tool.ruff.lint.mccabe] max-complexity. The only source edits are a call moved within existing loops in validate_retirements (history.py:363), which adds no branch, and a set comprehension in legal_returns (returns.py:131-140). Neither calls for a higher limit."
+    },
+    {
+      "severity": "minor",
+      "kind": "out-of-scope",
+      "file": "tests/write/test_v3_switches.py",
+      "line": 624,
+      "what": "The existing show/kept-copy test is rewritten to answer with an explicit --where 'the desk', and its expected line changes from 'where: unknown' to 'where: the desk'. This is unrelated to the return and removal fix, and this test no longer covers an answer given without --where.",
+      "evidence": "The patch replaces command_answer(root, \"decision/policy\", \"b\"), which passes no --where (tests/v3_records.py:152-160), with a hand-built run([...]) call, and changes the asserted string."
+    }
+  ]
+}

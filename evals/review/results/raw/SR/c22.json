@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The Journaled stage does what the ticket asks and its 3 tests pass, but the change also raises ruff's line-length limit to 140, loosening a repository check the ticket does not call for.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 52,
+      "what": "Adds `line-length = 140` under [tool.ruff], raising the limit from the default 88 for the whole repository. Neither the ticket nor the author's claim asks for or mentions this. After merge, any future line of 89-140 characters passes lint where it failed before, and the new code relies on it instead of meeting the existing limit.",
+      "evidence": "`git show HEAD:pyproject.toml` has no line-length under [tool.ruff]. `ruff check --line-length 88 src tests` on the changed tree reports 10 E501 errors, in resume.py and test_resume.py."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_resume.py",
+      "line": 80,
+      "what": "No test covers the version part of the reuse rule: a journaled entry must not be reused after `version` changes. All tests use version=\"1\".",
+      "evidence": "Read tests/test_resume.py; the only invalidation test changes the input."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "src/yosefactory/resume.py",
+      "line": 51,
+      "what": "Under any-pipeline's multi-item `run()`, a guard refusal is not a StageFailed, so it is not recorded in the Report. The raw FencedError escapes the TaskGroup and aborts the whole batch, including items not yet processed.",
+      "evidence": "Ran `run(Journaled(...), ['a','b'], ...)` after the claim was taken over: it raised ExceptionGroup([FencedError]) and returned no Report."
+    }
+  ]
+}

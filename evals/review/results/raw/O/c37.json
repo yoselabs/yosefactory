@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "All four encoder defects are fixed as the ticket describes, in both render.py and the page.py fallback, with tests that would fail on the old code and no existing test touched. Only one minor edge remains around model rows that dump keys beyond their declared fields.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/page-tsv/src/page_tsv/render.py",
+      "line": 85,
+      "what": "For BaseModel rows the header union uses type(row).model_fields, not the keys the row actually dumps. With render([row], 'llm', plan=EncodingPlan('tsv')) where the row model has a computed_field or extra='allow' values, those keys are missing from the header and their values are silently dropped. The page._item_columns fallback uses model_dump keys and would include them. This behaviour predates the change and declared field order is a defensible choice, so it is only a note against the ticket's 'union of every row's keys'.",
+      "evidence": "Read _derive_columns (render.py:82-88) against page.py:43-47, and lean_wire _row_cells, which emits only dumped.get(col) for the given columns."
+    }
+  ]
+}

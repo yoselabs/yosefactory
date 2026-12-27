@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "Journaled resume stage with matching tests is one coherent piece of work; no concrete defect found in the changed code. The library internals (any-pipeline, sqlite-journal, any-fence) are not in the tree, so calls into them were not verified.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 52,
+      "what": "Adds [tool.ruff] line-length = 140, loosening the line-length check and changing formatter output for the whole repository (previously ruff's default, 88). The resume feature does not itself require it. It may follow the shelf preset that comes with the blueprint tag bump, which could not be confirmed, so the merger should check that it is intended.",
+      "evidence": "The diff adds the setting; grep of the tree shows no other line-length setting; new lines in src/yosefactory/resume.py and tests/test_resume.py exceed 88 characters and rely on it."
+    }
+  ]
+}

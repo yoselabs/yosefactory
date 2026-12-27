@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The ledger and verdicts do what the ticket asks, but an explicit cached rate of zero is ignored and cached tokens are then billed at the full input rate.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-budget/src/any_budget/__init__.py",
+      "line": 78,
+      "what": "`cached_rate = self.cached or self.input` treats a supplied rate of Decimal(0) as absent. With Rates(input=Decimal(3), output=Decimal(15), cached=Decimal(0)).price(input=1_000_000, output=0, cached=1_000_000) the result is 3 instead of 0. The inflated cost can then trigger a false turn or run ceiling stop. The fallback should apply only when `self.cached is None`.",
+      "evidence": "Line 78 uses a truthiness test and Decimal(0) is falsy. `Rates.__post_init__` accepts a zero rate (it rejects only negative or non-finite values). The ticket bills at the input rate only when there is no cached rate. No test covers a zero cached rate."
+    }
+  ]
+}

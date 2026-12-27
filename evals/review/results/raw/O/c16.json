@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The loader itself is sound, but the command line was never wired to it: main() still requires --board-allowed-actor and never calls the new _board_allowed_actors helper, so the config fallback that the ticket asks for and the author claims does not exist in practice.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/runtime/loop.py",
+      "line": 646,
+      "what": "Running the loop with --board-repo owner/name, no --board-allowed-actor, and a valid <repo>/.factory/config.json exits with '--board-allowed-actor is required (repeatable) when --board-repo is given'. It should read the allowlist from the config and start. The config is never consulted by the command line, and the updated --help text describes a fallback that does not happen.",
+      "evidence": "main() lines 646-651 still do `if not args.board_allowed_actor: parser.error(...)` and `allowed_actors=frozenset(args.board_allowed_actor)`; the diff does not touch them. A grep of the repository finds _board_allowed_actors (line 474) called only from tests/runtime/test_loop.py. There is also no code turning WorkspaceConfigError into a usage error."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/runtime/test_loop.py",
+      "line": 1095,
+      "what": "The new allowlist tests call the private helper directly and never go through main(), so they pass although the command line does not use the helper. The required usage-error exit for an unusable config is also untested.",
+      "evidence": "All three new tests call loop_mod._board_allowed_actors(...); none invokes loop_mod.main with --board-repo, and the refusal test expects WorkspaceConfigError rather than SystemExit."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 57,
+      "what": "A config file that is not valid UTF-8 (for example saved as UTF-16) makes load() raise UnicodeDecodeError instead of WorkspaceConfigError. It still refuses, but a caller catching WorkspaceConfigError to print a usage error would show a traceback.",
+      "evidence": "path.read_text(encoding=\"utf-8\") is guarded only by `except OSError`; UnicodeDecodeError is a ValueError, not an OSError."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 74,
+      "what": "{\"version\": true, ...} and {\"version\": 1.0, ...} are accepted as version 1, although true is not a known version.",
+      "evidence": "The check is `version != SUPPORTED_VERSION` with no type check; in Python True == 1 and 1.0 == 1."
+    }
+  ]
+}

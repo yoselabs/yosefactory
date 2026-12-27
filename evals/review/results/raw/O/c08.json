@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The per-removal legal_returns fix does what the ticket asks and is tested for both ways of removing. However, the change also raises the repository-wide complexity ceiling in pyproject.toml, which neither the ticket nor the author's claim mentions.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 223,
+      "what": "The ruff mccabe limit is raised from max-complexity = 12 to 15 for the whole repository. The ticket only concerns legal_returns/validate_retirements and a test, and the claim does not disclose the edit. Any function in the repository with complexity 13 to 15 would now pass a check that rejected it before. The setting should stay at 12.",
+      "evidence": "The patch hunk for pyproject.toml changes [tool.ruff.lint.mccabe] max-complexity from 12 to 15, and C90 is enabled at pyproject.toml:159. The change does not need it: in validate_retirements the legal_returns call only moves into the existing inner loop, adding no branch, and the new legal_returns is one small set comprehension."
+    }
+  ]
+}
