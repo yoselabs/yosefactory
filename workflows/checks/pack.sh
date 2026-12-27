@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# pack: put the verified change in one file for the reviewer and print only its outline: the next prompt is given this output.
+NODE=pack
+. "$(dirname "$0")/lib.sh"
+base="$(cat "$R/base")"
+git diff "$base..HEAD" >.yose/diff.patch
+tree="$(git rev-parse 'HEAD^{tree}')"
+note pass "$tree"
+git diff --stat "$base..HEAD"
+echo "base $base"
+echo "tree $tree"

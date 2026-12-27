@@ -1,0 +1,40 @@
+{
+  "slug": "git-porcelain-commit-paths-moved-ignored",
+  "repo": "yoselabs/shelf",
+  "package": "git-porcelain",
+  "base": "7fcf5dfc7e7be01c365066a02d862f1f124ad32a",
+  "solution": "ade6fa928cdc0ede85843f914d7929eff6c5701d",
+  "solution_subject": "fix(git-porcelain): commit_paths stages a moved directory and skips ignored paths",
+  "solution_date": "2026-09-29",
+  "task": "`git_porcelain.commit_paths(repo, paths, message, author=..., committer=...)` goes wrong in two cases. (1) After a tracked folder is moved on disk (say `Projects/p1` to `Archive/p1`), a call that names both the old and the new folder commits only the new files: the old tracked files are left as unstaged deletions and the worktree stays dirty. Expected: one commit that records the move, after which nothing is dirty and only the new paths are tracked. (2) When one of the paths is ignored by `.gitignore` and not tracked, the call raises a `GitError` from `git add`. Expected: the ignored path is skipped, the others are committed, and a call that names only ignored paths returns `None`.",
+  "interface": "No new names. `commit_paths` returns the new commit's sha, or None when there is nothing to commit.",
+  "kind": "bug fix",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 1,
+    "lines_added": 13,
+    "lines_removed": 3,
+    "class": "small",
+    "source_only": {
+      "files": 1,
+      "lines_added": 13,
+      "lines_removed": 3
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 31,
+      "lines_removed": 0
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/git-porcelain/tests/test_history.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/git-porcelain/src python -m pytest -c /dev/null --rootdir packages/git-porcelain --confcutdir packages/git-porcelain -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/git-porcelain/tests/test_history.py",
+  "expected": {
+    "base": "2 failed, 21 passed in 9.68s | exit=1 wall=11s",
+    "solution": "23 passed in 11.67s | exit=0 wall=13s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins (tools.blueprint_fitness, test budget, filterwarnings=error) that need the full `uv sync` toolchain and differ across history. Validated with pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0 on Linux x86_64. Install: `uv pip install pytest pytest-asyncio`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). Needs a `git` binary (validated with git 2.43.0); the tests build real temporary repositories, no network. The whole file takes about 10 s.",
+  "validated": true
+}

@@ -1,0 +1,74 @@
+Validation of llm-wobble-optional-tolerance (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 4 failed, 26 passed in 0.10s | exit=1 wall=1s
+        solution = 30 passed in 0.05s | exit=0 wall=2s
+repeat 2: base = 4 failed, 26 passed in 0.14s | exit=1 wall=1s ; solution = 30 passed in 0.09s | exit=0 wall=2s
+repeat 3: base = 4 failed, 26 passed in 0.14s | exit=1 wall=1s ; solution = 30 passed in 0.05s | exit=0 wall=1s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     617c2365566fe22ea29a16473c602a508586e565
+solution: 735d03be89b6a82a0960e4dd572c9299d8e1c000
+hidden_tests: packages/llm-wobble/tests/test_llm_wobble.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/llm-wobble/src python -m pytest -c /dev/null --rootdir packages/llm-wobble --confcutdir packages/llm-wobble -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/llm-wobble/tests/test_llm_wobble.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/llm-wobble/src python -m pytest -c /dev/null --rootdir packages/llm-wobble --confcutdir packages/llm-wobble -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/llm-wobble/tests/test_llm_wobble.py
+    
+        Both substitute the same value for the same absence. Only DEFAULT reports
+        it — because only DEFAULT is claiming something was repaired.
+        """
+        absent: dict[str, object] = {}
+        with caplog.at_level(logging.WARNING, logger=_TEST_LOGGER.name):
+>           lenient = _resolve(absent, "x", WobblePolicy(WobbleTolerance.OPTIONAL, default="empty"))
+                                                         ^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: type object 'WobbleTolerance' has no attribute 'OPTIONAL'
+
+packages/llm-wobble/tests/test_llm_wobble.py:107: AttributeError
+______________ test_optional_present_value_wins_over_the_default _______________
+
+    def test_optional_present_value_wins_over_the_default() -> None:
+        """OPTIONAL is about absence only — a supplied value is never overwritten."""
+>       assert _resolve({"x": ["a"]}, "x", WobblePolicy(WobbleTolerance.OPTIONAL, default=())) == ["a"]
+                                                        ^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: type object 'WobbleTolerance' has no attribute 'OPTIONAL'
+
+packages/llm-wobble/tests/test_llm_wobble.py:117: AttributeError
+________________ test_optional_absence_is_not_a_recovered_field ________________
+
+    def test_optional_absence_is_not_a_recovered_field() -> None:
+        """`recovered_fields` means 'repaired'. An honoured optional repaired nothing."""
+        wobbled = parse_with_policy(
+            json.dumps({"a": 1}),
+            policies={
+                "a": WobblePolicy(WobbleTolerance.STRICT),
+>               "b": WobblePolicy(WobbleTolerance.OPTIONAL, default=None),
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^
+                "c": WobblePolicy(WobbleTolerance.DEFAULT, default=0),
+            },
+            into=dict,
+            boundary="test",
+            model="m",
+        )
+E       AttributeError: type object 'WobbleTolerance' has no attribute 'OPTIONAL'
+
+packages/llm-wobble/tests/test_llm_wobble.py:126: AttributeError
+=========================== short test summary info ============================
+FAILED packages/llm-wobble/tests/test_llm_wobble.py::test_optional_substitutes_without_logging
+FAILED packages/llm-wobble/tests/test_llm_wobble.py::test_optional_and_default_differ_on_the_same_absent_field
+FAILED packages/llm-wobble/tests/test_llm_wobble.py::test_optional_present_value_wins_over_the_default
+FAILED packages/llm-wobble/tests/test_llm_wobble.py::test_optional_absence_is_not_a_recovered_field
+4 failed, 26 passed in 0.10s
+exit=1 wall=1s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/llm-wobble/src python -m pytest -c /dev/null --rootdir packages/llm-wobble --confcutdir packages/llm-wobble -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/llm-wobble/tests/test_llm_wobble.py
+..............................                                           [100%]
+30 passed in 0.05s
+exit=0 wall=2s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     4 failed, 26 passed in 0.09s
+solution: 30 passed in 0.05s

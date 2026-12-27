@@ -10,10 +10,19 @@ dependencies = [
     "any-lease",
     "any-pipeline",
     "any-workflow",
+    "child-env",
     "git-porcelain",
+    "launchd-agent",
     "sqlite-journal",
+    "stream-proc",
     "verbs",
 ]
+
+[project.scripts]
+yose = "yosefactory.__main__:main"
+
+[project.optional-dependencies]
+mlflow = ["mlflow>=3.4,<4"]
 
 [dependency-groups]
 dev = [
@@ -36,12 +45,15 @@ dev = [
 
 [tool.uv.sources]
 any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-agent", tag = "any-workflow-v0.1.0" }
+child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/child-env", tag = "any-workflow-v0.1.0" }
 any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-lease", tag = "any-workflow-v0.1.0" }
 any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
 verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
+launchd-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/launchd-agent", tag = "any-workflow-v0.1.0" }
+stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/stream-proc", tag = "any-workflow-v0.1.0" }
 sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "any-workflow-v0.1.0" }
 blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "any-workflow-v0.1.0" }
 gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "any-workflow-v0.1.0" }
@@ -58,6 +70,8 @@ packages = ["src/yosefactory"]
 required-version = ">=0.13.0"
 
 [tool.ruff]
+# The case corpus holds other repositories' test files, frozen as they were: data for experiments, not this project's code.
+extend-exclude = ["experiments/corpus"]
 cache-dir = ".cache/ruff"
 line-length = 140
 
@@ -71,6 +85,8 @@ ignore = ["ANN401", "ISC001", "PLR0913", "PLR2004", "S603", "S607", "TRY003"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]
+# mlflow is an optional extra: the type check must pass in an environment without it.
+ignore-missing-imports = ["mlflow", "mlflow.*"]
 use-ignore-files = false
 preset = "strict"
 
@@ -123,7 +139,7 @@ fail_under = 65
 show_missing = true
 
 [tool.codespell]
-skip = "uv.lock,.venv,.git,.cache"
+skip = "uv.lock,.venv,.git,.cache,./experiments/corpus"
 
 [tool.importlinter]
 root_packages = ["yosefactory"]
@@ -135,3 +151,4 @@ ancestors = ["yosefactory"]
 
 [tool.deptry]
 known_first_party = ["yosefactory"]
+extend_exclude = ["experiments/corpus"]

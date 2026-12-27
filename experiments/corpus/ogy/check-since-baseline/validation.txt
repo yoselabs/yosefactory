@@ -1,0 +1,95 @@
+Case check-since-baseline (yoselabs/ogy)
+base     P = 1bf5c48c181dc701acb06d21217219329d3096b2
+solution C = 2d1b8019c62cc17b76a4e5a9be76aea9e0a5e4cc
+Method: git worktree at P, `git checkout C -- <hidden files>` (only the files listed in case.json hidden_tests), `uv sync --frozen`,
+then the check command; the same command in a clean worktree at C. uv 0.14.0, CPython 3.15.3, Linux. Output below is the real output;
+the per-test tracebacks of the base run are cut where marked, nothing else is edited.
+
+===== BASE (P + hidden tests): expected FAIL =====
+$ git rev-parse HEAD
+1bf5c48c181dc701acb06d21217219329d3096b2
+$ git status --short
+A  tests/adapters/test_v3_cli_check_since.py
+M  tests/contracts/ogy.snapshot.json
+M  tests/golden/v3-help/check.txt
+$ uv run --frozen --no-sync pytest tests/adapters/test_v3_cli_check_since.py -q --basetemp="$(mktemp -d)/bt"
+FFF...                                                                   [100%]
+=================================== FAILURES ===================================
+_____ test_findings_the_revision_already_had_are_backlog_and_not_reported ______
+
+missing_then_handled = '727432b3b4e735e67ce3d3d7951430e5c7e763b1'
+git_repo = PosixPath('/tmp/tmp.rmHAZWavde/bt/test_findings_the_revision_alr0')
+capsys = <_pytest.capture.CaptureFixture object at 0x7f204fe0b230>
+
+    def test_findings_the_revision_already_had_are_backlog_and_not_reported(missing_then_handled, git_repo, capsys):
+        assert check(git_repo) == 0
+        plain = capsys.readouterr().out
+        assert "C5d flow/launch#steps/spawn" in plain
+>       assert check(git_repo, "--since", missing_then_handled) == 0
+E       AssertionError: assert 2 == 0
+E        +  where 2 = check(PosixPath('/tmp/tmp.rmHAZWavde/bt/test_findings_the_revision_alr0'), '--since', '727432b3b4e735e67ce3d3d7951430e5c7e763b1')
+
+tests/adapters/test_v3_cli_check_since.py:35: AssertionError
+----------------------------- Captured stderr call -----------------------------
+usage: ogy [-h] command ...
+ogy: error: unrecognized arguments: --since 727432b3b4e735e67ce3d3d7951430e5c7e763b1
+______ test_findings_the_revision_did_not_have_are_reported_and_exit_one _______
+
+git_repo = PosixPath('/tmp/tmp.rmHAZWavde/bt/test_findings_the_revision_did0')
+capsys = <_pytest.capture.CaptureFixture object at 0x7f204fe97610>
+
+    def test_findings_the_revision_did_not_have_are_reported_and_exit_one(git_repo, capsys):
+        lay(git_repo, "delegate-handled")
+        base = commit(git_repo, "the handled base")
+        lay(git_repo, "delegate-missing")
+>       assert check(git_repo, "--since", base) == 1
+E       AssertionError: assert 2 == 1
+E        +  where 2 = check(PosixPath('/tmp/tmp.rmHAZWavde/bt/test_findings_the_revision_did0'), '--since', '21c8408d9a9233e4805e73ff1e3d7d07d8e24a60')
+
+tests/adapters/test_v3_cli_check_since.py:46: AssertionError
+----------------------------- Captured stderr call -----------------------------
+usage: ogy [-h] command ...
+ogy: error: unrecognized arguments: --since 21c8408d9a9233e4805e73ff1e3d7d07d8e24a60
+___________ test_a_finding_fixed_since_the_revision_is_not_reported ____________
+
+missing_then_handled = '9831a95cf98cf007dd0c589d7e5e75987f225438'
+git_repo = PosixPath('/tmp/tmp.rmHAZWavde/bt/test_a_finding_fixed_since_the0')
+capsys = <_pytest.capture.CaptureFixture object at 0x7f204fe96e90>
+
+    def test_a_finding_fixed_since_the_revision_is_not_reported(missing_then_handled, git_repo, capsys):
+        lay(git_repo, "delegate-handled")
+>       assert check(git_repo, "--since", missing_then_handled) == 0
+E       AssertionError: assert 2 == 0
+E        +  where 2 = check(PosixPath('/tmp/tmp.rmHAZWavde/bt/test_a_finding_fixed_since_the0'), '--since', '9831a95cf98cf007dd0c589d7e5e75987f225438')
+
+tests/adapters/test_v3_cli_check_since.py:54: AssertionError
+----------------------------- Captured stderr call -----------------------------
+usage: ogy [-h] command ...
+ogy: error: unrecognized arguments: --since 9831a95cf98cf007dd0c589d7e5e75987f225438
+=========================== short test summary info ============================
+FAILED tests/adapters/test_v3_cli_check_since.py::test_findings_the_revision_already_had_are_backlog_and_not_reported
+FAILED tests/adapters/test_v3_cli_check_since.py::test_findings_the_revision_did_not_have_are_reported_and_exit_one
+FAILED tests/adapters/test_v3_cli_check_since.py::test_a_finding_fixed_since_the_revision_is_not_reported
+3 failed, 3 passed in 0.88s
+ogy-test-time: tests wall 0.950s, cpu user 0.640s sys 0.240s
+
+real	0m2.359s
+user	0m1.713s
+sys	0m0.388s
+exit=1
+
+===== SOLUTION (C): expected PASS =====
+$ git rev-parse HEAD
+2d1b8019c62cc17b76a4e5a9be76aea9e0a5e4cc
+$ git status --short
+$ uv run --frozen --no-sync pytest tests/adapters/test_v3_cli_check_since.py -q --basetemp="$(mktemp -d)/bt"
+......                                                                   [100%]
+6 passed in 3.10s
+ogy-test-time: tests wall 3.182s, cpu user 2.480s sys 0.740s
+
+real	0m4.753s
+user	0m3.722s
+sys	0m0.897s
+exit=0
+
+RESULT: base exit 1 (3 failed, 3 passed); solution exit 0 (6 passed).
