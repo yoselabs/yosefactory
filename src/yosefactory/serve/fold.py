@@ -26,6 +26,7 @@ class StageFold:
 
     attempts: int = 0
     fails: int = 0
+    skipped: bool = False
     ms: float = 0.0
     cost: float | None = None
     since: float | None = None  # set while an attempt is in flight
@@ -47,6 +48,10 @@ def _add(total: float | None, more: float | None) -> float | None:
     return total if more is None else (total or 0.0) + more
 
 
+def _known(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) else None
+
+
 def _unknown(*keys: str) -> dict[str, float | None]:
     return dict.fromkeys(keys)
 
@@ -66,6 +71,13 @@ class RunFold:
     steps: list[str] = field(default_factory=list)  # the plan's node ids, in order
     stages: dict[str, StageFold] = field(default_factory=dict)
     wait: tuple[str, float | None] | None = None  # (node, until) while the run waits for quota or for the owner
+    plan_name: str = ""
+    plan_version: int | None = None
+    plan_digest: str = ""
+    plan_id: str = ""  # the workflow's version id, `<name>@<version>+<digest>`, when the runner wrote one
+    uses: list[Row] = field(default_factory=list)  # one per attempt of a node, in order: the briefing's ``StageUse``
+    waits: list[Row] = field(default_factory=list)  # {node, from, to?}: stretches the run spent ended as waiting
+    went_back: int = 0
     # the journal
     slot: str = ""
     slot_at: float | None = None
@@ -121,6 +133,15 @@ class RunFold:
             self.budget_usd = num(line, "budget_usd")
             self.result, self.failed_node, self.ended_at = "", "", None  # a resumed run is running again
             self.run_started_at, self.wait = at, None
+            if self.waits and "to" not in self.waits[-1]:
+                self.waits[-1]["to"] = at
+            self.plan_id = text(line, "version") or self.plan_id
+            plan = line.get("plan")
+            if isinstance(plan, dict):
+                self.plan_name = str(plan.get("name") or self.plan_name)
+                self.plan_digest = str(plan.get("digest") or self.plan_digest)
+                version = plan.get("version")
+                self.plan_version = version if isinstance(version, int) else self.plan_version
             steps = line.get("steps")
             if isinstance(steps, list) and steps:
                 self.steps = [str(step) for step in steps]
@@ -134,13 +155,37 @@ class RunFold:
         if state == "start":
             self.node, self.attempt, self.node_since = name, int(num(line, "attempt") or 0), at
             stage.attempts, stage.since, self.wait = stage.attempts + 1, at, None
+            if self.uses and self.steps.count(name) and self.steps.count(str(self.uses[-1]["stage"])):
+                self.went_back += self.steps.index(name) < self.steps.index(str(self.uses[-1]["stage"]))
+            started: Row = {"stage": name, "attempt": self.attempt, "state": "running", "from": at}
+            self.uses.append({**started, "activeSec": None, "freshTokens": None, "costUsd": None})
+            return
+        if state == "skipped":  # a step off the branch the run took: it never ran, so it is neither passed nor failed
+            stage.skipped = True
+            self.uses.append(
+                {
+                    "stage": name,
+                    "attempt": 0,
+                    "state": "skipped",
+                    "from": at,
+                    "to": at,
+                    "activeSec": None,
+                    "freshTokens": None,
+                    "costUsd": None,
+                }
+            )
             return
         self.node, self.running = "", None
         if stage.since is not None:
             stage.ms, stage.since = stage.ms + (at - stage.since) * 1000, None
+        if self.uses and self.uses[-1]["stage"] == name and "to" not in self.uses[-1]:
+            use, began = self.uses[-1], self.uses[-1]["from"]
+            use |= {"to": at, "activeSec": at - began if isinstance(began, float) else None}
+            use["state"] = "skipped" if state == "waiting" else "failed" if line.get("ok") is False else "ok"
         if state == "waiting":
             stage.attempts = max(0, stage.attempts - 1)  # the node could not start: no attempt was spent
             self.wait = (name, num(line, "until"))
+            self.waits.append({"node": name, "from": at})
         else:
             stage.last_ok = line.get("ok") is not False
             stage.fails += 0 if stage.last_ok else 1
@@ -154,6 +199,8 @@ class RunFold:
         if name := text(line, "node"):
             stage = self.stages.setdefault(name, StageFold())
             stage.cost = _add(stage.cost, num(line, "cost_usd"))
+            if self.uses and self.uses[-1]["stage"] == name:
+                self.uses[-1]["costUsd"] = _add(_known(self.uses[-1]["costUsd"]), num(line, "cost_usd"))
 
     def _tool(self, line: Row, at: float) -> None:
         what = text(line, "text")
@@ -184,6 +231,8 @@ class RunFold:
             "cacheRead": _add(self.tokens["cacheRead"], cached),
             "cacheCreate": _add(self.tokens["cacheCreate"], written),
         }
+        if self.uses and "to" not in self.uses[-1]:
+            self.uses[-1]["freshTokens"] = _add(_known(self.uses[-1]["freshTokens"]), fresh)
         if (used := num(line, "context")) is not None:
             self.context["used"] = used
         if (window := num(line, "window")) is not None:

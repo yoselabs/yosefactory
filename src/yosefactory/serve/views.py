@@ -9,19 +9,30 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from yosefactory.serve.sources import RUN_ID, Row, text
+from yosefactory.serve.sources import RUN_ID, Row, num, text
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["cases", "loop", "stages", "trial", "wait"]
+__all__ = ["cases", "lanes", "license_of", "loop", "stages", "trial", "wait"]
 
 
 def _label(node: str) -> str:
     return node.replace("_", " ").replace("-", " ").capitalize()
+
+
+def _stage_state(fold: RunFold, name: str, state: str) -> str:
+    seen = fold.stages[name]
+    if seen.since is not None and state in ("running", "hold"):
+        return "running"
+    if seen.last_ok is True:
+        return "done"
+    if seen.last_ok is False:
+        return "failed" if fold.failed_node == name or state in ("failed", "stuck") else "back"
+    return "skipped" if seen.skipped else "pending"  # skipped: off the branch the run took, it never ran
 
 
 def stages(fold: RunFold, state: str, now: float, *, asks: bool = False) -> list[Row]:
@@ -32,12 +43,7 @@ def stages(fold: RunFold, state: str, now: float, *, asks: bool = False) -> list
         seen = fold.stages.get(name)
         row: Row = {"id": name, "label": _label(name), "state": "pending", "attempts": seen.attempts if seen else 0}
         if seen is not None:
-            if seen.since is not None and state in ("running", "hold"):
-                row["state"] = "running"
-            elif seen.last_ok is True:
-                row["state"] = "done"
-            elif seen.last_ok is False:
-                row["state"] = "failed" if fold.failed_node == name or state in ("failed", "stuck") else "back"
+            row["state"] = _stage_state(fold, name, state)
             ms = seen.ms + ((now - seen.since) * 1000 if seen.since is not None and row["state"] == "running" else 0)
             if ms:
                 row["ms"] = round(ms)
@@ -128,3 +134,44 @@ def _json(path: Path) -> Row:
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
+
+
+def license_of(usage: Sequence[Row], run: str) -> str:
+    """The license the run's newest agent launch drew on, from the usage ledger; empty when it launched none."""
+    return next((text(r, "license") for r in reversed(usage) if r.get("run") == run), "")
+
+
+def lanes(usage: Sequence[Row], holders: Mapping[str, str], runs: Mapping[str, Row], now: float, retry_unknown_s: float) -> list[Row]:
+    """One ``CapacityLane`` per license in the usage ledger. The ledger holds no used percentage, so those stay unknown."""
+    newest: dict[str, Row] = {}
+    for row in usage:
+        if name := text(row, "license"):
+            newest[name] = row
+    out: list[Row] = []
+    for name, row in newest.items():
+        until = _locked_until(row, now, retry_unknown_s)
+        mine = {r for r in runs if license_of(usage, r) == name}
+        lane: Row = {
+            "id": name,
+            "name": name,
+            "model": text(row, "model"),
+            "state": "locked" if until else "ok",
+            "windowPct": 100 if until else None,
+            "weekPct": None,
+            "slots": sorted(slot for slot, run in holders.items() if run in mine),
+            "running": sorted(r for r in mine if runs[r]["state"] == "running"),
+            "waiting": sorted(r for r in mine if runs[r]["state"] == "hold"),
+            "statusAt": num(row, "at"),
+        }
+        if until:
+            lane |= {"lockedUntil": until, "resetsAt": until, "windowLabel": text(row, "window").replace("_", " ")}
+        out.append(lane)
+    return out
+
+
+def _locked_until(row: Row, now: float, retry_unknown_s: float) -> float | None:
+    """When the license opens again, if its newest launch was refused for an exhausted window; else ``None``."""
+    if row.get("exhaustion") not in ("window_exhausted", "credit_exhausted"):
+        return None
+    until = num(row, "resets_at") or (num(row, "at") or now) + retry_unknown_s
+    return until if until > now else None

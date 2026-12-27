@@ -13,9 +13,9 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from yosefactory.serve import landing, views
+from yosefactory.serve import briefing, landing, views
 from yosefactory.serve.fold import RunFold
-from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, num, read_from, text
+from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, read_from, text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -61,6 +61,7 @@ class ReadModel:
     slots: Slots = no_slots
     tracker: Tracker | None = None
     pulls: landing.Pulls | None = None
+    warnings: Callable[[float], Row] | None = None  # the detector (watch.scan_repo): {warnings: [...], by_run: {...}}
     ledger: Path | None = None  # the usage ledger; the owner keeps it outside the repository (usage.ledger_path)
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
@@ -73,6 +74,7 @@ class ReadModel:
     _land: list[Row] = field(default_factory=list)
     _land_tail: JsonlTail | None = None
     _landing: Row = field(default_factory=dict)
+    _warned: Row = field(default_factory=dict)
     _slot_rows: Sequence[SlotRow] = ()
     _lock: threading.RLock = field(default_factory=threading.RLock)
 
@@ -99,6 +101,8 @@ class ReadModel:
                 self._land = _grown(self._land, self._land_tail)
             self._landing = landing.landing(self.repo, self._land, self.pulls)  # asks GitHub here, not in snapshot
             self._slot_rows = tuple(self.slots())
+            if self.warnings is not None:
+                self._warned = self.warnings(time.time())
 
     def _events(self) -> None:
         folder = self._dir / "events"
@@ -216,6 +220,8 @@ class ReadModel:
             stages: dict[str, list[Row]] = {}
             waits: list[Row] = []
             states: dict[str, str] = {}
+            lines: list[Row] = []
+            by_run = self._warned.get("by_run")
             for fold in sorted(self._runs.values(), key=lambda f: f.started_at or 0.0):
                 state = self._state(fold, holders)
                 health = self._health(fold, state, now)
@@ -241,6 +247,10 @@ class ReadModel:
                 stages[fold.run], states[fold.run] = views.stages(fold, state, now, asks=asks), state
                 if not asks and (waiting := views.wait(fold, state, self._license(fold.run))) is not None:
                     waits.append(waiting)
+                mine = by_run.get(fold.run, []) if isinstance(by_run, dict) else []
+                view = {"state": state, "health": health, "title": title, "asks": asks, "plan": self._license(fold.run)}
+                view |= {"slot": cards[-1].get("slot", ""), "warnings": [w.get("id") for w in mine if isinstance(w, dict)]}
+                lines.append(briefing.run_line(fold, view, self._runs.values(), now))
                 runs[fold.run] = {
                     "state": state,
                     "health": health,
@@ -254,7 +264,7 @@ class ReadModel:
                 "cards": cards,
                 "slots": self._floor(holders, runs, tickets, now),
                 "queue": [{"id": c["id"], "title": c["title"]} for c in cards if c["lane"] == "ready"],
-                "lanes": self._lanes(holders, runs, now),
+                "lanes": views.lanes(self._usage, holders, runs, now, self.thresholds.retry_unknown_s),
                 "questions": [*questions, *landing.needs(self._landing)],
                 "needRuns": needs,
                 "costs": costs,
@@ -266,6 +276,8 @@ class ReadModel:
                 "waitingRuns": waits,
                 "landing": self._landing or {"enabled": False, "target": "main", "items": []},
                 "cases": views.cases(self._dir / "cases", self._runs, states),
+                "runLines": lines,
+                "warnings": briefing.mark(self._warning_rows(), self._intents),
                 "loop": views.loop(self._dir / "loop" / "status.json"),
             }
 
@@ -334,49 +346,26 @@ class ReadModel:
         return out
 
     def _license(self, run: str) -> str:
-        return next((text(r, "license") for r in reversed(self._usage) if r.get("run") == run), "")
-
-    def _lanes(self, holders: dict[str, str], runs: dict[str, Row], now: float) -> list[Row]:
-        """One capacity lane per license in the usage ledger. The ledger holds no used percentage, so those stay unknown."""
-        newest: dict[str, Row] = {}
-        for row in self._usage:
-            if name := text(row, "license"):
-                newest[name] = row
-        out: list[Row] = []
-        for name, row in newest.items():
-            until = self._locked_until(row, now)
-            mine = {r for r in runs if self._license(r) == name}
-            lane: Row = {
-                "id": name,
-                "name": name,
-                "model": text(row, "model"),
-                "state": "locked" if until else "ok",
-                "windowPct": 100 if until else None,
-                "weekPct": None,
-                "slots": sorted(slot for slot, run in holders.items() if run in mine),
-                "running": sorted(r for r in mine if runs[r]["state"] == "running"),
-                "waiting": sorted(r for r in mine if runs[r]["state"] == "hold"),
-                "statusAt": num(row, "at"),
-            }
-            if until:
-                lane |= {"lockedUntil": until, "resetsAt": until, "windowLabel": text(row, "window").replace("_", " ")}
-            out.append(lane)
-        return out
-
-    def _locked_until(self, row: Row, now: float) -> float | None:
-        """When the license opens again, if its newest launch was refused for an exhausted window; else ``None``."""
-        if row.get("exhaustion") not in ("window_exhausted", "credit_exhausted"):
-            return None
-        until = num(row, "resets_at") or (num(row, "at") or now) + self.thresholds.retry_unknown_s
-        return until if until > now else None
+        return views.license_of(self._usage, run)
 
     def _intent_rows(self) -> list[Row]:
         out: list[Row] = []
         for intent in self._intents:
             fold = self._runs.get(text(intent, "run"))
             state, note, _ = fold.acks.get(text(intent, "id"), ("pending", "", 0.0)) if fold else ("pending", "", 0.0)
+            if text(intent, "kind").endswith("_warning"):
+                state = "applied"  # the owner's own word on a warning: nobody else has to confirm it
             out.append({**intent, "state": state, "note": note})
         return out
+
+    def _warning_rows(self) -> list[Row]:
+        found = self._warned.get("warnings")
+        return [w for w in found if isinstance(w, dict)] if isinstance(found, list) else []
+
+    def warning(self, warning_id: str) -> Row | None:
+        """The open warning with that id as the detector last reported it, or ``None``."""
+        with self._lock:
+            return next((w for w in self._warning_rows() if w.get("id") == warning_id), None)
 
     def pending(self) -> list[Row]:
         with self._lock:

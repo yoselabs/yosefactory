@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from yosefactory import usage
-from yosefactory.serve.adapters import file_tracker, pool_slots, relaunch
+from yosefactory.serve.adapters import file_tracker, pool_slots, relaunch, watch_warnings
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.landing import gh_pulls
 from yosefactory.serve.model import ReadModel, Thresholds
@@ -37,6 +37,7 @@ def main(argv: list[str]) -> int:
         tracker=file_tracker(repo),
         pulls=gh_pulls(repo),
         ledger=usage.ledger_path(repo, os.environ),
+        warnings=watch_warnings(repo),
         thresholds=Thresholds(args.quiet, args.stuck),
     )
     config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else None, port=args.port)
