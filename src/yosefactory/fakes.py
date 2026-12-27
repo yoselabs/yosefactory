@@ -77,7 +77,7 @@ class World:
             str(self.repo),
         )
         done = subprocess.run((*argv, "--task", task, "--run-id", run_id), env=self.env, check=False, capture_output=True, text=True)
-        if done.returncode not in {0, 1}:  # 1 is a run that ended failed or stuck: its result is still on stdout
+        if done.returncode not in {0, 1, 75}:  # 1 is a run that ended failed or stuck, 75 one that waits: the result is still on stdout
             raise RuntimeError(done.stderr)
         result: dict[str, object] = json.loads(done.stdout)
         return result

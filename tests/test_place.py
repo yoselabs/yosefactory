@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from yosefactory import bootstrap
-from yosefactory.place import Place, PlaceError, claude_settings, env_for, load, parse
+from yosefactory.place import Place, PlaceError, claude_settings, env_for, load, parse, refuse_unprotected
 from yosefactory.verify import verify
 
 if TYPE_CHECKING:
@@ -145,3 +145,32 @@ def test_an_agent_launch_caps_command_output_and_skips_auto_memory_unless_the_ow
     assert agent["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
     assert env_for("agent", {**AMBIENT, "BASH_MAX_OUTPUT_LENGTH": "40000"})["BASH_MAX_OUTPUT_LENGTH"] == "40000"
     assert "BASH_MAX_OUTPUT_LENGTH" not in env_for("check", AMBIENT)
+
+
+def test_protect_is_off_by_default_and_leaves_a_direct_run_alone() -> None:
+    assert parse("").protect is False
+    assert claude_settings(parse('[run]\nwhere = "direct"\n')) == ""
+
+
+def test_protect_gives_claude_one_deny_list_in_every_layer_and_cannot_be_dodged() -> None:
+    place = parse('[run]\nprotect = true\ndeny = ["~/Secret"]\n')
+    got = json.loads(claude_settings(place))
+    assert got["sandbox"]["enabled"] is True
+    assert got["sandbox"]["failIfUnavailable"] is True
+    assert got["sandbox"]["allowUnsandboxedCommands"] is False
+    assert "~/.ssh" in got["sandbox"]["filesystem"]["denyRead"]
+    assert "~/Secret" in got["sandbox"]["filesystem"]["denyRead"]
+    assert "Read(~/.ssh/**)" in got["permissions"]["deny"]
+    assert got["permissions"]["blockReadsOutsideWorkingDirectories"] is True
+
+
+def test_protect_refuses_an_agent_it_cannot_protect_instead_of_running_it_bare() -> None:
+    refuse_unprotected(Place(protect=True), "claude")
+    refuse_unprotected(Place(), "codex")
+    with pytest.raises(ValueError, match="cannot be protected"):
+        refuse_unprotected(Place(protect=True), "codex")
+
+
+def test_a_bad_protect_setting_is_refused_by_name() -> None:
+    with pytest.raises(PlaceError, match="protect"):
+        parse('[run]\nprotect = "yes"\n')
