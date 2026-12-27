@@ -17,6 +17,12 @@ dependencies = [
     "verbs",
 ]
 
+[project.scripts]
+yose = "yosefactory.__main__:main"
+
+[project.optional-dependencies]
+mlflow = ["mlflow>=3.4,<4"]
+
 [dependency-groups]
 dev = [
     "pytest-asyncio>=1.3,<2",
@@ -77,6 +83,8 @@ ignore = ["ANN401", "ISC001", "PLR0913", "PLR2004", "S603", "S607", "TRY003"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]
+# mlflow is an optional extra: the type check must pass in an environment without it.
+ignore-missing-imports = ["mlflow", "mlflow.*"]
 use-ignore-files = false
 preset = "strict"
 

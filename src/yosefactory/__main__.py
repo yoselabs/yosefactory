@@ -23,7 +23,12 @@ def _stop(signum: int, _frame: object) -> None:
     sys.exit(128 + signum)
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """The ``yose`` command."""
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGHUP, _stop)
     sys.exit(asyncio.run(_main(sys.argv[1:])))
+
+
+if __name__ == "__main__":
+    main()

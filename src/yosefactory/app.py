@@ -20,7 +20,7 @@ import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory import history, learn, lessons, usage
+from yosefactory import history, learn, lessons, mlflow_export, usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.case import Case, CasePool, capture, next_number, save_result
@@ -30,6 +30,8 @@ from yosefactory.events import EventLog
 from yosefactory.executors import shell
 from yosefactory.github import GhCli
 from yosefactory.land import GateRun, Lander, Landing
+from yosefactory.onboard import ALIASES as ONBOARD_ALIASES
+from yosefactory.onboard import OnboardVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes, routes_path
@@ -64,6 +66,7 @@ ALIASES = {
     "lesson_decline": ("lesson", "decline"),
     "lesson_fixed": ("lesson", "fixed"),
     "lesson_prune": ("lesson", "prune"),
+    **ONBOARD_ALIASES,
 }
 
 PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run started from another base cannot pick a looser one
@@ -178,6 +181,19 @@ class Verbs:
         out: Plain = {"case": frozen.id, "trial": number, "run_id": rid, **result}
         save_result(cases, frozen, number, out)
         return out
+
+    @verbs.write(destructive=False, idempotent=True, open_world=False, title="Export finished trials to a local MLflow (optional)")
+    def experiment_export(self, repo: str = ".", store: str = mlflow_export.DEFAULT_STORE, experiment: str = "yose") -> Plain:
+        """Log every finished trial under ``.yose/cases`` to a local MLflow store, one MLflow run per trial, to compare workflow versions.
+
+        Needs the ``mlflow`` extra (``uv sync --extra mlflow``); the factory works without it.
+        ``store`` is a local SQLite URI (default ``<repo>/.yose/mlflow.db``), no server, no telemetry.
+        View with ``mlflow server --backend-store-uri <store>``.
+        """
+        root = Path(repo).resolve()
+        rows = mlflow_export.collect(root)
+        uri = mlflow_export.store_uri(root, store)
+        return {"trials": len(rows), "store": uri, **mlflow_export.export(rows, store=uri, experiment=experiment)}
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf", surfaces=("cli",))
     async def land_pr(self, pr: int, head: str, repo: str = ".") -> Plain:
@@ -398,3 +414,4 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")
 app.include(Verbs(), group=None)
 app.include(OwnerVerbs(), group=None)
+app.include(OnboardVerbs(), group=None)
