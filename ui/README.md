@@ -53,3 +53,7 @@ Opens the UI on `.yose/events/<run>.jsonl` (written by the runner, yosefactory P
 - Waiting for quota (`QuotaWait`, `waitText`) and plans in policy order on the capacity view (PR 45).
 - Contract: `summary()` (one line: attempt, last failure, now), `seenStore()` and `unseen()` (the "new since you last looked" dot and divider), `RunControl` (stop, park, resume, retry, steer: intents only; the server carries them, the runner does not take them yet).
 - The header shows the factory's sign of life on every tab. In the demo its event stream is simulated.
+
+## Live from the local server
+
+Served by the local server (yosefactory PR 51, `python -m yosefactory.serve <repo> --ui ui/apps/shell/dist`), the shell asks `api/state`, follows `api/stream`, reads each run's events from `api/runs/<run>/events` and sends stop, retry and answers as intents (`api/intents`, with the session token). Anywhere else (the hosted preview, `pnpm dev`) there is no server, so the sample data stays. In live mode the stage stepper, the demo clock and compare/landing stay on sample data until the server has them.

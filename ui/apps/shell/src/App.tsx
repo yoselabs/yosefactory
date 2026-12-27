@@ -7,7 +7,7 @@ import { floor } from "@yose/floor";
 import "@yose/floor/src/floor.css";
 import { compare, type Compare } from "@yose/compare";
 import "@yose/compare/src/compare.css";
-import { floorCounts, health, needsYou, project, seenStore, summary, type JournalEntry, type RunCard, type RunControl, type Ticket } from "@yose/contract";
+import { RunFollow, floorCounts, health, needsYou, type EventLine, project, seenStore, summary, type JournalEntry, type RunCard, type RunControl, type Ticket } from "@yose/contract";
 import { inferKind } from "@yose/transcript";
 import { landing, type LandingState } from "@yose/landing";
 import "@yose/landing/src/landing.css";
@@ -24,6 +24,7 @@ import "@yose/ticket/src/ticket.css";
 import { transcript, type Transcript } from "@yose/transcript";
 import "@yose/transcript/src/transcript.css";
 import { useEffect, useRef, useState } from "react";
+import { fetchSnapshot, sendIntent, subscribe, type Snapshot } from "./live";
 import { baseStatus, cards, costs, demoEvents, journal, lanes, needRuns, places, questions, queue, slots, stagesDemo, ticketFor, waitingRuns } from "./fixture";
 import { compareFixture } from "@yose/compare/src/fixture";
 import { landingFixture, landingNow } from "@yose/landing/src/fixture";
@@ -32,6 +33,10 @@ const seen = seenStore();
 if (!seen.get("T-101")) seen.mark("T-101", Date.now() / 1000 + 8); // demo: part of the run reads as new since the last look
 
 type Notify = (text: string) => void;
+
+/** What the views show: the server's snapshot when there is one, else the sample data. `live` says which. */
+type Data = Snapshot & { live: boolean };
+const sample: Data = { live: false, cards, slots, queue, lanes, questions, needRuns, costs, tickets: {}, statuses: {} };
 
 const LANES = [
   { id: "ready", title: "Ready", color: "#7f8799" },
@@ -51,7 +56,7 @@ const SWIM: Record<string, { id: string; title: string; note?: string }[]> = {
 };
 
 /** The right-hand side for one ticket: Work (what are we doing) first, Execution (what is the agent doing) second. */
-function TicketView({ card, tab, onTab, newSince }: { card: RunCard; tab: string; onTab: (t: string) => void; newSince?: number }) {
+function TicketView({ card, tab, onTab, newSince, live, ticketData }: { card: RunCard; tab: string; onTab: (t: string) => void; newSince?: number; live?: boolean; ticketData?: Ticket }) {
   const work = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const sum = useRef<HTMLDivElement>(null);
@@ -64,12 +69,32 @@ function TicketView({ card, tab, onTab, newSince }: { card: RunCard; tab: string
   const view = useRef<{ update(t: Ticket): void } | null>(null);
 
   useEffect(() => {
-    view.current = ticket(work.current!, ticketFor(card));
-  }, [card]);
+    view.current = ticket(work.current!, ticketData ?? ticketFor(card));
+  }, [card, ticketData]);
 
   useEffect(() => {
     const tx = transcript(tr.current!, { focus: true, newSince: newSince && newSince > 0 ? newSince : undefined });
     t.current = tx;
+    if (live) {
+      // a real run: follow its event file through the server, exactly as the follow page does
+      const run = new RunFollow(Date.now() / 1000);
+      const sb = status(bar.current!, run.status, { quietAfter: 60, stuckAfter: 180 });
+      sum.current!.parentElement!.hidden = true;
+      let offset = 0;
+      let stop = false;
+      const poll = async (): Promise<void> => {
+        try {
+          const j = (await (await fetch(`api/runs/${encodeURIComponent(card.id)}/events?offset=${offset}`, { cache: "no-store" })).json()) as { offset: number; lines: EventLine[] };
+          offset = j.offset;
+          for (const l of j.lines) for (const e of run.push(l)) tx.push(e);
+          if (j.lines.length) sb.update(run.status);
+        } catch { /* the server is restarting; try again */ }
+        if (!stop) setTimeout(poll, 700);
+      };
+      void poll();
+      const tick = setInterval(() => sb.tick(Date.now() / 1000), 1000);
+      return () => { stop = true; clearInterval(tick); tx.clear(); };
+    }
     const start = Date.now() / 1000;
     let st = baseStatus(start);
     // demo thresholds are short so "quiet" and "maybe stuck" can be seen in seconds
@@ -113,13 +138,13 @@ function TicketView({ card, tab, onTab, newSince }: { card: RunCard; tab: string
     line();
     const tick = setInterval(() => { sb.tick(Date.now() / 1000); line(); }, 1000);
     return () => { clearInterval(feed); clearInterval(tick); tx.clear(); void sg; };
-  }, []);
+  }, [live]);
 
   return (
     <>
     <div ref={bar} />
     <div className="summary"><span ref={sum} /><span ref={place} className="place" /></div>
-    <div ref={stg} />
+    <div ref={stg} hidden={live} />
     <Tabs.Root className="tabs inner" value={tab} onValueChange={(v) => onTab(String(v))}>
       <Tabs.List className="tablist">
         <Tabs.Tab className="tab" value="work">Work</Tabs.Tab>
@@ -153,30 +178,31 @@ function TicketView({ card, tab, onTab, newSince }: { card: RunCard; tab: string
 }
 
 /** The factory's sign of life, visible on every tab: how many are working, stuck or waiting, and how long since anything moved. */
-function Alive() {
-  const c = floorCounts(slots);
+function Alive({ data }: { data: Data }) {
+  const c = floorCounts(data.slots);
   const [last, setLast] = useState(Date.now() / 1000);
   const [now, setNow] = useState(Date.now() / 1000);
   useEffect(() => {
     // demo: the factory's event stream is simulated; with a real server this is the newest event's time
-    const beat = setInterval(() => setLast(Date.now() / 1000), 3500);
+    const beat = setInterval(() => { if (!data.live) setLast(Date.now() / 1000); }, 3500);
     const tick = setInterval(() => setNow(Date.now() / 1000), 1000);
     return () => { clearInterval(beat); clearInterval(tick); };
-  }, []);
-  const age = Math.max(0, Math.round(now - last));
+  }, [data.live]);
+  const newest = Math.max(0, ...Object.values(data.statuses).map((x) => x.lastEventAt));
+  const age = Math.max(0, Math.round(now - (data.live && newest > 0 ? newest : last)));
   const tone = c.stuck > 0 ? "bad" : age > 20 ? "warn" : "ok";
   const bits = [`${c.running} working`, c.stuck ? `${c.stuck} stuck` : "", c.waiting ? `${c.waiting} waiting` : ""].filter(Boolean);
   return <span className="alive" data-tone={tone} title="Everything the factory is doing right now"><i />{bits.join(" · ")} · last activity {age}s ago</span>;
 }
 
-function Cubes({ pick, notify }: { pick?: string; notify: Notify }) {
+function Cubes({ pick, notify, data }: { pick?: string; notify: Notify; data: Data }) {
   const kb = useRef<HTMLDivElement>(null);
   const b = useRef<Board | null>(null);
-  const [selected, setSelected] = useState<RunCard>(cards[0]);
+  const [selected, setSelected] = useState<RunCard | undefined>(data.cards[0]);
   const [tab, setTab] = useState("work");
   const [mode, setMode] = useState("slots");
   const [open, setOpen] = useState(false);
-  const [lastSeen, setLastSeen] = useState(() => seen.get(cards[0].id));
+  const [lastSeen, setLastSeen] = useState(() => seen.get(data.cards[0]?.id ?? ""));
   const [comparing, setComparing] = useState(false);
   const ctl = (c: RunControl) => notify(`Sent: ${c.kind} ${c.ticket}${"text" in c ? ` "${c.text}"` : ""}. The runner does not take it yet.`);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("yose-drawer")) || 0);
@@ -197,7 +223,7 @@ function Cubes({ pick, notify }: { pick?: string; notify: Notify }) {
     window.addEventListener("pointerup", up);
   }
 
-  const boardCards = () => cards.map((c, i) => ({ ...c, swim: mode === "slots" ? (c.slot ?? (i % 3 === 0 ? "slot-3" : undefined)) : "sandboxes" }));
+  const boardCards = () => data.cards.map((c, i) => ({ ...c, swim: mode === "slots" ? (c.slot ?? (i % 3 === 0 ? "slot-3" : undefined)) : "sandboxes" }));
   /** Opening a ticket: remember when it was last looked at (for the "new since" divider), then count it as seen so its dot clears. */
   function openTicket(c: RunCard) {
     setLastSeen(seen.get(c.id));
@@ -208,19 +234,21 @@ function Cubes({ pick, notify }: { pick?: string; notify: Notify }) {
     setOpen(true);
   }
   useEffect(() => {
-    const c = cards.find((x) => x.id === pick);
+    const c = data.cards.find((x) => x.id === pick);
     if (c) openTicket(c);
   }, [pick]);
+
+  useEffect(() => { b.current?.update(boardCards()); }, [data]);
 
   useEffect(() => {
     b.current = board(kb.current!, {
       lanes: [...LANES],
       cards: boardCards(),
-      swimlanes: SWIM[mode],
+      swimlanes: data.live && mode === "slots" ? data.slots.map((x) => ({ id: x.name, title: x.name, note: x.state === "free" ? "free" : undefined })) : SWIM[mode],
       seenAt: (id) => seen.get(id),
       onSelect: openTicket,
     });
-  }, [mode]);
+  }, [mode, data.slots.length, data.live]);
 
   return (
     <div className="split" data-open={open} style={width ? ({ "--drawer": `${width}px` } as React.CSSProperties) : undefined}>
@@ -236,11 +264,11 @@ function Cubes({ pick, notify }: { pick?: string; notify: Notify }) {
         {comparing && <CompareView onClose={() => setComparing(false)} notify={notify} />}
       </section>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
-      {open && (
+      {open && selected && (
       <section className="box drawer">
         <div className="grip" onPointerDown={drag} onDoubleClick={() => { setWidth(0); localStorage.removeItem("yose-drawer"); }} title="drag to resize, double-click to reset" />
-        <h2>{selected.id} <span className="ttl">{selected.title}</span><span className="grow" />{(selected.lane === "run" || selected.lane === "gate" || selected.id === "T-101") && <TicketMenu card={selected} onControl={ctl} onCompare={() => setComparing(true)} />}<button className="btn" onClick={() => setOpen(false)} aria-label="close drawer" title="close (Esc)">✕</button></h2>
-        <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} />
+        <h2>{selected.id} <span className="ttl">{selected.title}</span><span className="grow" />{(selected.lane === "run" || selected.lane === "gate" || selected.id === "T-101") && <TicketMenu card={selected} onControl={(c) => (data.live && (c.kind === "stop" || c.kind === "retry") ? void sendIntent({ run: c.ticket, kind: c.kind }).then(notify) : ctl(c))} onCompare={() => setComparing(true)} />}<button className="btn" onClick={() => setOpen(false)} aria-label="close drawer" title="close (Esc)">✕</button></h2>
+        <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} live={data.live} ticketData={data.tickets[selected.id]} />
       </section>
       )}
     </div>
@@ -295,43 +323,55 @@ function Landing({ notify }: { notify: Notify }) {
   return <section className="box single"><h2>Landing</h2><div ref={el} /></section>;
 }
 
-const NEEDS = needsYou(questions, needRuns, Date.now() / 1000);
-
-function Hold() {
+function Hold({ data, notify }: { data: Data; notify: Notify }) {
   const el = useRef<HTMLDivElement>(null);
+  const cube = useRef<ReturnType<typeof hold> | null>(null);
+  const needs = needsYou(data.questions, data.needRuns, Date.now() / 1000);
+  const local = useRef(needs);
   useEffect(() => {
-    let state = NEEDS;
-    const h = hold(el.current!, {
-      questions: state,
-      // The inbox sends an intent; this demo plays the runner by confirming it straight away.
+    cube.current = hold(el.current!, {
+      questions: local.current,
       onAnswer: (q, answer) => {
-        state = state.map((x) => (x.id === q.id ? { ...x, answer } : x));
-        h.update(state);
+        if (data.live) {
+          // an intent: the question is marked answered only when the runner confirms it in a later snapshot
+          const run = q.run;
+          void sendIntent({ run, kind: q.kind === "gate" ? "approve" : "answer", question: q.id, value: answer }).then(notify);
+          return;
+        }
+        local.current = local.current.map((x) => (x.id === q.id ? { ...x, answer } : x));
+        cube.current?.update(local.current);
       },
     });
-  }, []);
+  }, [data.live]);
+  useEffect(() => { local.current = needs; cube.current?.update(needs); }, [data]);
   return <section className="box single"><h2>Needs you</h2><div ref={el} /></section>;
 }
 
-function Floor({ onOpen }: { onOpen: (id: string) => void }) {
+function Floor({ onOpen, data }: { onOpen: (id: string) => void; data: Data }) {
   const el = useRef<HTMLDivElement>(null);
+  const f = useRef<ReturnType<typeof floor> | null>(null);
   useEffect(() => {
-    const f = floor(el.current!, { slots, queue, onSelect: onOpen });
-    const t = setInterval(() => f.tick(), 1000);
+    f.current = floor(el.current!, { slots: data.slots, queue: data.queue, onSelect: onOpen });
+    const t = setInterval(() => f.current?.tick(), 1000);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => { f.current?.update(data.slots, data.queue); }, [data]);
   return <section className="box single"><h2>Floor</h2><div ref={el} /></section>;
 }
 
-function Capacity({ onOpen }: { onOpen: (id: string) => void }) {
+function Capacity({ onOpen, data }: { onOpen: (id: string) => void; data: Data }) {
   const el = useRef<HTMLDivElement>(null);
-  useEffect(() => { capacity(el.current!, lanes, { onTicket: onOpen, waitingRuns }); }, []);
+  const c = useRef<ReturnType<typeof capacity> | null>(null);
+  useEffect(() => { c.current = capacity(el.current!, data.lanes, { onTicket: onOpen, waitingRuns: data.live ? [] : waitingRuns }); }, []);
+  useEffect(() => { c.current?.update(data.lanes); }, [data]);
   return <section className="box single"><h2>Plans</h2><div ref={el} /></section>;
 }
 
-function Cost() {
+function Cost({ data }: { data: Data }) {
   const el = useRef<HTMLDivElement>(null);
-  useEffect(() => { cost(el.current!, costs); }, []);
+  const c = useRef<ReturnType<typeof cost> | null>(null);
+  useEffect(() => { c.current = cost(el.current!, data.costs); }, []);
+  useEffect(() => { c.current?.update(data.costs); }, [data]);
   return <section className="box single"><h2>Cost</h2><div ref={el} /></section>;
 }
 
@@ -339,28 +379,40 @@ export function App() {
   const [top, setTop] = useState("board");
   const [pick, setPick] = useState<string>();
   const open = (id: string) => { setPick(id); setTop("board"); };
+  const [data, setData] = useState<Data>(sample);
+  useEffect(() => {
+    // Served by the local server: show its state, kept live. Anywhere else (the hosted preview) there is none, so the sample data stays.
+    let stop = () => {};
+    void fetchSnapshot().then((s) => {
+      if (!s) return;
+      setData({ ...s, live: true });
+      stop = subscribe((n) => setData({ ...n, live: true }));
+    });
+    return () => stop();
+  }, []);
+  const needCount = needsYou(data.questions, data.needRuns, Date.now() / 1000).length;
   const [toast, setToast] = useState("");
   const notify: Notify = (t) => { setToast(t); window.setTimeout(() => setToast(""), 4000); };
   return (
     <>
       <header>
         Yose factory
-        <Alive />
-        <button className="btn need" onClick={() => setTop("hold")} title="Things waiting for you">🙋 {NEEDS.length} need you</button>
+        <Alive data={data} />
+        <button className="btn need" onClick={() => setTop("hold")} title="Things waiting for you">🙋 {needCount} need you</button>
       </header>
       <Tabs.Root className="tabs" value={top} onValueChange={(v) => setTop(String(v))}>
         <Tabs.List className="tablist">
           <Tabs.Tab className="tab" value="board">Board</Tabs.Tab>
           <Tabs.Tab className="tab" value="floor">Floor</Tabs.Tab>
           <Tabs.Tab className="tab" value="landing">Landing</Tabs.Tab>
-          <Tabs.Tab className="tab" value="hold">Needs you ({NEEDS.length})</Tabs.Tab>
+          <Tabs.Tab className="tab" value="hold">Needs you ({needCount})</Tabs.Tab>
           <Tabs.Tab className="tab" value="capacity">Budget</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel className="panel" value="board"><Cubes pick={pick} notify={notify} /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="floor"><Floor onOpen={open} /></Tabs.Panel>
+        <Tabs.Panel className="panel" value="board"><Cubes pick={pick} notify={notify} data={data} /></Tabs.Panel>
+        <Tabs.Panel className="panel" value="floor"><Floor onOpen={open} data={data} /></Tabs.Panel>
         <Tabs.Panel className="panel" value="landing"><Landing notify={notify} /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="hold"><Hold /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="capacity"><Capacity onOpen={open} /><Cost /></Tabs.Panel>
+        <Tabs.Panel className="panel" value="hold"><Hold data={data} notify={notify} /></Tabs.Panel>
+        <Tabs.Panel className="panel" value="capacity"><Capacity onOpen={open} data={data} /><Cost data={data} /></Tabs.Panel>
       </Tabs.Root>
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
