@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import subprocess
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -180,10 +181,71 @@ def test_a_run_that_records_nothing_for_too_long_is_stopped(tmp_path: Path) -> N
     bench.tick(after=99)
     assert bench.launcher.killed == []
     bench.tick(after=2)
-    assert bench.launcher.killed == ["t-1-1"]
+    assert bench.launcher.killed == []  # silence alone never stops a live run: it is noted on the row
     work = bench.store.get("t-1")
     assert work is not None
-    assert (work.state, work.crashes, work.note) == ("queued", 1, "recorded nothing for 100s")
+    assert (work.state, work.crashes) == ("running", 0)
+    assert work.note == "quiet: recorded nothing for 100s; alive, not stopped"
+    bench.launcher.live.discard("t-1-1")  # the process is gone: that is a crash
+    bench.tick(after=bench.config.spawn_grace_s + 1)
+    assert bench.store.get("t-1").crashes == 1  # type: ignore[union-attr]
+
+
+def test_a_quiet_run_is_still_stopped_by_the_longest_run_time(tmp_path: Path) -> None:
+    bench = Bench(tmp_path, stall_s=100, max_run_s=1000)
+    bench.add("alpha")
+    bench.tick()
+    bench.launcher.progress["t-1-1"] = bench.now[0]
+    bench.tick(after=999)
+    assert bench.launcher.killed == []
+    bench.tick(after=2)
+    assert bench.launcher.killed == ["t-1-1"]
+
+
+def _git(repo: Path, *args: str) -> str:
+    ident = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+    return subprocess.run(["git", "-C", str(repo), *ident, *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _repo_with_run_branch(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "a.txt").write_text("a\n")
+    _git(tmp_path, "add", "a.txt")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    _git(tmp_path, "checkout", "-q", "-b", "yose/t-1-1")
+    for name in ("b.txt", "c.txt"):
+        (tmp_path / name).write_text(name)
+        _git(tmp_path, "add", name)
+        _git(tmp_path, "commit", "-q", "-m", name)
+    _git(tmp_path, "checkout", "-q", "main")
+    (tmp_path / "other.txt").write_text("the base moved\n")
+    _git(tmp_path, "add", "other.txt")
+    _git(tmp_path, "commit", "-q", "-m", "other")
+
+
+@pytest.mark.parametrize("how", ["merge", "squash", "not"])
+def test_a_retry_of_a_run_whose_work_the_base_already_holds_is_not_launched(tmp_path: Path, how: str) -> None:
+    _repo_with_run_branch(tmp_path)
+    bench = Bench(tmp_path, base="main")
+    bench.add("alpha")
+    bench.tick()
+    bench.launcher.end("t-1-1", "stopped")
+    bench.tick()
+    assert bench.state() == "parked"
+    if how == "merge":
+        _git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge", "yose/t-1-1")
+    elif how == "squash":
+        _git(tmp_path, "merge", "-q", "--squash", "yose/t-1-1")
+        _git(tmp_path, "commit", "-q", "-m", "squashed")
+    bench.asked["t-1-1"] = [("retry", "i1")]
+    bench.tick()
+    work = bench.store.get("t-1")
+    assert work is not None
+    if how == "not":
+        assert len(bench.launcher.spawned) == 2
+    else:
+        assert len(bench.launcher.spawned) == 1
+        assert (work.state, work.note) == ("parked", "already landed on main")
 
 
 def test_a_run_that_records_no_events_is_only_stopped_by_the_longest_run_time(tmp_path: Path) -> None:
