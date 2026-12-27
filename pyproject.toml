@@ -12,7 +12,6 @@ dependencies = [
     "any-workflow",
     "child-env",
     "git-porcelain",
-    "launchd-agent",
     "sqlite-journal",
     "stream-proc",
     "verbs",
@@ -46,7 +45,6 @@ verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/ve
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
-launchd-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/launchd-agent", tag = "any-workflow-v0.1.0" }
 stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/stream-proc", tag = "any-workflow-v0.1.0" }
 sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "any-workflow-v0.1.0" }
 blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "any-workflow-v0.1.0" }

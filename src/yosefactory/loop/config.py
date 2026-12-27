@@ -31,8 +31,7 @@ class Config:
     stall_s: float = 1800.0  # a run that records events and then records none for this long is stopped
     max_run_s: float = 6 * 3600.0  # one launch may not live longer
     spawn_grace_s: float = 15.0  # how long a launch may take to show its lock before it counts as dead
-    kill_grace_s: float = 12.0  # a stopped run gets this long to stop its agent itself (any-agent takes 5 s) before it is forced;
-    # launchd forces the loop itself 20 s after asking it to end, so this stays well under that
+    kill_grace_s: float = 12.0  # a stopped run gets this long to stop its agent itself (any-agent takes 5 s) before it is forced
     backoff_s: float = 30.0  # the wait after a first dead launch; it doubles each time
     max_crashes: int = 3  # launches of one ticket that may die without a result before it is parked
     max_launches: int = 20  # launches of one ticket in all, quota wake-ups included

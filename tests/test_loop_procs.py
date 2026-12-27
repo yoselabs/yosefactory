@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 import time
 from typing import TYPE_CHECKING
 
-import pytest
-from launchd_agent.testing import FakeLaunchctl
 from stream_proc import proctable
 
-from yosefactory.loop import Config, LocalTracker, Loop, Procs, Store, request_stop, service
+from yosefactory.loop import Procs
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -132,43 +129,3 @@ def test_a_run_that_dies_on_its_own_does_not_leave_what_it_started(tmp_path: Pat
     while proctable.alive(pid) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not proctable.alive(pid)
-
-
-def test_a_service_loop_pauses_on_a_stop_and_goes_on_when_it_is_taken_back(tmp_path: Path) -> None:
-    tracker = LocalTracker(tmp_path / ".yose" / "tickets.json")
-    tracker.add("alpha", acceptance="it works")
-    store = Store(tmp_path / ".yose" / "loop" / "loop.sqlite")
-    config = Config(workflow="w", holder="me", tick_s=0.01, poll_s=0, spawn_grace_s=5).named()
-    procs = Procs(tmp_path / ".yose" / "loop" / "runs", tmp_path / ".yose" / "leases", tmp_path / ".yose" / "events")
-    command = _py('import time; time.sleep(0.3); print(\'{"state": "done"}\')')
-    loop = Loop(tmp_path, config, tracker, store, procs, command=lambda _work, _text: command)
-    request_stop(tmp_path)  # asked before it starts: a service loop honours it, where a plain one would clear it
-    naps = [0]
-
-    def sleep(seconds: float) -> None:
-        naps[0] += 1
-        if naps[0] == 5:
-            assert store.all() == []  # paused: it took nothing
-            request_stop(tmp_path, "")
-        time.sleep(seconds)
-
-    assert loop.run(once=True, service=True, sleep=sleep) == "idle"
-    assert [w.state for w in store.all()] == ["done"]
-
-
-def test_the_login_item_runs_the_loop_as_a_service_for_this_repo(tmp_path: Path) -> None:
-    launchctl = FakeLaunchctl()
-    agents = tmp_path / "LaunchAgents"
-    with pytest.raises(ValueError, match="set workflow"):
-        service.install(tmp_path, agents_dir=agents, run_launchctl=launchctl)
-    (tmp_path / ".yose").mkdir()
-    (tmp_path / ".yose" / "loop.toml").write_text('workflow = "w.yaml"\n', encoding="utf-8")
-    plist = service.install(tmp_path, agents_dir=agents, run_launchctl=launchctl)
-    text = plist.read_text(encoding="utf-8")
-    for part in ("yosefactory.loop", "--service", str(tmp_path), "KeepAlive"):
-        assert part in text
-    state = service.installed(tmp_path, agents_dir=agents, run_launchctl=launchctl)
-    assert (state.installed, state.loaded) == (True, True)
-    assert service.uninstall(tmp_path, agents_dir=agents, run_launchctl=launchctl)
-    assert not plist.exists()
-    assert subprocess.run([sys.executable, "-m", "yosefactory.loop", "status", "--repo", str(tmp_path)], check=True, capture_output=True)
