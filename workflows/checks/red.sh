@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# red <test path>...: the reproduction fails on the unfixed code, for a failed assertion, and only test files changed. Then it is committed.
+NODE=red
+. "$(dirname "$0")/lib.sh"
+base="$(cat "$R/base")"
+[ -s .yose/repro.txt ] || die "no .yose/repro.txt: list the failing pytest ids there, one per line" "$(cat .yose/blocked.md 2>/dev/null || true)"
+outside="$(changed "$base" | grep -vxF -f <(changed "$base" | under "$@") || true)"
+[ -z "$outside" ] || die "only test files may change before the fix; put these back" "$outside"
+[ -n "$(changed "$base")" ] || die "no test was added or changed"
+run_tests .yose/repro.txt
+[ "$code" -eq 1 ] || die "the reproduction must fail on the unfixed code (pytest exit 1); it exited $code" "$out"
+summary="$(printf '%s\n' "$out" | tail -n 1)"
+if printf '%s' "$summary" | grep -qE 'passed|error|skipped|xfailed|xpassed|deselected'; then
+    die "every listed test must fail by a failed assertion, none passing, erroring or skipped; got: $summary" "$out"
+fi
+git add -A
+git commit -q -m "Reproduce the bug with a failing test" -m "Red on $base. Made by yose run."
+git rev-parse HEAD >"$R/repro"
+cp .yose/repro.txt "$R/repro.txt"
+note pass "$(cat "$R/repro")"
+printf '%s\n' "$out" | tail -c 3000
+echo "red: the tests above fail on the unfixed code and are committed; they are frozen from here"

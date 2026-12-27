@@ -17,7 +17,7 @@ from any_lease import Held, Leases
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-__all__ = ["Blocked", "Lease", "NoFreeSlotError", "Pool", "SlotStatus"]
+__all__ = ["Blocked", "Lease", "NoFreeSlotError", "Pool", "SlotReusedError", "SlotStatus"]
 
 SLOTS = Path(".yose") / "slots"
 _LEASES = Path(".yose") / "leases"
@@ -43,6 +43,16 @@ class Blocked:
     def prompt(self) -> str:
         listed = ", ".join(self.files[:10])
         return f"Open {self.path}. It has leftovers from an earlier run ({listed}). Decide what to keep, commit or delete so it is clean."
+
+
+class SlotReusedError(NoFreeSlotError):
+    """The slot a run recorded was leased by another run since, so the run cannot be resumed in it."""
+
+    def __init__(self, slot: str, run: str, last: str) -> None:
+        super().__init__(())
+        self.args = (f"{slot} was leased by {last or 'another run'} after {run} left it; {run} cannot resume there",)
+        self.slot = slot
+        self.last = last
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,20 +128,36 @@ class Pool:
                     held.release()
                     blocked.append(Blocked(slot.name, slot.path, files))
                     continue
-                self._repo.worktree(slot.path).reset(base, mode="hard")
+                try:
+                    # Detached at the base: a reset would move the branch the last run left checked out, and drop its commits.
+                    self._repo.worktree(slot.path).checkout(str(self._repo.commit(base)))
+                    self._owner(slot.name).write_text(label, encoding="utf-8")
+                except BaseException:
+                    held.release()
+                    raise
                 return Lease(slot.name, slot.path, held)
         raise NoFreeSlotError(tuple(blocked))
 
     def reacquire(self, name: str, *, label: str) -> Lease:
         """Take back the slot ``name`` as it was left, for a resumed run: no reset, and its own leftovers do not block it.
 
-        Raises :class:`NoFreeSlotError` when the slot is gone or another run holds it.
+        Raises :class:`NoFreeSlotError` when the slot is gone or another run holds it, and :class:`SlotReusedError` when
+        another run leased it since: the work this run left there is no longer what the slot holds.
         """
         path = self._root / name
         held = self._leases.try_claim(f"slot/{name}", label=label) if path.is_dir() else None
         if held is None:
             raise NoFreeSlotError(())
+        owner = self._owner(name)
+        last = owner.read_text(encoding="utf-8") if owner.is_file() else ""
+        if last != label:
+            held.release()
+            raise SlotReusedError(name, label, last)
         return Lease(name, path, held)
+
+    def _owner(self, name: str) -> Path:
+        """Where the label of the run that last took a fresh lease of ``name`` is kept, beside the slot."""
+        return self._root / f"{name}.owner"
 
     def _leftovers(self, path: Path) -> tuple[str, ...]:
         dirty = self._repo.worktree(path).dirty()

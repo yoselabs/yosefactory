@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
-from dataclasses import asdict
+import time
+from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,22 +16,41 @@ import any_workflow
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory.agent import agent
+from yosefactory import usage
+from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
+from yosefactory.case import Case, CasePool, capture, next_number, save_result
+from yosefactory.case import load as load_case
+from yosefactory.case import run_id as case_run_id
+from yosefactory.events import EventLog
 from yosefactory.executors import shell
-from yosefactory.runner import run_plan
+from yosefactory.github import GhCli
+from yosefactory.land import GateRun, Lander, Landing
+from yosefactory.place import Place
+from yosefactory.place import load as load_place
+from yosefactory.routing import DEFAULT, load_routes
+from yosefactory.runner import recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StoppedError, stoppable
 from yosefactory.slots import Blocked, Pool
-from yosefactory.verify import failure_report, verify
+from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
+    from any_fence import Fence
     from any_workflow import Plan
 
-__all__ = ["ALIASES", "app"]
+    from yosefactory.runner import Executor, Slots
 
-ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
+__all__ = ["ALIASES", "RunLiveError", "app"]
+
+ALIASES = {
+    "case_capture": ("case", "capture"),
+    "case_run": ("case", "run"),
+    "slot_status": ("slot", "status"),
+    "workflow_plan": ("workflow", "plan"),
+    "gate_verify": ("gate", "verify"),
+    "land_pr": ("land", "pr"),
+    "land_undo": ("land", "undo"),
+}
 
 type Plain = dict[str, object]
 
@@ -60,57 +80,172 @@ class Verbs:
         result = verify(Path(repo).resolve())
         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
 
+    @verbs.read(open_world=False, title="Usage per license and model")
+    def usage(self, repo: str = ".") -> list[Plain]:
+        """What the ledger recorded: launches, tokens, the CLI's own cost figure and which license is exhausted until when."""
+        return usage.report(usage.read(Path(repo).resolve() / ".yose" / usage.LEDGER), time.time())
+
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
     async def run(
         self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main", *, budget_usd: float | None = None
     ) -> Plain:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
-        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
+        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Agents run where the repo's
+        ``yose.toml`` at ``base`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
+        ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
+        What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
-        plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
-        record, workflow_path = await asyncio.to_thread(_record, workflow, repo, run_id)
-        await asyncio.to_thread(partial(record.start, task=task, workflow=workflow_path, base=base, budget_usd=budget_usd))
-        try:
-            result = await run_plan(
-                plan,
-                task=task,
-                run_id=run_id,
-                pool=pool,
-                base=base,
-                journal=journal,
-                guard=guard,
-                executors=stoppable({"shell": shell, "prompt": agent}, record),
-                budget_usd=budget_usd,
-            )
-        except StoppedError as stopped:
-            return {"state": "stopped", "ran": [], "failed_node": str(stopped), "outputs": {}}
-        except Exception:
-            record.end("failed")  # the run ended without a verdict from the plan: say so, so no view shows it as running
-            raise
-        record.end(result.state, result.failed_node)
-        return {
-            "state": result.state,
-            "ran": [list(r) for r in result.ran],
-            "failed_node": result.failed_node,
-            "outputs": dict(result.outputs),
-        }
+        setup = await asyncio.to_thread(_setup, workflow, repo, base)
+        slot = await recorded_slot(setup.journal, run_id)
+        if slot is not None and any(s.name == slot and s.state == "leased" for s in setup.pool.status()):
+            raise RunLiveError(run_id, slot)
+        return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
+
+    @verbs.write(destructive=False, idempotent=True, open_world=False, title="Freeze a task as a re-runnable case")
+    def case_capture(self, repo: str, task: str, ref: str = "origin/main") -> Plain:
+        """Freeze ``task`` at the commit ``ref`` points to now, with a digest of the files bootstrap reads; returns the case id."""
+        root = Path(repo).resolve()
+        out: Plain = {**asdict(capture(root, ref, task, root=root / ".yose" / "cases"))}
+        return out
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a frozen case (one trial)")
+    async def case_run(self, case: str, workflow: str, repo: str, *, trial: int = 0, budget_usd: float | None = None) -> Plain:
+        """Run ``workflow`` on a captured case in its own isolated checkout: the same commit, task text and environment every time.
+
+        Each call is a new numbered trial with its own run id; pass ``trial`` to resume a trial that died. The result is written next
+        to the trial record under ``.yose/cases/<case>/trials``. A trial is a run like any other: same place, routes, usage ledger
+        and event file (named by its run id).
+        """
+        cases, frozen, number = await asyncio.to_thread(_open_case, repo, case, trial)
+        rid = case_run_id(frozen, number)
+        setup = await asyncio.to_thread(_setup, workflow, repo, frozen.base, fetch=False)
+        pool = CasePool(setup.root, frozen, root=cases, number=number)
+        result = await _run(setup, pool, task=frozen.task, run_id=rid, base=frozen.base, budget_usd=budget_usd)
+        out: Plain = {"case": frozen.id, "trial": number, "run_id": rid, **result}
+        save_result(cases, frozen, number, out)
+        return out
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf")
+    async def land_pr(self, pr: int, head: str, repo: str = ".", owner_ok: str = "") -> Plain:
+        """Merge pull request ``pr`` into its target if its head is still ``head`` and the repo's policy allows it.
+
+        Off unless ``[land]`` in ``yose.toml`` on the target branch says ``enabled = true``. The merge is built on the target's
+        current tip, must pass the gate, and is pushed as a fast-forward; one landing runs at a time. ``owner_ok`` is the
+        owner's go-ahead (the head they looked at) for a change the policy holds for them.
+        """
+        return _plain(await asyncio.to_thread(_lander(repo).land, pr, head, owner_ok=owner_ok))
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert")
+    async def land_undo(self, sha: str, repo: str = ".") -> Plain:
+        """Revert the landed commit ``sha`` on the target: the revert must pass the gate and is pushed as a fast-forward."""
+        return _plain(await asyncio.to_thread(_lander(repo).undo, sha))
 
 
-def _record(workflow: str, repo: str, run_id: str) -> tuple[RunRecord, str]:
-    """The run's own account of itself in its event file, which the UI server reads, and the workflow's full path for it."""
-    return RunRecord(Path(repo).resolve(), run_id), str(Path(workflow).resolve())
+def _gate(checkout: Path) -> GateRun:
+    try:
+        result = verify(checkout)
+    except VerifyError as exc:
+        return GateRun(ok=False, report=str(exc))
+    return GateRun(ok=result.ok, report="" if result.ok else failure_report(result))
 
 
-def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
+def _lander(repo: str) -> Lander:
     root = Path(repo).resolve()
+    return Lander(root, github=GhCli(root), gate=_gate, ambient=dict(os.environ))
+
+
+def _plain(done: Landing) -> Plain:
+    return {**asdict(done), "reasons": list(done.reasons)}
+
+
+def _open_case(repo: str, case: str, trial: int) -> tuple[Path, Case, int]:
+    cases = Path(repo).resolve() / ".yose" / "cases"
+    frozen = load_case(case, root=cases)
+    return cases, frozen, trial or next_number(cases, frozen)
+
+
+class RunLiveError(Exception):
+    """A run with this id holds its slot right now; starting it again would do nothing but stop it."""
+
+    def __init__(self, run_id: str, slot: str) -> None:
+        super().__init__(f"run {run_id} is running in {slot}; wait for it to end or stop it before resuming")
+        self.run_id = run_id
+        self.slot = slot
+
+
+@dataclass(frozen=True, slots=True)
+class _Setup:
+    """What one run needs besides its task: read once, before anything starts."""
+
+    root: Path
+    plan: Plan
+    pool: Pool
+    journal: SqliteJournal
+    fence: Fence
+    prompt: Executor
+    state: Path
+    place: Place
+    home: Path
+    workflow: str = ""
+
+
+def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:
+    root = Path(repo).resolve()
+    state = root / ".yose"
     plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
-    subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
     pool = Pool(root, dict(os.environ))
-    pool.ensure(wanted_slots(root), base)
-    fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
-    claim = fence.take(run_id, "yose")
-    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim)
+    if fetch:
+        subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
+        pool.ensure(wanted_slots(root), base)
+    place = load_place(root, base)
+    routes = load_routes(state / "routes.toml") if (state / "routes.toml").is_file() else DEFAULT
+    return _Setup(
+        root=root,
+        plan=plan,
+        pool=pool,
+        journal=SqliteJournal(state / "journal.sqlite"),
+        fence=any_fence.connect(str(state / "fence.sqlite")),
+        prompt=routed(routes, state / usage.LEDGER),
+        state=state,
+        place=place,
+        home=Path(workflow).resolve().parent,
+        workflow=str(Path(workflow).resolve()),
+    )
+
+
+async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str, budget_usd: float | None) -> Plain:
+    claim = setup.fence.take(run_id, "yose")  # only after the live check: sooner would cut a live run of this id off from its journal
+    record = RunRecord(setup.root, run_id)  # the run's own account of itself in its event file, which the UI server reads
+    await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd))
+    try:
+        result = await run_plan(
+            setup.plan,
+            task=task,
+            run_id=run_id,
+            pool=pool,
+            base=base,
+            journal=setup.journal,
+            guard=lambda: setup.fence.check(claim),
+            executors=stoppable({"shell": shell, "prompt": setup.prompt}, record),
+            budget_usd=budget_usd,
+            events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
+            place=setup.place,
+            home=setup.home,
+        )
+    except StoppedError as stopped:
+        return {"state": "stopped", "ran": [], "failed_node": str(stopped), "wake_at": None, "outputs": {}}
+    except Exception:
+        await asyncio.to_thread(record.end, "failed")  # no verdict from the plan: say so, so no view shows it as running
+        raise
+    await asyncio.to_thread(record.end, result.state, result.failed_node)
+    return {
+        "state": result.state,
+        "ran": [list(r) for r in result.ran],
+        "failed_node": result.failed_node,
+        "wake_at": result.wake_at,
+        "outputs": dict(result.outputs),
+    }
 
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")

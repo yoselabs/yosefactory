@@ -153,8 +153,8 @@ class ReadModel:
 
     def _state(self, fold: RunFold, holders: dict[str, str]) -> str:
         """The contract's ``RunState``, plus ``ready`` for a run that has not started a node or leased a slot."""
-        if fold.result:
-            return fold.result if fold.result in ("done", "stuck") else "failed"
+        if fold.result:  # waiting: no license had quota, the run goes on when one opens
+            return fold.result if fold.result in ("done", "stuck") else "hold" if fold.result == "waiting" else "failed"
         if holders.get(fold.slot) == fold.run:
             return "hold" if self._open(fold) else "running"
         if not fold.slot and not fold.attempts:
