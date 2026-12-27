@@ -247,7 +247,6 @@ async def test_a_retry_after_a_failure_with_no_output_still_says_it_is_a_retry(t
     assert script.ctx("implement").feedback
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_the_event_loop_keeps_turning_while_a_node_runs(tmp_path: Path) -> None:
     """L9: executors are called synchronously inside the coroutine, so nothing else on the loop (the MCP server) runs during a node."""
     ticks: list[float] = []

@@ -6,6 +6,7 @@ it again with the same ``run_id``: a node whose input is unchanged is read back 
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
@@ -172,7 +173,8 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd))
+            ctx = Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd)
+            outcome = await asyncio.to_thread(executors[node.exec], node, ctx)  # a node takes minutes: the event loop stays free
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
