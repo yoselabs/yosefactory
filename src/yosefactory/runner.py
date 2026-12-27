@@ -33,8 +33,12 @@ class UnsupportedError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
+    """``wait_until`` (epoch seconds) says the node could not start yet (no license has quota): nothing is journaled, no attempt is
+    spent, and the run stops as ``waiting``."""
+
     ok: bool
     output: str
+    wait_until: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,13 +59,15 @@ type Executor = Callable[[Node, Context], Outcome]
 
 @dataclass(frozen=True, slots=True)
 class RunResult:
-    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row).
+    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row) | waiting (a node
+    could not start before ``wake_at``; run again with the same run id then).
     ``failed_node`` is the node that stopped the run; it is empty when every failure was retried away."""
 
     state: str
     ran: tuple[tuple[str, int, bool], ...]  # (node id, attempt, ok), in order, journal hits excluded
     outputs: Mapping[str, str] = field(default_factory=dict)
     failed_node: str = ""
+    wake_at: float | None = None
 
 
 async def run_plan(
@@ -142,6 +148,8 @@ async def _loop(
             outcome = Outcome(**json.loads(entry.value))
         else:
             outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd))
+            if outcome.wait_until is not None:
+                return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until)
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
