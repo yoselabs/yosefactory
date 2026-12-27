@@ -28,3 +28,11 @@ Known gap: the journal does not record the attempt number (it is inside the inpu
 - `@yose/floor`: one row per slot (state pill, ticket, what it is doing and for how long, why it is free or waiting), a counts line, and a strip of tickets waiting for a slot. From the task-loop dashboard's slot card; its "rooms", per-slot widgets and a pause sign for stuck are left out.
 - `@yose/capacity`: one row per license, worst first. Ring with the amount left, 5-hour bar with a hatched forecast to the reset, week bar, forecast in words, slots and tickets on the lane. Numbers older than an hour are greyed and say how old. From the task-loop lane view.
 - Needs you: the hold inbox, now fed by `needsYou()` in the contract (stuck runs, failed gates, then open questions). One place to look; the shell shows a count on every tab.
+
+## Watching a real run
+
+The runner writes its journal to `.yose/journal.sqlite` (columns run, stage, version, input, value, at; checked against main after the runner PRs landed). Export one run and load it in the shell (Execution tab, "load a real journal…"):
+
+    python ui/tools/export_journal.py .yose/journal.sqlite [run-id] > journal.json
+
+Only what the journal holds is shown: stages with their attempt number counted in order, ok/failed and output. Command-level lines, timings and cost are not journaled, so they stay empty until the runner records them.

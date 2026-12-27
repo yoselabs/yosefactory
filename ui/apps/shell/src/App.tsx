@@ -5,7 +5,7 @@ import { capacity } from "@yose/capacity";
 import "@yose/capacity/src/capacity.css";
 import { floor } from "@yose/floor";
 import "@yose/floor/src/floor.css";
-import { needsYou, project, type RunCard, type Ticket } from "@yose/contract";
+import { needsYou, project, type JournalEntry, type RunCard, type Ticket } from "@yose/contract";
 import { cost } from "@yose/cost";
 import "@yose/cost/src/cost.css";
 import { hold } from "@yose/hold";
@@ -90,6 +90,19 @@ function TicketView({ card, tab, onTab }: { card: RunCard; tab: string; onTab: (
           <span>demo controls</span>
           <button className="btn" onClick={() => { const p = !paused; t.current?.pause(p); setPaused(p); }}>{paused ? "resume feed" : "pause feed"}</button>
           <button className="btn" onClick={() => { silent.current = !silent.current; }}>simulate silence</button>
+          <label className="btn" title="a file made by ui/tools/export_journal.py">
+            load a real journal…
+            <input type="file" accept="application/json,.json" hidden onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              try {
+                const entries = JSON.parse(await f.text()) as JournalEntry[];
+                silent.current = true; // stop the demo feed; show the file instead
+                t.current?.clear();
+                for (const ev of project(entries)) t.current?.push(ev);
+              } catch { alert("That file is not a journal export."); }
+            }} />
+          </label>
         </div>
       </Tabs.Panel>
     </Tabs.Root>
