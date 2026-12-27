@@ -52,7 +52,8 @@ and the model and agent CLI are not part of the id: an experiment records those 
 - Checks strip timings from test output, so the runner's "same failure twice" stop sees the same text.
 - The worker never commits or pushes. A check commits what it verified; `publish` pushes only that commit and opens one draft PR.
 - `tests/`, `justfile`, `.config/`, `.github/` (and `pyproject.toml` in `bugfix`) are frozen where the workflow says so.
-- Receipts (base, red and verified commits, a ledger of check results) are in the slot's git dir under `yose/`, outside the tree.
+- Receipts (base, red and verified commits, digests of held files) are printed by a check after a marker line, kept by the runner in
+  its journal and handed to later checks; each commit is checked against git. The worker has no receipt file to edit.
 - A retry is a fresh session: `implement.md` says how to pick up work an earlier attempt left.
 - `findings` always runs last, costs no tokens and files nothing: it prints typed rows from the ledger.
 
@@ -63,8 +64,8 @@ and the model and agent CLI are not part of the id: an experiment records those 
 - `refactor` rejects a moved public function and cannot see a behaviour change no test covers.
 - `investigation` checks that cited lines exist, not that a quoted command printed what the report says.
 - The reviewer in `small-feature` never sends work back. It is retried once if it leaves no usable file, then recorded as unavailable.
-- The base commit is a receipt the worker could rewrite; it should come from the runner. The proof runs in the slot, not a clean export.
-- The receipts are tamper-evident, not tamper-proof: the worker runs with the same rights as the checks.
+- The proof runs in the slot, not a clean export. The ledger behind `findings` is still a file in the slot's git dir: it informs, it decides nothing.
+- A worker running directly on the machine (not sandboxed) has the same rights as the checks: it could still edit the journal itself.
 
 ## Tried without the runner
 

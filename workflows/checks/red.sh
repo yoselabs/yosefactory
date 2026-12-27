@@ -2,7 +2,7 @@
 # red <test path>...: the reproduction fails on the unfixed code, for a failed assertion, and only test files changed. Then it is committed.
 NODE=red
 . "$(dirname "$0")/lib.sh"
-base="$(cat "$R/base")"
+base="$(commit_of base)"
 [ -s .yose/repro.txt ] || die "no .yose/repro.txt: list the failing pytest ids there, one per line" "$(cat .yose/blocked.md 2>/dev/null || true)"
 bad="$(grep -v '^[[:space:]]*$' .yose/repro.txt | grep -vE '^tests/[^[:space:]]+::[^[:space:]]+$' || true)"
 [ -z "$bad" ] || die "every line of .yose/repro.txt must be a pytest id like tests/test_x.py::test_y" "$bad"
@@ -17,8 +17,9 @@ if printf '%s' "$summary" | grep -qE 'passed|error|skipped|xfailed|xpassed|desel
 fi
 git add -A
 git commit -q -m "Reproduce the bug with a failing test" -m "Red on $base. Made by yose run."
-git rev-parse HEAD >"$R/repro"
 cp .yose/repro.txt "$R/repro.txt"
-note pass "$(cat "$R/repro")"
+give repro "$(git rev-parse HEAD)"
+keep repro.txt
+note pass "$(git rev-parse HEAD)"
 printf '%s\n' "$out" | tail -c 3000
-echo "red: the tests above fail on the unfixed code and are committed; they are frozen from here"
+finish "red: the tests above fail on the unfixed code and are committed; they are frozen from here"
