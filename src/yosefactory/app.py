@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 from dataclasses import asdict
@@ -18,6 +19,7 @@ from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.executors import shell
 from yosefactory.runner import run_plan
+from yosefactory.shape import Finding, RecordError, digest, judge, load
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
 
@@ -28,7 +30,12 @@ if TYPE_CHECKING:
 
 __all__ = ["ALIASES", "app"]
 
-ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
+ALIASES = {
+    "slot_status": ("slot", "status"),
+    "workflow_plan": ("workflow", "plan"),
+    "gate_verify": ("gate", "verify"),
+    "shape_gate": ("shape", "gate"),
+}
 
 type Plain = dict[str, object]
 
@@ -58,6 +65,29 @@ class Verbs:
         result = verify(Path(repo).resolve())
         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
 
+    @verbs.read(open_world=False, title="Shape gate: judge a shaped record")
+    def shape_gate(self, intake: str, answers: str = "") -> Plain:
+        """Judge ``<intake>/record.json`` against ``<intake>/source.txt`` and return the findings, ticket states and digest.
+
+        ``answers`` is a JSON file mapping a decision id to the option id the owner picked.
+        """
+        folder = Path(intake)
+        source = (folder / "source.txt").read_bytes().decode("utf-8")  # bytes: newline translation would change the digest
+        try:
+            record = load((folder / "record.json").read_text(encoding="utf-8"))
+        except RecordError as exc:
+            shape = asdict(Finding("shape", "record.json", str(exc)))
+            return {"ok": False, "findings": [shape], "tickets": [], "asked": [], "parked": [], "digest": f"NOT READY: shape: {exc}\n"}
+        verdict = judge(record, source, _answers(Path(answers)) if answers else None)
+        return {
+            "ok": verdict.ok,
+            "findings": [asdict(f) for f in verdict.findings],
+            "tickets": [{"key": t.key, "state": t.state, "waits_on": list(t.waits_on)} for t in verdict.tickets],
+            "asked": list(verdict.asked),
+            "parked": list(verdict.parked),
+            "digest": digest(record, verdict),
+        }
+
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
     async def run(
         self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main", *, budget_usd: float | None = None
@@ -84,6 +114,14 @@ class Verbs:
             "failed_node": result.failed_node,
             "outputs": dict(result.outputs),
         }
+
+
+def _answers(file: Path) -> dict[str, str]:
+    raw: object = json.loads(file.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        message = f"{file}: answers must be a JSON object of decision id to option id"
+        raise TypeError(message)
+    return {str(key): str(value) for key, value in raw.items()}
 
 
 def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
