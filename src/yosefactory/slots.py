@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Self
 import git_porcelain
 from any_lease import Held, Leases
 
+from yosefactory import writers
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -59,7 +61,7 @@ class SlotReusedError(NoFreeSlotError):
 class SlotStatus:
     name: str
     path: Path
-    state: str  # free | leased | blocked
+    state: str  # free | leased (a run holds it, or a dead run's process is still alive in it) | blocked
     files: tuple[str, ...]
 
 
@@ -106,12 +108,16 @@ class Pool:
         out: list[SlotStatus] = []
         for path in sorted(p for p in self._root.glob("slot-*") if p.is_dir()):
             name = path.name
-            if self._leases.probe_claim(f"slot/{name}").held:
-                out.append(SlotStatus(name, path, "leased", ()))
+            if self._leases.probe_claim(f"slot/{name}").held or writers.alive(path):
+                out.append(SlotStatus(name, path, "leased", ()))  # held by a run, or a dead run's process still works in it
                 continue
             files = self._leftovers(path)
             out.append(SlotStatus(name, path, "blocked" if files else "free", files))
         return tuple(out)
+
+    def held(self, name: str) -> bool:
+        """Whether a living runner holds the lease of ``name`` right now (a dead run's leftover process does not count)."""
+        return self._leases.probe_claim(f"slot/{name}").held
 
     def acquire(self, base: str, *, label: str) -> Lease:
         """Lease the first free clean slot and move it to ``base``; blocked ones are skipped, never cleaned."""
@@ -153,6 +159,7 @@ class Pool:
         if last != label:
             held.release()
             raise SlotReusedError(name, label, last)
+        writers.stop(path)  # what this run's dead runner left running would write beside the nodes about to run again
         return Lease(name, path, held)
 
     def _owner(self, name: str) -> Path:

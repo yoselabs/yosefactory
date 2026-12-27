@@ -10,11 +10,13 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from any_agent import ClaudeHarness, LaunchInputs, RunOutcome, finish_attempt, run
+from any_agent import ClaudeHarness, LaunchInputs, RunHooks, RunOutcome, finish_attempt, run
 
+from yosefactory import writers
 from yosefactory.runner import Context, Outcome
 
 if TYPE_CHECKING:
+    from any_agent.procs import Worker
     from any_workflow import Node
 
 __all__ = ["agent", "compose"]
@@ -39,6 +41,16 @@ def compose(node: Node, ctx: Context) -> str:
     return "\n\n".join(parts)
 
 
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return False
+    return True
+
+
 def agent(node: Node, ctx: Context) -> Outcome:
     """Run the node's prompt as one Claude Code run with the slot as its working folder."""
     try:
@@ -58,10 +70,21 @@ def agent(node: Node, ctx: Context) -> Outcome:
         budget_usd=ctx.budget_usd,
     )
 
-    def execute() -> RunOutcome:
-        return run(harness, harness.launch_spec(inputs), float(node.timeout_s))
+    started: list[int] = []
 
-    result = finish_attempt(harness, execute, env)
+    def note(worker: Worker) -> None:
+        started.append(worker.pgid)
+        writers.note(ctx.slot, worker.pgid)  # the slot is in use for as long as this group lives, whatever happens to the runner
+
+    def execute() -> RunOutcome:
+        return run(harness, harness.launch_spec(inputs), float(node.timeout_s), RunHooks(started=note))
+
+    try:
+        result = finish_attempt(harness, execute, env)
+    finally:
+        for pgid in started:
+            if not _group_alive(pgid):
+                writers.forget(ctx.slot, pgid)
     if result.outcome.state == "done" and result.summary.res.get("usage_incomplete"):
         # Exit 0 with no result event: the run ended before it answered, and what it printed is raw stream, not an answer.
         return Outcome(ok=False, output="no result: the agent run ended without its result event")

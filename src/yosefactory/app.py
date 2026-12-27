@@ -67,7 +67,7 @@ class Verbs:
         """
         plan, pool, journal, fence = await asyncio.to_thread(_setup, workflow, repo, base)
         slot = await recorded_slot(journal, run_id)
-        if slot is not None and any(s.name == slot and s.state == "leased" for s in pool.status()):
+        if slot is not None and pool.held(slot):
             raise RunLiveError(run_id, slot)
         claim = fence.take(run_id, "yose")  # only now: taking it sooner would cut a live run of this id off from its journal
         result = await run_plan(

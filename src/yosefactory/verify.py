@@ -138,20 +138,21 @@ def _snapshot(repo: Path) -> dict[str, str]:
     return state
 
 
-def verify(repo: Path, *, spawn: Spawn | None = None, timeout: float | None = None) -> GateResult:
+def verify(repo: Path, *, spawn: Spawn | None = None, timeout: float | None = None, slot: Path | None = None) -> GateResult:
     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
 
     A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
     never read as this one. Green needs exit 0 (``check-extra`` runs after the summary). What the gate prints is captured,
     never passed to this process's stdout (the MCP stream, the command line's JSON). A gate with no new result, one that
     ran past ``timeout`` seconds (its process group is killed), or one that ran while HEAD or a changed or untracked file
-    moved is a :class:`VerifyError` naming the cause. ``spawn`` replaces the real gate command in tests.
+    moved is a :class:`VerifyError` naming the cause. ``spawn`` replaces the real gate command in tests;
+    ``slot`` notes the gate as a writer of that slot while it runs.
     """
     gate_dir = _gate_dir(repo)
     summary = gate_dir / "summary.json"
     before = summary.stat().st_mtime_ns if summary.exists() else 0
     snapshot = _snapshot(repo)
-    code, output = (spawn(GATE, repo), "") if spawn is not None else proc.run(GATE, repo, timeout=timeout)
+    code, output = (spawn(GATE, repo), "") if spawn is not None else proc.run(GATE, repo, timeout=timeout, slot=slot)
     output = output[-_STEP_CHARS:]
     if code is None:
         message = f"the gate ran past its {timeout}s limit and was stopped"

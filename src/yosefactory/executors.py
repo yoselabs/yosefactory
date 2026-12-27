@@ -32,12 +32,12 @@ def shell(node: Node, ctx: Context) -> Outcome:
     argv = tuple(_PLACEHOLDER.sub(lambda m: fill[m.group(0)], a) for a in node.argv)  # one pass: text put in is never filled again
     if argv == _GATE_ARGV:
         try:
-            result = verify(ctx.slot, timeout=node.timeout_s)
+            result = verify(ctx.slot, timeout=node.timeout_s, slot=ctx.slot)
         except VerifyError as err:  # no verdict is a failed node with the cause, never an exception out of the run
             return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
         return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
     env = {k: os.environ[k] for k in _KEEP if k in os.environ}
-    code, output = proc.run(argv, ctx.slot, env=env, timeout=node.timeout_s)
+    code, output = proc.run(argv, ctx.slot, env=env, timeout=node.timeout_s, slot=ctx.slot)
     if code is None:
         note = f"\n(stopped: ran past its {node.timeout_s}s limit)"
         return Outcome(ok=False, output=output[-(_TAIL - len(note)) :] + note)
