@@ -14,10 +14,22 @@ from yosefactory.serve.sources import Row, num, text
 if TYPE_CHECKING:
     from yosefactory.serve.sources import JournalRow
 
-__all__ = ["SLOT_NODE", "Question", "RunFold"]
+__all__ = ["SLOT_NODE", "Question", "RunFold", "StageFold"]
 
 SLOT_NODE = "__slot__"
 _FAILURES_KEPT = 50
+
+
+@dataclass(slots=True)
+class StageFold:
+    """One node of the run across its attempts: what the stage stepper and a trial comparison show."""
+
+    attempts: int = 0
+    fails: int = 0
+    ms: float = 0.0
+    cost: float | None = None
+    since: float | None = None  # set while an attempt is in flight
+    last_ok: bool | None = None
 
 
 @dataclass(slots=True)
@@ -51,6 +63,9 @@ class RunFold:
     failed_node: str = ""
     ended_at: float | None = None
     run_started_at: float | None = None  # the newest `run start`: a resume counts
+    steps: list[str] = field(default_factory=list)  # the plan's node ids, in order
+    stages: dict[str, StageFold] = field(default_factory=dict)
+    wait: tuple[str, float | None] | None = None  # (node, until) while the run waits for quota or for the owner
     # the journal
     slot: str = ""
     slot_at: float | None = None
@@ -105,17 +120,30 @@ class RunFold:
             self.base = text(line, "base") or self.base
             self.budget_usd = num(line, "budget_usd")
             self.result, self.failed_node, self.ended_at = "", "", None  # a resumed run is running again
-            self.run_started_at = at
+            self.run_started_at, self.wait = at, None
+            steps = line.get("steps")
+            if isinstance(steps, list) and steps:
+                self.steps = [str(step) for step in steps]
         else:
             self.result, self.failed_node, self.ended_at = text(line, "result") or "failed", text(line, "failed_node"), at
             self.node, self.running = "", None
 
     def _node(self, line: Row, at: float) -> None:
-        if line.get("state") == "start":
-            attempt = num(line, "attempt")
-            self.node, self.attempt, self.node_since = text(line, "node"), int(attempt or 0), at
+        name, state = text(line, "node"), line.get("state")
+        stage = self.stages.setdefault(name, StageFold())
+        if state == "start":
+            self.node, self.attempt, self.node_since = name, int(num(line, "attempt") or 0), at
+            stage.attempts, stage.since, self.wait = stage.attempts + 1, at, None
+            return
+        self.node, self.running = "", None
+        if stage.since is not None:
+            stage.ms, stage.since = stage.ms + (at - stage.since) * 1000, None
+        if state == "waiting":
+            stage.attempts = max(0, stage.attempts - 1)  # the node could not start: no attempt was spent
+            self.wait = (name, num(line, "until"))
         else:
-            self.node, self.running = "", None
+            stage.last_ok = line.get("ok") is not False
+            stage.fails += 0 if stage.last_ok else 1
 
     def _agent(self, line: Row, _at: float) -> None:
         if line.get("type") == "start":
@@ -123,6 +151,9 @@ class RunFold:
             return
         self.running = None
         self.cost_usd = _add(self.cost_usd, num(line, "cost_usd"))
+        if name := text(line, "node"):
+            stage = self.stages.setdefault(name, StageFold())
+            stage.cost = _add(stage.cost, num(line, "cost_usd"))
 
     def _tool(self, line: Row, at: float) -> None:
         what = text(line, "text")

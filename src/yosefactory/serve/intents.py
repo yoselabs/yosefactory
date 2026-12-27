@@ -114,6 +114,11 @@ class Inbox:
         _, rows = read_from(self.path, 0)
         return [_intent(row) for row in rows if row.get("run") == run and text(row, "id") not in done]
 
+    def all(self, run: str) -> list[Intent]:
+        """Every intent ever recorded for ``run``, confirmed or not."""
+        _, rows = read_from(self.path, 0)
+        return [_intent(row) for row in rows if row.get("run") == run]
+
     def confirm(self, intent: Intent, *, applied: bool = True, note: str = "", at: float | None = None) -> None:
         """The runner's word on an intent, written to the run's event file: from here the read model shows it as fact."""
         append_line(

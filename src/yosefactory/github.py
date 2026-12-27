@@ -29,6 +29,7 @@ class PullRequest:
     head_ref: str
     head_sha: str
     title: str
+    fork: bool = False  # the head branch lives in another repository
 
 
 class GitHub(Protocol):
@@ -40,9 +41,19 @@ class GitHub(Protocol):
         """Leave ``body`` on the pull request."""
         ...
 
+    def changes_requested(self, number: int) -> tuple[str, ...]:
+        """Who has a "changes requested" review standing on the pull request: their latest verdict, not dismissed or approved since."""
+        ...
+
     def status(self, sha: str, description: str) -> None:
         """Mark commit ``sha`` with a success status ``yose/land``: the record on GitHub that the gate passed on it here."""
         ...
+
+
+def _name(side: dict[str, object]) -> object:
+    """The repository a side of a pull request lives in; None when GitHub names none (a deleted fork)."""
+    repo = side.get("repo")
+    return repo.get("full_name") if isinstance(repo, dict) else None
 
 
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
@@ -72,6 +83,7 @@ class GhCli:
                 head_ref=str(head["ref"]),
                 head_sha=str(head["sha"]),
                 title=str(found["title"]),
+                fork=_name(head) != _name(base),
             )
         except (ValueError, KeyError, TypeError) as exc:
             message = f"unreadable pull request {number} ({type(exc).__name__}: {exc})"
@@ -79,6 +91,24 @@ class GhCli:
 
     def comment(self, number: int, body: str) -> None:
         self._api(f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}")
+
+    def changes_requested(self, number: int) -> tuple[str, ...]:
+        latest: dict[str, str] = {}
+        for page in range(1, 11):
+            raw = self._api(f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews?per_page=100&page={page}")
+            try:
+                reviews: list[dict[str, object]] = json.loads(raw)
+                for review in reviews:
+                    user, state = review["user"], str(review["state"])
+                    who = str(user["login"]) if isinstance(user, dict) else "ghost"
+                    if state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:  # a comment leaves a verdict standing
+                        latest[who] = state
+            except (ValueError, KeyError, TypeError) as exc:
+                message = f"unreadable reviews of pull request {number} ({type(exc).__name__}: {exc})"
+                raise GitHubError(message) from exc
+            if len(reviews) < 100:
+                break
+        return tuple(sorted(who for who, state in latest.items() if state == "CHANGES_REQUESTED"))
 
     def status(self, sha: str, description: str) -> None:
         fields = ("-f", "state=success", "-f", "context=yose/land", "-f", f"description={description[:140]}")

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from yosefactory.serve.adapters import file_tracker, pool_slots, relaunch
 from yosefactory.serve.intents import Inbox
+from yosefactory.serve.landing import gh_pulls
 from yosefactory.serve.model import ReadModel, Thresholds
 from yosefactory.serve.web import Config, serve
 
@@ -28,7 +29,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--allow-launch", action="store_true")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
-    model = ReadModel(repo, slots=pool_slots(repo), tracker=file_tracker(repo), thresholds=Thresholds(args.quiet, args.stuck))
+    model = ReadModel(
+        repo, slots=pool_slots(repo), tracker=file_tracker(repo), pulls=gh_pulls(repo), thresholds=Thresholds(args.quiet, args.stuck)
+    )
     config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else None, port=args.port)
     if args.allow_launch:
         config.launch = relaunch(repo, model)
