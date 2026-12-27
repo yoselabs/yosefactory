@@ -65,7 +65,7 @@ export function status(root: HTMLElement, initial: RunStatus, opts: StatusOption
     const warn = value !== null && (invert ? value < 0.25 : value > 0.75);
     if (bad) m.dataset.tone = "bad";
     else if (warn) m.dataset.tone = "warn";
-    m.append(`${label} `, bar, ` ${pct(value)}`);
+    m.append(bar, ` ${pct(value)}`);
     return m;
   }
 
@@ -108,23 +108,16 @@ export function status(root: HTMLElement, initial: RunStatus, opts: StatusOption
     }
     top.append(warn);
 
-    // 2. the glyph line: an emoji and a number each, exact values in the tooltip; unknown reads ?
+    // 2. the quiet line: plain numbers with their unit as the suffix; the words are in the tooltips and behind the arrow
     const meta = el("div", "ys-meta");
-    const chip = (glyph: string, text: string, title: string, cls = "ys-chip"): HTMLElement => {
-      const c = el("span", cls, `${glyph} ${text}`);
-      c.title = title;
-      return c;
-    };
-    const t0 = s.tokens;
     const act = s.activeSec !== undefined ? s.activeSec : now - s.startedAt;
-    meta.append(
-      chip("🤖", `${s.model} · ${s.harness}`, `${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`),
-      meter("🧠", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`),
-      chip("🗜", s.compactions === null ? "?" : String(s.compactions), s.compactions === null ? "compactions: not reported" : `compacted ${s.compactions} time${s.compactions === 1 ? "" : "s"}`),
-      chip("♻", pct(cacheRatio(t0)), `cached input: read ${t0.cacheRead ?? "?"}, written ${t0.cacheCreate ?? "?"}, fresh ${t0.input ?? "?"}`),
-      chip("💲", usd(s.costUsd).slice(1), `this run ${usd(s.costUsd)}${s.sessionCostUsd !== undefined ? `, whole session ${usd(s.sessionCostUsd)}` : ""}`),
-      chip("⏱", fmtDuration(act), `started ${fmtDuration(now - s.startedAt)} ago${s.activeSec !== undefined ? `; ${fmtDuration(s.activeSec)} of it the agent was working` : ""}`),
-    );
+    const model = el("span", "ys-model", `${s.model} · ${s.harness}`);
+    model.title = `${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`;
+    const spent = el("span", "ys-num", s.costUsd === null ? "$?" : `$${s.costUsd.toFixed(2)}`);
+    spent.title = `this run ${usd(s.costUsd)}${s.sessionCostUsd !== undefined ? `, whole session ${usd(s.sessionCostUsd)}` : ""}`;
+    const time = el("span", "ys-num", fmtDuration(act).replace(/ /g, ""));
+    time.title = `started ${fmtDuration(now - s.startedAt)} ago${s.activeSec !== undefined ? `; ${fmtDuration(s.activeSec)} of it the agent was working` : ""}`;
+    meta.append(model, meter("", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`), spent, time);
     const more = el("button", "ys-more", details ? "▴" : "▾");
     more.title = "every number";
     more.type = "button";

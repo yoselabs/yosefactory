@@ -1,5 +1,8 @@
 .ys{padding:10px 12px;display:flex;flex-direction:column;gap:6px;font:13px/1.4 system-ui,sans-serif;color:var(--yose-fg,#d7dae0)}
-.ys-top,.ys-meta{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.ys-top{display:flex;gap:12px;align-items:center;flex-wrap:nowrap}
+.ys-meta{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto auto;gap:14px;align-items:center}
+.ys-model{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ys-num{white-space:nowrap}
 .ys-top strong{font-size:14px}
 .ys-now{font-family:ui-monospace,Menlo,monospace;font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 200px}
 .ys-meta{color:var(--yose-mut,#7f8799);font-size:12px}
@@ -11,7 +14,7 @@
 .ys[data-health=blocked] .ys-dot{background:var(--yose-acc,#7aa2f7)}
 .ys[data-health=done] .ys-dot{background:var(--yose-mut,#7f8799)}
 @keyframes ys-p{50%{opacity:.35}}
-.ys-warn{margin-left:auto;border:1px solid var(--yose-line,#262b38);background:none;color:var(--yose-mut,#7f8799);border-radius:6px;padding:2px 10px;font:inherit;cursor:pointer}
+.ys-warn{flex:none;margin-left:auto;border:1px solid var(--yose-line,#262b38);background:none;color:var(--yose-mut,#7f8799);border-radius:6px;padding:2px 10px;font:inherit;cursor:pointer}
 .ys-warn:disabled{cursor:default;border-color:transparent}
 .ys-warn[data-severity=warn]{color:var(--yose-warn,#e0af68);border-color:var(--yose-warn,#e0af68)}
 .ys-warn[data-severity=bad]{color:var(--yose-err,#f7768e);border-color:var(--yose-err,#f7768e)}
@@ -20,7 +23,7 @@
 .ys-meter b{display:block;height:100%;background:var(--yose-acc,#7aa2f7)}
 .ys-meter[data-tone=warn] b{background:var(--yose-warn,#e0af68)}
 .ys-meter[data-tone=bad] b{background:var(--yose-err,#f7768e)}
-.ys-more{margin-left:auto;background:none;border:0;color:var(--yose-acc,#7aa2f7);cursor:pointer;font:inherit}
+.ys-more{background:none;border:0;color:var(--yose-acc,#7aa2f7);cursor:pointer;font:inherit}
 .ys-problems{display:flex;flex-direction:column;gap:8px;border:1px solid var(--yose-line,#262b38);border-radius:6px;padding:8px 10px}
 .ys-problem{border-left:3px solid var(--yose-warn,#e0af68);padding-left:8px}
 .ys-problem[data-severity=bad]{border-color:var(--yose-err,#f7768e)}

@@ -69,6 +69,17 @@ export function smartEllipsis(cmd: string, max = 80): string {
   return joined.length > max ? `${joined.slice(0, max - 1)}…` : joined;
 }
 
+/** Five characters at most, no spaces: 320ms, 7.0s, 42s, 1m35s, 2h05m. */
+export function fmtMsShort(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const s = ms / 1000;
+  if (s < 10) return `${s.toFixed(1)}s`;
+  if (s < 60) return `${Math.round(s)}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m${String(Math.round(s % 60)).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
+}
+
 export function fmtMs(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const s = ms / 1000;
@@ -115,7 +126,7 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   el.classList.add("yt");
   const hdr = document.createElement("div");
   hdr.className = "yt-hdr";
-  for (const [g, t] of [["", ""], ["", "command"], ["⏳", "latency: the model's wait before this call started"], ["⏱", "time the call took"], ["🧠", "tokens the model spent on the turn: ↑ paid input, ↓ output; the line under the number is the cached share"], ["💲", "cost"], ["", ""]]) {
+  for (const [g, t] of [["", ""], ["", ""], ["wait", "the model's wait before this call started"], ["time", "time the call took"], ["tokens", "tokens the model spent on the turn (paid input + output); the green line under the number is the cached share of input"], ["cost", "cost of the call, shown from one cent"], ["", ""]]) {
     const c = document.createElement("span");
     c.textContent = g;
     c.title = t;
@@ -169,12 +180,12 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     if (ev.ms !== undefined && ev.ms >= heavyMs) { r.dataset.heavy = "1"; s.classList.add("yt-heavy"); }
     const ms = document.createElement("span");
     ms.className = "yt-ms";
-    ms.textContent = ev.ms !== undefined ? fmtMs(ev.ms) : "";
+    ms.textContent = ev.ms !== undefined ? fmtMsShort(ev.ms) : "";
     if (ev.ms !== undefined) s.dataset.dur = String(ev.ms);
     if (ev.ts !== undefined) lastEnd = ev.ts;
     const usd = document.createElement("span");
     usd.className = "yt-usd";
-    usd.textContent = typeof ev.cost === "number" && ev.cost >= 0.01 ? ev.cost.toFixed(2).replace(/^0/, "") : ""; // blank below a cent: no "0.00" noise
+    usd.textContent = typeof ev.cost === "number" && ev.cost >= 0.01 ? `$${ev.cost.toFixed(2)}` : ""; // blank below a cent: no "0.00" noise
     const ok = document.createElement("span");
     ok.className = "yt-ok";
     ok.textContent = ev.ok === false ? "❌" : "✅";
@@ -203,12 +214,11 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   function setTok(s: HTMLElement, t: NonNullable<TranscriptEvent["tok"]>): void {
     const c = s.querySelector<HTMLElement>(".yt-tok");
     if (!c) return;
-    const parts = [t.in === null ? "" : `${fmtTok(t.in)}↑`, t.out === null ? "" : `${fmtTok(t.out)}↓`].filter(Boolean);
-    c.textContent = parts.join(" ");
+    c.textContent = t.in === null && t.out === null ? "" : fmtTok((t.in ?? 0) + (t.out ?? 0)); // one number; the split is in the tooltip
     const all = (t.in ?? 0) + (t.cached ?? 0);
     c.title = `paid input ${t.in ?? "?"} · cached ${t.cached ?? "?"} · output ${t.out ?? "?"}`;
     c.style.setProperty("--cache", all > 0 && t.cached !== null ? `${Math.round((t.cached / all) * 100)}%` : "0%");
-    s.dataset.in = String(t.in ?? 0);
+    s.dataset.in = String((t.in ?? 0) + (t.out ?? 0));
     rank();
   }
 
@@ -249,7 +259,7 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     if (start !== undefined && lastEnd !== null) {
       const gap = Math.max(0, start - lastEnd) * 1000;
       s.dataset.lat = String(gap);
-      lat.textContent = gap >= 100 ? fmtMs(gap) : "";
+      lat.textContent = gap >= 1000 ? fmtMsShort(gap) : "";
     }
     const tok = document.createElement("span");
     tok.className = "yt-tok";

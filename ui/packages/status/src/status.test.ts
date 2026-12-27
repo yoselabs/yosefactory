@@ -31,10 +31,9 @@ test("health, sentence and context are visible; the rest is behind the problems 
   bar.tick(110);
   expect(el.dataset.health).toBe("working");
   expect(el.querySelector(".ys-now")!.textContent).toBe("Running pytest for 20s");
-  expect(el.textContent).toContain("🧠");
+  expect(el.querySelector<HTMLElement>(".ys-meter")!.textContent).toContain("90%");
   expect(el.querySelector<HTMLElement>(".ys-meter")!.title).toBe("context window: 180000 of 200000 tokens");
-  expect(el.textContent).toContain("♻ 80%"); // numbers are emoji and a figure; the words wait behind ▾
-  expect(el.textContent).toContain("🗜 3");
+  expect(el.textContent).not.toContain("cache"); // the detail numbers wait behind the arrow
   expect(el.querySelector(".ys-problems")).toBeNull();
   const warn = el.querySelector<HTMLButtonElement>(".ys-warn")!;
   expect(warn.textContent).toBe("⚠ 2"); // failed commands, quota (context at 90% is not past the edge)
@@ -62,7 +61,7 @@ test("a calm run shows no problems; unknown numbers read ? and never 0", () => {
   const el = document.createElement("div");
   status(el, { ...s, commands: { total: 10, failed: 0 }, compactions: 0, quota: undefined, costUsd: null, tokens: { input: null, output: null, cacheRead: null, cacheCreate: null }, context: { used: null, max: null } }).tick(105);
   expect(el.querySelector<HTMLButtonElement>(".ys-warn")!.disabled).toBe(true);
-  expect(el.textContent).toContain("💲 ?");
-  expect(el.textContent).toContain("🧠");
+  expect(el.textContent).toContain("$?");
+  expect(el.querySelector(".ys-meter")!.textContent).toContain("?");
   expect(el.textContent).toContain("?");
 });

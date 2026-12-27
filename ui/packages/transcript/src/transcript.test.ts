@@ -133,8 +133,8 @@ test("a running call gets its end time later, by id; heavy calls are flagged and
   expect(el.querySelectorAll(".yt-tool")).toHaveLength(1);
   const line = el.querySelector<HTMLElement>(".yt-tool")!;
   expect(line.classList.contains("yt-heavy")).toBe(true);
-  expect(line.querySelector(".yt-ms")!.textContent).toBe("1m 35s");
-  expect(line.querySelector(".yt-usd")!.textContent).toBe(".12");
+  expect(line.querySelector(".yt-ms")!.textContent).toBe("1m35s");
+  expect(line.querySelector(".yt-usd")!.textContent).toBe("$0.12");
   const d = line.querySelector<HTMLElement>(".yt-detail")!;
   expect(d.hidden).toBe(true);
   line.querySelector<HTMLElement>(".yt-end")!.click();
@@ -172,7 +172,7 @@ test("each call shows the model's wait before it, the tokens of its turn, and th
   const rows = el.querySelectorAll<HTMLElement>(".yt-tool");
   expect(rows[0].querySelector(".yt-lat")!.textContent).toBe(""); // nothing before the first call
   expect(rows[1].querySelector(".yt-lat")!.textContent).toBe("12s");
-  expect(rows[1].querySelector(".yt-tok")!.textContent).toBe("12k↑ 480↓");
+  expect(rows[1].querySelector(".yt-tok")!.textContent).toBe("13k");
   expect(rows[1].querySelector<HTMLElement>(".yt-tok")!.title).toBe("paid input 12400 · cached 40000 · output 480");
   expect(rows[1].querySelector(".yt-ms")!.textContent).toBe("28s"); // the end arrived after the tokens and did not erase them
   expect(rows[1].querySelector(".yt-lat")!.classList.contains("yt-worst")).toBe(true); // 12 s is over the 5 s floor
