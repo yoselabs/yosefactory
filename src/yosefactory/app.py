@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
 __all__ = ["ALIASES", "app"]
 
 ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
+
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 type Plain = dict[str, object]
 
@@ -65,7 +68,9 @@ class Verbs:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
+        ``run_id`` is letters, digits, ``.``, ``_`` and ``-`` (it becomes a branch name, a file name and part of commands).
         """
+        _refuse_unsafe(run_id, base)
         plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
         result = await run_plan(
             plan,
@@ -84,6 +89,16 @@ class Verbs:
             "failed_node": result.failed_node,
             "outputs": dict(result.outputs),
         }
+
+
+def _refuse_unsafe(run_id: str, base: str) -> None:
+    """Nothing starts for a run id that could be read as shell, a path or an option, or a base that could be read as an option."""
+    if not _RUN_ID.fullmatch(run_id):
+        message = f"run_id {run_id!r}: letters, digits, '.', '_' and '-' only, at most 64, not starting with a symbol"
+        raise ValueError(message)
+    if not base or base.startswith("-"):
+        message = f"base {base!r} is not a git revision"
+        raise ValueError(message)
 
 
 def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
