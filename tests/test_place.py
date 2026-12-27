@@ -137,3 +137,11 @@ def test_a_sandboxed_agent_runs_its_commands_in_a_sandbox_it_cannot_switch_off_a
         "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
     }
     assert claude_settings(Place()) == ""
+
+
+def test_an_agent_launch_caps_command_output_and_skips_auto_memory_unless_the_owner_chose_otherwise() -> None:
+    agent = env_for("agent", AMBIENT)
+    assert agent["BASH_MAX_OUTPUT_LENGTH"] == "15000"
+    assert agent["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+    assert env_for("agent", {**AMBIENT, "BASH_MAX_OUTPUT_LENGTH": "40000"})["BASH_MAX_OUTPUT_LENGTH"] == "40000"
+    assert "BASH_MAX_OUTPUT_LENGTH" not in env_for("check", AMBIENT)

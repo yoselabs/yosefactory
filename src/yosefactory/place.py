@@ -93,9 +93,19 @@ def load(repo: Path, ref: str) -> Place:
     return parse(subprocess.run(("git", "show", f"{ref}:{FILE}"), cwd=repo, check=True, capture_output=True, text=True).stdout)
 
 
+# Cost settings every agent launch gets unless the owner's own environment already sets them (Claude Code reads them; other
+# agents ignore them). A long test log in one tool result is re-read from the cache on every later turn, so the cap on what a
+# command may return pays on each turn after it; auto memory is the owner's personal notes, not the task's context.
+AGENT_COST_ENV: Mapping[str, str] = {"BASH_MAX_OUTPUT_LENGTH": "15000", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+
+
 def env_for(role: str, ambient: Mapping[str, str]) -> dict[str, str]:
     """The environment a ``role`` (``agent``, ``check`` or ``tool``) starts with: only its listed names of ``ambient``."""
-    return child_env.allow(ambient, ROLES[role], extra=_NO_USER_GIT if role == "check" else None)
+    env = child_env.allow(ambient, ROLES[role], extra=_NO_USER_GIT if role == "check" else None)
+    if role == "agent":
+        for name, value in AGENT_COST_ENV.items():
+            env.setdefault(name, ambient.get(name, value))
+    return env
 
 
 def claude_settings(place: Place) -> str:
