@@ -259,7 +259,7 @@ def test_bugfix_ends_in_red_then_green_commits_and_one_draft_pr(world: World) ->
 
 
 def test_a_gate_red_twice_then_green_still_publishes(world: World) -> None:
-    world.knob("gate_fail", 2)
+    world.knob("gate_fail", 3)  # two red gates in the slot, and the one run on the untouched base after the first of them
     result = json.loads(world.run("g1").stdout)
     assert result["state"] == "done"
     assert [ok for name, _, ok in result["ran"] if name == "checks"] == [False, False, True]
@@ -367,7 +367,6 @@ def test_publish_gets_the_token_gh_is_authenticated_with(world: World) -> None:
     assert "GH_TOKEN=tok-123" in (world.ctl / "gh.env").read_text(encoding="utf-8")
 
 
-@OPEN
 def test_the_gate_node_leaves_its_verdict_in_the_event_file(world: World) -> None:
     """Every shell node writes a ``tool`` event with its output; the gate, the one a watcher most needs, writes none."""
     world.knob("gate_fail", 1)

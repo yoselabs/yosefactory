@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -391,7 +392,9 @@ def test_a_review_node_cannot_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 @pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_detached_child_does_not_keep_editing_the_slot_after_the_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """After a timeout nothing the worker started still writes to the slot, also a child that left the session and lost its parent."""
-    body = "(setsid sh -c 'sleep 4; echo late > late.txt' >/dev/null 2>&1 &)\nsleep 30"
+    # A session of its own through Python, not the `setsid` command: macOS has none, and there the child was never started.
+    leave = "import os, sys, time; os.fork() and sys.exit(); os.setsid(); time.sleep(4); open('late.txt', 'w').write('late')"
+    body = f'("{sys.executable}" -c "{leave}" >/dev/null 2>&1 &)\nsleep 30'
     _fake_claude(tmp_path, body, monkeypatch)
     slot = _slot(tmp_path)
     outcome = agent(_nodes(TWO.replace("timeout_s: 60", "timeout_s: 1"))[0], _ctx(slot))

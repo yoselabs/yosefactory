@@ -71,11 +71,13 @@ class UnsupportedError(Exception):
 @dataclass(frozen=True, slots=True)
 class Outcome:
     """``wait_until`` (epoch seconds) says the node could not start yet (no license has quota): nothing is journaled, no attempt is
-    spent, and the run stops as ``waiting``."""
+    spent, and the run stops as ``waiting``. ``final`` says another attempt cannot change this failure (it was there before the
+    run touched anything): the node's retry is not taken and the run ends ``failed``."""
 
     ok: bool
     output: str
     wait_until: float | None = None
+    final: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +118,7 @@ class RunResult:
     wake_at: float | None = None
     parked: str = ""  # the branch that holds what the run left uncommitted in its slot; empty when it left nothing
     skipped: tuple[str, ...] = ()  # nodes off the branch the run took (their ``when`` was false, or all they depend on was skipped)
+    failure: str = ""  # what ``failed_node`` said when it stopped the run: the reason a caller shows
 
 
 async def run_plan(
@@ -226,7 +229,7 @@ async def _loop(
     failures: dict[str, int] = {}
     last_failure: dict[str, str] = {}
     skipped: list[str] = []
-    feedback, failure_state, failed_node = "", "", ""
+    feedback, failure_state, failed_node, why = "", "", "", ""
     i = 0
     while i < len(steps):
         step = steps[i]
@@ -249,7 +252,7 @@ async def _loop(
             )
             if outcome.wait_until is not None:
                 return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
-            await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
+            await journal.append(Entry(run_id, fp, _kept(outcome), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
             last_failure.pop(node.id, None)  # "the same failure twice in a row" ends at a pass
@@ -259,7 +262,8 @@ async def _loop(
             continue
         failures[node.id] = failures.get(node.id, 0) + 1  # a retry is spent by a failure, not by a visit another node's retry caused
         same = last_failure.get(node.id) == outcome.output and node.retry is not None and node.retry.stop_if_same
-        capped = outcome.output.startswith("budget:")  # the launch's money cap was reached: a retry spends again, the owner decides
+        # The launch's money cap was reached (a retry spends again), or the failure was there before the run: the owner decides.
+        capped = outcome.output.startswith("budget:") or outcome.final
         if step.back_to and failures[node.id] < step.max_tries and not same and not capped:
             last_failure[node.id] = outcome.output
             feedback = _feedback(node, outcome.output)
@@ -267,10 +271,15 @@ async def _loop(
             outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
             skipped = [name for name in skipped if index_of[name] < i]
             continue
-        retriable = bool(step.back_to) and failures[node.id] < step.max_tries and not capped
-        failure_state, failed_node = failure_state or ("stuck" if retriable else "failed"), failed_node or node.id
+        state = "stuck" if step.back_to and failures[node.id] < step.max_tries and not capped else "failed"
+        failure_state, failed_node, why = failure_state or state, failed_node or node.id, why or outcome.output
         i += 1
-    return RunResult(failure_state or "done", tuple(ran), outputs, failed_node, skipped=tuple(skipped))
+    return RunResult(failure_state or "done", tuple(ran), outputs, failed_node, skipped=tuple(skipped), failure=why)
+
+
+def _kept(outcome: Outcome) -> str:
+    """An outcome as the journal keeps it; ``final`` is written only when set, so older entries read the same."""
+    return json.dumps({"ok": outcome.ok, "output": outcome.output, **({"final": True} if outcome.final else {})})
 
 
 def _off_branch(node: Node, outputs: Mapping[str, str], skipped: list[str], events: EventLog | None) -> bool:
