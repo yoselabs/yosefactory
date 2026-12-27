@@ -5,6 +5,7 @@
 With no run id the most recent run is exported. Entries come out in journal order as
 {run, fingerprint: {stage, version, input}, value, at}, the shape of @yose/contract JournalEntry.
 """
+
 import json
 import sqlite3
 import sys
