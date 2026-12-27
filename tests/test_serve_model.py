@@ -516,3 +516,33 @@ def test_warnings_pass_through_as_they_came_and_the_owners_word_marks_them(tmp_p
         ("confirm_warning", "applied"),
         ("stop", "pending"),
     }  # the stop still waits for the runner
+
+
+def test_a_finished_run_drops_its_warnings_and_a_run_waiting_on_a_question_is_blocked_not_working(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1", steps=["fix"])
+    run.node_start("fix")
+    run.record.ask("fix#1", "Which?", ["a", "b"], node="fix")
+    found = _warnings("r")
+
+    def scan(_now: float) -> dict[str, object]:
+        return found
+
+    model = _model(tmp_path, warnings=scan)
+    model.refresh()
+    snap = model.snapshot(clock.now + 1)
+    status = snap["statuses"]["r"]  # type: ignore[index]
+    assert (status["state"], status["health"]) == ("hold", "blocked")
+    assert set(_by(snap["warnings"])) == {"r:slow", "pre:disk"}
+
+    run.node_end("fix")
+    run.finish()
+    run.release()
+    model.refresh()
+    snap = model.snapshot(clock.now + 1)
+    assert set(_by(snap["warnings"])) == {"pre:disk"}  # the detector still reports it, the run is over
+    assert _by(snap["runLines"])["r"]["warnings"] == []
+    assert snap["statuses"]["r"]["health"] == "done"  # type: ignore[index]
+    with pytest.raises(IntentError):
+        Inbox(tmp_path).submit({"kind": "dismiss_warning", "id": "r:slow"}, model)

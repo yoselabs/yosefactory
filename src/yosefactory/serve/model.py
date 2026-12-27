@@ -242,12 +242,12 @@ class ReadModel:
                     "description": fold.task or "No description in the tracker yet.",
                     "acceptance": [],
                 }
-                statuses[fold.run] = fold.status()
+                statuses[fold.run] = fold.status() | {"state": state, "health": health}  # health: blocked while it waits on the owner
                 asks = bool(self._open(fold))
                 stages[fold.run], states[fold.run] = views.stages(fold, state, now, asks=asks), state
                 if not asks and (waiting := views.wait(fold, state, self._license(fold.run))) is not None:
                     waits.append(waiting)
-                mine = by_run.get(fold.run, []) if isinstance(by_run, dict) else []
+                mine = by_run.get(fold.run, []) if isinstance(by_run, dict) and not self._ended(fold.run) else []
                 view = {"state": state, "health": health, "title": title, "asks": asks, "plan": self._license(fold.run)}
                 view |= {"slot": cards[-1].get("slot", ""), "warnings": [w.get("id") for w in mine if isinstance(w, dict)]}
                 lines.append(briefing.run_line(fold, view, self._runs.values(), now))
@@ -359,8 +359,13 @@ class ReadModel:
         return out
 
     def _warning_rows(self) -> list[Row]:
+        """The detector's warnings, without those of a run that has ended: nothing is left to act on there."""
         found = self._warned.get("warnings")
-        return [w for w in found if isinstance(w, dict)] if isinstance(found, list) else []
+        return [w for w in found if isinstance(w, dict) and not self._ended(text(w, "run"))] if isinstance(found, list) else []
+
+    def _ended(self, run: str) -> bool:
+        fold = self._runs.get(run)
+        return fold is not None and fold.result not in ("", "waiting")
 
     def warning(self, warning_id: str) -> Row | None:
         """The open warning with that id as the detector last reported it, or ``None``."""
