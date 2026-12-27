@@ -12,6 +12,15 @@ The task below says what to restructure. Before you started, a script recorded t
    A bug you find goes under "Not verified", untouched.
 4. Do not run the whole gate: the next step does, and returns its failures to you.
 
+## Ground rules
+
+- `.yose/` is this run's scratch folder. Git ignores it, so files you write there do not show in `git status`; that is expected, and
+  it does not count against any limit below.
+- Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
+  knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
+- You may run the linter and the type checker on the files you touched. Do not run the whole gate: a later step does, and returns
+  its failures to you.
+
 ## Limits (a script checks each one)
 
 - Frozen: `tests/` (not even a rename), `conftest.py`, `justfile`, `.config/`, `pyproject.toml`, `.github/`, `pytest.ini`, `tox.ini`,

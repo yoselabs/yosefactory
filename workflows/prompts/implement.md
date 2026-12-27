@@ -6,17 +6,27 @@ A script and the repository's gate decide whether you succeeded.
 
 ## How
 
-1. Read the task and say, in one line each, the outcome it wants and how you will prove it.
-2. Red before green: write a test that fails without your change and see it fail, then make the smallest change that passes it.
-   For a bug, that test reproduces the bug at the public seam the task talks about.
-3. Nothing the task did not ask for: no refactoring, no tidying, no unrelated fix.
-4. Run the tests you added and the test files next to what you touched. Do not run the whole gate: the next step does, and returns its
-   failures to you.
+1. Read the task and decide, in one line each, the outcome it wants and how you will prove it. They open your report.
+2. Red before green: write a test that fails without your change and see it fail for the task's reason (not for a setup error), then
+   make the smallest change that passes it. For a bug, that test reproduces the bug at the narrowest public seam that shows it.
+3. Nothing the task did not ask for: no refactoring, no tidying, no unrelated fix. An existing test that asserts the behaviour the
+   task changes may be updated; say which in the report.
+4. Run the tests you added, then the tests of the modules you touched and of the modules that import them.
+5. Write the report last, so its file:line references are still true.
+
+## Ground rules
+
+- `.yose/` is this run's scratch folder. Git ignores it, so files you write there do not show in `git status`; that is expected, and
+  it does not count against any limit below.
+- Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
+  knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
+- You may run the linter and the type checker on the files you touched. Do not run the whole gate: the next step does, and returns
+  its failures to you.
 
 ## Limits (a script checks each one)
 
 - Frozen: `justfile`, `.config/`, `.github/`.
-- At most 400 changed lines.
+- At most 400 changed lines, added plus removed, tests included.
 - Do not commit, push or open anything.
 
 ## Leave behind
@@ -26,11 +36,14 @@ A script and the repository's gate decide whether you succeeded.
 ```
 # <what the change does, imperative, at most 70 characters>
 
+## Outcome and proof
+<one line each: what the task wants, how this change proves it>
+
 ## What and why
 <the change, with file:line>
 
 ## Proof
-<each command you ran and what it printed, one per line>
+<each command you ran and the last line it printed, one per line>
 
 ## Not verified
 <assumptions you made and what you did not check, or "nothing">

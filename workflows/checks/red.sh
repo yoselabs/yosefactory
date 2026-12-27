@@ -4,6 +4,8 @@ NODE=red
 . "$(dirname "$0")/lib.sh"
 base="$(cat "$R/base")"
 [ -s .yose/repro.txt ] || die "no .yose/repro.txt: list the failing pytest ids there, one per line" "$(cat .yose/blocked.md 2>/dev/null || true)"
+bad="$(grep -v '^[[:space:]]*$' .yose/repro.txt | grep -vE '^tests/[^[:space:]]+::[^[:space:]]+$' || true)"
+[ -z "$bad" ] || die "every line of .yose/repro.txt must be a pytest id like tests/test_x.py::test_y" "$bad"
 outside="$(changed "$base" | grep -vxF -f <(changed "$base" | under "$@") || true)"
 [ -z "$outside" ] || die "only test files may change before the fix; put these back" "$outside"
 [ -n "$(changed "$base")" ] || die "no test was added or changed"

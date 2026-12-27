@@ -1,6 +1,10 @@
 # Shared by the check scripts; sourced, never run. A script sets NODE first.
 # Receipts (what was proven, on which commit) live in the slot's own git dir: outside the tree, so `git add` and `git clean` never see them.
 set -euo pipefail
+# Hooks and monitors planted in the shared git dir must not run inside a check.
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
+# Files that change what the tests or the gate do, wherever a workflow freezes anything. Matched without regard to case.
+ALWAYS_FROZEN=(conftest.py pytest.ini tox.ini setup.cfg sitecustomize.py usercustomize.py uv.toml ruff.toml .ruff.toml)
 R="$(git rev-parse --absolute-git-dir)/yose"
 
 note() { mkdir -p "$R" && printf '%s\t%s\t%s\n' "$NODE" "$1" "$2" >>"$R/ledger.tsv"; }
@@ -20,7 +24,7 @@ changed() { { git diff --name-only "$1"; git ls-files --others --exclude-standar
 under() {
     local pattern
     pattern="$(printf '%s\n' "$@" | sed -e 's:/*$::' -e 's/[.[\*^$]/\\&/g' | paste -sd'|' -)"
-    grep -E "^(${pattern})(/|$)" || true
+    grep -iE "^(${pattern})(/|$)" || true
 }
 
 # run_tests <file of pytest ids>: sets $out (timings removed, so the same failure reads the same twice) and $code.
@@ -28,7 +32,7 @@ run_tests() {
     local ids
     mapfile -t ids < <(grep -v '^[[:space:]]*$' "$1")
     set +e
-    out="$(uv run pytest -q -p no:cacheprovider "${ids[@]}" 2>&1)"
+    out="$(uv run pytest -q -p no:cacheprovider -- "${ids[@]}" 2>&1)"
     code=$?
     set -e
     out="$(printf '%s\n' "$out" | sed -E 's/ in [0-9.]+s( \([0-9:]+\))?//')"
@@ -38,7 +42,7 @@ run_tests() {
 scope() {
     local ref="$1" max="$2" touched lines
     shift 2
-    touched="$(changed "$ref" | under "$@")"
+    touched="$(changed "$ref" | under "$@" "${ALWAYS_FROZEN[@]}")"
     [ -z "$touched" ] || die "these paths are frozen (they judge the work); put them back as they were" "$touched"
     [ -n "$(changed "$ref")" ] || die "nothing was changed"
     [ -s .yose/pr.md ] || die "no report: write .yose/pr.md as the prompt says"
