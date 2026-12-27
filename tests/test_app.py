@@ -70,4 +70,4 @@ async def test_slot_status_lists_a_blocked_slot_with_its_prompt(tmp_path: Path, 
 async def test_the_mcp_server_offers_the_same_verbs() -> None:
     server = await app.server()
     names = {tool.name for tool in await server.list_tools()}
-    assert {"slot_status", "workflow_plan", "gate_verify"} <= names
+    assert {"slot_status", "workflow_plan", "gate_verify", "land_pr", "land_undo"} <= names

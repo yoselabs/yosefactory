@@ -1,0 +1,324 @@
+"""Landing against a local origin and a fake GitHub: what lands is the commit the gate passed, one at a time, and only when allowed."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+import pytest
+from any_lease import Leases
+
+from yosefactory.github import GhCli, GitHubError, PullRequest
+from yosefactory.land import GateRun, Lander
+from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+ENV = {
+    "PATH": os.environ.get("PATH", ""),
+    "HOME": os.environ.get("HOME", ""),
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@x",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@x",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+ON = "[land]\nenabled = true\n"
+# The gate of the test repo: every line of every .n file must be a number, and their sum must stay under 10.
+CHECK = 'set -e\ntotal=0\nfor f in *.n; do total=$((total + $(cat "$f"))); done\ntest "$total" -lt 10\n'
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True, text=True, env=ENV).stdout.strip()
+
+
+class FakeGitHub:
+    """Pull requests kept beside a bare origin: opening one writes ``refs/pull/N/head`` there, as GitHub does, and a pull
+    request whose head is part of its base reads as closed, as GitHub marks it merged."""
+
+    def __init__(self, origin: Path) -> None:
+        self.origin = origin
+        self.pulls: dict[int, PullRequest] = {}
+        self.comments: list[tuple[int, str]] = []
+
+    def open(self, branch: str, *, draft: bool = False) -> PullRequest:
+        number = len(self.pulls) + 1
+        sha = _git(self.origin, "rev-parse", f"refs/heads/{branch}")
+        _git(self.origin, "update-ref", f"refs/pull/{number}/head", sha)
+        self.pulls[number] = PullRequest(number, "open", draft, "main", branch, sha, f"Change {branch}")
+        return self.pulls[number]
+
+    def pull(self, number: int) -> PullRequest:
+        found = self.pulls[number]
+        merged = subprocess.run(("git", "merge-base", "--is-ancestor", found.head_sha, "main"), cwd=self.origin, check=False, env=ENV)
+        return replace(found, state="closed") if merged.returncode == 0 else found
+
+    def comment(self, number: int, body: str) -> None:
+        self.comments.append((number, body))
+
+
+class World:
+    """A bare origin, the factory's clone of it, an author's clone, and a fake GitHub."""
+
+    def __init__(self, tmp_path: Path, *, policy: str | None) -> None:
+        self.origin = tmp_path / "origin.git"
+        self.repo = tmp_path / "factory"
+        self.dev = tmp_path / "dev"
+        _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        _git(tmp_path, "clone", "-q", str(self.origin), str(self.dev))
+        files: dict[str, str | None] = {"check.sh": CHECK, "a.n": "1\n", "tests/test_a.txt": "a\n"}
+        self.write(files if policy is None else files | {POLICY_PATH: policy})
+        self.commit_main("first")
+        _git(tmp_path, "clone", "-q", str(self.origin), str(self.repo))
+        self.github = FakeGitHub(self.origin)
+        self.gates: list[str] = []
+        self.on_gate: Callable[[], None] | None = None
+
+    def write(self, files: dict[str, str | None]) -> None:
+        for name, text in files.items():
+            path = self.dev / name
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+
+    def commit_main(self, message: str) -> str:
+        _git(self.dev, "add", "-A")
+        _git(self.dev, "commit", "-qm", message)
+        _git(self.dev, "push", "-q", "origin", "main")
+        return _git(self.dev, "rev-parse", "HEAD")
+
+    def branch(self, name: str, files: dict[str, str | None], *, draft: bool = False) -> PullRequest:
+        """A pushed branch off the origin's main with ``files`` changed, and its pull request."""
+        _git(self.dev, "fetch", "-q", "origin")
+        _git(self.dev, "checkout", "-q", "-B", name, "origin/main")
+        self.write(files)
+        _git(self.dev, "add", "-A")
+        _git(self.dev, "commit", "-qm", name)
+        _git(self.dev, "push", "-q", "-f", "origin", name)
+        _git(self.dev, "checkout", "-q", "main")
+        _git(self.dev, "reset", "-q", "--hard", "origin/main")
+        return self.github.open(name, draft=draft)
+
+    def main(self) -> str:
+        return _git(self.origin, "rev-parse", "main")
+
+    def gate(self, checkout: Path) -> GateRun:
+        self.gates.append(_git(checkout, "rev-parse", "HEAD"))
+        hook, self.on_gate = self.on_gate, None
+        if hook is not None:
+            hook()
+        done = subprocess.run(("sh", "check.sh"), cwd=checkout, check=False, capture_output=True, text=True)
+        return GateRun(ok=done.returncode == 0, report=done.stderr or f"exit {done.returncode}")
+
+    def lander(self, *, wait_s: float = 60) -> Lander:
+        return Lander(self.repo, github=self.github, gate=self.gate, ambient=ENV, wait_s=wait_s)
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path, policy=ON)
+
+
+def test_nothing_lands_without_a_policy_on_the_target(tmp_path: Path) -> None:
+    world = World(tmp_path, policy=None)
+    pr = world.branch("grants-itself", {POLICY_PATH: ON, "b.n": "1\n"})  # the change brings its own permission: not read
+    before = world.main()
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert done.state == "off"
+    assert world.main() == before
+    assert world.gates == []
+    assert world.github.comments == []
+
+
+def test_a_pull_request_lands_as_the_exact_commit_the_gate_passed(world: World) -> None:
+    pr = world.branch("b", {"b.n": "2\n"})
+    before = world.main()
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert done.state == "landed"
+    assert world.main() == done.sha
+    assert world.gates == [done.sha]  # the gate ran on the commit that is now main, not on the branch
+    assert _git(world.origin, "rev-list", "--parents", "-n", "1", "main").split() == [done.sha, before, pr.head_sha]
+    assert world.github.pull(pr.number).state == "closed"  # GitHub reads it as merged: its head is in main
+    assert world.github.comments[0][1].startswith("yose land: **landed**")
+    log = [json.loads(line) for line in (world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(row["state"], row["change"], row["sha"]) for row in log] == [("landed", "#1", done.sha)]
+
+
+def test_a_draft_a_moved_head_and_an_already_landed_pull_request_are_rejected(world: World) -> None:
+    draft = world.branch("draft", {"b.n": "1\n"}, draft=True)
+    assert world.lander().land(draft.number, draft.head_sha).detail == "the pull request is a draft"
+    judged = world.branch("b", {"b.n": "1\n"})
+    world.github.pulls[judged.number] = replace(judged, head_sha="0" * 40)  # pushed to after it was judged
+    done = world.lander().land(judged.number, judged.head_sha)
+    assert (done.state, done.detail.startswith("the head moved")) == ("rejected", True)
+    world.github.pulls[judged.number] = judged
+    assert world.lander().land(judged.number, judged.head_sha).state == "landed"
+    assert world.lander().land(judged.number, judged.head_sha).detail == "the pull request is closed"
+    assert world.gates == [world.main()]
+
+
+def test_a_change_to_the_gate_or_the_policy_is_held_for_the_owner_until_they_approve_that_head(world: World) -> None:
+    pr = world.branch("weaker-gate", {"check.sh": "true\n", POLICY_PATH: ON + "max_lines = 9999\n", "justfile": "check:\n"})
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert done.state == "held"
+    assert done.reasons == ("justfile: a path the owner decides", f"{POLICY_PATH}: a path the owner decides")
+    assert world.gates == []
+    assert world.lander().land(pr.number, pr.head_sha, owner_ok="an older head").state == "held"
+    landed = world.lander().land(pr.number, pr.head_sha, owner_ok=pr.head_sha)
+    assert landed.state == "landed"
+    assert f"Owner-approved-head: {pr.head_sha}" in _git(world.origin, "log", "-1", "--format=%B", "main")
+
+
+def test_a_removed_test_and_a_large_change_are_held(world: World) -> None:
+    removed = world.branch("drops-a-test", {"tests/test_a.txt": None})
+    assert world.lander().land(removed.number, removed.head_sha).reasons == ("tests/test_a.txt: removed",)
+    large = world.branch("large", {"notes.txt": "x\n" * 601})
+    assert world.lander().land(large.number, large.head_sha).reasons == ("601 changed lines, over the limit of 600",)
+    added = world.branch("adds-a-test", {"tests/test_b.txt": "b\n"})
+    assert world.lander().land(added.number, added.head_sha).state == "landed"
+
+
+def test_a_conflict_goes_back_with_its_files_and_leaves_the_queue_usable(world: World) -> None:
+    first = world.branch("one", {"a.n": "2\n"})
+    second = world.branch("two", {"a.n": "3\n"})
+    assert world.lander().land(first.number, first.head_sha).state == "landed"
+    after_first = world.main()
+    done = world.lander().land(second.number, second.head_sha)
+    assert (done.state, done.reasons) == ("conflict", ("a.n",))
+    assert world.main() == after_first
+    third = world.branch("three", {"c.n": "1\n"})
+    assert world.lander().land(third.number, third.head_sha).state == "landed"
+
+
+def test_two_changes_that_pass_alone_and_fail_together_do_not_both_land(world: World) -> None:
+    first = world.branch("five", {"b.n": "5\n"})  # 1 + 5 passes
+    second = world.branch("four", {"c.n": "4\n"})  # 1 + 4 passes; 1 + 5 + 4 does not
+    assert world.lander().land(first.number, first.head_sha).state == "landed"
+    after_first = world.main()
+    done = world.lander().land(second.number, second.head_sha)
+    assert done.state == "red"
+    assert world.main() == after_first
+    assert world.gates[-1] == after_first  # main was checked on its own before the change was blamed
+
+
+def test_a_red_target_is_reported_as_such_and_not_blamed_on_the_change(world: World) -> None:
+    world.write({"a.n": "50\n"})
+    broken = world.commit_main("someone broke main")
+    pr = world.branch("innocent", {"b.n": "1\n"})
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert done.state == "base_red"
+    assert world.main() == broken
+
+
+def test_when_main_moves_during_the_gate_the_merge_is_built_and_checked_again(world: World) -> None:
+    pr = world.branch("b", {"b.n": "1\n"})
+
+    def someone_pushes() -> None:
+        world.write({"c.n": "1\n"})
+        world.commit_main("pushed while the gate ran")
+
+    world.on_gate = someone_pushes
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert done.state == "landed"
+    assert len(world.gates) == 2
+    assert world.gates[-1] == done.sha == world.main()
+    assert _git(world.origin, "log", "-1", "--format=%s", "main^1") == "pushed while the gate ran"  # nothing was overwritten
+    assert {"a.n", "b.n", "c.n"} <= set(_git(world.origin, "ls-tree", "--name-only", "main").split())
+
+
+def test_slots_finishing_at_once_land_one_after_the_other_each_checked_on_top_of_the_last(world: World) -> None:
+    pulls = [world.branch(name, {f"{name}.n": "1\n"}) for name in ("p", "q", "r")]
+    results: list[str] = []
+
+    def one(pr: PullRequest) -> None:
+        results.append(world.lander().land(pr.number, pr.head_sha).state)
+
+    threads = [threading.Thread(target=one, args=(pr,)) for pr in pulls]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == ["landed"] * 3
+    first_parents = _git(world.origin, "rev-list", "--first-parent", "-n", "3", "main").split()
+    assert first_parents == list(reversed(world.gates))  # every commit on main is one the gate passed, in landing order
+
+
+def test_a_landing_that_cannot_get_its_turn_says_busy(world: World) -> None:
+    pr = world.branch("b", {"b.n": "1\n"})
+    with Leases(world.repo / ".yose" / "leases").acquire("land", 1, label="another landing"):
+        assert world.lander(wait_s=0).land(pr.number, pr.head_sha).state == "busy"
+    assert world.github.comments == []
+
+
+def test_undo_reverts_a_landed_change_through_the_same_gate_and_keeps_history(world: World) -> None:
+    before_tree = _git(world.origin, "rev-parse", "main^{tree}")
+    pr = world.branch("b", {"b.n": "1\n"})
+    landed = world.lander().land(pr.number, pr.head_sha)
+    later = world.branch("c", {"c.n": "1\n"})
+    assert world.lander().land(later.number, later.head_sha).state == "landed"
+    done = world.lander().undo(landed.sha)
+    assert done.state == "landed"
+    assert world.main() == done.sha == world.gates[-1]
+    assert _git(world.origin, "ls-tree", "--name-only", "main").split() == ["a.n", "c.n", "check.sh", "tests", "yose.toml"]
+    assert _git(world.origin, "merge-base", "--is-ancestor", landed.sha, "main") == ""  # reverted, not rewritten
+    assert before_tree != _git(world.origin, "rev-parse", "main^{tree}")  # the later change stayed
+
+
+def test_an_undo_that_would_leave_main_red_or_names_a_foreign_commit_is_not_pushed(world: World) -> None:
+    fix = world.branch("lowers-a", {"a.n": "0\n"})
+    landed = world.lander().land(fix.number, fix.head_sha)
+    big = world.branch("nine", {"b.n": "9\n"})  # passes only because a is 0 now
+    assert world.lander().land(big.number, big.head_sha).state == "landed"
+    tip = world.main()
+    assert world.lander().undo(landed.sha).state == "red"
+    assert world.lander().undo(fix.head_sha[:-1] + ("0" if fix.head_sha[-1] != "0" else "1")).state == "rejected"
+    assert world.main() == tip
+
+
+def test_undo_is_off_without_a_policy(tmp_path: Path) -> None:
+    world = World(tmp_path, policy=None)
+    assert world.lander().undo(world.main()).state == "off"
+
+
+def test_policy_file_must_be_exact() -> None:
+    assert parse(None).enabled is False
+    assert parse(b"").enabled is False
+    assert parse(b'[land]\nenabled = true\nask = ["docs/*"]\n').holds(()) == ()
+    for bad in (b"enabld = true\n", b'enabled = "yes"\n', b"ask = [1]\n", b"\xff", b"max_lines = true\n", b"land = 1\n"):
+        with pytest.raises(PolicyError):
+            parse(bad if bad[:1] in (b"\xff", b"l") else b"[land]\n" + bad)
+
+
+def test_a_broken_policy_lands_nothing(tmp_path: Path) -> None:
+    world = World(tmp_path, policy="[land]\nenabld = true\n")
+    pr = world.branch("b", {"b.n": "1\n"})
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert (done.state, "unknown [land] keys" in done.detail) == ("rejected", True)
+
+
+def test_gh_reads_a_pull_request_and_refuses_a_malformed_answer(tmp_path: Path) -> None:
+    calls: list[tuple[str, ...]] = []
+    answer = {"state": "open", "draft": False, "title": "T", "base": {"ref": "main"}, "head": {"ref": "yose/r1", "sha": "abc"}}
+
+    def run(argv: tuple[str, ...], _cwd: Path) -> tuple[int, str]:
+        calls.append(argv)
+        return 0, json.dumps(answer)
+
+    gh = GhCli(tmp_path, run=run)
+    assert gh.pull(7) == PullRequest(7, "open", draft=False, base_ref="main", head_ref="yose/r1", head_sha="abc", title="T")
+    gh.comment(7, "hello")
+    assert calls[0] == ("gh", "api", "repos/{owner}/{repo}/pulls/7")
+    assert calls[1][-1] == "body=hello"
+    with pytest.raises(GitHubError):
+        GhCli(tmp_path, run=lambda _argv, _cwd: (0, '{"state": "open"}')).pull(7)
+    with pytest.raises(GitHubError):
+        GhCli(tmp_path, run=lambda _argv, _cwd: (1, "HTTP 404")).pull(7)

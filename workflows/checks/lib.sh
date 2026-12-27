@@ -1,6 +1,9 @@
 # Shared by the check scripts; sourced, never run. A script sets NODE first.
 # Receipts (what was proven, on which commit) live in the slot's own git dir: outside the tree, so `git add` and `git clean` never see them.
 set -euo pipefail
+# No bytecode cache: Python trusts a cached file when the source has the same size and the same second of mtime, so a fast
+# same-length edit (a - b to a + b) would be judged by the old code.
+export PYTHONDONTWRITEBYTECODE=1
 R="$(git rev-parse --absolute-git-dir)/yose"
 
 note() { mkdir -p "$R" && printf '%s\t%s\t%s\n' "$NODE" "$1" "$2" >>"$R/ledger.tsv"; }

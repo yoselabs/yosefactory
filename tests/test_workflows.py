@@ -54,6 +54,7 @@ UV = """\
 #!/bin/sh
 # `uv run just check` is the gate: run every test and leave the summary blueprint would. Anything else runs as given.
 shift
+export PYTHONDONTWRITEBYTECODE=1  # a same-second, same-size edit must not be judged by a stale cache
 if [ "$1 $2" = "just check" ]; then
   dir="$(git rev-parse --absolute-git-dir)/gate-logs"; mkdir -p "$dir"
   if python -m pytest -q -p no:cacheprovider >"$dir/tests.log" 2>&1; then state=ok status=ok; else state=failed status=FAIL; fi
