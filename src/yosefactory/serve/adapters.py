@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import subprocess
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
     from yosefactory.serve.intents import Intent
     from yosefactory.serve.model import ReadModel
 
-__all__ = ["file_tracker", "pool_slots", "relaunch"]
+__all__ = ["file_tracker", "pool_slots", "relaunch", "watch_warnings"]
 
 
 def pool_slots(repo: Path, *, every: float = 2.0) -> Callable[[], Sequence[SlotRow]]:
@@ -76,3 +77,23 @@ def relaunch(repo: Path, model: ReadModel) -> Callable[[Intent], bool]:
         return True
 
     return launch
+
+
+def watch_warnings(repo: Path, *, every: float = 5.0) -> Callable[[float], Row] | None:
+    """The warnings detector (``yosefactory.watch.scan_repo``) when this checkout has it, asked at most once per ``every`` seconds.
+
+    It reads every event file on each scan, so its answer is reused in between. ``None`` when the module is not there.
+    """
+    try:
+        scan = importlib.import_module("yosefactory.watch").scan_repo
+    except (ImportError, AttributeError):
+        return None
+    kept: list[tuple[float, Row]] = []
+
+    def warnings(now: float) -> Row:
+        if not kept or time.monotonic() - kept[0][0] >= every:
+            found = scan(repo, now)
+            kept[:] = [(time.monotonic(), found if isinstance(found, dict) else {})]
+        return kept[0][1]
+
+    return warnings

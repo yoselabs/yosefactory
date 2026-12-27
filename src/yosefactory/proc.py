@@ -32,9 +32,9 @@ def run(
         child = subprocess.Popen(tuple(argv), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as exc:
         return 127, f"{argv[0]}: cannot be started ({exc})"
-    if slot is not None:
-        writers.note(slot, child.pid)
     try:
+        if slot is not None:
+            writers.note(slot, child.pid)  # inside the try: a child that could not be noted is killed, not left running
         out, _ = child.communicate(timeout=timeout)
         code: int | None = child.returncode
     except subprocess.TimeoutExpired:

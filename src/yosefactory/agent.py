@@ -24,7 +24,7 @@ from any_agent import RunHooks
 from yosefactory import usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.brief import ask, handoff
-from yosefactory.place import claude_settings, env_for
+from yosefactory.place import claude_settings, env_for, refuse_unprotected
 from yosefactory.routing import DEFAULT, Pick, Routes, Wait, pick, spare, tier_of
 from yosefactory.runner import Context, Executor, Outcome
 
@@ -118,10 +118,11 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
     unless the license names ``danger-full-access``, since Codex reviews nothing without one; Pi runs direct or not at all."""
     lic = choice.license
     chosen = adapter(lic.harness)
+    refuse_unprotected(ctx.place, lic.harness)
     if lic.harness == "codex":
         place = "direct" if lic.sandbox == "danger-full-access" else "sandbox"
     else:
-        place = "sandbox" if ctx.place.where == "sandbox" else "direct"
+        place = "sandbox" if ctx.place.where == "sandbox" or ctx.place.protect else "direct"
     live = ctx.events.sink(node.id, ctx.attempt, choice.choice.model) if ctx.events else None
     started: list[int] = []
 

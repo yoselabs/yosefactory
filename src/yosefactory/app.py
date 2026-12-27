@@ -20,7 +20,7 @@ import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory import history, learn, lessons, mlflow_export, usage
+from yosefactory import flow, history, learn, lessons, mlflow_export, usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.case import Case, CasePool, capture, next_number, save_result
@@ -35,11 +35,12 @@ from yosefactory.onboard import OnboardVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes, routes_path
-from yosefactory.runner import check_run_id, recorded_slot, run_plan
+from yosefactory.runner import RunChangedError, UnsupportedError, check_run_id, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StoppedError, asking, stoppable
 from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
 from yosefactory.shape import load as load_record
-from yosefactory.slots import Blocked, Pool
+from yosefactory.slots import Blocked, NoFreeSlotError, Pool
+from yosefactory.steps import ask_owner, named, preflight
 from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
@@ -51,7 +52,7 @@ if TYPE_CHECKING:
     from yosefactory.runner import Context, Executor, Outcome, Slots
     from yosefactory.shape import Review
 
-__all__ = ["ALIASES", "RunLiveError", "app"]
+__all__ = ["ALIASES", "RunLiveError", "app", "exit_for"]
 
 ALIASES = {
     "case_capture": ("case", "capture"),
@@ -73,6 +74,8 @@ PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run st
 
 type Plain = dict[str, object]
 
+_EX_TEMPFAIL = 75  # as sysexits.h: not done, and running the same command again later is the way on
+
 
 class Verbs:
     @verbs.read(open_world=False, title="Slots: free, leased or blocked")
@@ -89,9 +92,14 @@ class Verbs:
 
     @verbs.read(open_world=False, title="Workflow plan (dry run)")
     def workflow_plan(self, file: str) -> Plain:
-        """Load a workflow file and print the plan it compiles to, with its digest; nothing runs."""
-        plan = any_workflow.compile_plan(any_workflow.load(Path(file).read_text(encoding="utf-8")))
-        return {"digest": plan.digest, "steps": [s.node.id for s in plan.steps], "text": plan.render()}
+        """Load a workflow file and print the plan it compiles to; nothing runs.
+
+        ``digest`` covers the file, the prompts it names and the script folders its commands use; ``version`` is the id a run records.
+        """
+        plan = flow.pinned(
+            any_workflow.compile_plan(any_workflow.load(Path(file).read_text(encoding="utf-8"))), Path(file).resolve().parent
+        )
+        return {"digest": plan.digest, "version": flow.version_id(plan), "steps": [s.node.id for s in plan.steps], "text": plan.render()}
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Run the repo's gate through blueprint")
     def gate_verify(self, repo: str = ".") -> Plain:
@@ -148,15 +156,21 @@ class Verbs:
         the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
-        check_run_id(run_id)  # before anything is named after it: the fence, the journal, the event file
-        if not base or base.startswith("-"):
-            message = f"base {base!r} is not a git revision"
-            raise ValueError(message)
-        setup = await asyncio.to_thread(_setup, workflow, repo, base)
-        slot = await recorded_slot(setup.journal, run_id)
-        if slot is not None and setup.pool.held(slot):
-            raise RunLiveError(run_id, slot)
-        return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
+        try:
+            check_run_id(run_id)  # before anything is named after it: the fence, the journal, the event file
+            if not base or base.startswith("-"):
+                message = f"base {base!r} is not a git revision"
+                raise ValueError(message)
+            setup = await asyncio.to_thread(_setup, workflow, repo, base)
+            slot = await recorded_slot(setup.journal, run_id)
+            if slot is not None and setup.pool.held(slot):
+                raise RunLiveError(run_id, slot)
+        except (*_NOT_STARTED, *_BAD_START) as exc:
+            return _refused(exc)
+        try:
+            return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
+        except _NOT_STARTED as exc:  # each is raised before the first node runs
+            return _refused(exc)
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Freeze a task as a re-runnable case")
     def case_capture(self, repo: str, task: str, ref: str = "origin/main") -> Plain:
@@ -173,11 +187,17 @@ class Verbs:
         to the trial record under ``.yose/cases/<case>/trials``. A trial is a run like any other: same place, routes, usage ledger
         and event file (named by its run id).
         """
-        cases, frozen, number = await asyncio.to_thread(_open_case, repo, case, trial)
-        rid = case_run_id(frozen, number)
-        setup = await asyncio.to_thread(_setup, workflow, repo, frozen.base, fetch=False)
-        pool = CasePool(setup.root, frozen, root=cases, number=number)
-        result = await _run(setup, pool, task=frozen.task, run_id=rid, base=frozen.base, budget_usd=budget_usd)
+        try:
+            cases, frozen, number = await asyncio.to_thread(_open_case, repo, case, trial)
+            rid = case_run_id(frozen, number)
+            setup = await asyncio.to_thread(_setup, workflow, repo, frozen.base, fetch=False)
+            pool = CasePool(setup.root, frozen, root=cases, number=number)
+        except (*_NOT_STARTED, *_BAD_START) as exc:
+            return _refused(exc)
+        try:
+            result = await _run(setup, pool, task=frozen.task, run_id=rid, base=frozen.base, budget_usd=budget_usd)
+        except _NOT_STARTED as exc:
+            return _refused(exc)
         out: Plain = {"case": frozen.id, "trial": number, "run_id": rid, **result}
         save_result(cases, frozen, number, out)
         return out
@@ -266,6 +286,38 @@ def _open_case(repo: str, case: str, trial: int) -> tuple[Path, Case, int]:
     return cases, frozen, trial or next_number(cases, frozen)
 
 
+def _refused(exc: BaseException) -> Plain:
+    """A run that was not started, as a result a caller can read: state ``refused``, the reason in words, and its kind.
+
+    A refusal is an answer, not a crash: over MCP an exception reaches the caller as a trace id only, and "no free slot",
+    "this run is live" and a bug would all look the same.
+    """
+    reason = str(exc) or type(exc).__name__
+    if isinstance(exc, NoFreeSlotError) and exc.blocked:
+        reason += ": " + "; ".join(f"{b.name} holds {', '.join(b.files[:3])}" for b in exc.blocked)
+    if isinstance(exc, subprocess.CalledProcessError):
+        reason = f"{shlex.join(str(a) for a in exc.cmd)} exited {exc.returncode}"
+    return {
+        "state": "refused",
+        "reason": reason,
+        "kind": type(exc).__name__,
+        "ran": [],
+        "failed_node": "",
+        "wake_at": None,
+        "parked": "",
+        "outputs": {},
+    }
+
+
+def exit_for(name: str, value: object) -> int:
+    """The command line's exit code for a verb's value: 0 for a run that ended done, 1 for failed or stuck, 2 for refused,
+    75 (try again later) for waiting."""
+    if name not in ("run", "case_run") or not isinstance(value, dict):
+        return 0
+    state = value.get("state")
+    return 0 if state == "done" else _EX_TEMPFAIL if state == "waiting" else 2 if state == "refused" else 1
+
+
 class RunLiveError(Exception):
     """A run with this id holds its slot right now; starting it again would do nothing but stop it."""
 
@@ -273,6 +325,11 @@ class RunLiveError(Exception):
         super().__init__(f"run {run_id} is running in {slot}; wait for it to end or stop it before resuming")
         self.run_id = run_id
         self.slot = slot
+
+
+# Raised before the first node of a run: nothing was started. The second group is an operator's mistake at the start.
+_NOT_STARTED = (NoFreeSlotError, RunLiveError, RunChangedError, UnsupportedError)
+_BAD_START = (ValueError, OSError, subprocess.CalledProcessError, any_workflow.WorkflowError, git_porcelain.GitError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,12 +352,14 @@ class _Setup:
 def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:
     root = Path(repo).resolve()
     state = root / ".yose"
-    plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
+    home = Path(workflow).resolve().parent
+    plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8"))), home)
     pool = Pool(root, dict(os.environ))
     if fetch:
         subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
         pool.ensure(wanted_slots(root), base)
     place = load_place(root, PLACE_REF)
+    preflight(plan, place, root)
     routes_file = routes_path(os.environ)  # the owner's, outside every repository: a slot must not name the next run's program
     routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
     ledger = usage.ledger_path(root, os.environ)
@@ -314,7 +373,7 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
         ledger=ledger,
         state=state,
         place=place,
-        home=Path(workflow).resolve().parent,
+        home=home,
         workflow=str(Path(workflow).resolve()),
     )
 
@@ -371,7 +430,18 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
     claim = setup.fence.take(run_id, "yose")  # only after the live check: sooner would cut a live run of this id off from its journal
     record = RunRecord(setup.root, run_id)  # the run's own account of itself in its event file, which the UI server reads
     steps = [step.node.id for step in setup.plan.steps]
-    await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd, steps=steps))
+    plan_ref = {"name": setup.plan.name, "version": setup.plan.version, "digest": setup.plan.digest}
+    started = partial(
+        record.start,
+        task=task,
+        workflow=setup.workflow,
+        base=base,
+        budget_usd=budget_usd,
+        steps=steps,
+        version=flow.version_id(setup.plan),
+        plan=plan_ref,
+    )
+    await asyncio.to_thread(started)
     session = await asyncio.to_thread(learn.Session, setup.root, Path(setup.workflow).stem, task, run_id)  # the run's history row
     try:
         result = await run_plan(
@@ -382,7 +452,10 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
             base=base,
             journal=setup.journal,
             guard=lambda: setup.fence.check(claim),
-            executors=stoppable(session.wrap({"shell": _judged(setup.ledger), **asking({"prompt": setup.prompt}, record)}), record),
+            executors=stoppable(
+                session.wrap({"shell": _judged(setup.ledger), "python": named, **asking({"prompt": setup.prompt, "": ask_owner}, record)}),
+                record,
+            ),
             budget_usd=budget_usd,
             events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
             place=setup.place,
@@ -408,6 +481,8 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         "waiting_on": waiting_on,
         "parked": result.parked,
         "outputs": dict(result.outputs),
+        "skipped": list(result.skipped),
+        "workflow": flow.version_id(setup.plan),
     }
 
 

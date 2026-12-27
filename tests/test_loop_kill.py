@@ -132,7 +132,7 @@ class Rig:
         (self.repo / "agent_sleep").write_text(str(seconds), encoding="utf-8")
 
     def start(self, *, once: bool = True, die_at: str = "") -> subprocess.Popen[str]:
-        argv = [sys.executable, "-m", "yosefactory.loop", "run", "--repo", str(self.repo), "--workflow", str(self.workflow)]
+        argv = [sys.executable, "-m", "yosefactory.loop", "run", "--no-ui", "--repo", str(self.repo), "--workflow", str(self.workflow)]
         env = {**self.env, "YOSE_LOOP_DIE_AT": die_at} if die_at else self.env
         loop = subprocess.Popen(
             [*argv, "--once"] if once else argv, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True

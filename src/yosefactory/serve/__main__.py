@@ -9,30 +9,44 @@ by hand. Stop the server with Ctrl-C.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
-from yosefactory.serve.adapters import file_tracker, pool_slots, relaunch
+from yosefactory import usage
+from yosefactory.serve.adapters import file_tracker, pool_slots, relaunch, watch_warnings
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.landing import gh_pulls
 from yosefactory.serve.model import ReadModel, Thresholds
 from yosefactory.serve.web import Config, serve
 
 
+def _built_ui() -> Path | None:
+    """The UI build that ships in this repo (ui/built, made by ``ui/tools/build_single.py``), when running from a checkout."""
+    built = Path(__file__).resolve().parents[3] / "ui" / "built"
+    return built if (built / "index.html").exists() else None
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m yosefactory.serve", description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("repo")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--ui", help="folder of the built UI to serve at /")
+    ap.add_argument("--ui", help="folder of the built UI to serve at / (default: ui/built in this repo)")
     ap.add_argument("--quiet", type=float, default=60)
     ap.add_argument("--stuck", type=float, default=180)
     ap.add_argument("--allow-launch", action="store_true")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
     model = ReadModel(
-        repo, slots=pool_slots(repo), tracker=file_tracker(repo), pulls=gh_pulls(repo), thresholds=Thresholds(args.quiet, args.stuck)
+        repo,
+        slots=pool_slots(repo),
+        tracker=file_tracker(repo),
+        pulls=gh_pulls(repo),
+        ledger=usage.ledger_path(repo, os.environ),
+        warnings=watch_warnings(repo),
+        thresholds=Thresholds(args.quiet, args.stuck),
     )
-    config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else None, port=args.port)
+    config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else _built_ui(), port=args.port)
     if args.allow_launch:
         config.launch = relaunch(repo, model)
     server = serve(config)

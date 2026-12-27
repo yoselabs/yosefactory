@@ -24,9 +24,10 @@ if TYPE_CHECKING:
 
 __all__ = ["KINDS", "Inbox", "Intent", "IntentError", "append_line"]
 
-_SUBMIT = threading.Lock()  # one check-then-append at a time in this process: two clicks at once are one intent
+_SUBMIT = threading.RLock()  # one check-then-append at a time in this process: two clicks at once are one intent
 
 KINDS = ("answer", "approve", "stop", "retry")
+WARNING_KINDS = ("dismiss_warning", "confirm_warning")
 _VALUE_MAX = 4000
 
 
@@ -72,8 +73,10 @@ class Inbox:
         The same ask while an earlier one is still pending returns the earlier one: a double click is one intent.
         """
         run, kind, question, value = text(body, "run"), text(body, "kind"), text(body, "question"), text(body, "value")
+        if kind in WARNING_KINDS:
+            return self._warning(body, model)
         if kind not in KINDS:
-            raise IntentError(400, f"kind must be one of {', '.join(KINDS)}")
+            raise IntentError(400, f"kind must be one of {', '.join(KINDS + WARNING_KINDS)}")
         if len(value) > _VALUE_MAX:
             raise IntentError(413, "value is too long")
         with _SUBMIT:
@@ -87,6 +90,27 @@ class Inbox:
                         raise IntentError(409, "another answer to that question is waiting for the runner")
                     return _intent(row), False
             intent = Intent(secrets.token_hex(8), time.time(), run, kind, question, value if kind == "answer" else "")
+            append_line(self.path, dict(asdict(intent)))
+            return intent, True
+
+    def _warning(self, body: Row, model: ReadModel) -> tuple[Intent, bool]:
+        """The owner's word on a warning: ``dismiss_warning {id}`` (it is expected) or ``confirm_warning {id, action}`` (it is real).
+
+        Confirming with ``stop`` or ``retry`` also records that intent for the warning's run, checked like any other; the warning
+        itself changes only when the detector stops reporting it. Other actions have no carrier here yet and are refused.
+        """
+        kind, warning_id, action = text(body, "kind"), text(body, "id"), text(body, "action")
+        with _SUBMIT:
+            model.refresh()
+            warning = model.warning(warning_id)
+            if warning is None:
+                raise IntentError(404, "no such warning")
+            run = text(warning, "run")
+            if kind == "confirm_warning":
+                if action not in ("stop", "retry"):
+                    raise IntentError(400, "action must be stop or retry")
+                self.submit({"run": run, "kind": action}, model)
+            intent = Intent(secrets.token_hex(8), time.time(), run, kind, warning_id, action if kind == "confirm_warning" else "")
             append_line(self.path, dict(asdict(intent)))
             return intent, True
 
