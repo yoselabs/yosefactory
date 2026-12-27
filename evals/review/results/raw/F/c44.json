@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The locking, the shared stack, book() donor selection, elapsed back-dating and the started property are implemented as the ticket asks and the removed 'other thread is refused' tests are removals the ticket itself requires. One gap: the elapsed validation only rejects negatives and NaN, so an infinite elapsed is accepted and a non-numeric one raises TypeError instead of the ValueError the ticket specifies; the package README and CONTRACT also still state the old single-threaded behaviour.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-clock/src/any_clock/clock.py",
+      "line": 43,
+      "what": "The ticket says an elapsed that is not a real duration in seconds is refused with ValueError. The guard is only `if not elapsed >= 0`. PhaseClock(now, elapsed=float('inf')) passes it (inf >= 0 is True): the clock is built with started == -inf, totals == {'run': inf} and wall() == inf forever, so the restored clock is unusable and nothing is refused. A non-numeric value such as elapsed='90' or elapsed=None (the likely shape of a badly parsed saved run) fails on the comparison itself with TypeError, not ValueError, so a caller catching ValueError as the ticket describes does not catch it. elapsed=True is also accepted as 1 second. Expected: all of these raise ValueError.",
+      "evidence": "clock.py lines 43-50: the only check is `not elapsed >= 0`; then `self._t0 = start - elapsed` and `self._totals = {root: elapsed}`. No isinstance or math.isfinite check anywhere. The test test_elapsed_must_be_a_non_negative_number parametrizes only [-1.0, nan], so neither inf nor a non-number is exercised."
+    },
+    {
+      "severity": "minor",
+      "kind": "not-done",
+      "file": "packages/any-clock/CONTRACT.md",
+      "line": 11,
+      "what": "The package's contract and README still describe the behaviour the change removes and do not mention the new API. CONTRACT.md line 11 says 'Single-threaded: phase() or book() from a thread other than the creator raises RuntimeError' and line 5 gives the constructor signature without elapsed; README.md line 32 says 'Single-threaded by design; another thread calling phase() or book() raises'. Neither mentions elapsed= or started. A reader of the contract is told the opposite of what the code now does.",
+      "evidence": "grep for thread/elapsed/started in packages/any-clock/README.md, CONTRACT.md, CHANGELOG.md: only the two stale single-threaded sentences match; git status shows only clock.py and test_phase_clock.py changed."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/any-clock/tests/test_phase_clock.py",
+      "line": 319,
+      "what": "The in-loop invariant check in the concurrency test uses abs=0.5 while the whole test advances the fake clock by roughly 0.001 per read (a few seconds in total across all threads), so that intermediate assertion would not notice a loss or double count smaller than half a second. The final assertion after join uses the default approx tolerance and does carry the invariant, so this only weakens the mid-run check, not the test as a whole.",
+      "evidence": "test_concurrent_book_and_phase_lose_and_double_count_nothing: `assert sum(clock.totals().values()) == pytest.approx(clock.wall(), abs=0.5)` versus the final `assert sum(totals.values()) == pytest.approx(clock.wall())`."
+    }
+  ]
+}

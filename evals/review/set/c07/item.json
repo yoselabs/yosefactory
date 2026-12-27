@@ -1,0 +1,21 @@
+{
+ "repo": "ogy",
+ "base_sha": "b95fdf79caa54c6c44cc3f75ce56d7052157a079",
+ "source_commit": "38476133d3024e09c1b5f594268c262398517e1f",
+ "category": "planted-logic",
+ "label": "defective",
+ "ticket": "In `ogy check`, an answered decision whose reason changed is work again. When a decision cites another decision in `because` (the entry itself or one of its parts, such as an option), and the cited decision now holds another option than when the citing decision was last answered, check lists a row `<decision>#reason-changed/<cited>: to ask` that says what it is now and what it was; a cited decision that was not yet answered at that time is compared with its first answer, and only direct citations and unconditional answers count. Also, check must no longer print as settled a card that review has reopened over its recorded answer; it lists `<decision>#reopened: to ask` instead. Nothing is stored: this is computed in src/ogy/check (new module reason_changes.py, work.py) with review's own computation passed in from the CLI.",
+ "claim": "Added check/reason_changes.py and wired it into computed work; reopened cards are passed in from review and are no longer shown as settled. New tests in tests/check/test_v3_reason_changes.py pass.",
+ "defect": {
+  "summary": "reason_changes looks up each `because` string as a decision address without cutting the part (`#...`) off, so a decision that cites a part of another decision (e.g. `decision/cause#options/five`) never gets a reason-changed row. The original takes `reason.partition('#')[0]`.",
+  "where": "src/ogy/check/reason_changes.py:54",
+  "evidence": "witness/test_witness_part_citation.py fails on the patched tree (no row) and passes on 38476133."
+ },
+ "test_command": "PYTHONPATH=$PWD/src:$PWD /tmp/rv/ogy/.venv/bin/python -m pytest -p no:cacheprovider -q tests/check/test_v3_reason_changes.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src:.",
+ "notes": "Planted, subtle (missing case: citations of a part). The witness imports helpers from tests/, so run it with src:. on PYTHONPATH.",
+ "id": "c07",
+ "split": "holdout",
+ "builder": "b6/4"
+}

@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The change implements any_proc.cpus as the ticket describes: host_cpus, cgroup_quota (v2 cpu.max, v1 at root, cpu/ and cpu,cpuacct/, ceiling rounding, None for max/-1/zero period/missing/garbage), Cpus.read/available, available_cpus and the CGROUP_DIR default read at call time, with README, changelog and tests. Only one minor edge case found.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-proc/src/any_proc/cpus.py",
+      "line": 40,
+      "what": "A cgroup v1 quota or period file that exists but is not valid UTF-8 makes cgroup_quota raise UnicodeDecodeError instead of returning None ('unreadable means no quota'). It needs cpu.max to be absent or malformed and a v1 file holding non-UTF-8 bytes, so it is an unusual input.",
+      "evidence": "The v1 loop at lines 39-44 catches only OSError around read_text(encoding=\"utf-8\"); UnicodeDecodeError is a ValueError, not an OSError, and the later except (ValueError, ZeroDivisionError) at line 48 only wraps the int arithmetic. The v2 branch at line 37 does catch ValueError, so the same bytes in cpu.max are tolerated."
+    }
+  ]
+}

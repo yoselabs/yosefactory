@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The loader is in place, but the loop's command line was never wired to it: _board_allowed_actors is defined and tested, yet main() does not call it and still rejects --board-repo without --board-allowed-actor. The author's claim that the config fallback works is false.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/runtime/loop.py",
+      "line": 646,
+      "what": "main() still has the old logic. Running with --board-repo owner/name, no --board-allowed-actor and a valid <repo>/.factory/config.json exits with '--board-allowed-actor is required', and the config is never read. Line 651 still builds the allowlist from args.board_allowed_actor only. _board_allowed_actors has no production caller, and nothing turns WorkspaceConfigError into a usage error, so wiring the helper in without that handling would give a traceback for a missing or bad config. The new --help text (lines 584-588) describes a fallback that does not exist.",
+      "evidence": "Read loop.py lines 642-654, which the diff does not touch. A grep for _board_allowed across the tree finds only the definition at line 474 and calls in tests/runtime/test_loop.py."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/runtime/test_loop.py",
+      "line": 1095,
+      "what": "The new resolution tests call only the private helper _board_allowed_actors. None runs main() with --board-repo, so they pass although the command line never uses the helper, and the usage-error requirement is untested.",
+      "evidence": "Read the added tests at lines 1086-1114."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 56,
+      "what": "A config.json that is not valid UTF-8 (for example saved as UTF-16) makes read_text raise UnicodeDecodeError. That is not an OSError, so it escapes load() instead of becoming WorkspaceConfigError.",
+      "evidence": "Lines 55-58 catch only OSError, and the decode happens inside read_text."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 70,
+      "what": "{\"version\": true, ...} or {\"version\": 1.0, ...} is accepted as version 1, because True != 1 and 1.0 != 1 are both False. An unknown version value should be refused.",
+      "evidence": "Line 70 compares with != and does no type check."
+    }
+  ]
+}

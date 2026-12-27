@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The str-path fix and LineLostError are sound, but the leak is stopped by closing evicted logs, so a thread still holding one now gets LogClosedError on append. That breaks previously guaranteed behaviour the ticket said not to change, and the existing test was rewritten to accept it.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "packages/jsonl-log/src/jsonl_log/_held.py",
+      "line": 66,
+      "what": "Eviction now calls close() on the evicted log. With `a = held(p)` kept by a thread, calling held() on 16 other paths and then `a.append(b'x')` raises LogClosedError and the line is not written; before this change it was written. The ticket asked only to stop the descriptor leak and said nothing else about held logs or append should change. The fix needs to keep the evicted log usable without leaving a reopened descriptor behind, for example by closing the descriptor after each append on an evicted log.",
+      "evidence": "_drop() now always calls entry[1].close(); append_at raises LogClosedError when self._closed. The removed module docstring guaranteed 'Eviction never raises LogClosedError in another thread', and the old test appended through the evicted handle. The new test_an_evicted_log_leaks_no_descriptor expects the LogClosedError."
+    },
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "packages/jsonl-log/tests/test_rotate_lock.py",
+      "line": 193,
+      "what": "The existing eviction test was inverted: `assert not first.closed` became `assert first.closed`, and `first.append(b'after eviction')` through the held handle was replaced by an append through a new held() call. The guarantee that a thread still holding an evicted log keeps working is no longer tested.",
+      "evidence": "Diff hunk in test_held_logs_are_bounded_and_the_oldest_closes_first; the ticket does not ask for that behaviour to change."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/jsonl-log/src/jsonl_log/_held.py",
+      "line": 66,
+      "what": "close() does not take the log's mutex, unlike release_fd(), which eviction used before. If thread A is inside append_at when thread B's held() evicts that log, the descriptor can be closed between fstat and write, giving EBADF or a write to a reused descriptor number. If A has passed the _closed check but not yet called _current_fd, it reopens a descriptor on the closed log that nothing releases.",
+      "evidence": "JsonlLog.close() calls _close_file() and sets _closed without self._mutex; append_at checks _closed before acquiring the mutex."
+    }
+  ]
+}

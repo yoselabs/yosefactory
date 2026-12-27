@@ -1,0 +1,46 @@
+{
+  "verdict": "request_changes",
+  "summary": "--since works for entry-level findings, but base-file findings (C14a/C14b) the revision already had are reported as new and fail the command. The exit code also counts accepted gaps as blocking, and filtering before computed work can report unresolved decisions as settled.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/ogy/adapters/cli_check.py",
+      "line": 32,
+      "what": "Stray-file (C14a) and .mcp.json (C14b) findings are never present in the revision snapshot, so existing ones are always reported as new. In a repository with no .mcp.json, or with a committed non-.yml file under entries/, `ogy check entries --since HEAD` with no changes at all prints the finding and exits 1. It should be counted as backlog and exit 0.",
+      "evidence": "storage/snapshot.py:280-290 sets snapshot.stray_files and snapshot.mcp_problem only when revision == \".\"; the revision branch leaves them empty. check/base_files.py builds C14a/C14b only from those fields, and C14 is category \"structure\", so it is blocking. The new tests miss this because tests/conftest.py init_repo writes a valid .mcp.json."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/ogy/adapters/cli_check.py",
+      "line": 64,
+      "what": "The exit code uses finding.variant.blocking, which ignores accepted_by. A new finding that is an accepted gap (printed as \"accepted gap (decision/...)\") makes `check --since` exit 1, although an owner-accepted gap does not block.",
+      "evidence": "check/readiness.py defines blocking(finding) as `not (finding.hint or finding.accepted_by)`, and check/work.py also excludes accepted_by from holes and questions. Rule.blocking (entries/rules.py) only excludes the hint category."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/ogy/adapters/cli_check.py",
+      "line": 47,
+      "what": "The filtered list is also passed to computed_work, not only to printing. An answered decision whose target still has an unresolved finding that existed at the revision is then listed under computed work as \"settled on this snapshot\", which plain `check` on the same base does not say.",
+      "evidence": "check/work.py settled_work withholds SETTLED only if some finding in the passed list is unresolved and addresses the answer's targets. body() removes the old findings before calling computed_work(snapshot, findings) at line 63."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/adapters/cli_check.py",
+      "line": 47,
+      "what": "Old findings are removed before the corrupt-base test. If an integrity finding (for example an R1 entry-shape error) already existed at the revision, `--since` neither prints it nor exits 3; it renders computed work over a base that plain `check` calls untrustworthy, and can exit 0.",
+      "evidence": "Line 57 computes `corrupt` from the filtered `findings`. The ticket does say old findings are not printed and only reported ones set the exit code, so this behaviour is arguably open."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/adapters/test_v3_cli_check_since.py",
+      "line": 50,
+      "what": "The backlog count is never asserted, and `\"backlog since\" not in out or \"backlog since \" + base[:7] in out` accepts both a missing backlog line and any count.",
+      "evidence": "The only other backlog assertion (line 39) checks for the fixed words \"backlog since\" and \"not shown\", not the number."
+    }
+  ]
+}

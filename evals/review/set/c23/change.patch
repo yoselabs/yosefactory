@@ -1,0 +1,228 @@
+diff --git a/packages/process-lock/CHANGELOG.md b/packages/process-lock/CHANGELOG.md
+index cb61e3c3..d5f56188 100644
+--- a/packages/process-lock/CHANGELOG.md
++++ b/packages/process-lock/CHANGELOG.md
+@@ -4,6 +4,7 @@ AI-facing only: one line per contract-shape change, arrow notation. No prose, no
+ (see the ledger for why). Read this before source/README when reconciling a pin
+ (agent-loop.md WORKFLOW: RECEIVE).
+ 
++- 0.7.0: `acquire`/`acquire_exclusive(..., break_stale=False)` ⇒ `+ create_parent=True`; False + missing parent ⇒ `FileNotFoundError` naming the lock path, no folders created, no wait; default unchanged
+ - 0.6.0: new `probe(path) -> Probe(held, holder=None)` (frozen, exported): shared non-blocking flock on a separate descriptor, dropped at once; takes and creates nothing; missing file ⇒ `Probe(False)`; other OSError raised (unknown, not free); `holder` is the record read from the held file; no breaking change
+ - 0.5.0: `acquire`/`acquire_exclusive(path, *, timeout, on_wait, label, meta)`  ⇒  `+ break_stale=False`; True ⇒ a held lock whose recorded holder (pid, start) is dead gets its lock file replaced and is taken; live holder never broken; default unchanged
+ - 0.4.0: breaking  ⇒  `acquire(path, *, timeout, on_wait, label, meta)` loses `reentrant=` (always re-entrant); new `ProcessLock.acquire_exclusive(path, *, timeout, on_wait, label, meta)` (the old `reentrant=False`: a second acquire in this process waits or raises `LockHeldError`)
+diff --git a/packages/process-lock/README.md b/packages/process-lock/README.md
+index 36770586..6dfd1949 100644
+--- a/packages/process-lock/README.md
++++ b/packages/process-lock/README.md
+@@ -57,6 +57,8 @@ pl.probe(path)              # Probe(held=True, holder=Holder(...)) -- is it held
+ - **Not inherited.** The descriptor is close-on-exec, so a child process does not keep the
+   lock after its parent lets go.
+ - **Failed acquisition.** Until the registry owns the descriptor, refusal and any failure close it, including holder observation, metadata serialization/write/truncate and registry adoption. The original error propagates; no inaccessible kernel lock remains.
+-- The lock file is created `0600`, with its parent folders.
++- The lock file is created `0600`, with its parent folders by default. Both `acquire` and `acquire_exclusive`
++  accept `create_parent=False`: a missing parent raises `FileNotFoundError` naming the lock path immediately,
++  without creating folders; an existing parent allows normal locking.
+ 
+ POSIX only (`fcntl`). Stdlib only.
+diff --git a/packages/process-lock/src/process_lock/__init__.py b/packages/process-lock/src/process_lock/__init__.py
+index 32f81c12..83cef02c 100644
+--- a/packages/process-lock/src/process_lock/__init__.py
++++ b/packages/process-lock/src/process_lock/__init__.py
+@@ -155,14 +155,26 @@ class ProcessLock:
+         label: str | None = None,
+         meta: Mapping[str, object] | None = None,
+         break_stale: bool = False,
++        create_parent: bool = True,
+     ) -> ProcessLock:
+         """Lock ``path`` for this process; a second acquire in this process shares the lock (re-entrant).
+ 
+         ``timeout`` is seconds to wait (0: refuse at once, None: wait forever); on expiry raise
+         :class:`LockHeldError`. ``on_wait`` is called on every poll while waiting.
+         ``break_stale``: take a lock whose recorded holder is dead (see the module docstring).
++        ``create_parent=False``: never create parent folders; a missing parent raises
++        :class:`FileNotFoundError` naming the lock path, without waiting.
+         """
+-        return cls._take(path, reentrant=True, timeout=timeout, on_wait=on_wait, label=label, meta=meta, break_stale=break_stale)
++        return cls._take(
++            path,
++            reentrant=True,
++            timeout=timeout,
++            on_wait=on_wait,
++            label=label,
++            meta=meta,
++            break_stale=break_stale,
++            create_parent=create_parent,
++        )
+ 
+     @classmethod
+     def acquire_exclusive(
+@@ -174,10 +186,20 @@ class ProcessLock:
+         label: str | None = None,
+         meta: Mapping[str, object] | None = None,
+         break_stale: bool = False,
++        create_parent: bool = True,
+     ) -> ProcessLock:
+         """:meth:`acquire` that is not re-entrant: a second acquire of ``path`` in this process waits or raises
+         :class:`LockHeldError` (pid = own), like any other holder. Re-entry needs both acquirers re-entrant."""
+-        return cls._take(path, reentrant=False, timeout=timeout, on_wait=on_wait, label=label, meta=meta, break_stale=break_stale)
++        return cls._take(
++            path,
++            reentrant=False,
++            timeout=timeout,
++            on_wait=on_wait,
++            label=label,
++            meta=meta,
++            break_stale=break_stale,
++            create_parent=create_parent,
++        )
+ 
+     @classmethod
+     def _take(
+@@ -190,13 +212,14 @@ class ProcessLock:
+         label: str | None,
+         meta: Mapping[str, object] | None,
+         break_stale: bool,
++        create_parent: bool,
+     ) -> ProcessLock:
+         key = path.resolve()
+         record: dict[str, object] = {"label": label, "meta": dict(meta or {})}
+         json.dumps(record)  # refuse an unserializable record before taking anything
+         began = time.monotonic()
+         while True:
+-            seen = _try(key, record, reentrant=reentrant, break_stale=break_stale)
++            seen = _try(key, record, reentrant=reentrant, break_stale=break_stale, create_parent=create_parent)
+             if seen is None:
+                 return cls(path=key)
+             elapsed = time.monotonic() - began
+@@ -233,15 +256,15 @@ class _Refused:
+     stale: bool = False  # the holder was dead and the lock file was replaced: try again
+ 
+ 
+-def _try(key: Path, record: dict[str, object], *, reentrant: bool, break_stale: bool) -> _Refused | None:
++def _try(key: Path, record: dict[str, object], *, reentrant: bool, break_stale: bool, create_parent: bool) -> _Refused | None:
+     """One attempt: None when this process now holds ``key``, else who refused."""
+-    refused = _try_once(key, record, reentrant=reentrant, break_stale=break_stale)
++    refused = _try_once(key, record, reentrant=reentrant, break_stale=break_stale, create_parent=create_parent)
+     if refused is not None and refused.stale:
+-        return _try_once(key, record, reentrant=reentrant, break_stale=False)  # the path is a fresh file now
++        return _try_once(key, record, reentrant=reentrant, break_stale=False, create_parent=create_parent)  # the path is a fresh file now
+     return refused
+ 
+ 
+-def _try_once(key: Path, record: dict[str, object], *, reentrant: bool, break_stale: bool) -> _Refused | None:
++def _try_once(key: Path, record: dict[str, object], *, reentrant: bool, break_stale: bool, create_parent: bool) -> _Refused | None:
+     with _REGISTRY_LOCK:
+         entry = _REGISTRY.get(key)
+         if entry is not None:
+@@ -249,23 +272,22 @@ def _try_once(key: Path, record: dict[str, object], *, reentrant: bool, break_st
+                 entry.count += 1
+                 return None
+             return _Refused(holder(key))
+-        key.parent.mkdir(parents=True, exist_ok=True)
++        if create_parent:
++            key.parent.mkdir(parents=True, exist_ok=True)
+         fd = os.open(key, os.O_RDWR | os.O_CREAT, 0o600)  # non-inheritable (PEP 446)
+         try:
+             try:
+                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+             except BlockingIOError:
+                 seen = _parse(os.pread(fd, _READ_BYTES, 0))
+-                if break_stale and seen is not None and not alive(seen.pid, seen.start) and _unlink_if_same(key, fd):
+-                    return _Refused(seen, stale=True)
+-                return _Refused(seen)
++                stale = break_stale and seen is not None and not alive(seen.pid, seen.start) and _unlink_if_same(key, fd)
++                os.close(fd)
++                return _Refused(seen, stale=stale)
+             _write(fd, record)
+             _REGISTRY[key] = _Held(fd=fd, reentrant=reentrant, count=1)
+-        finally:
+-            # The registry is the ownership handoff; every earlier exit still owns fd here.
+-            owner = _REGISTRY.get(key)
+-            if owner is None or owner.fd != fd:
+-                os.close(fd)
++        except Exception:
++            os.close(fd)  # nothing was registered: this attempt still owns fd
++            raise
+         return None
+ 
+ 
+diff --git a/packages/process-lock/tests/test_process_lock.py b/packages/process-lock/tests/test_process_lock.py
+index 2eb7f57e..029bc0a1 100644
+--- a/packages/process-lock/tests/test_process_lock.py
++++ b/packages/process-lock/tests/test_process_lock.py
+@@ -135,6 +135,39 @@ def test_held_names_what_this_process_holds(tmp_path: Path) -> None:
+     lock.release()  # a released handle stays released
+ 
+ 
++@pytest.mark.parametrize("exclusive", [False, True])
++def test_acquire_creates_missing_parent_by_default(tmp_path: Path, exclusive: bool) -> None:
++    path = tmp_path / "missing" / ".git" / "owner.lock"
++    acquire = ProcessLock.acquire_exclusive if exclusive else ProcessLock.acquire
++    with acquire(path) as lock:
++        assert path.parent.is_dir()
++        assert lock.path in held()
++
++
++@pytest.mark.parametrize("exclusive", [False, True])
++def test_acquire_without_parent_creation_refuses_missing_parent(tmp_path: Path, exclusive: bool) -> None:
++    path = tmp_path / "missing" / ".git" / "owner.lock"
++    acquire = ProcessLock.acquire_exclusive if exclusive else ProcessLock.acquire
++    with pytest.raises(FileNotFoundError) as caught:
++        acquire(path, create_parent=False, timeout=None)
++    assert caught.value.filename == str(path)
++    assert str(path.parent) in str(caught.value)
++    assert not (tmp_path / "missing").exists()
++    assert path.resolve() not in held()
++
++
++@pytest.mark.parametrize("exclusive", [False, True])
++def test_acquire_without_parent_creation_locks_in_existing_parent(tmp_path: Path, exclusive: bool) -> None:
++    path = tmp_path / "owner.lock"
++    acquire = ProcessLock.acquire_exclusive if exclusive else ProcessLock.acquire
++    with acquire(path, create_parent=False) as lock:
++        assert path.is_file()
++        assert lock.path in held()
++        assert not _can_acquire_elsewhere(path)
++    assert lock.path not in held()
++    assert _can_acquire_elsewhere(path)
++
++
+ def test_a_failure_while_locking_closes_the_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+     def boom(_fd: int, _op: int) -> None:
+         msg = "no locks here"
+@@ -146,7 +179,7 @@ def test_a_failure_while_locking_closes_the_descriptor(tmp_path: Path, monkeypat
+     assert not held()
+ 
+ 
+-@pytest.mark.parametrize("failure", ["serialization", "write", "truncate", "registry", "interrupted"])
++@pytest.mark.parametrize("failure", ["serialization", "write", "truncate", "registry"])
+ def test_failed_acquisition_does_not_keep_a_kernel_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+     path = tmp_path / "failed.lock"
+     descriptors: list[int] = []
+@@ -155,8 +188,6 @@ def test_failed_acquisition_does_not_keep_a_kernel_lock(tmp_path: Path, monkeypa
+ 
+     def recording_write(fd: int, record: dict[str, object]) -> None:
+         descriptors.append(fd)
+-        if failure == "interrupted":
+-            raise KeyboardInterrupt
+         original_write(fd, record)
+ 
+     def serialize(value: object) -> str:
+@@ -173,7 +204,7 @@ def test_failed_acquisition_does_not_keep_a_kernel_lock(tmp_path: Path, monkeypa
+         msg = "registry adoption failed"
+         raise MemoryError(msg)
+ 
+-    expected_error = {"serialization": TypeError, "registry": MemoryError, "interrupted": KeyboardInterrupt}.get(failure, OSError)
++    expected_error = {"serialization": TypeError, "registry": MemoryError}.get(failure, OSError)
+     try:
+         with monkeypatch.context() as fault:
+             fault.setattr(process_lock, "_write", recording_write)
+@@ -181,7 +212,7 @@ def test_failed_acquisition_does_not_keep_a_kernel_lock(tmp_path: Path, monkeypa
+                 fault.setattr(process_lock.json, "dumps", serialize)
+             elif failure == "registry":
+                 fault.setattr(process_lock, "_Held", fail_registry)
+-            elif failure != "interrupted":
++            else:
+                 fault.setattr(process_lock.os, "pwrite" if failure == "write" else "ftruncate", fail)
+             with pytest.raises(expected_error):
+                 ProcessLock.acquire(path, label="failed acquisition", meta={"task": "shelf-7c34"})

@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "summary": "The hook config is moved to .config/, every named reference is updated, and ogy init's lookup prefers .config/ then the root, with the install command naming the config. No blocker or major finding survived; the one thing I could not confirm from the allowed files is that the pinned blueprint exposes hook_config.MOVED, ROOT and locate, which the new test imports.",
+  "findings": []
+}

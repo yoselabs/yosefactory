@@ -1,0 +1,343 @@
+diff --git a/packages/atomic-io/README.md b/packages/atomic-io/README.md
+index f1a6e4e5..434408f3 100644
+--- a/packages/atomic-io/README.md
++++ b/packages/atomic-io/README.md
+@@ -1,17 +1,28 @@
+ # atomic-io
+ 
+-**Write a text file so a crash or a concurrent reader never sees a partial write.**
++**Write a file (bytes, text or JSON) so a crash or a concurrent reader never sees a partial write.**
+ Write to a temp file in the *same* directory, flush + `fsync`, then `os.replace` onto
+ the target. The rename is atomic on POSIX; a failure before the replace leaves any
+ pre-existing target untouched.
+ 
+ ```python
+ from pathlib import Path
+-from atomic_io import atomic_write_text
++from atomic_io import atomic_write_bytes, atomic_write_json, atomic_write_text
+ 
+ atomic_write_text(Path("notes/index.md"), "# Notes\n")
++atomic_write_bytes(Path("blob.bin"), b"\x00\x01")
++atomic_write_json(Path("state.json"), {"n": 1}, indent=2, sort_keys=True)  # + one trailing newline
++atomic_write_json(Path("cache.json"), {"n": 1}, fsync=False)               # atomic swap, no durability
++atomic_write_json(Path("settings.json"), {}, keep_mode=True)               # permissions of the replaced file
+ ```
+ 
++- `fsync=True` (default) flushes the temp file to disk before the swap; `False` keeps the
++  atomic swap only, for state rewritten often.
++- `keep_mode=False` (default) leaves the temp file's `0o600`; `True` copies the permission
++  bits of the file replaced (the process default, `0o666` minus the umask, when there is none).
++- JSON is UTF-8 with no `\u` escapes; an unencodable value raises `TypeError` before the
++  target is touched.
++
+ - Creates missing parent directories.
+ - On any exception before the replace, the temp file is cleaned up and the prior
+   target content (if any) survives untouched.
+diff --git a/packages/atomic-io/pyproject.toml b/packages/atomic-io/pyproject.toml
+index b72439ed..1aea73e6 100644
+--- a/packages/atomic-io/pyproject.toml
++++ b/packages/atomic-io/pyproject.toml
+@@ -1,7 +1,7 @@
+ [project]
+ name = "atomic-io"
+-version = "0.1.0"
+-description = "Atomic text write — tempfile + fsync + os.replace, so a crash or a concurrent reader never sees a partial file."
++version = "0.2.0"
++description = "Atomic file write (bytes, text, JSON) — tempfile + optional fsync + os.replace, so a crash or a concurrent reader never sees a partial file; keep_mode preserves permissions."
+ readme = "README.md"
+ authors = [{ name = "yoselabs" }]
+ requires-python = ">=3.12"
+diff --git a/packages/atomic-io/src/atomic_io/__init__.py b/packages/atomic-io/src/atomic_io/__init__.py
+index a1de119b..8aa55e05 100644
+--- a/packages/atomic-io/src/atomic_io/__init__.py
++++ b/packages/atomic-io/src/atomic_io/__init__.py
+@@ -1,37 +1,91 @@
+-"""Atomic text write — write to a temp file in the same directory, fsync, os.replace.
++"""Atomic file write — write to a temp file in the same directory, optionally fsync, os.replace.
+ 
+ The rename is atomic on POSIX, so a crash or a concurrent reader never observes a
+ partially-written or truncated file, and a failure before the replace leaves any
+-pre-existing target untouched.
++pre-existing target untouched. The temp name is unique per call, so concurrent writers
++(threads or processes) never share a temp file: the last replace wins whole.
++
++Three entry points share one core: :func:`atomic_write_bytes`, :func:`atomic_write_text`
++and :func:`atomic_write_json`. All take ``fsync`` (default on) and ``keep_mode``.
+ """
+ 
+ from __future__ import annotations
+ 
++import json
+ import os
++import stat
+ import tempfile
+ from pathlib import Path
+ 
+ 
+-def atomic_write_text(path: Path, text: str) -> None:
+-    r"""Atomically write ``text`` to ``path`` (tempfile + fsync + ``os.replace``).
++def atomic_write_bytes(path: Path, data: bytes, *, fsync: bool = True, keep_mode: bool = False) -> None:
++    """Atomically write ``data`` to ``path`` (tempfile + optional fsync + ``os.replace``).
+ 
+-    Bytes on disk are exactly ``text.encode("utf-8")`` — no newline translation happens
+-    here. A caller reading the result back with Python's default text mode (e.g.
+-    ``path.read_text()``) will still see universal-newline translation applied on
+-    *read* (a lone ``\r`` becomes ``\n``); that is standard library behavior, not
+-    something this function does or can override.
++    Args:
++        path: The target. Missing parent directories are created.
++        data: The exact bytes to store.
++        fsync: Flush the temp file to disk before the replace (default). ``False`` keeps the
++            atomic swap but not durability across power loss: right for a cache or a state
++            file rewritten many times a second.
++        keep_mode: ``True`` gives the new file the permission bits of the file it replaces;
++            with no file to replace it gets the process default (``0o666`` minus the umask).
++            ``False`` (default) leaves the temp file's own ``0o600``.
+     """
+     path.parent.mkdir(parents=True, exist_ok=True)
++    mode = _mode_for(path) if keep_mode else None
+     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+     try:
+-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+-            fh.write(text)
++        with os.fdopen(fd, "wb") as fh:
++            _ = fh.write(data)
+             fh.flush()
+-            os.fsync(fh.fileno())
++            if mode is not None:
++                os.fchmod(fh.fileno(), mode)
++            if fsync:
++                os.fsync(fh.fileno())
+         Path(tmp).replace(path)
+     except BaseException:
+         Path(tmp).unlink(missing_ok=True)
+         raise
+ 
+ 
+-__all__ = ["atomic_write_text"]
++def atomic_write_text(path: Path, text: str, *, fsync: bool = True, keep_mode: bool = False) -> None:
++    r"""Atomically write ``text`` to ``path``; see :func:`atomic_write_bytes` for the options.
++
++    Bytes on disk are exactly ``text.encode("utf-8")`` — no newline translation happens
++    here. A caller reading the result back with Python's default text mode (e.g.
++    ``path.read_text()``) will still see universal-newline translation applied on
++    *read* (a lone ``\r`` becomes ``\n``); that is standard library behavior, not
++    something this function does or can override.
++    """
++    atomic_write_bytes(path, text.encode("utf-8"), fsync=fsync, keep_mode=keep_mode)
++
++
++def atomic_write_json(
++    path: Path,
++    value: object,
++    *,
++    indent: int | None = None,
++    sort_keys: bool = False,
++    fsync: bool = True,
++    keep_mode: bool = False,
++) -> None:
++    """Atomically write ``value`` as JSON plus one trailing newline; options as :func:`atomic_write_bytes`.
++
++    Non-ASCII text is written as is (UTF-8), never ``\\u``-escaped. A value ``json`` cannot
++    encode raises ``TypeError`` before anything is touched, so the prior target survives.
++    """
++    body = json.dumps(value, indent=indent, sort_keys=sort_keys, ensure_ascii=False) + "\n"
++    atomic_write_text(path, body, fsync=fsync, keep_mode=keep_mode)
++
++
++def _mode_for(path: Path) -> int:
++    """The permission bits of ``path``, or the process default when it does not exist."""
++    try:
++        return stat.S_IMODE(path.stat().st_mode)
++    except FileNotFoundError:
++        umask = os.umask(0)
++        _ = os.umask(umask)
++        return 0o666 & ~umask
++
++
++__all__ = ["atomic_write_bytes", "atomic_write_json", "atomic_write_text"]
+diff --git a/packages/atomic-io/tests/features/atomic_write.feature b/packages/atomic-io/tests/features/atomic_write.feature
+new file mode 100644
+index 00000000..f841bcbc
+--- /dev/null
++++ b/packages/atomic-io/tests/features/atomic_write.feature
+@@ -0,0 +1,29 @@
++Feature: A file is written whole or not at all
++
++  Scenario: A JSON write replaces the old file in one step
++    Given a file "state.json" holding the JSON {"n": 1}
++    When the JSON {"n": 2, "name": "é"} is written atomically to "state.json"
++    Then "state.json" holds the JSON {"n": 2, "name": "é"}
++    And no temp file is left beside it
++
++  Scenario: A write that cannot be encoded leaves the old file alone
++    Given a file "state.json" holding the JSON {"n": 1}
++    When a value JSON cannot encode is written atomically to "state.json"
++    Then the write is refused
++    And "state.json" holds the JSON {"n": 1}
++    And no temp file is left beside it
++
++  Scenario: keep_mode carries the permissions of the file replaced
++    Given a file "secret.bin" with permissions 640
++    When the bytes "new" are written atomically to "secret.bin" keeping its mode
++    Then "secret.bin" has permissions 640
++    And "secret.bin" holds the bytes "new"
++
++  Scenario: Without keep_mode the file is private to the owner
++    Given a file "secret.bin" with permissions 644
++    When the bytes "new" are written atomically to "secret.bin"
++    Then "secret.bin" has permissions 600
++
++  Scenario: Skipping fsync still swaps whole
++    When the bytes "fast" are written atomically to "cache.bin" without fsync
++    Then "cache.bin" holds the bytes "fast"
+diff --git a/packages/atomic-io/tests/test_atomic_io.py b/packages/atomic-io/tests/test_atomic_io.py
+index 362e1b8a..0e19ee80 100644
+--- a/packages/atomic-io/tests/test_atomic_io.py
++++ b/packages/atomic-io/tests/test_atomic_io.py
+@@ -1,9 +1,11 @@
+ from __future__ import annotations
+ 
++import os
++import stat
+ from pathlib import Path
+ 
+ import pytest
+-from atomic_io import atomic_write_text
++from atomic_io import atomic_write_bytes, atomic_write_json, atomic_write_text
+ 
+ 
+ def test_writes_full_content(tmp_path: Path) -> None:
+@@ -40,3 +42,33 @@ def test_failed_replace_leaves_prior_intact_and_no_temp(tmp_path: Path, monkeypa
+     # prior content survives, and the temp file is cleaned up
+     assert target.read_text(encoding="utf-8") == "v1"
+     assert list(tmp_path.glob(".note.txt.*.tmp")) == []
++
++
++def test_write_bytes_stores_exact_bytes(tmp_path: Path) -> None:
++    target = tmp_path / "blob.bin"
++    atomic_write_bytes(target, b"\x00\xff\r\n")
++    assert target.read_bytes() == b"\x00\xff\r\n"
++
++
++def test_write_json_options_and_trailing_newline(tmp_path: Path) -> None:
++    target = tmp_path / "x.json"
++    atomic_write_json(target, {"b": 1, "a": "é"}, indent=2, sort_keys=True)
++    assert target.read_text(encoding="utf-8") == '{\n  "a": "é",\n  "b": 1\n}\n'
++
++
++def test_fsync_is_skipped_on_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    calls: list[int] = []
++    monkeypatch.setattr(os, "fsync", calls.append)
++    atomic_write_bytes(tmp_path / "a", b"1", fsync=False)
++    assert calls == []
++    atomic_write_bytes(tmp_path / "b", b"1")
++    assert len(calls) == 1
++
++
++def test_keep_mode_without_a_prior_file_uses_the_umask_default(tmp_path: Path) -> None:
++    old = os.umask(0o022)
++    try:
++        atomic_write_bytes(tmp_path / "new", b"1", keep_mode=True)
++    finally:
++        os.umask(old)
++    assert stat.S_IMODE((tmp_path / "new").stat().st_mode) == 0o644
+diff --git a/packages/atomic-io/tests/test_atomic_write_features.py b/packages/atomic-io/tests/test_atomic_write_features.py
+new file mode 100644
+index 00000000..d57cc865
+--- /dev/null
++++ b/packages/atomic-io/tests/test_atomic_write_features.py
+@@ -0,0 +1,93 @@
++"""atomic-io's write contract, stated as Gherkin."""
++
++from __future__ import annotations
++
++import json
++import stat
++from dataclasses import dataclass
++from typing import TYPE_CHECKING
++
++import pytest
++from atomic_io import atomic_write_bytes, atomic_write_json
++from pytest_bdd import given, parsers, scenarios, then, when
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++scenarios("features")
++
++
++@dataclass
++class World:
++    root: Path
++    failure: Exception | None = None
++
++
++@pytest.fixture
++def world(tmp_path: Path) -> World:
++    return World(root=tmp_path)
++
++
++@given(parsers.parse('a file "{name}" holding the JSON {payload}'))
++def _holding_json(world: World, name: str, payload: str) -> None:
++    (world.root / name).write_text(payload, encoding="utf-8")
++
++
++@given(parsers.parse('a file "{name}" with permissions {octal}'))
++def _with_permissions(world: World, name: str, octal: str) -> None:
++    path = world.root / name
++    path.write_bytes(b"old")
++    path.chmod(int(octal, 8))
++
++
++@when(parsers.parse('the JSON {payload} is written atomically to "{name}"'))
++def _write_json(world: World, payload: str, name: str) -> None:
++    atomic_write_json(world.root / name, json.loads(payload))
++
++
++@when(parsers.parse('a value JSON cannot encode is written atomically to "{name}"'))
++def _write_unencodable(world: World, name: str) -> None:
++    try:
++        atomic_write_json(world.root / name, {"bad": object()})
++    except TypeError as exc:
++        world.failure = exc
++
++
++@when(parsers.parse('the bytes "{text}" are written atomically to "{name}" keeping its mode'))
++def _write_keep_mode(world: World, text: str, name: str) -> None:
++    atomic_write_bytes(world.root / name, text.encode(), keep_mode=True)
++
++
++@when(parsers.parse('the bytes "{text}" are written atomically to "{name}" without fsync'))
++def _write_no_fsync(world: World, text: str, name: str) -> None:
++    atomic_write_bytes(world.root / name, text.encode(), fsync=False)
++
++
++@when(parsers.parse('the bytes "{text}" are written atomically to "{name}"'))
++def _write_plain(world: World, text: str, name: str) -> None:
++    atomic_write_bytes(world.root / name, text.encode())
++
++
++@then(parsers.parse('"{name}" holds the JSON {payload}'))
++def _holds_json(world: World, name: str, payload: str) -> None:
++    assert json.loads((world.root / name).read_text(encoding="utf-8")) == json.loads(payload)
++
++
++@then(parsers.parse('"{name}" holds the bytes "{text}"'))
++def _holds_bytes(world: World, name: str, text: str) -> None:
++    assert (world.root / name).read_bytes() == text.encode()
++
++
++@then(parsers.parse('"{name}" has permissions {octal}'))
++def _has_permissions(world: World, name: str, octal: str) -> None:
++    assert stat.S_IMODE((world.root / name).stat().st_mode) == int(octal, 8)
++
++
++@then("no temp file is left beside it")
++def _no_temp(world: World) -> None:
++    assert list(world.root.glob(".*.tmp")) == []
++
++
++@then("the write is refused")
++def _refused(world: World) -> None:
++    assert isinstance(world.failure, TypeError)

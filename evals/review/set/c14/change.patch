@@ -1,0 +1,527 @@
+diff --git a/packages/http-fetch/src/http_fetch/__init__.py b/packages/http-fetch/src/http_fetch/__init__.py
+new file mode 100644
+index 00000000..79a87a3d
+--- /dev/null
++++ b/packages/http-fetch/src/http_fetch/__init__.py
+@@ -0,0 +1,19 @@
++"""http-fetch — one HTTP-GET primitive with browser TLS impersonation.
++
++**Stop caring about curl_cffi's session plumbing and exception zoo.** `fetch_bytes`
++performs every HTTP GET via :class:`curl_cffi.requests.AsyncSession` with a browser
++JA3/JA4 fingerprint, optional proxy / cookies / conditional-GET headers, and an
++optional injected circuit breaker. It never raises on a routine failure — every
++outcome maps to a :class:`FetchVerdict` on the returned :class:`FetchOutcome`.
++
++Domain-independent: the routing / stealth / retry *policy* lives above this primitive
++and passes into it (``proxy_url``, ``breaker``, ``impersonate``); nothing here reaches
++back out.
++"""
++
++from __future__ import annotations
++
++from .fetch import conditional_headers, fetch_bytes
++from .models import FetchOutcome, FetchVerdict
++
++__all__ = ("FetchOutcome", "FetchVerdict", "conditional_headers", "fetch_bytes")
+diff --git a/packages/http-fetch/src/http_fetch/fetch.py b/packages/http-fetch/src/http_fetch/fetch.py
+new file mode 100644
+index 00000000..24ae2b4a
+--- /dev/null
++++ b/packages/http-fetch/src/http_fetch/fetch.py
+@@ -0,0 +1,149 @@
++"""The single HTTP-GET primitive — curl_cffi with browser TLS impersonation.
++
++`fetch_bytes` performs one GET via :class:`curl_cffi.requests.AsyncSession` with a
++browser JA3/JA4 TLS fingerprint, optional proxy, optional cookies, conditional-GET
++headers, and an optional injected circuit breaker. It never raises on a routine
++failure (timeout, connection error, proxy error, non-2xx) — every outcome maps to a
++:class:`FetchVerdict` on the returned :class:`FetchOutcome`.
++"""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING, Any
++
++from curl_cffi import requests as cr
++from curl_cffi.requests import exceptions as ce
++
++from .models import FetchOutcome, FetchVerdict
++
++if TYPE_CHECKING:
++    from contextlib import AbstractAsyncContextManager
++
++_DEFAULT_IMPERSONATE = "chrome120"
++_DEFAULT_TIMEOUT_S = 10.0
++
++
++def conditional_headers(extras: dict[str, str] | None) -> dict[str, str]:
++    """Translate cached ``etag`` / ``last_modified`` values into conditional-GET headers.
++
++    Robust to missing, blank, or non-string values.
++    """
++    if not extras:
++        return {}
++    out: dict[str, str] = {}
++    etag = extras.get("etag")
++    if isinstance(etag, str) and etag:
++        out["If-None-Match"] = etag
++    last_modified = extras.get("last_modified")
++    if isinstance(last_modified, str) and last_modified:
++        out["If-Modified-Since"] = last_modified
++    return out
++
++
++def _is_proxy_error(exc: BaseException) -> bool:
++    # curl_cffi surfaces proxy failures via a generic RequestException; the message
++    # names the transport ("proxy" / "socks" / "tunnel").
++    msg = str(exc).lower()
++    return "proxy" in msg or "socks" in msg or "tunnel" in msg
++
++
++def _status_to_verdict(status: int) -> FetchVerdict:
++    if status == 404:
++        return FetchVerdict.not_found
++    if status == 429:
++        return FetchVerdict.rate_limited
++    if status >= 400:
++        return FetchVerdict.connection_error
++    return FetchVerdict.ok
++
++
++def _failure(url: str, verdict: FetchVerdict) -> FetchOutcome:
++    return FetchOutcome(body=b"", content_type="", status_code=0, final_url=url, headers={}, verdict=verdict)
++
++
++async def fetch_bytes(
++    url: str,
++    *,
++    headers: dict[str, str] | None = None,
++    timeout_s: float = _DEFAULT_TIMEOUT_S,
++    proxy_url: str | None = None,
++    cookies: dict[str, str] | None = None,
++    conditional_extras: dict[str, str] | None = None,
++    impersonate: str = _DEFAULT_IMPERSONATE,
++    breaker: AbstractAsyncContextManager[object] | None = None,
++) -> FetchOutcome:
++    """Issue one HTTP GET via curl_cffi with browser TLS impersonation.
++
++    Returns a :class:`FetchOutcome` with a closed :class:`FetchVerdict`; never raises
++    on routine failures. On a ``304`` paired with ``conditional_extras`` the result has
++    ``conditional_hit=True`` and an empty body — the caller reuses its cached body.
++
++    Cookie values and ``Authorization`` header values must never appear in diagnostic
++    output produced by this module.
++
++    Args:
++        url: The absolute URL to GET.
++        headers: Extra request headers (merged with conditional-GET headers).
++        timeout_s: Per-request timeout in seconds.
++        proxy_url: Optional proxy applied to both http and https.
++        cookies: Optional cookie jar for the request.
++        conditional_extras: Cached ``etag`` / ``last_modified`` for conditional GET.
++        impersonate: curl_cffi impersonation profile (browser TLS fingerprint).
++        breaker: Optional async context manager (a circuit breaker); a raise on entry
++            maps to ``connection_error``.
++    """
++    request_headers: dict[str, str] = dict(headers or {})
++    request_headers.update(conditional_headers(conditional_extras))
++
++    async def _do() -> FetchOutcome:
++        request_kwargs: dict[str, object] = {
++            "headers": request_headers,
++            "timeout": timeout_s,
++            "allow_redirects": True,
++        }
++        if proxy_url:
++            request_kwargs["proxies"] = {"http": proxy_url, "https": proxy_url}
++        if cookies:
++            request_kwargs["cookies"] = dict(cookies)
++        # `impersonate` is a wide curl_cffi Literal; keep the public API a plain str and
++        # unpack through an Any-typed mapping so the transport stays backend-agnostic.
++        session_kwargs: dict[str, Any] = {"impersonate": impersonate}
++        async with cr.AsyncSession(**session_kwargs) as session:
++            try:
++                response = await session.get(url, **request_kwargs)
++            except ce.Timeout:
++                return _failure(url, FetchVerdict.timeout)
++            except ce.RequestException as exc:
++                if proxy_url and _is_proxy_error(exc):
++                    return _failure(url, FetchVerdict.proxy_unavailable)
++                return _failure(url, FetchVerdict.connection_error)
++
++        content_type = response.headers.get("content-type", "")
++        response_headers = dict(response.headers)
++        if response.status_code == 304:
++            return FetchOutcome(
++                body=b"",
++                content_type=content_type,
++                status_code=304,
++                final_url=str(response.url),
++                headers=response_headers,
++                verdict=FetchVerdict.ok,
++                conditional_hit=True,
++            )
++        return FetchOutcome(
++            body=response.content,
++            content_type=content_type,
++            status_code=response.status_code,
++            final_url=str(response.url),
++            headers=response_headers,
++            verdict=_status_to_verdict(response.status_code),
++        )
++
++    if breaker is None:
++        return await _do()
++
++    try:
++        async with breaker:
++            return await _do()
++    except Exception:  # noqa: BLE001 — the breaker is duck-typed; any open/entry error is a connection failure
++        return _failure(url, FetchVerdict.connection_error)
+diff --git a/packages/http-fetch/src/http_fetch/models.py b/packages/http-fetch/src/http_fetch/models.py
+new file mode 100644
+index 00000000..63ec8ffa
+--- /dev/null
++++ b/packages/http-fetch/src/http_fetch/models.py
+@@ -0,0 +1,39 @@
++"""Boundary types for http-fetch — `FetchVerdict` + `FetchOutcome`."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from enum import StrEnum
++
++
++class FetchVerdict(StrEnum):
++    """Transport-layer outcome of a single HTTP fetch.
++
++    Only the outcomes a pure HTTP primitive can determine. Policy verdicts
++    (paywall, block-page, …) are the caller's concern, not the transport's.
++    """
++
++    ok = "ok"
++    not_found = "not_found"
++    rate_limited = "rate_limited"
++    connection_error = "connection_error"
++    timeout = "timeout"
++    proxy_unavailable = "proxy_unavailable"
++
++
++@dataclass(slots=True, frozen=True)
++class FetchOutcome:
++    """One HTTP fetch's result — bytes + a closed verdict, never an exception.
++
++    ``final_url`` is the URL after redirects. ``conditional_hit`` is ``True`` only
++    for a ``304`` served against conditional headers; the body is then empty and the
++    caller reuses its cached body.
++    """
++
++    body: bytes
++    content_type: str
++    status_code: int
++    final_url: str
++    headers: dict[str, str] = field(default_factory=dict)
++    verdict: FetchVerdict = FetchVerdict.ok
++    conditional_hit: bool = False
+diff --git a/packages/http-fetch/tests/test_boundary_http_fetch.py b/packages/http-fetch/tests/test_boundary_http_fetch.py
+new file mode 100644
+index 00000000..1d81c772
+--- /dev/null
++++ b/packages/http-fetch/tests/test_boundary_http_fetch.py
+@@ -0,0 +1,27 @@
++"""The load-bearing invariant: the package imports no host app.
++
++If this fails, the package has stopped being reusable — a consumer's types or
++policy leaked into the mechanism. Keep it green.
++"""
++
++from __future__ import annotations
++
++import ast
++from pathlib import Path
++
++import http_fetch
++
++_CONSUMERS = {"a2web", "a2kay"}
++
++
++def test_imports_no_consumer() -> None:
++    pkg_dir = Path(http_fetch.__file__).parent
++    offenders: list[str] = []
++    for py in pkg_dir.rglob("*.py"):
++        tree = ast.parse(py.read_text(encoding="utf-8"))
++        for node in ast.walk(tree):
++            if isinstance(node, ast.Import):
++                offenders += [f"{py.name}: import {a.name}" for a in node.names if a.name.split(".")[0] in _CONSUMERS]
++            elif isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in _CONSUMERS:
++                offenders.append(f"{py.name}: from {node.module}")
++    assert offenders == [], f"http_fetch must not import a consumer: {offenders}"
+diff --git a/packages/http-fetch/tests/test_http_fetch.py b/packages/http-fetch/tests/test_http_fetch.py
+new file mode 100644
+index 00000000..f07b07b2
+--- /dev/null
++++ b/packages/http-fetch/tests/test_http_fetch.py
+@@ -0,0 +1,263 @@
++"""http-fetch: pure helpers, then fetch_bytes across every verdict branch.
++
++A fake AsyncSession is injected at the package's curl_cffi import path.
++"""
++
++from __future__ import annotations
++
++from typing import Any, Self
++
++from curl_cffi.requests import exceptions as ce
++from http_fetch import FetchOutcome, FetchVerdict, conditional_headers, fetch_bytes
++from http_fetch.fetch import _is_proxy_error, _status_to_verdict
++
++
++class TestConditionalHeaders:
++    def test_empty_extras(self) -> None:
++        assert conditional_headers(None) == {}
++        assert conditional_headers({}) == {}
++
++    def test_etag_only(self) -> None:
++        assert conditional_headers({"etag": '"abc"'}) == {"If-None-Match": '"abc"'}
++
++    def test_last_modified_only(self) -> None:
++        assert conditional_headers({"last_modified": "Wed, 21 Oct"}) == {"If-Modified-Since": "Wed, 21 Oct"}
++
++    def test_both(self) -> None:
++        out = conditional_headers({"etag": '"x"', "last_modified": "now"})
++        assert out == {"If-None-Match": '"x"', "If-Modified-Since": "now"}
++
++    def test_empty_string_etag_skipped(self) -> None:
++        assert conditional_headers({"etag": ""}) == {}
++
++    def test_non_string_value_skipped(self) -> None:
++        bad: Any = {"etag": 12345}  # non-str value is the point: it must be skipped
++        assert conditional_headers(bad) == {}
++
++
++class TestIsProxyError:
++    def test_proxy_keyword(self) -> None:
++        assert _is_proxy_error(RuntimeError("proxy refused"))
++
++    def test_socks_keyword(self) -> None:
++        assert _is_proxy_error(RuntimeError("SOCKS5 handshake"))
++
++    def test_tunnel_keyword(self) -> None:
++        assert _is_proxy_error(RuntimeError("tunnel failed"))
++
++    def test_non_proxy_error(self) -> None:
++        assert not _is_proxy_error(RuntimeError("connection reset"))
++
++
++class TestStatusToVerdict:
++    def test_200_ok(self) -> None:
++        assert _status_to_verdict(200) is FetchVerdict.ok
++
++    def test_404_not_found(self) -> None:
++        assert _status_to_verdict(404) is FetchVerdict.not_found
++
++    def test_429_rate_limited(self) -> None:
++        assert _status_to_verdict(429) is FetchVerdict.rate_limited
++
++    def test_other_4xx_connection_error(self) -> None:
++        assert _status_to_verdict(403) is FetchVerdict.connection_error
++
++    def test_5xx_connection_error(self) -> None:
++        assert _status_to_verdict(503) is FetchVerdict.connection_error
++
++
++class _FakeResponse:
++    def __init__(
++        self,
++        *,
++        status_code: int = 200,
++        content: bytes = b"<html>ok</html>",
++        content_type: str = "text/html",
++        url: str = "https://example.com/",
++    ) -> None:
++        self.status_code = status_code
++        self.content = content
++        self.url = url
++        self.headers = {"content-type": content_type}
++
++
++class _FakeSession:
++    def __init__(self, payload: _FakeResponse | BaseException) -> None:
++        self._payload = payload
++        self.last_request: dict[str, Any] = {}
++        self.session_kwargs: dict[str, Any] = {}
++
++    async def __aenter__(self) -> Self:
++        return self
++
++    async def __aexit__(self, *args: object) -> None:
++        return None
++
++    async def get(self, url: str, **kwargs: Any) -> _FakeResponse:
++        self.last_request = {"url": url, **kwargs}
++        if isinstance(self._payload, BaseException):
++            raise self._payload
++        return self._payload
++
++
++def _patch_session(monkeypatch: Any, payload: _FakeResponse | BaseException) -> _FakeSession:
++    fake = _FakeSession(payload)
++
++    def _factory(**kw: Any) -> _FakeSession:
++        fake.session_kwargs = kw
++        return fake
++
++    monkeypatch.setattr("http_fetch.fetch.cr.AsyncSession", _factory)
++    return fake
++
++
++async def test_chrome_impersonation_is_default(monkeypatch: Any) -> None:
++    fake = _patch_session(monkeypatch, _FakeResponse())
++    await fetch_bytes("https://example.com/")
++    assert fake.session_kwargs.get("impersonate", "").startswith("chrome")
++
++
++async def test_impersonate_override(monkeypatch: Any) -> None:
++    fake = _patch_session(monkeypatch, _FakeResponse())
++    await fetch_bytes("https://example.com/", impersonate="safari17_0")
++    assert fake.session_kwargs.get("impersonate") == "safari17_0"
++
++
++async def test_200_returns_ok(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, _FakeResponse(content=b"<html>hi</html>"))
++    result = await fetch_bytes("https://example.com/")
++    assert isinstance(result, FetchOutcome)
++    assert result.verdict is FetchVerdict.ok
++    assert result.status_code == 200
++    assert result.body == b"<html>hi</html>"
++    assert result.content_type == "text/html"
++    assert result.conditional_hit is False
++
++
++async def test_404_returns_not_found(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, _FakeResponse(status_code=404))
++    result = await fetch_bytes("https://example.com/missing")
++    assert result.verdict is FetchVerdict.not_found
++
++
++async def test_429_returns_rate_limited(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, _FakeResponse(status_code=429))
++    assert (await fetch_bytes("https://example.com/")).verdict is FetchVerdict.rate_limited
++
++
++async def test_5xx_returns_connection_error(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, _FakeResponse(status_code=503))
++    assert (await fetch_bytes("https://example.com/")).verdict is FetchVerdict.connection_error
++
++
++async def test_timeout_returns_timeout(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, ce.Timeout("connect timeout"))
++    result = await fetch_bytes("https://example.com/")
++    assert result.verdict is FetchVerdict.timeout
++    assert result.status_code == 0
++
++
++async def test_generic_request_exception_returns_connection_error(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, ce.RequestException("DNS failure"))
++    assert (await fetch_bytes("https://example.com/")).verdict is FetchVerdict.connection_error
++
++
++async def test_proxy_error_with_proxy_url_returns_proxy_unavailable(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, ce.RequestException("SOCKS5 proxy refused"))
++    result = await fetch_bytes("https://example.com/", proxy_url="socks5://localhost:1080")
++    assert result.verdict is FetchVerdict.proxy_unavailable
++
++
++async def test_proxy_shaped_error_without_proxy_is_connection_error(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, ce.RequestException("SOCKS5 refused"))
++    assert (await fetch_bytes("https://example.com/")).verdict is FetchVerdict.connection_error
++
++
++async def test_proxy_url_is_plumbed(monkeypatch: Any) -> None:
++    fake = _patch_session(monkeypatch, _FakeResponse())
++    await fetch_bytes("https://example.com/", proxy_url="http://proxy:8080")
++    assert fake.last_request["proxies"] == {"http": "http://proxy:8080", "https": "http://proxy:8080"}
++
++
++async def test_no_proxy_url_omits_proxies(monkeypatch: Any) -> None:
++    fake = _patch_session(monkeypatch, _FakeResponse())
++    await fetch_bytes("https://example.com/")
++    assert "proxies" not in fake.last_request
++
++
++async def test_cookies_forwarded(monkeypatch: Any) -> None:
++    fake = _patch_session(monkeypatch, _FakeResponse())
++    await fetch_bytes("https://example.com/", cookies={"sid": "x"})
++    assert fake.last_request["cookies"] == {"sid": "x"}
++
++
++async def test_empty_cookies_dict_not_forwarded(monkeypatch: Any) -> None:
++    fake = _patch_session(monkeypatch, _FakeResponse())
++    await fetch_bytes("https://example.com/", cookies={})
++    assert "cookies" not in fake.last_request
++
++
++async def test_304_returns_conditional_hit(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, _FakeResponse(status_code=304, content=b""))
++    result = await fetch_bytes("https://example.com/", conditional_extras={"etag": '"abc"'})
++    assert result.verdict is FetchVerdict.ok
++    assert result.status_code == 304
++    assert result.conditional_hit is True
++    assert result.body == b""
++
++
++async def test_conditional_extras_become_request_headers(monkeypatch: Any) -> None:
++    fake = _patch_session(monkeypatch, _FakeResponse())
++    await fetch_bytes(
++        "https://example.com/",
++        headers={"User-Agent": "UA"},
++        conditional_extras={"etag": '"abc"', "last_modified": "Wed, 21 Oct"},
++    )
++    sent = fake.last_request["headers"]
++    assert sent["User-Agent"] == "UA"
++    assert sent["If-None-Match"] == '"abc"'
++    assert sent["If-Modified-Since"] == "Wed, 21 Oct"
++
++
++async def test_custom_headers_forwarded(monkeypatch: Any) -> None:
++    fake = _patch_session(monkeypatch, _FakeResponse())
++    await fetch_bytes("https://example.com/", headers={"User-Agent": "MyAgent/1.0", "X-Custom": "v"})
++    assert fake.last_request["headers"]["User-Agent"] == "MyAgent/1.0"
++    assert fake.last_request["headers"]["X-Custom"] == "v"
++
++
++class _FakeBreaker:
++    def __init__(self, *, raise_on_enter: bool = False) -> None:
++        self.entered = False
++        self.raise_on_enter = raise_on_enter
++
++    async def __aenter__(self) -> Self:
++        if self.raise_on_enter:
++            msg = "breaker open"
++            raise RuntimeError(msg)
++        self.entered = True
++        return self
++
++    async def __aexit__(self, *args: object) -> None:
++        return None
++
++
++async def test_breaker_wraps_fetch(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, _FakeResponse())
++    breaker = _FakeBreaker()
++    result = await fetch_bytes("https://example.com/", breaker=breaker)
++    assert breaker.entered is True
++    assert result.verdict is FetchVerdict.ok
++
++
++async def test_breaker_open_returns_connection_error(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, _FakeResponse())
++    breaker = _FakeBreaker(raise_on_enter=True)
++    result = await fetch_bytes("https://example.com/", breaker=breaker)
++    assert result.verdict is FetchVerdict.connection_error
++
++
++async def test_cookies_not_in_outcome_diagnostic_repr(monkeypatch: Any) -> None:
++    _patch_session(monkeypatch, _FakeResponse())
++    result = await fetch_bytes("https://example.com/", cookies={"sid": "supersecret"})
++    assert "supersecret" not in repr(result)

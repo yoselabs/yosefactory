@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "verify() snapshots HEAD and a hash of `git diff HEAD` before and after the gate and raises VerifyError when they differ, and the requested test modifies a tracked file. Only minor issues remain: git failures in the snapshot are ignored, and an unrequested constant rename.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/verify.py",
+      "line": 95,
+      "what": "_snapshot ignores git failures (check=False, return code never read). In a repo with no commits, with a.txt staged, `git rev-parse HEAD` prints `HEAD` and fails, and `git diff HEAD` fails with empty stdout. The snapshot is then the same constant before and after, so a gate that edits a.txt is not detected and its result is returned. Any other failure of `git diff HEAD` that hits both calls has the same effect. It should raise VerifyError, or handle the unborn-HEAD case explicitly.",
+      "evidence": "verify.py lines 95-96 use check=False and only read stdout; the comparison at line 112 then compares two identical fallback strings."
+    },
+    {
+      "severity": "minor",
+      "kind": "out-of-scope",
+      "file": "src/yosefactory/verify.py",
+      "line": 17,
+      "what": "The module constant GATE is renamed to GATE_ARGV, with matching test edits. The ticket does not ask for this, and any outside importer of yosefactory.verify.GATE would now get an ImportError. A search of src and tests shows the in-repo references were updated.",
+      "evidence": "Patch changes `GATE = (...)` to `GATE_ARGV = (...)` and updates the import and assertion in tests/test_verify.py; GATE was not listed in __all__."
+    }
+  ]
+}

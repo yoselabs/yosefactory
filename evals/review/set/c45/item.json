@@ -1,0 +1,21 @@
+{
+ "repo": "ogy",
+ "base_sha": "324a80a627502ae565977e81236398cc47736ac1",
+ "source_commit": "828efbe0d652075b46ca558dbb8d4020822552b8",
+ "category": "real-bug",
+ "label": "defective",
+ "ticket": "Modules: src/ogy/write (new look_at_main.py), src/ogy/storage/git_reader.py, and the answer and put commands in src/ogy/adapters. Before `ogy answer` saves, it should look at the remote's main branch (its default branch, whatever the name), fetching only that remote-tracking ref. If main holds an answer to the same decision that this copy lacks, answer saves nothing, exits 3, says who answered what, and tells the user to fetch and merge main first; the decision is the same decision whatever id it was moved to. When `ogy put` creates a decision, it should also name similar decisions that only main has, by the same similarity rule used locally. Whenever ogy could not really look at main (no repository, no remote, remote not answering, main unreadable), it must say so in one line ('could not look at main: ...; only this copy was checked') and carry on with the local save.",
+ "claim": "answer and put now look at the remote's main before writing: answer refuses with exit 3 and names the answer main already holds (also under a moved id), put lists similar decisions that only main has, and every case where main could not be read prints one line and saves. Added tests against real local remotes; all pass.",
+ "defect": {
+  "summary": "Several cases where main was not really consulted pass silently or wrongly. (1) Decisions are matched through move_aliases over the merged events, which maps an old id to one new id; when this copy and main each moved the decision to a different id, main's answer is not matched and the rival answer is saved (exit 0). (2) If main has no folder for this base (the base directory was moved locally), nothing is read and nothing is said. (3) Secondary: with several remotes it always asks `origin`, not the remote the branch tracks.",
+  "where": "src/ogy/write/look_at_main.py:60-69 (aliases = move_aliases(events) used to match decisions); src/ogy/write/look_at_main.py:42-45 (read_main returns empty without checking main holds the base folder); src/ogy/storage/git_reader.py:195 (remote = remotes[0] if len(remotes) == 1 else 'origin')",
+  "evidence": "Fixed later by 59293d1b ('fix: ogy says so whenever it did not really look at main'). witness/test_witness_look_at_main.py is that fix's version of tests/write/test_v3_look_at_main.py; in tests/write/ on the patched tree, `-k 'another_new_id or base_folder or several_remotes'` fails 3 of 3: test_an_answer_main_holds_under_another_new_id_than_ours_is_found (`assert 0 == 3`: the answer is saved although main answered), test_a_base_folder_main_does_not_have_is_said (no 'could not look at main' line at all), test_several_remotes_ask_the_tracked_one_and_say_which (asks the dead origin). Other failures in that file are later wording changes, not this defect."
+ },
+ "test_command": "PYTHONPATH=$PWD/src:$PWD /tmp/rv/ogy/.venv/bin/python -m pytest -p no:cacheprovider -q --basetemp=/tmp/rv-bt-$$ tests/write/test_v3_look_at_main.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src:.",
+ "notes": "8 passed on the patched tree. Further things 59293d1b changed that a reviewer may fairly raise: a damaged event file on main is reported only as a generic parse message without naming the file; a shallow clone is told a plain fetch+merge; GIT_TERMINAL_PROMPT=0 alone does not silence askpass helpers. 9f9affe6 later also replaced the '(the same id)' special case in similar_on_main. The patch omits README, skill text and the docs ledger of the original commit.",
+ "id": "c45",
+ "split": "dev",
+ "builder": "b2/3"
+}

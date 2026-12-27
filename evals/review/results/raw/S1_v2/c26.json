@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The detector counts every bare double quote as a literal escape pair, not backslash-quote, so ordinary one-line prose with two quotation marks is flagged. This breaks the ticket's main safety requirement.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "packages/llm-wobble/src/llm_wobble/__init__.py",
+      "line": 127,
+      "what": "`_ESCAPE_SEQUENCES` ends with '\"', a single double-quote character, instead of the two-character backslash-quote pair ('\\\\\"'). `is_double_escaped('He said \"yes\" and left.')` returns True with no backslash in the text. So does any one-line body with two quotes, such as a title, a quoted phrase or compact JSON like {\"a\": 1}. All of these should return False.",
+      "evidence": "Line 127 reads _ESCAPE_SEQUENCES = (\"\\\\n\", \"\\\\t\", \"\\\\r\", '\"'). Line 155 sums text.count(seq) against _MIN_ESCAPES = 2, and the sample has no real newline and two '\"' characters. test_escaped_quotes_count_too passes either way, and no test checks that one-line text with plain quotes is not flagged."
+    }
+  ]
+}

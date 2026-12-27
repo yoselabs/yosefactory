@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The executor is implemented and registered as asked, but the failure output is truncated from the wrong end: when a failed run has a long answer text, the state and reason the ticket requires at the start of the output are cut off. Otherwise the change matches the ticket, with two minor notes.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/agent.py",
+      "line": 46,
+      "what": "On a failed run the output is built as f\"{state}: {reason} {text}\"[-_TAIL:], i.e. the LAST 4000 characters of the whole string. When the run's text is about 4000 characters or longer (e.g. a run that times out or errors after producing a long answer), the leading \"state: reason\" prefix is sliced away, so the output no longer begins with the run's state and reason and the retry feedback does not say why it failed. The ticket requires the output to begin with state and reason, followed by as much of the text as fits in 4000 characters; the prefix must be kept and only the text trimmed to the remaining budget.",
+      "evidence": "agent.py line 46: `output=text[-_TAIL:] if ok else f\"{result.outcome.state}: {result.outcome.reason} {text}\"[-_TAIL:]`. Trace: state='failed', reason='timeout', text of 5000 chars -> string is 5016 chars, [-4000:] returns only the last 4000 chars of text, with no 'failed: timeout' in it. runner._feedback then passes this (output or output[-4000:]) on as the retry feedback."
+    },
+    {
+      "severity": "minor",
+      "kind": "not-done",
+      "file": "src/yosefactory/agent.py",
+      "line": 28,
+      "what": "compose() appends the output of every node in ctx.outputs, not only the nodes this node depends on as the ticket words it. The runner passes all earlier ok outputs (runner.py: Context(task, lease.path, dict(outputs), ...)), so an agent node with depends_on: [plan] in a workflow install -> plan -> implement also gets up to 4000 characters of install's log in its prompt. Defensible if 'depends on' is read transitively in a linear chain, but it is not filtered by the node's declared dependencies.",
+      "evidence": "agent.py line 28 iterates `ctx.outputs.items()` with no reference to the node's depends_on; runner.py _loop fills `outputs` with every ok node so far."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_agent.py",
+      "line": 82,
+      "what": "The failure test only asserts `not outcome.ok` and that the output is non-empty; it does not check that the output begins with the run's state and reason, nor the 4000-character limit, so the truncation defect above is not caught. The success test likewise does not cover the last-4000-characters cut.",
+      "evidence": "test_a_run_that_dies_is_not_ok_and_says_why ends with `assert outcome.output`."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/agent.py",
+      "line": 45,
+      "what": "When a failed run has no summary text and no detail, `text` falls back to outcome.reason, so the failure output repeats the reason twice (\"state: reason reason\"). Cosmetic, but it is the retry feedback text.",
+      "evidence": "line 45: `text = result.summary.text or result.outcome.detail or result.outcome.reason`, then line 46 formats `{state}: {reason} {text}`."
+    }
+  ]
+}

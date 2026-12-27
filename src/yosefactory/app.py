@@ -16,7 +16,7 @@ from sqlite_journal import SqliteJournal
 
 from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
-from yosefactory.executors import shell
+from yosefactory.executors import python, shell
 from yosefactory.runner import run_plan
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
@@ -75,7 +75,7 @@ class Verbs:
             base=base,
             journal=journal,
             guard=guard,
-            executors={"shell": shell, "prompt": agent},
+            executors={"shell": shell, "prompt": agent, "python": python},
             budget_usd=budget_usd,
         )
         return {

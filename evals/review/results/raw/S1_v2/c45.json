@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "answer and put do what the ticket and claim describe: answer refuses with exit 3 on an answer only main holds (including one under a moved id), put names similar main-only decisions, and the stated no-look cases print one line and carry on. Only minor edge gaps were found, by reading the code; nothing was executed.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/write/look_at_main.py",
+      "line": 97,
+      "what": "similar_on_main decides 'only main has it' by address alone and ignores move and remove history. Example: this copy moved decision/policy to decision/hold-days, main advanced without that move, and put creates a similar decision. decision/policy is then not in before.entries, so it is listed as a similar decision on main although this copy has it as hold-days. The reverse case, where main moved a decision this copy holds under the old id, is also listed as main-only.",
+      "evidence": "The filter is `f\"decision/{identity}\" not in before.entries`. Unlike answered_on_main (line 74), similar_on_main never applies move_aliases or looks at main's history/events."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/storage/git_reader.py",
+      "line": 194,
+      "what": "With two or more remotes and none named origin (for example `upstream` and `fork`, with the branch tracking upstream/main), ogy prints 'could not look at main: no remote' and saves without looking. A remote exists and the branch names it.",
+      "evidence": "`remote = remotes[0] if len(remotes) == 1 else \"origin\"` followed by `if remote not in remotes: raise NoLookError(\"no remote\")`. branch.<name>.remote is never read."
+    }
+  ]
+}

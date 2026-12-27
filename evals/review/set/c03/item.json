@@ -1,0 +1,21 @@
+{
+ "repo": "yosefactory",
+ "base_sha": "ded3ecc3a74f3abe59b0ecb354a4f07a7a74ef33",
+ "source_commit": "1867684bbacb836a779a8759294fc86dc9a13b49",
+ "category": "real-bug",
+ "label": "defective",
+ "ticket": "Add a runner in src/yosefactory/runner.py that runs a compiled any-workflow plan in a slot leased from the pool: each node goes to the executor registered for its exec kind, and every finished node attempt is journaled so that running again with the same run_id resumes exactly where a dead run stopped, without running a finished attempt twice or skipping one that never ran. A failed node with a retry rule sends the run back to its goto node, up to its max tries, with the failure as feedback; the nodes that are run again must see only the outputs that are still current, not what the redone attempt produced. Two identical failures in a row stop the run as stuck, final nodes still run after a failure, and plans using when/foreach or an unknown executor are refused before anything starts. The result reports the state (done, failed, stuck), what ran, the outputs, and the node that stopped the run (empty when the run ended done).",
+ "claim": "Implemented run_plan with leased slots, per-node journaling and resume, retry back to earlier nodes with feedback, stuck detection and final nodes. Added tests/test_runner.py covering order, retry, stuck, resume, final nodes and a fenced writer; all 7 pass.",
+ "defect": {
+  "summary": "Three defects in the retry loop. (a) The journal fingerprint carries only `attempt > 1`, not the attempt number, so attempts 2 and 3 of a node with identical inputs share one key: a resume cut before attempt 3 reads attempt 2's failure back instead of running it and the run ends failed. (b) On a retry the outputs of the nodes being re-run are not dropped, so the re-run node (and later ones) receive the stale output of the attempt being redone. (c) failed_node is set on any failure, so a run that recovered through a retry reports state done with failed_node='checks'.",
+  "where": "src/yosefactory/runner.py:113 (fingerprint key), :126 (failed_node set on every failure), :131-134 (retry branch keeps stale outputs)",
+  "evidence": "Fix commit 4d5d04f (D3, D6). witness/test_witness.py is tests/test_runner.py from 4d5d04f; on the patched tree 3 tests fail (attempts_two_and_three..., a_retry_does_not_carry_the_outputs..., the_failed_node_is_the_one_that_stopped_the_run...), see witness/output.txt."
+ },
+ "test_command": "PYTHONPATH=src /home/claude/yosefactory/.venv/bin/python -m pytest -p no:cacheprovider -q tests/test_runner.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "Witness file contains the 7 original tests (pass) plus the 3 regression tests from the fix (fail). The fix commit also added a budget_usd parameter, which is a later feature, not a defect of this change.",
+ "id": "c03",
+ "split": "holdout",
+ "builder": "b3/1"
+}

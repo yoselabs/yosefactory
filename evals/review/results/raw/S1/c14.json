@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The injected circuit breaker never sees a failure, because every failure is turned into a returned outcome inside the breaker's context, so a failing host is never taken out of service. Detection of a dead proxy also appears unreliable.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 146,
+      "what": "The breaker cannot trip. _do() catches Timeout and RequestException and returns _failure(...), and non-2xx responses are returned normally too, so `async with breaker` always exits without an exception. With a purgatory breaker and a host that times out or returns 503 on every call, each call is recorded as a success, the breaker never opens, and the host keeps being requested. The failure must reach the breaker's __aexit__ (for example by raising inside the context and mapping to a verdict outside it).",
+      "evidence": "fetch.py lines 113-119 swallow the transport exceptions inside _do; lines 144-147 wrap only _do() in the breaker. The tests cover a closed breaker on a 200 and a breaker that raises on entry, but never check that a failed fetch is reported to the breaker."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 62,
+      "what": "A proxy failure is recognised only if the exception text contains 'proxy', 'socks' or 'tunnel'. With proxy_url='http://127.0.0.1:8080' and nothing listening, libcurl reports error 7 in the form 'Failed to connect to 127.0.0.1 port 8080 ...: Couldn't connect to server', which contains none of these words, so the result is connection_error instead of proxy_unavailable. The exception type and curl error code are not consulted.",
+      "evidence": "fetch.py lines 58-62 and 116-119. The message wording comes from knowledge of libcurl; curl_cffi is not in the tree and no code was run. The tests use only hand-written messages that contain the keywords."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/models.py",
+      "line": 37,
+      "what": "FetchOutcome's default dataclass repr includes all response headers. If the server replies with 'Set-Cookie: sid=<value>' (such as a refreshed session cookie), logging the outcome prints the cookie value, although the ticket says cookie values must never appear in diagnostic output.",
+      "evidence": "fetch.py line 122 copies dict(response.headers) into the outcome; models.py declares headers with no repr=False or redaction. The test at test_http_fetch.py line 259 uses a fake response with no Set-Cookie header."
+    }
+  ]
+}

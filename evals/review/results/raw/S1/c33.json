@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The ledger, verdicts and unknown-spend handling match the ticket, but Rates.price treats a supplied cached rate of zero as absent and bills cached tokens at the full input rate.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-budget/src/any_budget/__init__.py",
+      "line": 77,
+      "what": "`cached_rate = self.cached or self.input` falls back on any falsy value, and Decimal(0) is falsy. Rates(input=Decimal(3), output=Decimal(15), cached=Decimal(0)).price(input=1_000_000, output=0, cached=1_000_000) returns 3 instead of 0. The overstated cost can then trip a turn or run ceiling and stop a run wrongly. The fallback should apply only when `self.cached is None`.",
+      "evidence": "Line 77 uses `or`. __post_init__ (lines 62-65) accepts a zero rate because it rejects only negative or non-finite values. The ticket says cached tokens are billed at the input rate only when there is no cached rate. No test covers a zero cached rate."
+    }
+  ]
+}

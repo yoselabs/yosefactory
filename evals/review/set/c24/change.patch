@@ -1,0 +1,597 @@
+diff --git a/README.md b/README.md
+index be80b58c..4478780d 100644
+--- a/README.md
++++ b/README.md
+@@ -180,7 +180,7 @@ The packaged ontology (`src/ogy/ontologies/software`) describes a software produ
+ A kind declares its graph rules in its file, never in Python: `exactly_one_of`, `one_part` and `requires`. A requirement
+ has at most one condition (`if_set: <field>`, `if_part: <kind>`, `if_equals: {field, value}` with one value or a list),
+ then needs a field (`needs_field`) or reaches along a link `path` (none: the entry itself) an entry of `kinds` that sets
+-none of `without`; an unmet one is `unmet-requirement`. So a workflow with `trigger: schedule` names its `schedule`, an
++none of `without`; an unmet one is `unmet-requirement`. So an
+ attribute of type `one` its `of`, and an effect's `do` names what its `on` may be. `ogy kinds --map` prints them all.
+ 
+ An entry has its own evidence (`src`: `code:<path>#<symbol>` or `doc:<commit>:<path>#<anchor>`; or a `because` chain
+diff --git a/docs/guidance.md b/docs/guidance.md
+index 0c817f56..695ed98b 100644
+--- a/docs/guidance.md
++++ b/docs/guidance.md
+@@ -26,7 +26,7 @@ So every task either changes what should be true, or acts on the running world w
+ | Kind | Example | Where it goes |
+ |---|---|---|
+ | Changes what should be true | a new feature; a new limit or rule | an ontology change; the work follows from the difference between the two versions |
+-| Something the system does again and again | a nightly database vacuum; a cache clean-up every hour | the ontology, as a workflow with `trigger: schedule` |
++| Something the system does again and again | a nightly database vacuum; a cache clean-up every hour | the ontology, as a workflow with a `schedule` |
+ | A one-off act on the running world | "vacuum the database tomorrow"; "flush memcached now" | a plain task, outside the ontology |
+ | Reality drifted from the ontology | an outage; a bug | a task to restore what the ontology says; perhaps a rule or a proof was missing, and adding it is an ontology change |
+ | Finding out | research, a spike, a consult | a decision: the question, its options and, once found, the answer |
+diff --git a/docs/kb/product/capture/workflow/capture-entries.yml b/docs/kb/product/capture/workflow/capture-entries.yml
+index a60b17fe..e34057c3 100644
+--- a/docs/kb/product/capture/workflow/capture-entries.yml
++++ b/docs/kb/product/capture/workflow/capture-entries.yml
+@@ -1,7 +1,6 @@
+ says: An agent turns words, documents or code into entries through one checked write.
+ src:
+ - code:src/ogy/put.py#put
+-trigger: actor
+ realizes: product/capture/capability/write-entries
+ start: read-glossary
+ steps:
+diff --git a/docs/kb/product/capture/workflow/store-owner-words.yml b/docs/kb/product/capture/workflow/store-owner-words.yml
+index 4e80de78..b9d3d9b1 100644
+--- a/docs/kb/product/capture/workflow/store-owner-words.yml
++++ b/docs/kb/product/capture/workflow/store-owner-words.yml
+@@ -1,7 +1,6 @@
+ says: The agent records the owner's choice as an answer on its decision, with a short paraphrase of what the owner said.
+ src:
+ - code:src/ogy/writes.py#answer
+-trigger: actor
+ realizes: product/capture/capability/store-words
+ start: store
+ steps:
+diff --git a/docs/kb/product/checks/decision/one-check-workflow.yml b/docs/kb/product/checks/decision/one-check-workflow.yml
+index 9f5538f4..660a5046 100644
+--- a/docs/kb/product/checks/decision/one-check-workflow.yml
++++ b/docs/kb/product/checks/decision/one-check-workflow.yml
+@@ -6,7 +6,6 @@ options:
+     sets:
+       product/checks/workflow/check:
+         says: ogy checks a commit or the worktree and reports what is wrong.
+-        trigger: called
+   keep:
+     label: Keep both workflows whole
+     sets:
+diff --git a/docs/kb/product/checks/workflow/check-and-land.yml b/docs/kb/product/checks/workflow/check-and-land.yml
+index 0f0b5382..edce76ff 100644
+--- a/docs/kb/product/checks/workflow/check-and-land.yml
++++ b/docs/kb/product/checks/workflow/check-and-land.yml
+@@ -1,7 +1,6 @@
+ says: An agent or CI checks the knowledge base before it hands over or lands.
+ src:
+ - code:src/ogy/ops.py#run_check
+-trigger: actor
+ realizes: product/checks/capability/check-a-land
+ start: run
+ steps:
+diff --git a/docs/kb/product/checks/workflow/check.yml b/docs/kb/product/checks/workflow/check.yml
+index 26270a3c..f1986bbc 100644
+--- a/docs/kb/product/checks/workflow/check.yml
++++ b/docs/kb/product/checks/workflow/check.yml
+@@ -1,7 +1,6 @@
+ says: ogy checks a commit or the worktree and reports what is wrong.
+ src:
+ - code:src/ogy/ops.py#run_check
+-trigger: called
+ start: judge
+ steps:
+   judge:
+diff --git a/docs/kb/product/inspection/workflow/inspect-kb.yml b/docs/kb/product/inspection/workflow/inspect-kb.yml
+index 7e5aef2a..7b13d7be 100644
+--- a/docs/kb/product/inspection/workflow/inspect-kb.yml
++++ b/docs/kb/product/inspection/workflow/inspect-kb.yml
+@@ -1,7 +1,6 @@
+ says: An agent reads the knowledge base without changing it.
+ src:
+ - code:src/ogy/ops.py#run_impact
+-trigger: actor
+ realizes: product/inspection/capability/inspect
+ start: read
+ steps:
+diff --git a/docs/kb/product/removal/workflow/remove-entry.yml b/docs/kb/product/removal/workflow/remove-entry.yml
+index ea3103cc..81083ed2 100644
+--- a/docs/kb/product/removal/workflow/remove-entry.yml
++++ b/docs/kb/product/removal/workflow/remove-entry.yml
+@@ -1,7 +1,6 @@
+ says: An agent removes an entry with a reason, and ogy records it in the removed ledger before deleting it.
+ src:
+ - code:src/ogy/removal.py#remove
+-trigger: actor
+ realizes: product/removal/capability/remove-with-reason
+ start: ask
+ steps:
+diff --git a/docs/kb/product/review/workflow/hand-over.yml b/docs/kb/product/review/workflow/hand-over.yml
+index 51e4a783..d1a96c9f 100644
+--- a/docs/kb/product/review/workflow/hand-over.yml
++++ b/docs/kb/product/review/workflow/hand-over.yml
+@@ -1,7 +1,6 @@
+ says: At the end of a session the agent leaves no error it may fix and shows the owner what waits and what no person has seen.
+ src:
+ - doc:61048d84cd375c433ec891246697eb413736ea29:skills/ogy-capture/SKILL.md#8-check-hand-over-end-the-session
+-trigger: actor
+ start: check
+ steps:
+   check:
+diff --git a/docs/kb/product/review/workflow/review-and-reply.yml b/docs/kb/product/review/workflow/review-and-reply.yml
+index 59664e1f..012fc24f 100644
+--- a/docs/kb/product/review/workflow/review-and-reply.yml
++++ b/docs/kb/product/review/workflow/review-and-reply.yml
+@@ -1,7 +1,6 @@
+ says: The agent shows the owner a round of cards and applies the owner's reply to it.
+ src:
+ - code:src/ogy/reply.py#reply
+-trigger: actor
+ realizes: product/review/capability/apply-a-reply
+ start: show
+ steps:
+diff --git a/docs/kb/product/setup/workflow/init-repository.yml b/docs/kb/product/setup/workflow/init-repository.yml
+index 31cdfaa8..961e115c 100644
+--- a/docs/kb/product/setup/workflow/init-repository.yml
++++ b/docs/kb/product/setup/workflow/init-repository.yml
+@@ -1,7 +1,6 @@
+ says: A person makes a repository ready for ogy.
+ src:
+ - code:src/ogy/init.py#init
+-trigger: actor
+ realizes: product/setup/capability/set-up-a-repository
+ start: run
+ steps:
+diff --git a/docs/kb/software/checks/workflow/pre-commit-check.yml b/docs/kb/software/checks/workflow/pre-commit-check.yml
+index 944a9052..75f95d2e 100644
+--- a/docs/kb/software/checks/workflow/pre-commit-check.yml
++++ b/docs/kb/software/checks/workflow/pre-commit-check.yml
+@@ -1,7 +1,6 @@
+ says: A commit that changes the knowledge base is made only when ogy check passes on the staged tree.
+ src:
+ - code:src/ogy/init.py#HOOK
+-trigger: actor
+ start: commit
+ steps:
+   commit:
+diff --git a/docs/kb/software/mcp/workflow/call-a-tool.yml b/docs/kb/software/mcp/workflow/call-a-tool.yml
+index d761e88d..613860db 100644
+--- a/docs/kb/software/mcp/workflow/call-a-tool.yml
++++ b/docs/kb/software/mcp/workflow/call-a-tool.yml
+@@ -1,7 +1,6 @@
+ says: An MCP client calls an ogy tool and gets what the same CLI command returns.
+ src:
+ - code:src/ogy/mcp_server.py#_run
+-trigger: actor
+ start: call
+ steps:
+   call:
+diff --git a/docs/kb/software/ontology/decision/trigger-computed.yml b/docs/kb/software/ontology/decision/trigger-computed.yml
+new file mode 100644
+index 00000000..b1eb925d
+--- /dev/null
++++ b/docs/kb/software/ontology/decision/trigger-computed.yml
+@@ -0,0 +1,22 @@
++structure: true
++question: Does a workflow declare who starts it (trigger actor, schedule, event or called), or is it computed from the links?
++context: 'Owner 2026-11-19, after the password-reset example: trigger called is generic, and every value repeats a fact that already lives elsewhere (the first step actor, the schedule or event field, the callers links). Fable advised dropping it; no new kind, the event stays the transition the listener names.'
++options:
++  computed:
++    label: Drop trigger; a workflow is started by an actor on its first step, a schedule, an event or a started caller; one nothing starts is an error
++    sets:
++      software/ontology/rule/workflow-start-is-computed:
++        says: 'No workflow declares who starts it: an actor on its first step, a schedule, an event, or a then or calls from a started workflow starts it, and a workflow nothing starts is an error.'
++  declared:
++    label: Keep trigger on every workflow
++    sets:
++      software/ontology/rule/workflow-start-is-computed:
++guess:
++  chose: computed
++  why: The owner said to drop it.
++answers:
++- chose: computed
++  said: Yes, drop trigger; who starts a workflow is computed
++  from: human
++  at: '2026-11-19T20:24:14+01:00'
++  where: ai:claude/095b122d-a1b0-4f70-b4f0-5b1291469157
+diff --git a/docs/kb/software/ontology/rule/workflow-start-is-computed.yml b/docs/kb/software/ontology/rule/workflow-start-is-computed.yml
+new file mode 100644
+index 00000000..7c8b8181
+--- /dev/null
++++ b/docs/kb/software/ontology/rule/workflow-start-is-computed.yml
+@@ -0,0 +1,3 @@
++says: 'No workflow declares who starts it: an actor on its first step, a schedule, an event, or a then or calls from a started workflow starts it, and a workflow nothing starts is an error.'
++src:
++- code:src/ogy/flowcheck.py#orphans
+diff --git a/src/ogy/flowcheck.py b/src/ogy/flowcheck.py
+index 6c2a70d7..5daca334 100644
+--- a/src/ogy/flowcheck.py
++++ b/src/ogy/flowcheck.py
+@@ -139,16 +139,33 @@ class FlowChecker:
+                 self.add(Problem.END_UNREACHED, end, "no reachable step ends here")
+ 
+ 
++def _top(address: Address) -> Address:
++    while (parent := address.parent()) is not None:
++        address = parent
++    return address
++
++
++def _root(snapshot: Snapshot, flow: Flow, address: Address) -> bool:
++    """Started from outside: an actor on its first step, or a `roots` field (a schedule, an event) set."""
++    if any(snapshot.entries[address].fields.get(name) for name in flow.roots):
++        return True
++    return any(link(snapshot, start, flow.actor) for start in link(snapshot, address, flow.start))
++
++
+ def orphans(snapshot: Snapshot, flow: Flow, kind: str) -> list[Finding]:
+-    """A workflow that is only ever called (trigger `called`) and that nothing hands off to or calls."""
+-    found: list[Finding] = []
+-    for address in sorted(snapshot.entries):
+-        if address.kind != kind or snapshot.entries[address].fields.get(flow.trigger) != flow.called:
+-            continue
+-        callers = [source for field in (flow.then, flow.calls) for source in snapshot.links.backward(address, field)]
+-        if not callers:
+-            found.append(Finding(Problem.ORPHAN, snapshot.entries[address].path, "nothing hands off to or calls it", address))
+-    return found
++    """Who starts a workflow is computed, never declared: a root, or led to (`then`, `calls`) from a started workflow.
++    Two workflows that only lead to each other are not started."""
++    flows = [address for address in sorted(snapshot.entries) if address.kind == kind and address.parent() is None]
++    started = {address for address in flows if _root(snapshot, flow, address)}
++    grown = True
++    while grown:
++        led = {address for address in flows if address not in started and any(
++            _top(source) in started for field in (flow.then, flow.calls) for source in snapshot.links.backward(address, field))}
++        started |= led
++        grown = bool(led)
++    return [Finding(Problem.ORPHAN, snapshot.entries[address].path, "nothing starts it: no actor on its first step, no "
++                    f"{' or '.join(flow.roots)}, and no started workflow leads to it", address)
++            for address in flows if address not in started]
+ 
+ 
+ def check_flows(snapshot: Snapshot, _source: Source) -> list[Finding]:
+diff --git a/src/ogy/kindmap.py b/src/ogy/kindmap.py
+index 5be2bdbf..0156f78a 100644
+--- a/src/ogy/kindmap.py
++++ b/src/ogy/kindmap.py
+@@ -69,7 +69,8 @@ def _flow_rules(name: str, flow: Flow) -> list[str]:
+             f"  {name} (flow): a calling {flow.step} names every {flow.end} of its callee in `{flow.covers}`",
+             f"  {name} (flow): the {' and '.join(item + 's' for item in flow.servers)} serving a {flow.step} offer every "
+             f"{flow.choice} between them",
+-            f"  {name} (flow): a {name} with {flow.trigger} `{flow.called}` is called or handed off to"]
++            f"  {name} (flow): every {name} is started: an {flow.actor} on its first {flow.step}, a "
++            f"{' or '.join(flow.roots)}, or led to from a started {name}"]
+ 
+ 
+ def map_lines(ontology: Ontology) -> list[str]:
+diff --git a/src/ogy/kinds.py b/src/ogy/kinds.py
+index de65a994..80bdbf8c 100644
+--- a/src/ogy/kinds.py
++++ b/src/ogy/kinds.py
+@@ -170,13 +170,13 @@ class Flow(BaseModel):
+ 
+     Every name is a kind or field of this ontology, so another ontology can rename them; the checks are fixed:
+     step shapes, every step reachable from the start, every step reaching an end or a hand-off, every end reached,
+-    a calling step naming every end of its callee, the serving views offering every choice, and no orphan container.
++    a calling step naming every end of its callee, the serving views offering every choice, and every container started: a root
++    (an actor on its first step, or a `roots` field set) or led to from a started one.
+     """
+ 
+     model_config = ConfigDict(extra="forbid", frozen=True)
+     start: str = "start"  # container field: the first step
+-    trigger: str = "trigger"  # container field: how it starts
+-    called: str = "called"  # the trigger value that needs a caller: something must hand off to or call it
++    roots: tuple[str, ...] = ("schedule", "event")  # container fields that start it from outside, as an actor on the first step does
+     step: str = "step"
+     end: str = "end"
+     choice: str = "choice"  # rows of an actor step
+diff --git a/src/ogy/ontologies/software/kinds/timeout.yml b/src/ogy/ontologies/software/kinds/timeout.yml
+index c3c9debd..a81ca157 100644
+--- a/src/ogy/ontologies/software/kinds/timeout.yml
++++ b/src/ogy/ontologies/software/kinds/timeout.yml
+@@ -1,6 +1,6 @@
+ kind: timeout
+ about: what happens when the actor does nothing for a time
+-guidance: "What happens when the actor does nothing for a decided time, a value. Only an actor step has one; something the system does on a clock is a workflow with trigger `schedule`."
++guidance: "What happens when the actor does nothing for a decided time, a value. Only an actor step has one; something the system does on a clock is a workflow with a `schedule`."
+ shape: inline
+ part_of: step
+ key: timeout
+diff --git a/src/ogy/ontologies/software/kinds/workflow.yml b/src/ogy/ontologies/software/kinds/workflow.yml
+index 1e2723f2..979f515f 100644
+--- a/src/ogy/ontologies/software/kinds/workflow.yml
++++ b/src/ogy/ontologies/software/kinds/workflow.yml
+@@ -1,17 +1,14 @@
+ kind: workflow
+ about: a result reached by steps; branching is `then` targets, merging is two rows naming one step
+-guidance: "A result reached by steps, started by an actor, a `schedule`, an `event` or a caller (`called`). What the system does again and again is a scheduled workflow; a one-off act is a plain task outside the ontology. Branch with `then`; merge by naming one step from two rows."
++guidance: "A result reached by steps, started by an actor on its first step, a `schedule`, an `event`, or a caller's `then` or `calls`. What the system does again and again is a scheduled workflow; a one-off act is a plain task outside the ontology. Branch with `then`; merge by naming one step from two rows."
+ shape: entity
+ layers: [product, software]
+ flow: {}
+-requires:
+-  - {if_equals: {field: trigger, value: schedule}, needs_field: schedule, error: "a scheduled workflow names its schedule"}
+-  - {if_equals: {field: trigger, value: event}, needs_field: event, error: "a workflow started by an event names the event"}
++dropped: [trigger]                                   # who starts it is computed from the links (decision software/ontology/decision/trigger-computed)
+ fields:
+   says: {required: true}                             # the result it reaches
+-  trigger: {type: enum, of: [actor, schedule, event, called], required: true}
+-  schedule: {type: link, to: [value]}                # with trigger schedule
+-  event: {type: link, to: [transition]}              # with trigger event
++  schedule: {type: link, to: [value]}                # started on this clock
++  event: {type: link, to: [transition]}              # started when this transition happens; the listener names it, the cause does not
+   start: {type: link, to: [step], required: true}
+   realizes: {type: link, to: [capability]}
+   by: {type: links, to: [rule], note: true}          # the rules it is held to; outside its fingerprint, so adding a rule stales nothing
+diff --git a/src/ogy/readers.py b/src/ogy/readers.py
+index bb5419d1..091b5bd7 100644
+--- a/src/ogy/readers.py
++++ b/src/ogy/readers.py
+@@ -71,7 +71,7 @@ def _requirement(found: Reads, kinds: dict[str, Kind], name: str, need: Requirem
+ 
+ def _flow(found: Reads, kinds: dict[str, Kind], container: str, flow: Flow) -> None:
+     rows = (flow.choice, flow.case, flow.timeout)
+-    wanted = [(container, flow.start), (container, flow.trigger), *((k, flow.then) for k in (flow.step, *rows)),
++    wanted = [(container, flow.start), *((container, field) for field in flow.roots), *((k, flow.then) for k in (flow.step, *rows)),
+               (flow.step, flow.actor), (flow.step, flow.calls), (flow.case, flow.covers), (flow.case, flow.when),
+               (flow.case, flow.order), *((k, field) for k in flow.servers for field in (flow.serves, flow.offers)),
+               (flow.guard, flow.guarded), (flow.guard, flow.denied)]
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 4837e562..62dcb723 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -21,7 +21,6 @@ AGREED = "{at: '2026-11-12T10:05:00+01:00', where: 'ai:claude/1', from: human, s
+ SIGN_IN = """\
+ says: A member is signed in.
+ because: [product/app/actor/member]
+-trigger: actor
+ start: ask
+ steps:
+   ask:
+@@ -60,11 +59,12 @@ class Kb:
+         shutil.copytree(self.source.root, home / KB_DIR)
+         return home
+ 
+-    def findings(self, evidence: bool = False, landing: bool = False) -> set[tuple[Problem, str]]:
+-        """The findings; `no-evidence` only with `evidence=True`, so a test of one rule does not carry a `src` on every entry."""
++    def findings(self, evidence: bool = False, landing: bool = False, started: bool = False) -> set[tuple[Problem, str]]:
++        """The findings; `no-evidence` only with `evidence=True` and `orphan` (nothing starts a workflow) only with
++        `started=True`, so a test of one rule does not carry a `src` on every entry or a root for every workflow."""
+         found = check(self.snapshot, self.source, landing=landing)
+-        return {(item.problem, str(item.address) if item.address else item.path) for item in found
+-                if evidence or item.problem is not Problem.NO_EVIDENCE}
++        hidden = {problem for problem, shown in ((Problem.NO_EVIDENCE, evidence), (Problem.ORPHAN, started)) if not shown}
++        return {(item.problem, str(item.address) if item.address else item.path) for item in found if item.problem not in hidden}
+ 
+ 
+ @pytest.fixture
+@@ -99,7 +99,6 @@ FILES = {
+     "docs/kb/product/app/workflow/borrow.yml": """\
+ says: A tool is lent.
+ src: ['code:app.py#lend']
+-trigger: actor
+ start: ask
+ steps:
+   ask:
+diff --git a/tests/fixtures/taskloop-fit/kb/product/land/workflow/land.yml b/tests/fixtures/taskloop-fit/kb/product/land/workflow/land.yml
+index b86e8962..ed96bab3 100644
+--- a/tests/fixtures/taskloop-fit/kb/product/land/workflow/land.yml
++++ b/tests/fixtures/taskloop-fit/kb/product/land/workflow/land.yml
+@@ -1,6 +1,5 @@
+ title: Land a task
+ says: The task's checked change is on origin's main as one commit and the task is closed in the tracker.
+-trigger: actor
+ start: ask
+ realizes: product/land/capability/land-a-task
+ src: [code:src/taskloop/land.py#land]
+diff --git a/tests/fixtures/taskloop-fit/kb/software/land/workflow/round-land.yml b/tests/fixtures/taskloop-fit/kb/software/land/workflow/round-land.yml
+index f50709f0..89d76362 100644
+--- a/tests/fixtures/taskloop-fit/kb/software/land/workflow/round-land.yml
++++ b/tests/fixtures/taskloop-fit/kb/software/land/workflow/round-land.yml
+@@ -1,6 +1,5 @@
+ title: Land phase of a round
+ says: Under automatic landing, the oldest passed task a round took is landed or put on hold.
+-trigger: called
+ start: mode
+ src: [code:src/taskloop/round_land.py#land_passed]
+ steps:
+diff --git a/tests/fixtures/tool-library/docs/kb/product/lending/workflow/borrow.yml b/tests/fixtures/tool-library/docs/kb/product/lending/workflow/borrow.yml
+index 84d0bb14..bdc57c2a 100644
+--- a/tests/fixtures/tool-library/docs/kb/product/lending/workflow/borrow.yml
++++ b/tests/fixtures/tool-library/docs/kb/product/lending/workflow/borrow.yml
+@@ -1,7 +1,6 @@
+ says: A member borrows a tool.
+ src:
+ - code:src/library/loans.py#lend
+-trigger: actor
+ start: ask
+ realizes: product/lending/capability/lend-tools
+ steps:
+diff --git a/tests/fixtures/tool-library/docs/kb/product/lending/workflow/close-loan.yml b/tests/fixtures/tool-library/docs/kb/product/lending/workflow/close-loan.yml
+index afb4df30..1200040c 100644
+--- a/tests/fixtures/tool-library/docs/kb/product/lending/workflow/close-loan.yml
++++ b/tests/fixtures/tool-library/docs/kb/product/lending/workflow/close-loan.yml
+@@ -1,7 +1,6 @@
+ says: A returned tool closes its loan.
+ src:
+ - code:src/library/loans.py#take_back
+-trigger: event
+ event: product/lending/entity/loan/transition/return
+ start: close
+ steps:
+diff --git a/tests/fixtures/tool-library/docs/kb/product/lending/workflow/notify.yml b/tests/fixtures/tool-library/docs/kb/product/lending/workflow/notify.yml
+index 3e7f6598..d2567bd2 100644
+--- a/tests/fixtures/tool-library/docs/kb/product/lending/workflow/notify.yml
++++ b/tests/fixtures/tool-library/docs/kb/product/lending/workflow/notify.yml
+@@ -1,7 +1,6 @@
+ says: One member gets one message.
+ src:
+ - code:src/library/remind.py#notify
+-trigger: called
+ start: send
+ steps:
+   send:
+diff --git a/tests/fixtures/tool-library/docs/kb/product/lending/workflow/remind.yml b/tests/fixtures/tool-library/docs/kb/product/lending/workflow/remind.yml
+index c9fa20ea..8ef620d3 100644
+--- a/tests/fixtures/tool-library/docs/kb/product/lending/workflow/remind.yml
++++ b/tests/fixtures/tool-library/docs/kb/product/lending/workflow/remind.yml
+@@ -1,7 +1,6 @@
+ says: Members with late tools are reminded.
+ src:
+ - code:src/library/remind.py#remind
+-trigger: schedule
+ schedule: product/lending/value/remind-every
+ start: call
+ steps:
+diff --git a/tests/test_edit.py b/tests/test_edit.py
+index 749fedc7..c3205cf1 100644
+--- a/tests/test_edit.py
++++ b/tests/test_edit.py
+@@ -12,7 +12,6 @@ from ogy.ontology import Ontology, packaged
+ WORKFLOW = """\
+ # Why this exists: the owner, 2026-11-16.
+ says: A tool is lent.  # the one sentence
+-trigger: actor
+ start: ask
+ steps:
+   ask:
+diff --git a/tests/test_kindmap.py b/tests/test_kindmap.py
+index 3d2f9920..7d2e0a90 100644
+--- a/tests/test_kindmap.py
++++ b/tests/test_kindmap.py
+@@ -26,10 +26,10 @@ def test_the_map_is_one_line_per_kind_grouped_by_layer(ontology: Ontology) -> No
+     assert named == set(ontology.kinds)
+     assert [line for line in lines if not line.startswith(" ")][1:] == [
+         "product and software:", "product:", "software:", "constitution/ (fixed folder):", "rules:"]
+-    assert "  workflow: !says !trigger(actor|schedule|event|called) schedule->value event->transition !start->step" \
++    assert "  workflow: !says schedule->value event->transition !start->step" \
+         " realizes->capability by->>rule" in lines
+     assert "        effect[]: as above" in lines  # a part of several kinds is written out once
+-    assert "  workflow: a scheduled workflow names its schedule" in lines
++    assert "  attr: an attribute of type one names what it holds" in lines
+     assert "  case, choice, timeout: a row with an effect has an operation performing it" in lines
+     assert 50 <= len(lines) <= 80
+ 
+diff --git a/tests/test_requires.py b/tests/test_requires.py
+index df476b16..0550c9e8 100644
+--- a/tests/test_requires.py
++++ b/tests/test_requires.py
+@@ -22,7 +22,6 @@ attrs:
+ """
+ STEP = """\
+ says: S.
+-trigger: actor
+ start: ask
+ steps:
+   ask:
+@@ -46,14 +45,6 @@ def test_the_good_files_meet_every_requirement(kb: Make) -> None:
+     assert kb({**SERVED, "product/app/workflow/ask.yml": STEP}).findings() == set()
+ 
+ 
+-def test_a_trigger_value_needs_its_field(kb: Make) -> None:
+-    flow = STEP.replace("trigger: actor", "trigger: schedule")
+-    assert unmet(kb, {**SERVED, "product/app/workflow/ask.yml": flow}) == {"product/app/workflow/ask"}
+-    timed = flow.replace("trigger: schedule", "trigger: schedule\nschedule: product/app/value/every")
+-    values = {"product/app/values.yml": "- {id: every, says: Every day., is: 1, unit: day}\n"}
+-    assert unmet(kb, {**SERVED, **values, "product/app/workflow/ask.yml": timed}) == set()
+-
+-
+ def test_an_actor_step_keeps_one_choice_without_when(kb: Make) -> None:
+     both = STEP.replace("stay: {label: Stay,", "stay: {label: Stay, when: {text: never},")
+     assert unmet(kb, {**SERVED, "product/app/workflow/ask.yml": both}) == {"product/app/workflow/ask/step/ask"}
+diff --git a/tests/test_v5_check.py b/tests/test_v5_check.py
+index feca81c8..f3432a73 100644
+--- a/tests/test_v5_check.py
++++ b/tests/test_v5_check.py
+@@ -13,7 +13,7 @@ if TYPE_CHECKING:
+ type Make = Callable[[dict[str, str | None] | None], Kb]
+ 
+ VALUES = "- {id: fee, says: The fee., is: 2, unit: EUR}\n- {id: wait, says: The wait., is: 3, unit: days}\n"
+-CALLEE = ("says: Callee.\ntrigger: called\nstart: only\nsteps:\n  only:\n    cases:\n"
++CALLEE = ("says: Callee.\nstart: only\nsteps:\n  only:\n    cases:\n"
+           "      a: {order: 1, when: {text: x}, then: good}\n      otherwise: {then: bad}\n"
+           "ends:\n  good: {result: success, says: G.}\n  bad: {result: failure, says: B.}\n")
+ 
+@@ -64,7 +64,7 @@ def test_number_is_a_yaml_number_not_text(kb: Make) -> None:
+ 
+ 
+ def when(text: str, reads: str) -> dict[str, str | None]:
+-    flow = ("says: S.\ntrigger: actor\nstart: sys\nsteps:\n  sys:\n    cases:\n"
++    flow = ("says: S.\nstart: sys\nsteps:\n  sys:\n    cases:\n"
+             f"      go: {{order: 1, when: {{text: {text}, reads: {reads}}}, then: done}}\n"
+             "      otherwise: {then: done}\nends:\n  done: {result: success, says: D.}\n")
+     return {"product/app/workflow/sys.yml": flow}
+@@ -150,7 +150,7 @@ def test_requirement_applies_when_part_present(kb: Make) -> None:
+ 
+ 
+ def test_actor_step_with_one_timeout(kb: Make) -> None:
+-    flow = ("says: S.\ntrigger: actor\nstart: ask\nsteps:\n  ask:\n    actor: product/app/actor/member\n"
++    flow = ("says: S.\nstart: ask\nsteps:\n  ask:\n    actor: product/app/actor/member\n"
+             "    choices:\n      go: {label: Go, then: done}\n")
+     flow += "    timeout: {after: product/app/value/wait, then: done}\nends:\n  done: {result: success, says: D.}\n"
+     base = {"product/app/workflow/sign-in.yml": flow, "product/app/values.yml": VALUES}
+@@ -161,7 +161,7 @@ def test_actor_step_with_one_timeout(kb: Make) -> None:
+ 
+ 
+ def calling(covers: str) -> dict[str, str | None]:
+-    flow = ("says: C.\ntrigger: actor\nstart: call\nsteps:\n  call:\n    calls: product/app/workflow/callee\n    cases:\n"
++    flow = ("says: C.\nstart: call\nsteps:\n  call:\n    calls: product/app/workflow/callee\n    cases:\n"
+             f"      a: {{covers_ends: {covers}, then: done}}\nends:\n  done: {{result: success, says: D.}}\n")
+     return {"product/app/workflow/caller.yml": flow, "product/app/workflow/callee.yml": CALLEE}
+ 
+@@ -173,14 +173,20 @@ def test_calling_step_covers_every_callee_end(kb: Make) -> None:
+     assert found == {(Problem.UNCOVERED_END, "product/app/workflow/caller/step/call")}
+ 
+ 
+-def test_called_workflow_needs_a_caller(kb: Make) -> None:
+-    alone = kb({"product/app/workflow/callee.yml": CALLEE}).findings()
++def test_a_workflow_is_started_by_a_root_or_by_a_started_caller(kb: Make) -> None:
++    alone = kb({"product/app/workflow/callee.yml": CALLEE}).findings(started=True)
+     assert alone == {(Problem.ORPHAN, "product/app/workflow/callee")}
+-    assert kb(calling("[product/app/workflow/callee/end/good, product/app/workflow/callee/end/bad]")).findings() == set()
++    both = calling("[product/app/workflow/callee/end/good, product/app/workflow/callee/end/bad]")
++    assert kb(both).findings(started=True) == {(Problem.ORPHAN, "product/app/workflow/caller"),
++                                               (Problem.ORPHAN, "product/app/workflow/callee")}  # a caller nothing starts
++    caller = both["product/app/workflow/caller.yml"] or ""
++    timed = {**both, "product/app/values.yml": VALUES,
++             "product/app/workflow/caller.yml": caller.replace("says: C.\n", "says: C.\nschedule: product/app/value/fee\n")}
++    assert kb(timed).findings(started=True) == set()
+ 
+ 
+ def cases(first: str, second: str) -> dict[str, str | None]:
+-    flow = ("says: S.\ntrigger: actor\nstart: sys\nsteps:\n  sys:\n    cases:\n"
++    flow = ("says: S.\nstart: sys\nsteps:\n  sys:\n    cases:\n"
+             f"      a: {{{first}, when: {{text: a}}, then: done}}\n      b: {{{second}, when: {{text: b}}, then: done}}\n"
+             "      otherwise: {then: done}\nends:\n  done: {result: success, says: D.}\n")
+     return {"product/app/workflow/sys.yml": flow}
+@@ -195,14 +201,14 @@ def test_cases_are_ordered_by_data(kb: Make) -> None:
+ 
+ 
+ def test_unreachable_step_and_unreached_end(kb: Make) -> None:
+-    flow = ("says: S.\ntrigger: actor\nstart: a\nsteps:\n  a: {then: done}\n  lost: {then: done}\n"
++    flow = ("says: S.\nstart: a\nsteps:\n  a: {then: done}\n  lost: {then: done}\n"
+                            "ends:\n  done: {result: success, says: D.}\n  never: {result: failure, says: N.}\n")
+     found = kb({"product/app/workflow/w.yml": flow}).findings()
+     assert found == {(Problem.UNREACHABLE, "product/app/workflow/w/step/lost"), (Problem.END_UNREACHED, "product/app/workflow/w/end/never")}
+ 
+ 
+ def test_guard_else_reaches_an_end(kb: Make) -> None:
+-    flow = ("says: S.\ntrigger: actor\nstart: a\nsteps:\n  a: {then: done}\nends:\n  done: {result: success, says: D.}\n"
++    flow = ("says: S.\nstart: a\nsteps:\n  a: {then: done}\nends:\n  done: {result: success, says: D.}\n"
+             "  denied: {result: failure, says: N.}\n")
+     guard = "says: Allowed.\n\"on\": product/app/workflow/w/step/a\nwhen: {text: ok}\nelse: product/app/workflow/w/end/denied\n"
+     assert kb({"product/app/workflow/w.yml": flow, "product/app/guard/g.yml": guard}).findings() == set()
+diff --git a/tests/test_v5_layout.py b/tests/test_v5_layout.py
+index a10cd1b4..0952731e 100644
+--- a/tests/test_v5_layout.py
++++ b/tests/test_v5_layout.py
+@@ -120,7 +120,6 @@ def test_locate_is_pure(ontology: Ontology) -> None:
+ 
+ SIGN_IN_CHANGED = """\
+ says: A member is signed in.
+-trigger: actor
+ start: ask
+ steps:
+   ask:

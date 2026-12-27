@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "summary": "The change does what the ticket and claim state: a gate is green only with an ok summary, no failed step and exit 0, and the report names a non-zero exit after an otherwise clean summary. Both callers (executors.py, app.py) get the new behaviour through verify(); no tests were weakened. Nothing was executed, so the claim that all 7 tests pass was not checked by running them.",
+  "findings": []
+}

@@ -1,0 +1,345 @@
+diff --git a/src/ogy/adapters/cli_check.py b/src/ogy/adapters/cli_check.py
+index 49f888be..ed407532 100644
+--- a/src/ogy/adapters/cli_check.py
++++ b/src/ogy/adapters/cli_check.py
+@@ -17,6 +17,7 @@ from ogy.check.readiness import Readiness, unbuilt_checks
+ from ogy.check.work import computed_work
+ from ogy.effective.links import Finding
+ from ogy.entries.rules import Rule
++from ogy.review.review_history import changed_cards
+ lazy from ogy.storage.snapshot import Snapshot
+ lazy from ogy.storage.storage import StorageBaseline
+ 
+@@ -61,7 +62,7 @@ def body(out: Out, snapshot: Snapshot, ready: str | None, since: str | None = No
+         return 3
+     if since:
+         out.write(f"backlog since {since}: {backlog} older findings (not shown)\n")
+-    out.write(computed_work(snapshot, findings).render(snapshot))
++    out.write(computed_work(snapshot, findings, changed_cards(snapshot)).render(snapshot))
+     return 1 if since and any(finding.variant.blocking for finding in findings) else 0
+ 
+ 
+diff --git a/src/ogy/check/reason_changes.py b/src/ogy/check/reason_changes.py
+new file mode 100644
+index 00000000..bbc27caa
+--- /dev/null
++++ b/src/ogy/check/reason_changes.py
+@@ -0,0 +1,61 @@
++"""Answered decisions whose reason was since answered differently (decision reason-changed-is-work): computed, nothing stored."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import datetime
++from typing import TYPE_CHECKING
++
++from ogy.effective.candidates import reviewed_history
++
++if TYPE_CHECKING:
++    from ogy.entries.model import EffectiveAnswer
++    from ogy.storage.snapshot import Snapshot
++
++
++@dataclass(frozen=True)
++class ReasonChange:
++    decision: str
++    cited: str
++    was: str
++    now: str
++
++
++@dataclass(frozen=True, order=True)
++class Answered:
++    at: datetime
++    id: str
++    option: str
++
++
++def answered(snapshot: Snapshot) -> dict[str, list[Answered]]:
++    """Each decision's unconditional answers, oldest first."""
++    found: dict[str, list[Answered]] = {}
++    for answer in reviewed_history(snapshot):
++        event = snapshot.history.events.get(answer.id)
++        if event is not None and answer.effective:
++            record = Answered(datetime.fromisoformat(event.text("at")), answer.id, answer.option.text("id"))
++            found.setdefault(answer.decision, []).append(record)
++    return {decision: sorted(records) for decision, records in found.items()}
++
++
++def reason_changes(snapshot: Snapshot, answers: tuple[EffectiveAnswer, ...]) -> list[ReasonChange]:
++    """A decision cites a decision in `because`, and that one now holds another option than when the citer was last answered.
++
++    One not yet answered at that time is compared with its first answer. Only direct citations count."""
++    history = answered(snapshot)
++    effective = {answer.id for answer in answers}
++    current = {decision: [item for item in records if item.id in effective] for decision, records in history.items()}
++    changes = []
++    for decision, mine in sorted(current.items()):
++        if not mine or decision not in snapshot.entries:
++            continue
++        since = mine[-1].at
++        for cited in sorted(set(snapshot.entries[decision].strings("because")) - {decision}):
++            theirs = current.get(cited)
++            if not theirs:
++                continue
++            was = next((item for item in reversed(history[cited]) if item.at <= since), history[cited][0]).option
++            if theirs[-1].option != was:
++                changes.append(ReasonChange(decision, cited, was, theirs[-1].option))
++    return changes
+diff --git a/src/ogy/check/work.py b/src/ogy/check/work.py
+index 5d7dbb6b..1593310f 100644
+--- a/src/ogy/check/work.py
++++ b/src/ogy/check/work.py
+@@ -7,6 +7,7 @@ from enum import StrEnum
+ from typing import TYPE_CHECKING
+ 
+ from ogy.check.approvals import current_content, matches
++from ogy.check.reason_changes import reason_changes
+ from ogy.effective.agreement import subject_agreement
+ from ogy.effective.assignments import duplicate_answer_ids, effective_answers, effective_snapshot, pending_answers, prescriptions
+ from ogy.effective.candidates import proposal_options
+@@ -35,6 +36,7 @@ class WorkItem:
+     labels: tuple[Status, ...]
+     finding: Finding | None = None
+     scope: str = ""
++    note: str = ""
+ 
+     @property
+     def headline(self) -> Status | None:
+@@ -48,7 +50,8 @@ class WorkItem:
+         action = f" | {party}: {self.finding.next_action}" if self.finding else ""
+         detail = f" | {self.finding.variant.value} {self.finding.field_path}" if self.finding else ""
+         agreed = subject_agreement(snapshot, self.subject) if snapshot is not None else ""
+-        return f"{self.subject}: {labels or 'separate claim'}{detail}{action}{agreed}"
++        note = f" | {self.note}" if self.note else ""
++        return f"{self.subject}: {labels or 'separate claim'}{detail}{action}{note}{agreed}"
+ 
+ 
+ @dataclass(frozen=True)
+@@ -152,10 +155,28 @@ def decision_work(snapshot: Snapshot, answers: tuple[EffectiveAnswer, ...]) -> l
+     return items
+ 
+ 
+-def settled_work(snapshot: Snapshot, answers: tuple[EffectiveAnswer, ...], findings: list[Finding], deferred: set[str]) -> list[WorkItem]:
++def asked_again(snapshot: Snapshot, answers: tuple[EffectiveAnswer, ...], reopened: tuple[str, ...]) -> list[WorkItem]:
++    """Answered decisions to ask again: each changed reason, and each card review reopened over its recorded answer."""
++    items = [
++        WorkItem(
++            f"{change.decision}#reason-changed/{change.cited}",
++            (Status.TO_ASK,),
++            note=f"owner: {change.cited} is now {change.now}, was {change.was}; `ogy review` this card (--cards), then answer",
++        )
++        for change in reason_changes(snapshot, answers)
++    ]
++    items.extend(WorkItem(f"{decision}#reopened", (Status.TO_ASK,), note="owner: `ogy review` shows why") for decision in reopened)
++    return items
++
++
++def settled_work(
++    snapshot: Snapshot, answers: tuple[EffectiveAnswer, ...], findings: list[Finding], deferred: set[str], unsettled: set[str]
++) -> list[WorkItem]:
+     items = []
+     prescribed = prescriptions(snapshot)
+     for answer in answers:
++        if answer.decision in unsettled:
++            continue
+         fields = [item for item in prescribed if item.answer == answer.id]
+         if not fields and answer.option.sets():
+             continue
+@@ -178,14 +199,19 @@ def settled_work(snapshot: Snapshot, answers: tuple[EffectiveAnswer, ...], findi
+     return items
+ 
+ 
+-def computed_work(snapshot: Snapshot, findings: list[Finding]) -> WorkReport:
+-    """Classify one check result and effective decision facts, without adding findings."""
++def computed_work(snapshot: Snapshot, findings: list[Finding], reopened: tuple[str, ...] = ()) -> WorkReport:
++    """Classify one check result and effective decision facts, without adding findings.
++
++    `reopened` is review's own computation (`changed_cards`), which this layer cannot run: such a card is not settled."""
+     # Duplicate ids already have an integrity finding; their effective view is undefined.
+     if duplicate_answer_ids(snapshot.answers or ()):
+         return WorkReport(tuple(WorkItem(f.subject, (), f) for f in findings))
+     answers = effective_answers(snapshot)
+     deferred = {target for answer in answers for target in answer.option.strings("defers")}
+     decisions = decision_work(snapshot, answers)
++    again = asked_again(snapshot, answers, reopened)
++    unsettled = {item.subject.partition("#")[0] for item in again}
++    decisions += again
+     items = []
+     for finding in findings:
+         labels = set()
+@@ -205,7 +231,7 @@ def computed_work(snapshot: Snapshot, findings: list[Finding]) -> WorkReport:
+         else item
+         for item in decisions
+     )
+-    items.extend(settled_work(snapshot, answers, findings, deferred))
++    items.extend(settled_work(snapshot, answers, findings, deferred, unsettled))
+     named = {item.subject for item in items if Status.PARKED in item.labels}
+     items.extend(WorkItem(target, (Status.PARKED,)) for target in sorted(deferred) if not any(names_work(target, name) for name in named))
+     return WorkReport(tuple(items))
+diff --git a/src/ogy/review/review_history.py b/src/ogy/review/review_history.py
+index 78f0270e..62d92aed 100644
+--- a/src/ogy/review/review_history.py
++++ b/src/ogy/review/review_history.py
+@@ -52,8 +52,13 @@ def review_base(snapshot: Snapshot) -> ReviewBase:
+ def review_changes(snapshot: Snapshot, address: str, base: ReviewBase | None = None) -> tuple[str, ...]:
+     """Explain reopened meaning using current work, reviewed choices and receipt baselines."""
+     base = base or review_base(snapshot)
++    return tuple(sorted({*base.reasons.get(address, ()), *recorded_changes(snapshot, address, base)}))
++
++
++def recorded_changes(snapshot: Snapshot, address: str, base: ReviewBase) -> set[str]:
++    """Why the recorded answers no longer hold, apart from the decision's own work rows."""
+     answers, active = base.answers, base.active
+-    reasons = set(base.reasons.get(address, ()))
++    reasons: set[str] = set()
+     for answer in answers:
+         if answer.decision == address:
+             reasons.update(answer_changes(snapshot, active, answer))
+@@ -62,7 +67,14 @@ def review_changes(snapshot: Snapshot, address: str, base: ReviewBase | None = N
+             present, candidate_value = current_content(snapshot, item.target, item.path)
+             location = item.target + ("." + ".".join(item.path) if item.path else "")
+             reasons.add(f"{location}: recorded {exact(item.value)}; candidate {exact(candidate_value) if present else 'absent'}")
+-    return tuple(sorted(reasons))
++    return reasons
++
++
++def changed_cards(snapshot: Snapshot) -> tuple[str, ...]:
++    """The answered cards of the review selection that are open because their recorded answer no longer holds."""
++    base = review_base(snapshot)
++    answered = sorted({answer.decision for answer in base.answers} & snapshot.entries.keys())
++    return tuple(address for address in answered if recorded_changes(snapshot, address, base))
+ 
+ 
+ def answer_changes(snapshot: Snapshot, active: Snapshot, answer: EffectiveAnswer) -> set[str]:
+diff --git a/tests/check/test_v3_reason_changes.py b/tests/check/test_v3_reason_changes.py
+new file mode 100644
+index 00000000..70c154e1
+--- /dev/null
++++ b/tests/check/test_v3_reason_changes.py
+@@ -0,0 +1,125 @@
++"""A decision whose reason changed is work again, read through `ogy check` (decision reason-changed-is-work)."""
++
++import re
++
++import pytest
++from tests.review.test_v3_receipts import persist_snapshot, shop
++from tests.v3_records import command_answer
++
++from ogy.adapters.cli import run
++from ogy.entries.model import Record, Value
++from ogy.review.review_cards import review_cards
++from ogy.storage.snapshot import load
++
++
++@pytest.fixture
++def base(tmp_path):
++    """`cause` is cited by `citer`, `citer` by `second`; `reader` uses the parameter `cause` sets."""
++    snapshot = shop()
++    del snapshot.entries["decision/policy"]
++    snapshot.add(Record({"kind": "area", "id": "shop", "area": "shop", "says": "Shop."}))
++    snapshot.add(Record({"kind": "pain", "id": "slow", "area": "shop", "says": "Holds run long.", "wanted": "Short holds."}))
++    snapshot.entries["parameter/hold"].write("because", ["pain/slow"])
++    holds: list[Value] = [{"id": key, "sets": {"parameter/hold": {"value": value}}} for key, value in (("five", 5), ("three", 3))]
++    decisions: dict[str, dict[str, Value]] = {
++        "cause": {"because": ["pain/slow"], "options": holds},
++        "citer": {"because": ["decision/cause"], "options": [{"id": "keep"}, {"id": "drop"}]},
++        "second": {"because": ["decision/citer"], "options": [{"id": "yes"}]},
++        "reader": {"because": ["pain/slow"], "uses": ["parameter/hold"], "options": [{"id": "yes"}]},
++    }
++    for name, fields in decisions.items():
++        snapshot.add(Record({"kind": "decision", "id": name, "area": "shop", "says": f"Question {name}?", **fields}))
++    root = tmp_path / "entries"
++    persist_snapshot(root, snapshot)
++    return root
++
++
++def answer(root, capsys, *choices):
++    for choice in choices:
++        name, option = choice.split("=")
++        assert command_answer(root, f"decision/{name}", option) == 0, capsys.readouterr()
++
++
++def checked(root, capsys):
++    capsys.readouterr()
++    assert run(["check", str(root)]) == 0
++    return capsys.readouterr().out
++
++
++def rows(out):
++    return set(re.findall(r"^decision/(\w+)#reason-changed/decision/(\w+): to ask", out, re.MULTILINE))
++
++
++def settled(out):
++    return set(re.findall(r"^decision/(\w+)#effective/\S+: settled", out, re.MULTILINE))
++
++
++def test_a_changed_reason_lists_the_direct_citer_until_it_flips_back(base, capsys):
++    answer(base, capsys, "cause=five", "citer=keep", "second=yes")
++    assert not rows(checked(base, capsys))
++
++    answer(base, capsys, "cause=three")
++    out = checked(base, capsys)
++    assert run(["review", str(base)]) == 0
++    assert "decision/citer" not in capsys.readouterr().out  # a work item, not a card: `because` reopens nothing
++    assert rows(out) == {("citer", "cause")}
++    assert "decision/cause is now three, was five" in out
++    assert settled(out) == {"cause", "second"}
++
++    answer(base, capsys, "cause=five")
++    out = checked(base, capsys)
++    assert not rows(out)
++    assert settled(out) == {"cause", "citer", "second"}
++
++
++@pytest.mark.parametrize("again", ["keep", "drop"])
++def test_answering_or_confirming_the_citer_clears_the_row(base, capsys, again):
++    answer(base, capsys, "cause=five", "citer=keep", "cause=three", f"citer={again}")
++
++    assert not rows(checked(base, capsys))
++
++
++def test_confirming_the_cited_decision_is_no_change(base, capsys):
++    answer(base, capsys, "cause=five", "citer=keep", "cause=five")
++
++    assert not rows(checked(base, capsys))
++
++
++@pytest.mark.parametrize(
++    ("choices", "expected"),
++    [
++        (("citer=keep",), set()),  # the cited decision was never answered
++        (("citer=keep", "cause=five"), set()),  # its first answer is not "another option"
++        (("citer=keep", "cause=five", "cause=three"), {("citer", "cause")}),
++        (("citer=keep", "cause=five", "cause=three", "cause=five"), set()),
++    ],
++)
++def test_a_reason_answered_only_after_its_citer_is_compared_with_its_first_answer(base, capsys, choices, expected):
++    answer(base, capsys, *choices)
++
++    assert rows(checked(base, capsys)) == expected
++
++
++def test_a_conditional_answer_to_the_cited_decision_is_no_change(base, capsys):
++    answer(base, capsys, "cause=five", "citer=keep")
++    seen = review_cards(load(base), ["decision/cause"]).fingerprint
++
++    conditional = ["answer", str(base), "decision/cause", "three", "--pending", "--seen", seen]
++    assert run([*conditional, "--said", "If it holds.", "--by", "owner"]) == 0
++
++    assert not rows(checked(base, capsys))
++
++
++def test_check_does_not_call_settled_a_card_review_reopened(base, capsys):
++    answer(base, capsys, "cause=five", "reader=yes")
++    assert "reader" in settled(checked(base, capsys))
++
++    answer(base, capsys, "cause=three")
++    out = checked(base, capsys)
++    assert run(["review", str(base)]) == 0
++    assert "decision/reader" in capsys.readouterr().out
++    assert "reader" not in settled(out)
++    assert "decision/reader#reopened: to ask" in out
++
++    answer(base, capsys, "cause=five")
++    assert "reader" in settled(checked(base, capsys))

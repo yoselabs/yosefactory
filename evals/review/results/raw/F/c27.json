@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The area page and the tile counts now follow the groups declared in ontology.yml (declared order, count and 'says' in the heading, one list per kind with entries, area left out, per-kind fallback when no groups are declared), as the ticket asks. Two minor points: the new test's order assertion cannot fail, and kinds in no declared group disappear from the page.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_view.py",
+      "line": 36,
+      "what": "The claim says a test for the group order was added, but the order assertion is a tautology. `shown` is built by filtering `groups` in declared order, so `shown == sorted(shown, key=groups.index)` is always true whatever order the headings have in the page. If view.sections() reversed or shuffled the groups, this test would still pass; only `shown` being non-empty and the `<h4>workflow</h4>` / no 'Workflows' checks can fail. The position of each heading in the page (e.g. page.index of each `<h3>group <small>` within one area section) is never compared. The no-groups fallback and the tile order have no test either.",
+      "evidence": "tests/test_view.py lines 33-38: `shown = [group for group in groups if f\"<h3>{group} <small>\" in page]` then `assert shown and shown == sorted(shown, key=groups.index)`; a list filtered from `groups` is already in groups.index order."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/view.py",
+      "line": 22,
+      "what": "When the ontology declares groups, sections() returns only the kinds named in a group. A standalone kind that is in no group (which declared.py allows on purpose: group_problems' docstring says a kind file added or renamed needs no edit of ontology.yml, and kindmap._groups prints such kinds under 'in no group') has its entries silently left off the area page and out of the tile counts. The shipped ontology groups every kind, so this needs a custom or freshly extended ontology to show; the ticket does not say what should happen.",
+      "evidence": "src/ogy/view.py sections(): the groups branch iterates only `groups.items()` with no use of declared.ungrouped(); compare src/ogy/kindmap.py _groups(), which appends `(\"in no group\", ...)` from ungrouped(). area() and render()'s `order` both come only from sections()."
+    }
+  ]
+}

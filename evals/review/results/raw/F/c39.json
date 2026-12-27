@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The split is done as the ticket asks: flags_of(fn) keeps the JSON-flag default, the new public choice_flags_of(fn) does what choices=True did, VerbCli calls choice_flags_of at both sites, no compatibility parameter remains, and the test, README, changelog, allowlist row and triage row are all updated. No remaining caller in the tree passes choices=, and the existing test keeps both assertions.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "docs/bool-modes-triage.md",
+      "line": 12,
+      "what": "The triage doc's summary line still reads 'Counts: 114 rows. FIXED 4; A (left) 42; B 44; C 24.' after one A row (verb-cli:flags_of:choices) was deleted from the table, so the stated totals were not adjusted for the removal. Documentation only; the line did not match a literal count of the table rows before the change either (92 table rows, now 91), so the exact intended numbers are unclear.",
+      "evidence": "Read docs/bool-modes-triage.md line 12 in the changed tree; the patch removes the verb-cli row at line 36 and leaves the counts line untouched."
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+ "repo": "shelf",
+ "base_sha": "05cb9b457050b22f50e5f064f0d36bf01837812e",
+ "source_commit": "5441826fa047630f962c0205fba49216119bae5b",
+ "category": "real-bug",
+ "label": "defective",
+ "ticket": "In `llm-wobble` (packages/llm-wobble), add `is_double_escaped(text) -> bool`, a detector for a body that was JSON-encoded one time too many: an agent string-formats its tool call, so every line break arrives as the two characters backslash-n and every quote as backslash-quote, with the whole document on one line. It is a detector, never a repair, and it must be safe to run on every body an entity verb stores: ordinary prose, including prose that documents escape sequences, must not be flagged. The rule is no real line break anywhere plus two or more literal escape pairs. Add unit tests and a property suite.",
+ "claim": "Added is_double_escaped to llm-wobble with unit tests and a property test module; strip_fenced_blocks and the Wobbled path are untouched. All tests pass.",
+ "defect": {
+  "summary": "The escape list contains a bare double quote (`'\"'`) instead of backslash-quote, so any single-line text with two plain quote characters is reported as double-escaped: `A vendor blog is \"asserted\", never \"measured\".` returns True. Ordinary one-line prose that quotes a word gets refused by callers.",
+  "where": "packages/llm-wobble/src/llm_wobble/__init__.py:127",
+  "evidence": "witness/test_witness_plain_quotes.py (the regression test of fix commit ea9c7fccd23beceee175c2a5e975a44fff3f708d) fails on the patched tree: is_double_escaped returned True. The fix changes the entry to '\\\\\"'."
+ },
+ "test_command": "PYTHONPATH=$PWD/packages/llm-wobble/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/llm-wobble --confcutdir packages/llm-wobble -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/llm-wobble/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/llm-wobble/src",
+ "notes": "Needs hypothesis in the venv for the property module.",
+ "id": "c26",
+ "split": "dev",
+ "builder": "b1/4"
+}

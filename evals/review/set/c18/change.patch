@@ -1,0 +1,218 @@
+diff --git a/src/ogy/events/history.py b/src/ogy/events/history.py
+index 1c571508..557d751a 100644
+--- a/src/ogy/events/history.py
++++ b/src/ogy/events/history.py
+@@ -16,7 +16,7 @@ from ogy.entries.identities import collision_key, validate_identity
+ from ogy.entries.model import Record, Value, record_data, same_literal, validate_entry
+ from ogy.entries.qualified_ids import entry_keys, part_address, retired_keys
+ from ogy.events.base_validation import validate_bases
+-from ogy.events.history_chain import validate_chains
++from ogy.events.history_chain import loose_observations, validate_chains
+ from ogy.events.history_events import content_key, read_event, references, require
+ from ogy.events.history_keys import HISTORY_GROUPS
+ from ogy.events.history_moves import followed, rewritten_content
+@@ -284,8 +284,10 @@ def validate_history(history: History, entries: dict[str, Record], *, forks: dic
+ 
+ 
+ def validate_order(index: HistoryIndex, closure: dict[str, set[str]], forks: dict[str, tuple[str, ...]] | None) -> None:
++    events = {key: indexed.record for key, indexed in index.events.items()}
+     for target, participants in sorted(index.participants.items()):
+-        for left, right in combinations(sorted(participants), 2):
++        loose = loose_observations(events, target)
++        for left, right in combinations(sorted(participants - loose), 2):
+             if right not in closure[left] and left not in closure[right]:
+                 require(forks is not None, f"history conflict: fork for {target}: {left} and {right} need explicit supersession")
+                 if forks is not None:
+diff --git a/src/ogy/events/history_chain.py b/src/ogy/events/history_chain.py
+index bc5005d1..eb429b1c 100644
+--- a/src/ogy/events/history_chain.py
++++ b/src/ogy/events/history_chain.py
+@@ -25,22 +25,51 @@ def chain_parents(events: Mapping[str, Record], event: Record, target: str) -> l
+     return parents
+ 
+ 
++def observation(event: Record, target: str) -> bool:
++    """An event that restates the target without changing it (a confirmation or a pending answer) adds no content."""
++    before, after = event.child("before").value(target), event.child("after").value(target)
++    return isinstance(before, str) and before == after
++
++
+ def chain_shape(events: Mapping[str, Record], target: str) -> tuple[dict[str, Record], set[str], set[str], set[str]]:
+-    nodes = {key: event for key, event in events.items() if target in event.child("base").data}
++    """Chain members, roots, tips and competing siblings; an observation that nothing follows hangs off the chain without forking it."""
++    based = {key: event for key, event in events.items() if target in event.child("base").data}
++    parents = {key: chain_parents(events, event, target) for key, event in based.items()}
++    for key, edges in parents.items():
++        require(len(edges) <= 1, f"history conflict: fork for {target}: multiple predecessors in {key}")
++    followed = {parent for edges in parents.values() for parent in edges}
++    hanging = {key for key, event in based.items() if parents[key] and key not in followed and observation(event, target)}
++    nodes = {key: event for key, event in based.items() if key not in hanging}
+     successors: dict[str, set[str]] = {}
+     roots = set()
+-    for key, event in nodes.items():
+-        parents = chain_parents(events, event, target)
+-        require(len(parents) <= 1, f"history conflict: fork for {target}: multiple predecessors in {key}")
+-        if not parents:
++    for key in nodes:
++        if not parents[key]:
+             roots.add(key)
+-        for parent in parents:
++        for parent in parents[key]:
+             require(parent in nodes and parent != key, f"invalid follows reference {parent} for {target}")
+             successors.setdefault(parent, set()).add(key)
+     competing = {key for children in successors.values() if len(children) > 1 for key in children}
+     return nodes, roots, nodes.keys() - successors.keys(), competing
+ 
+ 
++def loose_observations(events: Mapping[str, Record], target: str) -> set[str]:
++    """Observations written beside the chain, not in it: unordered with the rest by design, never a competing successor.
++
++    One that hangs off the chain as a leaf is based; one written before the first base saw the state the root started from."""
++    nodes, roots, _, _ = chain_shape(events, target)
++    hanging = {key for key, event in events.items() if target in event.child("base").data and key not in nodes}
++    started = {events[key].child("before").value(target) for key in roots}
++    unbased = {
++        key
++        for key, event in events.items()
++        if target in event.child("before").data
++        and target not in event.child("base").data
++        and observation(event, target)
++        and event.child("before").value(target) in started
++    }
++    return hanging | unbased
++
++
+ def head(events: Mapping[str, Record], target: str) -> tuple[str, Value] | None:
+     nodes, roots, heads, competing = chain_shape(events, target)
+     if not nodes:
+@@ -72,6 +101,7 @@ def validate_chains(events: Mapping[str, Record], closure: dict[str, set[str]],
+             if competing:
+                 forks[target] = tuple(sorted({*forks.get(target, ()), *competing}))
+         roots = [key for key, event in events.items() if target in event.child("base").data and not chain_parents(events, event, target)]
++        loose = loose_observations(events, target)
+         for key, event in events.items():
+-            if target in event.child("before").data and target not in event.child("base").data:
++            if key not in loose and target in event.child("before").data and target not in event.child("base").data:
+                 require(all(root in closure[key] for root in roots), f"based target {target} is missing its base in {key}")
+diff --git a/src/ogy/storage/snapshot.py b/src/ogy/storage/snapshot.py
+index ee10d52f..78774422 100644
+--- a/src/ogy/storage/snapshot.py
++++ b/src/ogy/storage/snapshot.py
+@@ -247,6 +247,7 @@ def load_locked(
+         snapshot.history = history
+         snapshot.reserved_ids, snapshot.reserved_parts = reserved, parts
+     except (OSError, UnicodeError, ValueError, any_yaml.YAMLError) as error:
++        snapshot.forks.clear()  # forks name events of a history that was not kept
+         snapshot.errors.append(LoadError("history", str(error)))
+     return snapshot
+ 
+diff --git a/tests/events/test_v3_base_chain.py b/tests/events/test_v3_base_chain.py
+index 12d31fef..8428bc0a 100644
+--- a/tests/events/test_v3_base_chain.py
++++ b/tests/events/test_v3_base_chain.py
+@@ -188,9 +188,9 @@ def test_pending_omit_follows_head_without_changing_base(tmp_path):
+     assert result.can_save, result.findings
+     loaded = load(root)
+     current, value = stored(root)
+-    event = loaded.history.events[current]
+-    assert current != previous and same_literal(value, base)
+-    assert event.text("condition") == "pending"
++    # The observation hangs off the head instead of becoming it, so a concurrent edit of the head does not fork.
++    assert current == previous and same_literal(value, base)
++    (event,) = (e for e in loaded.history.events.values() if e.text("condition") == "pending")
+     follows = event.value("follows")
+     assert isinstance(follows, list) and {"event": previous, "target": TARGET} in follows
+ 
+diff --git a/tests/events/test_v3_concurrent_observers.py b/tests/events/test_v3_concurrent_observers.py
+new file mode 100644
+index 00000000..c76640ab
+--- /dev/null
++++ b/tests/events/test_v3_concurrent_observers.py
+@@ -0,0 +1,87 @@
++"""Concurrent observations and independent edits merge without a fork (ogy-8pdmr, ogy-nkhbg)."""
++
++from shutil import copytree
++
++import any_yaml
++from tests.events.test_v3_base_evidence import seed
++from tests.events.test_v3_forks import merged_fork
++from tests.write.test_v3_switches import choose
++from tests.write.test_v3_switches_chain import patch
++from tests.write.test_v3_switches_oracle import TARGET, ask
++
++from ogy.entries.model import record_data
++from ogy.review.review_output import show_review
++from ogy.storage.snapshot import load
++
++
++def merge(root, session):
++    copytree(session / "history", root / "history", dirs_exist_ok=True)
++    return load(root)
++
++
++def test_pending_observation_beside_an_independent_put_merges_readable(tmp_path):
++    root, session = tmp_path / "entries", tmp_path / "session" / "entries"
++    seed(root, {})
++    copytree(root, session)
++    assert ask(session, "apply", pending=True).can_save
++    patch(root, TARGET, {"avoid": ["beast"]})
++    snapshot = merge(root, session)
++    assert not snapshot.errors, snapshot.errors
++    assert choose(root, "apply").can_save
++    assert not load(root).errors
++
++
++def test_pending_observation_beside_an_activation_merges_readable(tmp_path):
++    root, session = tmp_path / "entries", tmp_path / "session" / "entries"
++    seed(root, {})
++    copytree(root, session)
++    assert ask(session, "apply", pending=True).can_save
++    assert choose(root, "apply").can_save
++    snapshot = merge(root, session)
++    assert not snapshot.errors, snapshot.errors
++    # Two answers to one unanswered decision are a real fork; the target they both set is not.
++    assert set(snapshot.forks) <= {"decision/policy"}
++
++
++def test_confirmation_beside_an_edit_of_the_target_does_not_fork(tmp_path):
++    root, session = tmp_path / "entries", tmp_path / "session" / "entries"
++    seed(root, {})
++    patch(root, TARGET, {"avoid": ["first"]})
++    assert choose(root, "apply").can_save
++    copytree(root, session)
++    assert choose(session, "apply").can_save
++    patch(root, TARGET, {"avoid": ["second"]})
++    snapshot = merge(root, session)
++    assert not snapshot.errors, snapshot.errors
++    assert not snapshot.forks
++    assert snapshot.entries[TARGET].value("avoid") == ["second"]
++    confirmations = [event for event in snapshot.history.events.values() if event.text("operation") == "answer"]
++    assert len(confirmations) == 2
++    assert choose(root, "omit").can_save
++    assert not load(root).forks
++
++
++def test_pending_observation_beside_an_edit_of_the_target_does_not_fork(tmp_path):
++    root, session = tmp_path / "entries", tmp_path / "session" / "entries"
++    seed(root, {})
++    patch(root, TARGET, {"avoid": ["first"]})
++    assert choose(root, "apply").can_save
++    copytree(root, session)
++    assert ask(session, "omit", pending=True).can_save
++    patch(root, TARGET, {"avoid": ["second"]})
++    snapshot = merge(root, session)
++    assert not snapshot.errors, snapshot.errors
++    assert not snapshot.forks
++
++
++def test_a_fork_beside_a_hard_history_error_keeps_no_forks(tmp_path):
++    root = merged_fork(tmp_path, "successors")
++    key, event = next((key, event) for key, event in load(root).history.events.items() if event.records("follows"))
++    data = record_data(event)
++    data.pop("base")
++    data.pop("follows")
++    any_yaml.replace(root / f"history/events/{key}.yml", data)
++    snapshot = load(root)
++    assert any("missing its base" in error.text for error in snapshot.errors)
++    assert not snapshot.forks
++    assert "fork" not in str(show_review(snapshot, TARGET))

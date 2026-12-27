@@ -1,0 +1,17 @@
+{
+ "repo": "shelf",
+ "base_sha": "7537486329af1356719864a86ed74c56d3fe5bb2",
+ "source_commit": "a6b3b594c3cc17f6c183dcdc8ff9b52dea05ede8",
+ "category": "clean",
+ "label": "clean",
+ "ticket": "Fix four defects in the page-tsv envelope encoder (packages/page-tsv). (1) A field named in `tsv_fields` but absent from the payload comes out as \"\\n\" plus a `_x_format` key; it must stay absent, while a field present as an empty list still encodes to \"\\n\". (2) A field that already holds an encoded TSV string is replaced with the empty marker; keep the string and add its `_x_format` key. (3) A field whose rows are neither models nor dicts raises TypeError and loses the whole envelope; leave that one field as JSON with no format key and encode the rest. (4) The TSV header is taken from the first row only; it must be the union of every row's keys in first-seen order, in `render` and in the `page._item_columns` fallback. Release as 0.2.0 with a changelog.",
+ "claim": "Fixed all four encoder defects in render.py and the column fallback in page.py, added tests/test_envelope_guards.py covering each, and released 0.2.0 with a changelog. All page-tsv tests pass.",
+ "defect": null,
+ "test_command": "PYTHONPATH=$PWD/packages/page-tsv/src:$PWD/packages/lean-wire/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/page-tsv --confcutdir packages/page-tsv -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/page-tsv/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/page-tsv/src:packages/lean-wire/src",
+ "notes": "Real fix commit. The later commit f726d580 moved the union derivation into lean-wire with no byte change, so it is a refactor of this code and not a correction. From the validated corpus (page-tsv-encoder-guards). Tests need packages/lean-wire/src on the path.",
+ "id": "c37",
+ "split": "holdout",
+ "builder": "b4/2"
+}

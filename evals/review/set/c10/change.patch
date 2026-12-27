@@ -1,0 +1,439 @@
+diff --git a/packages/any-markdown/src/any_markdown/__init__.py b/packages/any-markdown/src/any_markdown/__init__.py
+new file mode 100644
+index 00000000..37fba273
+--- /dev/null
++++ b/packages/any-markdown/src/any_markdown/__init__.py
+@@ -0,0 +1,214 @@
++"""Read the links out of a markdown document without re-deriving where its code is.
++
++``[[anchor|name]]`` wikilinks (MediaWiki's spelling, Obsidian's popularization) are not
++CommonMark, so no markdown library extracts them — but deciding which of them are *real*
++requires the whole CommonMark block grammar, because a wikilink inside a code block or a
++code span is someone writing *about* the syntax, not linking. That split is why apps
++hand-roll this: the grammar is one regex, and the part that must be correct is the part a
++library already does.
++
++So the block scan is delegated to ``markdown-it-py`` (fenced blocks, indented blocks, HTML
++blocks — including the cases a regex gets wrong: a four-space block, a short closing fence,
++an indented continuation inside a list that only *looks* like code), and inline code spans
++are found by scanning the regions the parser left as prose.
++
++    doc = Markdown.from_path(note)      # body read on first use, then kept
++    for link in doc.wikilinks:          # code-span examples never appear here
++        resolve(link.anchor)
++    doc.replace_wikilinks(retitle).text  # same exclusion on the way out
++"""
++
++from __future__ import annotations
++
++import re
++from dataclasses import dataclass
++from functools import cached_property
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++
++from markdown_it import MarkdownIt
++
++if TYPE_CHECKING:
++    from collections.abc import Callable, Sequence
++
++WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]*))?\]\]")
++"""The ``[[anchor|name]]`` grammar. Exposed because a caller sometimes holds one
++authored value rather than a document — see :func:`parse_one` and :func:`anchor_of`,
++which are usually what that caller wants instead."""
++
++_INLINE_CODE_RE = re.compile(r"(`+)(?:.|\n)*?\1")
++_BLOCK_CODE_TOKENS = frozenset({"code_block", "fence", "html_block"})
++
++
++@dataclass(frozen=True, slots=True)
++class WikiLink:
++    """One ``[[anchor|name]]`` occurrence, with where it was found.
++
++    ``anchor`` is what resolves (stripped); ``name`` is the optional display half and is
++    ``None`` when the link was written without one — absent and empty are different, since
++    ``[[a|]]`` is an authored empty name. ``span`` indexes the document text, so a caller
++    can report a position or splice without searching for the link again.
++    """
++
++    anchor: str
++    name: str | None
++    span: tuple[int, int]
++    text: str
++
++    @property
++    def display(self) -> str:
++        """What a reader sees — the display name when there is one, else the anchor."""
++        return self.name or self.anchor
++
++
++def parse_one(value: str) -> WikiLink | None:
++    """The link ``value`` *is*, or ``None`` if it merely contains one.
++
++    For a single authored value (a frontmatter field, a CLI argument) where "the whole
++    string is one wikilink" and "some prose mentioning a wikilink" must be told apart.
++    """
++    text = value.strip()
++    match = WIKILINK_RE.fullmatch(text)
++    return None if match is None else _link(match, offset=0)
++
++
++def anchor_of(value: object) -> str:
++    """The resolvable anchor of an authored value, wrapped or bare.
++
++    ``"[[Robin Vale]]"`` and ``"Robin Vale"`` both give ``"Robin Vale"``, so a caller
++    never resolves against literal brackets. A non-string is coerced, because frontmatter
++    hands back whatever YAML decided a value was.
++    """
++    text = str(value).strip()
++    match = WIKILINK_RE.search(text)
++    return match.group(1).strip() if match else text
++
++
++def _link(match: re.Match[str], *, offset: int) -> WikiLink:
++    return WikiLink(
++        anchor=match.group(1).strip(),
++        name=match.group(2),
++        span=(match.start() + offset, match.end() + offset),
++        text=match.group(0),
++    )
++
++
++class Markdown:
++    """A markdown document that knows where its own code is.
++
++    Construct from text, or :meth:`from_path` to defer the read until something is asked
++    of it. Everything derived — the parse, the code regions, the links — is computed once
++    and kept, so walking a vault costs one parse per file rather than one per question.
++
++    Frontmatter is not this type's business: hand it the body if the caller has its own
++    frontmatter reader, or the whole file if a leading ``---`` block is acceptable as the
++    CommonMark it parses as.
++    """
++
++    def __init__(self, text: str | None = None, *, path: Path | str | None = None, encoding: str = "utf-8") -> None:
++        if text is None and path is None:
++            msg = "a Markdown needs either text or a path"
++            raise ValueError(msg)
++        self._text = text
++        self._path = Path(path) if path is not None else None
++        self._encoding = encoding
++
++    @classmethod
++    def from_path(cls, path: Path | str, *, encoding: str = "utf-8") -> Markdown:
++        """A document backed by ``path``, read on first use rather than now."""
++        return cls(path=path, encoding=encoding)
++
++    @property
++    def path(self) -> Path | None:
++        """Where this came from, when it came from a file."""
++        return self._path
++
++    @property
++    def text(self) -> str:
++        """The document source."""
++        if self._text is None:
++            assert self._path is not None  # noqa: S101 — guaranteed by __init__
++            self._text = self._path.read_text(encoding=self._encoding)
++        return self._text
++
++    @cached_property
++    def tokens(self) -> list[Any]:
++        """The markdown-it token stream — the escape hatch, for questions this type has
++        no method for yet. Held, never inherited from."""
++        return MarkdownIt("commonmark").parse(self.text)
++
++    @cached_property
++    def code_spans(self) -> Sequence[tuple[int, int]]:
++        """Half-open ``(start, end)`` character ranges covering every code region.
++
++        Block-level regions come from the CommonMark parse; inline spans are then found
++        in what the parser left as prose, so a fence's contents can never be re-scanned
++        for backticks.
++        """
++        text = self.text
++        starts = _line_starts(text)
++        ranges: list[tuple[int, int]] = []
++        for token in _walk(self.tokens):
++            if token.type in _BLOCK_CODE_TOKENS and token.map:
++                first, last = token.map
++                ranges.append((starts[first], starts[last] if last < len(starts) else len(text)))
++        ranges.sort()
++        for match in _INLINE_CODE_RE.finditer(text):
++            if not any(start <= match.start() < end for start, end in ranges):
++                ranges.append((match.start(), match.end()))
++        ranges.sort()
++        return tuple(ranges)
++
++    def is_code(self, position: int) -> bool:
++        """Whether ``position`` in :attr:`text` falls inside code."""
++        return any(start <= position < end for start, end in self.code_spans)
++
++    @cached_property
++    def wikilinks(self) -> Sequence[WikiLink]:
++        """Every ``[[link]]`` the document actually makes, in document order.
++
++        A link inside a code block or a code span is an example of the syntax and is not
++        here — which is the whole reason to hold this type rather than run the regex.
++        """
++        return tuple(_link(m, offset=0) for m in WIKILINK_RE.finditer(self.text) if not self.is_code(m.start()))
++
++    def replace_wikilinks(self, repl: Callable[[WikiLink], str]) -> Markdown:
++        """A new document with each real link passed through ``repl``.
++
++        The write-side twin of :attr:`wikilinks`, sharing its exclusion, so a rewrite can
++        never reach into a code span and corrupt a note that documents the link syntax.
++        Returning the link's own :attr:`~WikiLink.text` is the no-op.
++        """
++        out: list[str] = []
++        last = 0
++        for link in self.wikilinks:
++            start, end = link.span
++            out.append(self.text[last:start])
++            out.append(repl(link))
++            last = end
++        out.append(self.text[last:])
++        return Markdown("".join(out))
++
++    def __repr__(self) -> str:
++        where = f" path={self._path}" if self._path is not None else ""
++        return f"<Markdown{where} chars={len(self.text)}>"
++
++
++def _walk(tokens: list[Any]) -> list[Any]:
++    out: list[Any] = []
++    for token in tokens:
++        out.append(token)
++        if token.children:
++            out.extend(_walk(token.children))
++    return out
++
++
++def _line_starts(text: str) -> list[int]:
++    starts = [0]
++    for index, char in enumerate(text):
++        if char == "\n":
++            starts.append(index + 1)
++    return starts
++
++
++__all__ = ["WIKILINK_RE", "Markdown", "WikiLink", "anchor_of", "parse_one"]
+diff --git a/packages/any-markdown/tests/test_any_markdown.py b/packages/any-markdown/tests/test_any_markdown.py
+new file mode 100644
+index 00000000..acaf7b49
+--- /dev/null
++++ b/packages/any-markdown/tests/test_any_markdown.py
+@@ -0,0 +1,173 @@
++"""What the document says, and what it only appears to say."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import pytest
++from any_markdown import Markdown, WikiLink, anchor_of, parse_one
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++def _anchors(text: str) -> list[str]:
++    return [link.anchor for link in Markdown(text).wikilinks]
++
++
++# --- what counts as a link -------------------------------------------------
++
++
++def test_prose_links_are_read_in_document_order() -> None:
++    assert _anchors("See [[research/152]] then [[Robin Vale]].") == ["research/152", "Robin Vale"]
++
++
++def test_a_link_inside_an_inline_code_span_is_an_example() -> None:
++    assert _anchors("The convention is `[[me]]`, as in [[Robin Vale]].") == ["Robin Vale"]
++
++
++def test_a_link_inside_a_fenced_block_is_an_example() -> None:
++    assert _anchors("a [[one]]\n\n```\n[[two]]\n```\n\nb [[three]]") == ["one", "three"]
++
++
++def test_a_link_inside_an_indented_code_block_is_an_example() -> None:
++    # Four-space indent is CommonMark code. A marker-line regex misses this entirely.
++    assert _anchors("text:\n\n    [[indented]]\n\nafter [[real]]") == ["real"]
++
++
++def test_an_indented_continuation_inside_a_list_is_prose() -> None:
++    # The naive repair for the case above — "four spaces means code" — breaks this,
++    # which is ordinary wrapped list text and commonly carries real links.
++    assert _anchors("- an item that wraps\n    and continues to [[Robin Vale]]\n") == ["Robin Vale"]
++
++
++def test_a_short_closing_fence_does_not_close_a_longer_one() -> None:
++    # ``` cannot close ````, so everything between the outer pair stays code.
++    assert _anchors("````\n[[one]]\n```\n[[two]]\n````\n") == []
++
++
++def test_a_fence_with_an_info_string_is_still_a_fence() -> None:
++    assert _anchors("~~~python\n[[one]]\n~~~\n\n[[two]]") == ["two"]
++
++
++def test_backticks_inside_a_wider_code_span_do_not_end_it() -> None:
++    assert _anchors("``a ` b [[one]]`` then [[two]]") == ["two"]
++
++
++def test_a_lone_backtick_in_prose_opens_nothing() -> None:
++    assert _anchors("it's the 90`s, see [[Robin Vale]]") == ["Robin Vale"]
++
++
++def test_an_unclosed_fence_runs_to_the_end() -> None:
++    assert _anchors("before [[one]]\n\n```\n[[two]]\n[[three]]\n") == ["one"]
++
++
++# --- what a link carries ---------------------------------------------------
++
++
++def test_a_link_reports_its_display_name_and_position() -> None:
++    (link,) = Markdown("x [[a2kay/136|a2kay]] y").wikilinks
++    assert (link.anchor, link.name, link.display) == ("a2kay/136", "a2kay", "a2kay")
++    assert link.text == "[[a2kay/136|a2kay]]"
++    assert "x [[a2kay/136|a2kay]] y"[slice(*link.span)] == link.text
++
++
++def test_a_missing_display_name_is_none_and_an_empty_one_is_empty() -> None:
++    absent, empty = Markdown("[[a]] [[b|]]").wikilinks
++    assert absent.name is None
++    assert empty.name == ""
++    assert absent.display == "a"  # falls back to the anchor
++    assert empty.display == "b"
++
++
++def test_an_anchor_is_stripped_but_the_text_is_verbatim() -> None:
++    (link,) = Markdown("[[  spaced  ]]").wikilinks
++    assert link.anchor == "spaced"
++    assert link.text == "[[  spaced  ]]"
++
++
++def test_a_link_is_hashable_so_callers_can_deduplicate() -> None:
++    assert len({WikiLink("a", None, (0, 5), "[[a]]"), WikiLink("a", None, (0, 5), "[[a]]")}) == 1
++
++
++# --- rewriting -------------------------------------------------------------
++
++
++def test_rewriting_touches_prose_links_only() -> None:
++    body = "Write `[[a|old]]` to link.\n\n```\n[[a|old]]\n```\n\nLive: [[a|old]]\n"
++    out = Markdown(body).replace_wikilinks(lambda link: f"[[{link.anchor}|new]]")
++    assert out.text.count("[[a|old]]") == 2  # both examples verbatim
++    assert "Live: [[a|new]]" in out.text
++
++
++def test_returning_the_links_own_text_is_the_no_op() -> None:
++    body = "a [[one]] b `[[two]]` c\n"
++    assert Markdown(body).replace_wikilinks(lambda link: link.text).text == body
++
++
++def test_rewriting_returns_a_new_document_and_leaves_the_original() -> None:
++    doc = Markdown("[[a]]")
++    assert doc.replace_wikilinks(lambda _: "[[b]]").text == "[[b]]"
++    assert doc.text == "[[a]]"
++
++
++def test_a_rewritten_document_can_be_rewritten_again() -> None:
++    doc = Markdown("[[a]] and `[[skip]]`")
++    once = doc.replace_wikilinks(lambda link: f"[[{link.anchor}x]]")
++    assert once.replace_wikilinks(lambda link: f"[[{link.anchor}y]]").text == "[[axy]] and `[[skip]]`"
++
++
++def test_a_document_with_no_links_is_returned_unchanged() -> None:
++    body = "Nothing to see.\n"
++    assert Markdown(body).replace_wikilinks(lambda _: "[[x]]").text == body
++
++
++# --- the document itself ---------------------------------------------------
++
++
++def test_from_path_defers_the_read_until_something_is_asked(tmp_path: Path) -> None:
++    note = tmp_path / "n.md"
++    note.write_text("[[a]]", encoding="utf-8")
++    doc = Markdown.from_path(note)
++    note.write_text("[[b]]", encoding="utf-8")  # still unread
++    assert [link.anchor for link in doc.wikilinks] == ["b"]
++    assert doc.path == note
++
++
++def test_a_document_built_from_text_has_no_path() -> None:
++    assert Markdown("[[a]]").path is None
++
++
++def test_code_spans_and_is_code_agree_with_what_was_excluded() -> None:
++    doc = Markdown("a `[[x]]` b")
++    position = doc.text.index("[[x]]")
++    assert doc.is_code(position)
++    assert not doc.is_code(0)
++    assert any(start <= position < end for start, end in doc.code_spans)
++
++
++def test_the_token_stream_is_reachable_as_an_escape_hatch() -> None:
++    assert [t.type for t in Markdown("# h\n").tokens][:1] == ["heading_open"]
++
++
++def test_repr_names_the_path_when_there_is_one(tmp_path: Path) -> None:
++    note = tmp_path / "n.md"
++    note.write_text("[[a]]", encoding="utf-8")
++    assert str(note) in repr(Markdown.from_path(note))
++
++
++# --- one authored value, not a document ------------------------------------
++
++
++@pytest.mark.parametrize(
++    ("value", "anchor"),
++    [("[[Robin Vale]]", "Robin Vale"), ("[[research/152|R152]]", "research/152"), ("136", "136"), ("  spaced  ", "spaced"), (136, "136")],
++)
++def test_anchor_of_unwraps_or_passes_through(value: object, anchor: str) -> None:
++    assert anchor_of(value) == anchor
++
++
++def test_parse_one_accepts_only_a_whole_wikilink() -> None:
++    assert parse_one("  [[a|B]]  ") == WikiLink(anchor="a", name="B", span=(0, 7), text="[[a|B]]")
++    assert parse_one("prose with [[a]] inside") is None
++    assert parse_one("136") is None
+diff --git a/packages/any-markdown/tests/test_boundary_any_markdown.py b/packages/any-markdown/tests/test_boundary_any_markdown.py
+new file mode 100644
+index 00000000..735f7c25
+--- /dev/null
++++ b/packages/any-markdown/tests/test_boundary_any_markdown.py
+@@ -0,0 +1,34 @@
++"""The load-bearing invariant: the package imports no host app.
++
++If this fails, the package has stopped being reusable — a consumer's types or
++policy leaked into the mechanism. Keep it green.
++"""
++
++from __future__ import annotations
++
++import ast
++from pathlib import Path
++
++import any_markdown
++
++_CONSUMERS = {"a2web", "a2kay"}
++
++
++def test_imports_no_consumer() -> None:
++    pkg_dir = Path(any_markdown.__file__).parent
++    offenders: list[str] = []
++    for py in pkg_dir.rglob("*.py"):
++        tree = ast.parse(py.read_text(encoding="utf-8"))
++        for node in ast.walk(tree):
++            if isinstance(node, ast.Import):
++                offenders += [f"{py.name}: import {a.name}" for a in node.names if a.name.split(".")[0] in _CONSUMERS]
++            elif isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in _CONSUMERS:
++                offenders.append(f"{py.name}: from {node.module}")
++    assert offenders == [], f"any-markdown imports a consumer: {offenders}"
++
++
++def test_knows_nothing_about_a_consumers_identity_rules() -> None:
++    # Resolution 0010, generic-first: resolving an anchor to a target, and any id rule
++    # underneath it, is the app's business. This package reports what was written.
++    assert not hasattr(any_markdown, "canonical_id")
++    assert not any("kay://" in py.read_text(encoding="utf-8") for py in Path(any_markdown.__file__).parent.rglob("*.py"))

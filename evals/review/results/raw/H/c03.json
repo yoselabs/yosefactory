@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The runner loop, journaling and final-node handling look sound, but the retry path breaks two explicit ticket requirements: a run that recovers after a retry still reports a failed node, and a redone node is given stale outputs including its own previous attempt. Stuck detection is also gated in a way that likely never fires for the ticket's max:2 retry rule.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 132,
+      "what": "failed_node is set on the first failure of any node and never cleared. A retry that later succeeds still leaves failed_node set, so a run that ends done reports a stopping node. Concrete input: the test workflow's checks gate fails once (reds=1), retries, then passes. The result is state 'done' with failed_node 'checks', but the ticket says failed_node must be empty when the run ends done.",
+      "evidence": "Line 132 is 'failed_node = failed_node or node.id', run before the retry branch. Nothing resets it on success (lines 127-131). Line 144 returns it unconditionally. test_a_red_gate_sends_the_run_back_with_the_failure_and_then_passes asserts only state and call order, so it does not catch this."
+    },
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 139,
+      "what": "When the loop jumps back to step.back_to, outputs is not pruned. The redone node, and any node that completed between back_to and the failing node, still see their previous attempt's output. Concrete input: implement succeeds with 'implement#1', checks fails with 'red 1', and the loop goes back to implement. Implement attempt 2 is called with Context.outputs containing 'implement': 'implement#1'. The ticket says nodes run again must see only outputs that are still current, not what the redone attempt produced.",
+      "evidence": "Line 118 passes dict(outputs) into Context, and line 128 stores outputs[node.id] on success. Nothing removes entries for node ids at or after index_of[step.back_to] before 'i = index_of[step.back_to]' at line 139. The test at lines 274-275 checks only fakes.calls[3] (id, attempt, feedback), not ctx.outputs, so the gap is not tested."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 127,
+      "what": "Stuck detection is effectively unreachable for the ticket's own retry rule. It runs only inside 'if step.back_to and attempt < step.max_tries', so the second identical failure of a node with max 2 (attempt 2, the last try) falls to the else branch and is reported as 'failed', not 'stuck'. It is also gated on node.retry.stop_if_same, a flag the ticket does not mention, so a plain retry rule never stops as stuck. Expected behaviour: two identical failures in a row always stop the run as stuck.",
+      "evidence": "Line 127 gates on attempt < step.max_tries and line 128 on node.retry.stop_if_same. The test at lines 285-288 uses WORKFLOW retry 'max: 2, goto: implement' (line 198), which has no stop_if_same, and expects state 'stuck'. Trace with reds=9, same_red=True: checks attempt 1 gives 'red' and retries; checks attempt 2 gives 'red', and 2 < 2 is false, so failure_state becomes 'failed'. This holds only if compile_plan sets max_tries equal to retry.max. any_workflow is not in the tree, so the max_tries and stop_if_same defaults could not be verified. If max_tries is max+1, the attempt bound is fine, but the stop_if_same gate still applies."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_runner.py",
+      "line": 270,
+      "what": "The retry test does not assert the failed_node, the outputs passed to the redone node, or the final outputs, so the two blockers above are not covered by any test.",
+      "evidence": "Lines 270-275 check only result.state, the call order, and fakes.calls[3]. Fakes.prompt records only (id, attempt, feedback), not ctx.outputs."
+    }
+  ]
+}

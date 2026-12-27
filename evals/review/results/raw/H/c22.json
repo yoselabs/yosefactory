@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The Journaled stage does what the ticket asks: it reuses a journal entry only when stage name, version and input digest match, and the guarded append journals nothing for a fenced writer; the three tests exercise those paths. Two out-of-ticket edits to pyproject.toml loosen or change the check tooling, so the change is held for a decision.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 36,
+      "what": "The existing check-tool pins blueprint, gate-runner-python and gate-runner are repointed from tag blueprint-v0.43.12 to sqlite-journal-v0.1.0. The ticket does not ask for this. It changes the version of the tooling that runs the repository's gate (AGENTS.md says blueprint is the pinned onboarding and gate tool), so checks may now behave differently. The new packages do not need it: any-pipeline, any-fence and sqlite-journal declare no dependency on blueprint or gate-runner, so the old pins could stay.",
+      "evidence": "Read pyproject.toml lines 32-37 and the diff hunk '@@ -25,9 +30,12 @@'. Checked the cached METADATA of any-pipeline 0.5.0 (requires atomic-io, content-digest), any-fence 0.1.0 (requires sqlite-sidecar), sqlite-journal 0.1.0 (requires any-pipeline, sqlite-sidecar): none requires blueprint or gate-runner. AGENTS.md line 41 names blueprint as the pinned gate."
+    },
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 52,
+      "what": "Adds 'line-length = 140' to [tool.ruff], overriding ruff's default of 88. This loosens the lint check for the whole repository, not only for the new file. The ticket does not call for it. The long lines it accommodates (for example the 125-character module docstring in src/yosefactory/resume.py line 1) could have been wrapped.",
+      "evidence": "Diff hunk '@@ -41,6 +49,7 @@' adds 'line-length = 140' under [tool.ruff]. The tree file pyproject.toml line 52 has it. src/yosefactory/resume.py line 1 is about 125 characters, which exceeds the default 88."
+    },
+    {
+      "severity": "minor",
+      "kind": "test-weakened",
+      "file": "tests/test_resume.py",
+      "line": 78,
+      "what": "No test covers the version or stage-name half of the reuse rule. The ticket says an entry is reused only when stage name, version and input digest all match. test_a_changed_input_is_not_reused changes only the input. A change of version (or of stage name) that wrongly reused the entry would still pass all three tests. This is a missing test, not a failing one.",
+      "evidence": "tests/test_resume.py lines 78-85 build both runs with version='1' and the same stage names. resume.py line 45 compares entry.fingerprint == fp, where fp = fingerprint(self.name, self._version, input digest), so the logic is present but untested for those fields."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/resume.py",
+      "line": 49,
+      "what": "A journal entry that matches the fingerprint but whose value cannot be decoded raises from self._decode inside execute. That exception is not a StageFailed, so run's worker does not record it as a failed item; it escapes the TaskGroup and aborts the whole run instead of failing one item. Needs a corrupt or mis-encoded journal value to show up.",
+      "evidence": "resume.py lines 46-49: the loop calls self._decode(entry.value) with no try. run() in any_pipeline/run.py catches only StageFailed in worker(), so any other exception propagates through asyncio.TaskGroup."
+    }
+  ]
+}

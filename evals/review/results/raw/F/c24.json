@@ -1,0 +1,30 @@
+{
+  "verdict": "approve",
+  "summary": "The change does what the ticket asks: `trigger` and its two `requires` rows are gone from workflow.yml, the field is marked `dropped`, the orphan check computes started workflows as a fixed point from roots (actor on first step, schedule, event) through `then`/`calls`, and no `trigger:` remains in the KB, fixtures, docs or source. Only minor points: a README sentence left ungrammatical, the shared test helper now hides orphan findings by default, and the new start rule is only partly tested.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "README.md",
+      "line": 183,
+      "what": "Removing the workflow example also removed the verb the rest of the sentence borrowed. It now reads \"So an attribute of type `one` its `of`, and an effect's `do` names what its `on` may be\", which no longer says that the attribute names its `of`.",
+      "evidence": "Patch hunk for README.md: the old line was \"So a workflow with `trigger: schedule` names its `schedule`, an attribute of type `one` its `of`, ...\"; the new line is \"So an\" followed by \"attribute of type `one` its `of`\"."
+    },
+    {
+      "severity": "minor",
+      "kind": "test-weakened",
+      "file": "tests/conftest.py",
+      "line": 62,
+      "what": "`Kb.findings()` now drops every `orphan` finding unless the caller passes `started=True`, so all existing tests that assert `findings() == set()` on a workflow (for example `when()`, `cases()`, the guard and unreachable-step tests in tests/test_v5_check.py, whose first step has no actor) pass although those workflows are now orphans. No previously asserted behaviour is lost, because orphan could only arise for `trigger: called` before and the one test of it was rewritten with `started=True`, but an unintended orphan in any other helper-based test will go unseen.",
+      "evidence": "conftest.py: `hidden = {problem for problem, shown in ((Problem.NO_EVIDENCE, evidence), (Problem.ORPHAN, started)) if not shown}`; only tests/test_v5_check.py lines 177-185 pass `started=True`."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_v5_check.py",
+      "line": 176,
+      "what": "The new test covers a lone workflow, an unstarted caller with its callee, and a `schedule` root. It has no case for the other parts of the rule the ticket states: an actor on the first step as a root, an `event` root, a hand-off through `then`, and two workflows that only lead to each other. The kindmap test also no longer asserts any workflow rule line (the removed requires line was replaced by an `attr` line, not by the new flow line).",
+      "evidence": "test_a_workflow_is_started_by_a_root_or_by_a_started_caller in tests/test_v5_check.py; tests/test_kindmap.py line 32. Reading src/ogy/flowcheck.py `_root` and `orphans` shows these cases are handled (the loop only adds a workflow when a source's top-level workflow is already started, so a mutual pair stays out), they are just untested."
+    }
+  ]
+}

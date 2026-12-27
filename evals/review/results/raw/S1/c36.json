@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The reason-only exemption works only for entries that have a fingerprint in the answer event's `before`, mainly the entries the answer writes. A `because`-only change to an entry the card merely cites (applies_to, uses, delegation condition, call or result) still reopens the card.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/ogy/review_history.py",
+      "line": 141,
+      "what": "A decision with `uses: [parameter/x]` (or applies_to, a delegation condition's uses/reads, an accepts call, etc.) whose chosen option does not set parameter/x is answered, then only `because` on parameter/x is added, changed or removed. `event.before` has no parameter/x, so `image` is None, reason_only_change returns False and the card reopens with 'parameter/x changed since ...'. The ticket requires it to stay closed for any entry the answer depends on.",
+      "evidence": "answers.py:100-103 fills `before` only for `transition.targets`. transitions.py:110-141 limits these to the decision, the option's `sets` and fields held by a predecessor (pending answers are similar). review_dependencies.relevant_targets (lines 23-42) puts many more entries into the receipt targets. The new test only changes parameter/duration, which the option sets, so the merely-cited case is never exercised."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/ogy/review_history.py",
+      "line": 141,
+      "what": "When the chosen option creates an entry (it did not exist when answered), `before[target]` is None. A later `because` added to that entry, with nothing else changed, makes reason_only_change return False and reopens the card. The entry's `after` image is available but not used.",
+      "evidence": "answers.py:100-104 records `entry_image(source.entries, target)`, which is None for an absent entry (fingerprints.py:23-26). The new helper reads only `event.child(\"before\")` and requires a string image, while dependency_changes (lines 120-129) takes the reviewed form of written targets from the `after` image."
+    }
+  ]
+}

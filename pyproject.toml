@@ -123,7 +123,7 @@ fail_under = 65
 show_missing = true
 
 [tool.codespell]
-skip = "uv.lock,.venv,.git,.cache"
+skip = "uv.lock,.venv,.git,.cache,evals"
 
 [tool.importlinter]
 root_packages = ["yosefactory"]

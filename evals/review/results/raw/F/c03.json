@@ -1,0 +1,46 @@
+{
+  "verdict": "request_changes",
+  "summary": "The runner covers leasing, journaling, refusal and final nodes, but two things the ticket states outright are wrong on an ordinary retry: the reported stopping node is not empty when a retried run ends done, and re-run nodes still see the outputs of the attempt being redone. The journal key also cannot tell later attempts apart, which can replay an attempt that never ran on resume.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 126,
+      "what": "failed_node is set on every failed attempt and never cleared, so a run that fails once, retries and ends done reports state 'done' with failed_node 'checks'. The ticket says the stopping node is empty when the run ended done. For the same reason, in a run that ends failed/stuck it names the first node that ever failed (even if its retry later succeeded), not the node that stopped the run.",
+      "evidence": "Line 126 `failed_node = failed_node or node.id` runs before the retry decision; the return on line 139 passes it through unconditionally. Trace of the test workflow with reds=1: checks attempt 1 fails -> failed_node='checks', goto implement, checks attempt 2 ok, reflect ok -> RunResult('done', ..., failed_node='checks'). test_a_red_gate_sends_the_run_back... asserts only state, so it does not catch this."
+    },
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/runner.py",
+      "line": 133,
+      "what": "On a retry the run jumps back to the goto node without dropping the outputs of the nodes that are about to be redone. The re-run nodes therefore see what the redone attempt produced, which the ticket forbids ('must see only the outputs that are still current, not what the redone attempt produced').",
+      "evidence": "Lines 130-134 set feedback and `i = index_of[step.back_to]` only; `outputs` is never pruned anywhere in _loop. Trace with reds=1: after implement attempt 1, outputs={'plan':..., 'implement':'implement#1'}; checks fails; implement attempt 2 gets Context(outputs={'plan':..., 'implement':'implement#1'}). With nodes between goto and the failing node, their stale outputs are also passed to every re-run node until each is overwritten. The same stale dict goes into the fingerprint on line 113. No test inspects ctx.outputs."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 113,
+      "what": "The journal fingerprint carries only `attempt > 1`, not the attempt number, so attempts 2, 3, ... of a node with the same outputs and feedback share one key. On resume an attempt that never ran is answered from an earlier attempt's entry, i.e. it is skipped, contrary to 'without ... skipping one that never ran'.",
+      "evidence": "Concrete case: retry max allowing 3 tries, re-run nodes whose output is the same each time (a shell/gate node, or goto pointing at the gate itself). checks attempt 2 and attempt 3 both hash {task, outputs={plan:P, implement:X}, feedback:'', attempt_input:True}. Run dies while checks attempt 3 is executing; on resume `kept.get(fp)` (line 114) returns attempt 2's failed entry for attempt 3, the executor is not called, and line 128 may then also see it as a repeated failure and report stuck. If both attempts were journaled, the dict built on line 98 keeps only one of the two entries, so attempt 2 can be replayed with attempt 3's result. I could not read any_pipeline (outside the tree) to see whether append rejects a duplicate fingerprint; if it does, the second attempt fails to journal at all."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 127,
+      "what": "The identical-failure check is nested under `attempt < step.max_tries`, so when the second identical failure falls on the last allowed try the run reports 'failed' instead of 'stuck'. Also last_failure is per node and never cleared on success, so two equal failures of a node separated by a passing attempt (another later node sending the run back) count as 'in a row'.",
+      "evidence": "Lines 127-136: with max_tries=2 and a gate returning 'red' twice, attempt 2 goes to the else branch -> failure_state='failed'. last_failure is only written on line 131 and never removed on the ok path (lines 121-125)."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_runner.py",
+      "line": 116,
+      "what": "Several ticketed behaviours have no assertion: failed_node empty on done, what re-run nodes receive in ctx.outputs, refusal for foreach and for an unknown executor, RunResult.ran/outputs contents, and resume across a retry (only a first-pass kill is tested).",
+      "evidence": "The retry test asserts only state, call order and feedback of calls[3]; the refusal test covers `when` only; no test reads result.ran or result.outputs."
+    }
+  ]
+}

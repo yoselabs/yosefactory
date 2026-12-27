@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "Six of the seven fixes are in place and tested, but fix (5) is half done: failed_node is now set only on the 'stuck' path, so a run that ends 'failed' (no retry left, or a node with no retry) reports an empty failed_node, and the existing assertion that would have caught this was removed.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/runner.py",
+      "line": 161,
+      "what": "failed_node is never set when a run ends in state 'failed'. The old unconditional `failed_node = failed_node or node.id` was deleted and the assignment was re-added only inside the stop_if_same ('stuck') branch (line 154). The else branch (line 160-161: no back_to, or attempt == max_tries) sets only failure_state. Concrete case: the test workflow with a gate that is red on both of its 2 tries (different text each time) -> RunResult.state == 'failed', failed_node == '' (was 'checks' before the change). Same for any node without a retry that fails. The ticket requires failed_node to be 'the node that stopped the run', empty only if a retry recovered; app.py:84 returns this field to the caller of the run verb.",
+      "evidence": "runner.py lines 152-162 in /tmp/rv/tree/c32: the only write to failed_node after its initialisation at line 129 is on line 154, inside `if last_failure.get(node.id) == outcome.output and node.retry and node.retry.stop_if_same`. Traced Fakes(reds=9): checks attempt 1 red -> back to implement; checks attempt 2 red, attempt < max_tries is False -> else branch -> failure_state='failed', failed_node stays ''."
+    },
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "tests/test_runner.py",
+      "line": 133,
+      "what": "In test_no_retries_left_fails_but_the_final_node_still_runs the assertion `(result.state, result.failed_node) == (\"failed\", \"checks\")` was loosened to `result.state == \"failed\"`. The removed half is exactly the check that fails with the new code (failed_node is now '' on the 'failed' path). The ticket does not ask for this assertion to change; it asks for the opposite behaviour. The new failed_node test covers only the 'done' and 'stuck' outcomes, so the 'failed' outcome is now untested.",
+      "evidence": "Patch hunk at tests/test_runner.py @@ -123,7 +130,7; new test at lines 255-259 asserts only ('done', '') and ('stuck', 'checks')."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_agent.py",
+      "line": 112,
+      "what": "Fix (3) is tested only at the agent level (Context.budget_usd reaches the CLI argv). Nothing tests that run_plan passes budget_usd into the Context or that the run verb in app.py passes it to run_plan, so dropping either pass-through would not fail a test. The claim says each fix has a test that covers it and names app tests, but no app test was added or changed.",
+      "evidence": "The only budget test in the patch is test_the_budget_cap_reaches_the_cli, which builds the Context by hand; no test in tests/test_runner.py or any app test mentions budget_usd (grep over the tree)."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/agent.py",
+      "line": 61,
+      "what": "The tail cut assumes len(head) < 4000. If the outcome reason is 4000 characters or longer, `-(_TAIL - len(head))` is zero or positive, so the slice becomes text[0:] or text[k:] and the output is no longer bounded by 4000 characters (with len(head) == 4000 the whole text is appended). Needs an unusually long reason to show up.",
+      "evidence": "agent.py lines 60-61: `head = f\"{state}: {reason} \"`; `head + text[-(_TAIL - len(head)) :]`. With len(head)=4000 the slice is text[-0:] == text."
+    }
+  ]
+}

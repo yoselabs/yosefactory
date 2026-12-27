@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The package covers the ticket and its claim, but Stall's pruning drops a reading sitting exactly at now - window_s, although the ticket says both ends of the window are included. The held detector can then give a different verdict from assess() on the same readings.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-stall/src/any_stall/__init__.py",
+      "line": 132,
+      "what": "_note() pops readings with `at <= now - window_s`, so a reading exactly on the lower edge is discarded. With window_s=100: advanced() at t=1000, idle() at t=1100, then verdict() at t=1100 returns STARVED with advanced=0, but it should be OK with advanced=1 because 1000 is inside [1000, 1100]. Likewise, stuck() at 1000 followed by idle() at 1100 reports STARVED instead of BROKEN, so the alarm is lost. The condition should be `<`.",
+      "evidence": "Line 132 is `while self._recent and self._recent[0].at <= at - self._window_s: popleft()`, while assess() counts `reading.at >= start` (inclusive). At t=1100 the t=1000 reading is popped before assess() sees it, watched_s=100 is not < window_s, and only the idle mark remains. test_window_edge_is_inclusive exercises only assess(), not Stall."
+    }
+  ]
+}

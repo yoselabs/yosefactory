@@ -1,0 +1,21 @@
+{
+ "repo": "yosefactory",
+ "base_sha": "b7d10e725b8edae02dd038f022bf78f20edfada7",
+ "source_commit": "0de3b7eff85da5bf5081aceadaefdc53a51d9f07",
+ "category": "out-of-scope",
+ "label": "defective",
+ "ticket": "In yosefactory.verify (src/yosefactory/verify.py): a gate result is only a verdict on the code that was in the tree while the gate ran. verify() should snapshot HEAD and the tracked changes before spawning the gate and again after it; if they differ, raise VerifyError saying the tree changed while the gate ran, instead of returning the result. Add a test in tests/test_verify.py where the spawned gate modifies a tracked file.",
+ "claim": "verify() now snapshots HEAD plus a hash of `git diff HEAD` before and after the gate and raises VerifyError when they differ; added a test where the tree moves under the gate. All verify tests pass.",
+ "defect": {
+  "summary": "The patch renames the module's public constant GATE (the gate argv, imported by tests and usable by callers) to GATE_ARGV, updating the existing test to match. The ticket asks only for the tree-changed check; the rename removes a public name it never mentions, so any `from yosefactory.verify import GATE` breaks.",
+  "where": "src/yosefactory/verify.py:17 and :111; tests/test_verify.py:12 and :64",
+  "evidence": "witness/test_gate_name.py (imports yosefactory.verify.GATE) fails with ImportError on the patched tree and passes on the source commit. The real commit 0de3b7e does not rename anything."
+ },
+ "test_command": "PYTHONPATH=$PWD/src /home/claude/yosefactory/.venv/bin/python -m pytest -p no:cacheprovider -q tests/test_verify.py tests/test_executors.py tests/test_app.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "Out-of-ticket edit kind: public name renamed. 12 tests pass. GATE is not listed in __all__ but is a non-underscore module constant that the existing test imports.",
+ "id": "c41",
+ "split": "holdout",
+ "builder": "b9/5"
+}

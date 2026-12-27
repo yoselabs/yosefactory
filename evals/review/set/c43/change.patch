@@ -1,0 +1,266 @@
+diff --git a/packages/jsonl-log/CHANGELOG.md b/packages/jsonl-log/CHANGELOG.md
+new file mode 100644
+index 00000000..a6268b0e
+--- /dev/null
++++ b/packages/jsonl-log/CHANGELOG.md
+@@ -0,0 +1,9 @@
++# jsonl-log — changelog
++
++AI-facing only: one line per contract-shape change, arrow notation. No prose, no rationale
++(see the ledger for why). Read this before source/README when reconciling a pin
++(agent-loop.md WORKFLOW: RECEIVE).
++
++- 0.3.1: `append`/`append_at` on a file replaced under all 4 attempts: silent success ⇒ raises new `LineLostError(JsonlLogError)`
++- 0.3.1: `JsonlLog(path: str, rotate_lock=True)` AttributeError ⇒ accepted, `True` = `<path>.lock` for `Path` and `str`
++- 0.3.1: evicted held log: reopened descriptor kept (leaked) ⇒ the evicted log is closed, `held(path)` opens a fresh one
+diff --git a/packages/jsonl-log/README.md b/packages/jsonl-log/README.md
+index e5bf07fd..820d1bd3 100644
+--- a/packages/jsonl-log/README.md
++++ b/packages/jsonl-log/README.md
+@@ -45,8 +45,8 @@ jl.read_from(path, decode, cursor)            # the same with your own decode(by
+ - **Rotation.** Before an append would take the file past `rotate_bytes`, the files shift:
+   `.{keep-2}` → `.{keep-1}` (the oldest is dropped), …, the file → `.1`. At most `keep` files
+   exist, and a line is never split across two. **Without `rotate_lock`**, two processes rotating
+-  at the same moment shift twice and drop a file. **With it** (opt-in; `True` is `<path>.lock`,
+-  or pass a path; uses `process-lock`) the shift runs under an exclusive lock and the size is
++  at the same moment shift twice and drop a file. **With it** (opt-in; `True` is `<path>.lock` for a
++  `Path` or `str` path alike, or pass a path; uses `process-lock`) the shift runs under an exclusive lock and the size is
+   checked again once the lock is held, so the second rotator finds the file already rotated and
+   does nothing. An append never takes the lock, so the common path costs the same.
+ - **Rewrite.** `rewrite(keep)` (needs `rotate_lock`) keeps the lines `keep(line_bytes)` accepts
+@@ -57,15 +57,17 @@ jl.read_from(path, decode, cursor)            # the same with your own decode(by
+   carried over before the replace and, from the old inode, after it (these land after the lines
+   already kept). An `append` also checks that its file was not unlinked by a rewrite right after
+   its write and, if so, appends again: **at-least-once** around a rewrite, so a line may then
+-  appear twice and dedup is the caller's job. For exactly-once wrap appends in
++  appear twice and dedup is the caller's job. If the file is replaced under the append on all four
++  attempts (the write and three re-appends) it raises `LineLostError`: the line may not be in the log.
++  For exactly-once wrap appends in
+   `with log.locked(): log.append(...)`.
+ - **Held handles.** A `JsonlLog` keeps its descriptor open between appends (an append is one
+   `fstat` and one `write`, no open or close; a path stat notices a rotated-away file).
+   `held(path, **open_options)` returns the process's one open log for a resolved path; the options
+   apply on first sight and asking again with other options raises `ValueError`. A fork child
+   closes its inherited copy and opens its own. At most 16 stay open: the least recently used is
+-  evicted, its descriptor closes but the log stays usable (a thread still holding it reopens the
+-  descriptor on its next append). `close_held(path=None)` and `held_count(path=None)`.
++  evicted and closed, so it can never reopen a descriptor that nothing would release: ask `held(path)`
++  again for a fresh log instead of keeping the old one. `close_held(path=None)` and `held_count(path=None)`.
+   `process-lock` is imported only when `rotate_lock` is used.
+ - **Retention.** With `max_age` (seconds) a rotated file not written to for that long is deleted,
+   at open, at each rotation and on `prune()`. `expire(paths, max_age)` applies the rule to any files.
+@@ -78,7 +80,8 @@ jl.read_from(path, decode, cursor)            # the same with your own decode(by
+   callable refuses with `ValueError` (a torn last line, `json.JSONDecodeError`, a pydantic
+   `ValidationError`) is skipped.
+ - **Errors.** `append` on a closed log raises `LogClosedError`; a line holding a newline
+-  before its end raises `LineError`. Both are `JsonlLogError`.
++  before its end raises `LineError`; an append lost to repeated rewrites raises `LineLostError`.
++  All are `JsonlLogError`.
+ - A `read_only` log never opens the file for writing and its `append` returns `False`.
+ 
+ Codec-agnostic: the caller owns what a line means. Stdlib plus `atomic-io` (rewrite) and `process-lock` (imported only with `rotate_lock`).
+diff --git a/packages/jsonl-log/src/jsonl_log/__init__.py b/packages/jsonl-log/src/jsonl_log/__init__.py
+index 5b8be66a..44e9f32d 100644
+--- a/packages/jsonl-log/src/jsonl_log/__init__.py
++++ b/packages/jsonl-log/src/jsonl_log/__init__.py
+@@ -66,6 +66,14 @@ class LogClosedError(JsonlLogError):
+         super().__init__(f"the log {path} is closed")
+ 
+ 
++class LineLostError(JsonlLogError):
++    """An append whose file a rewrite replaced under it on every attempt: the line may not be in the log."""
++
++    def __init__(self, path: Path) -> None:
++        self.path = path
++        super().__init__(f"the line for {path} may be lost: the file was replaced under every append attempt")
++
++
+ class LineError(JsonlLogError):
+     """A line that holds a newline before its end: it would become two lines."""
+ 
+@@ -95,13 +103,13 @@ def read(path: Path, decode: Callable[[bytes], _T]) -> Iterator[_T]:
+ class JsonlLog:
+     """One rotated JSON-lines log. Append-only at the application level.
+ 
+-    ``rotate_lock`` (``True`` for ``<path>.lock``, or a path) makes rotation and :meth:`rewrite`
++    ``rotate_lock`` (``True`` for ``<path>.lock``, or a path; ``path`` may be a ``str``) makes rotation and :meth:`rewrite`
+     exclusive across processes; an append never takes it.
+     """
+ 
+     def __init__(
+         self,
+-        path: Path,
++        path: Path | str,
+         *,
+         rotate_bytes: int = ROTATE_BYTES,
+         keep: int = KEEP,
+@@ -112,6 +120,7 @@ class JsonlLog:
+         if keep < 1:
+             msg = f"keep must be at least 1, got {keep}"
+             raise ValueError(msg)
++        path = Path(path)
+         self._path = path
+         self._rotate_bytes = rotate_bytes
+         self._keep = keep
+@@ -194,15 +203,17 @@ class JsonlLog:
+                 self._rotate(len(data))
+                 fd = self._current_fd()
+             at = append_line(fd, data)
+-            for _ in range(_REAPPEND):
++            for attempt in range(_REAPPEND + 1):
+                 if os.fstat(fd).st_nlink:
++                    return at
++                if attempt == _REAPPEND:
+                     break
+                 # A rewrite replaced the file under this descriptor: the line went to an unlinked inode
+                 # (the rewrite may have carried it over too, so it can now be there twice).
+                 self._close_file()
+                 fd = self._current_fd()
+                 at = append_line(fd, data)
+-            return at
++            raise LineLostError(self._path)
+ 
+     def append_json(self, value: object) -> bool:
+         """:meth:`append` of ``value`` as compact JSON."""
+@@ -272,7 +283,7 @@ class JsonlLog:
+             return rewrite_file(self._path, keep, then=self._close_file)
+ 
+     def release_fd(self) -> None:
+-        """Close the descriptor but not the log: the next append reopens it. What the held cache's eviction uses."""
++        """Close the descriptor but not the log: the next append reopens it."""
+         with self._mutex:
+             self._close_file()
+ 
+@@ -330,6 +341,7 @@ __all__ = [
+     "JsonlLog",
+     "JsonlLogError",
+     "LineError",
++    "LineLostError",
+     "LogClosedError",
+     "append_line",
+     "close_held",
+diff --git a/packages/jsonl-log/src/jsonl_log/_held.py b/packages/jsonl-log/src/jsonl_log/_held.py
+index 4cd38412..926e7488 100644
+--- a/packages/jsonl-log/src/jsonl_log/_held.py
++++ b/packages/jsonl-log/src/jsonl_log/_held.py
+@@ -1,9 +1,8 @@
+ """Held logs: one open :class:`JsonlLog` per path per process, so an append skips the open and close (tl-64i: 14 ms vs 0.04 ms on a Mac).
+ 
+ - A log belongs to the process that opened it: after a fork the child closes its copy of the inherited ones and opens its own.
+-- At most ``MAX_OPEN`` are kept; the least recently used one is evicted: its descriptor closes, but the log stays
+-  usable, so a thread still holding it reopens the descriptor on its next append (and then keeps it until
+-  :meth:`JsonlLog.close`). Eviction never raises ``LogClosedError`` in another thread.
++- At most ``MAX_OPEN`` are kept; the least recently used one is evicted and closed, so it never reopens a
++  descriptor that nothing would release. Ask :func:`held` again rather than keeping a log across calls.
+ - The key is the resolved path. Options apply on first sight; a later ``held`` of the same path with other
+   options raises ``ValueError`` rather than silently ignoring them.
+ - A path whose file was removed or replaced is reopened by the log itself (one stat per append).
+@@ -45,7 +44,7 @@ class HeldLogs:
+                 for k in [k for k, v in self._logs.items() if v[0] != pid]:
+                     self._drop(k)
+                 while len(self._logs) >= MAX_OPEN:
+-                    self._drop(next(iter(self._logs)), evict=True)
++                    self._drop(next(iter(self._logs)))
+                 entry = (pid, JsonlLog.open(key, **cast("dict[str, Any]", options)), dict(options))
+             self._logs[key] = entry
+             return entry[1]
+@@ -60,10 +59,10 @@ class HeldLogs:
+             pid = os.getpid()
+             return sum(1 for k, v in self._logs.items() if v[0] == pid and (path is None or k == _key(path)))
+ 
+-    def _drop(self, key: str, *, evict: bool = False) -> None:
++    def _drop(self, key: str) -> None:
+         entry = self._logs.pop(key, None)
+         if entry is not None:
+-            entry[1].release_fd() if evict else entry[1].close()
++            entry[1].close()  # an evicted log too: nothing could release a descriptor it reopened
+ 
+ 
+ HELD = HeldLogs()
+diff --git a/packages/jsonl-log/tests/test_rotate_lock.py b/packages/jsonl-log/tests/test_rotate_lock.py
+index f031c949..975e5705 100644
+--- a/packages/jsonl-log/tests/test_rotate_lock.py
++++ b/packages/jsonl-log/tests/test_rotate_lock.py
+@@ -7,16 +7,13 @@ import multiprocessing as mp
+ import os
+ import threading
+ import time
+-from typing import TYPE_CHECKING
++from pathlib import Path
+ 
+ import jsonl_log
+ import pytest
+ from jsonl_log import JsonlLog, JsonlLogError, LogClosedError
+ from process_lock import ProcessLock
+ 
+-if TYPE_CHECKING:
+-    from pathlib import Path
+-
+ _PAD = "x" * 100
+ 
+ 
+@@ -193,8 +190,8 @@ def test_held_logs_are_bounded_and_the_oldest_closes_first(tmp_path: Path) -> No
+         for n in range(1, _held.MAX_OPEN + 1):
+             _ = jsonl_log.held(tmp_path / str(n))
+         assert jsonl_log.held_count() == _held.MAX_OPEN
+-        assert not first.closed  # evicted, not closed: a thread still using it keeps working
+-        first.append(b"after eviction")
++        assert first.closed  # evicted: it holds no descriptor and held() hands out a fresh log
++        jsonl_log.held(tmp_path / "0").append(b"after eviction")
+         assert (tmp_path / "0").read_bytes() == b"after eviction\n"
+     finally:
+         jsonl_log.close_held()
+@@ -284,3 +281,53 @@ def test_an_append_that_met_a_replacing_rewrite_is_not_lost(tmp_path: Path, monk
+         log.append(b"mine")
+     other.close()
+     assert b"mine\n" in path.read_bytes()
++
++
++def test_rotate_lock_true_means_path_dot_lock_for_path_and_str(tmp_path: Path) -> None:
++    for name, path in (("a.jsonl", tmp_path / "a.jsonl"), ("b.jsonl", str(tmp_path / "b.jsonl"))):
++        with JsonlLog(path, rotate_lock=True) as log:
++            assert log.path == tmp_path / name
++            assert log.rewrite(lambda _line: True) == 0
++        assert JsonlLog.open(path, rotate_lock=True)._lock_path == tmp_path / (name + ".lock")
++        assert jsonl_log.held(path, rotate_lock=True)._lock_path == tmp_path / (name + ".lock")
++    jsonl_log.close_held()
++
++
++def _open_fds() -> int:
++    return len(list(Path("/dev/fd").iterdir()))
++
++
++def test_an_evicted_log_leaks_no_descriptor(tmp_path: Path) -> None:
++    jsonl_log.close_held()
++    first = jsonl_log.held(tmp_path / "first.jsonl")
++    for i in range(20):  # past MAX_OPEN: `first` is evicted
++        _ = jsonl_log.held(tmp_path / f"other{i}.jsonl")
++    try:
++        before = _open_fds()
++        for _ in range(5):
++            with pytest.raises(LogClosedError):
++                first.append(b"{}")  # cannot reopen a descriptor nothing would release
++        assert _open_fds() == before
++        assert not (tmp_path / "first.jsonl").read_bytes()
++    finally:
++        jsonl_log.close_held()
++
++
++def test_an_append_whose_file_is_replaced_on_every_attempt_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    path = tmp_path / "l.jsonl"
++    real = jsonl_log.append_line
++    calls: list[int] = []
++
++    def append_then_unlink(fd: int, data: bytes) -> int:
++        calls.append(fd)
++        at = real(fd, data)
++        path.unlink()  # a rewrite replaced the file under the descriptor
++        return at
++
++    with JsonlLog.open(path) as log:
++        monkeypatch.setattr(jsonl_log, "append_line", append_then_unlink)
++        with pytest.raises(jsonl_log.LineLostError):
++            _ = log.append(b"{}")
++        assert len(calls) == 4  # the first write and three re-appends, the last one checked too
++        monkeypatch.undo()
++        assert log.append(b"{}")  # the log stays usable

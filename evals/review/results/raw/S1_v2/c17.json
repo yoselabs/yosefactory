@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The ordinary relative, epoch, millisecond and ISO forms work, but parse_until and to_epoch can raise on bad input despite the ticket saying they never do. A relative value with its unit left off also resolves to a 1970 deadline instead of None.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/timefmt/src/timefmt/__init__.py",
+      "line": 136,
+      "what": "parse_until raises on some bad input. parse_until('+\u00b2h', now) passes str.isdigit() and then int('\u00b2') raises ValueError. parse_until('+' + '9'*400 + 'd', now) raises OverflowError when the huge int is added to the float now. Both should return None.",
+      "evidence": "Lines 135-136: the only guard is text[1:-1].isdigit(), which is true for superscript digits, and the return is outside any try. The ticket says it never raises on bad input."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/timefmt/src/timefmt/__init__.py",
+      "line": 138,
+      "what": "A relative value missing its unit is accepted as an absolute epoch. parse_until('+90', now) returns 90.0, a deadline in 1970 that has already passed, instead of None.",
+      "evidence": "Line 135 rejects '+90' because '0' is not a unit, so it falls through to float('+90') == 90.0 and to_epoch(90.0). The accepted relative forms are +Nm, +Nh and +Nd."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/timefmt/src/timefmt/__init__.py",
+      "line": 116,
+      "what": "to_epoch(10**400) raises OverflowError instead of returning None.",
+      "evidence": "float(value) on an int too large for a float raises OverflowError, and this conversion is not inside a try."
+    }
+  ]
+}

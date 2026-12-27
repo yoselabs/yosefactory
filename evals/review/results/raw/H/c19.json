@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "connect() does not run a CHECKPOINT on file targets, so the central requirement of the ticket and the author's claim are missing, while the docstring and README say it is done. is_index_drift() and its tests are sound.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py",
+      "line": 62,
+      "what": "The ticket asks that connect() run an explicit CHECKPOINT on every file target before returning the connection. In the changed connect(), the file branch (lines 65-67) only computes the path, creates the parent directory, and returns duckdb.connect(target). No CHECKPOINT is executed on any path. Concrete case: connect('/tmp/store.duckdb') on a file whose WAL holds unflushed rows returns a connection without persisting the replayed rows, so the next checkpoint (the one close() runs) can drop them from the ART index, which is the bug the ticket describes. The docstring (lines 52-60) and README section 5 both state that connect() checkpoints, which is false for this code.",
+      "evidence": "Read /tmp/rv/tree/c19/packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py lines 62-67 and the diff /tmp/rv/pub/c19.patch lines 76-83: both return statements are bare duckdb.connect(target) with no conn.execute('CHECKPOINT') call. The diff contains no CHECKPOINT string anywhere in the source. The new test test_rows_replayed_from_a_wal_survive_the_next_close (patch lines 141-168) only calls connect(db).close() and does not show that connect itself checkpoints. Note: I did not execute the tests, per the review rules."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/duckdb-sidecar/README.md",
+      "line": 21,
+      "what": "The edit reattributes the earlier index-churn incident to WAL replay ('The one incident traced to the byte ... was the WAL replay of §5, not churn; churn as a cause on its own was never reproduced'). The ticket does not ask for this change to the prior claim, and the diff gives no evidence for it beyond the author's wording.",
+      "evidence": "/tmp/rv/pub/c19.patch lines 21-23 add this sentence to section 4 of the README. The ticket (lines 64-65 of the task file) asks only for README documentation of connect() and is_index_drift()."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/duckdb-sidecar/tests/test_duckdb_sidecar.py",
+      "line": 171,
+      "what": "The is_index_drift test covers only a synthetic FatalException and a lock IOException. It does not check that a real DuckDB delete failure from the index-drift path is recognised, so a message change in DuckDB would go unnoticed.",
+      "evidence": "/tmp/rv/pub/c19.patch lines 171-177 construct duckdb.FatalException with the signature string directly. No test raises the error from a real DELETE."
+    }
+  ]
+}

@@ -1,0 +1,210 @@
+diff --git a/packages/http-fetch/CHANGELOG.md b/packages/http-fetch/CHANGELOG.md
+index 28922a12..05ecccdd 100644
+--- a/packages/http-fetch/CHANGELOG.md
++++ b/packages/http-fetch/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Arrow-notation, AI-facing: `old shape ⇒ new shape`. One line per contract-shape change.
+ 
++## http-fetch-v0.3.0
++
++- Injected circuit breaker, behaviour: `fetch_bytes(url, breaker=b)` on a transport failure ⇒ the failure is now RECORDED by `b` (it was not). `_do` maps every transport error to a `FetchVerdict` and returns normally, so the breaker context always exited cleanly and could never open — verified against a real `purgatory` breaker: five consecutive connection failures at `default_threshold=2` left it `closed` with `failure_count=0`. Migration: consumers passing `breaker=` get a breaker that opens for the first time; a host that is genuinely down will now short-circuit to `connection_error` instead of re-dialling every call. Nothing changes for callers that pass no breaker.
++- Breaker failure policy (new, explicit): `timeout` / `connection_error` / `dns_error` / `proxy_unavailable` count against the breaker; `ok` / `not_found` (404) / `rate_limited` (429) do NOT — those are the server answering, and counting them would take a healthy host out of service over one missing URL.
++- `fetch_bytes` still never raises on a routine failure; the fix carries the failure into the breaker via a private sentinel that is caught before returning.
++
+ ## http-fetch-v0.2.0
+ 
+ - DNS-resolution failure verdict: `fetch_bytes(...) -> FetchOutcome(verdict=FetchVerdict.connection_error)` ⇒ `FetchVerdict.dns_error` (no proxy) / `FetchVerdict.proxy_unavailable` (proxy set). New member `FetchVerdict.dns_error`. Migration: consumers matching `connection_error` to catch DNS failures must also match `dns_error`; a genuine NXDOMAIN is now distinguishable from a network/connection drop.
+diff --git a/packages/http-fetch/pyproject.toml b/packages/http-fetch/pyproject.toml
+index 725478ed..b015d97e 100644
+--- a/packages/http-fetch/pyproject.toml
++++ b/packages/http-fetch/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "http-fetch"
+-version = "0.2.0"
++version = "0.3.0"
+ description = "One HTTP-GET primitive over curl_cffi with browser TLS impersonation, conditional GET, injected proxy + breaker, and closed-verdict error mapping."
+ readme = "README.md"
+ authors = [{ name = "Denis Tomilin" }]
+diff --git a/packages/http-fetch/src/http_fetch/fetch.py b/packages/http-fetch/src/http_fetch/fetch.py
+index ac5de4f1..ab7992ce 100644
+--- a/packages/http-fetch/src/http_fetch/fetch.py
++++ b/packages/http-fetch/src/http_fetch/fetch.py
+@@ -17,6 +17,7 @@ from curl_cffi.requests import exceptions as ce
+ from .models import FetchOutcome, FetchVerdict
+ 
+ if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
+     from contextlib import AbstractAsyncContextManager
+ 
+ _DEFAULT_IMPERSONATE = "chrome120"
+@@ -57,10 +58,72 @@ def _status_to_verdict(status: int) -> FetchVerdict:
+     return FetchVerdict.ok
+ 
+ 
++class _TransportFailureError(Exception):
++    """Private sentinel — carries a transport failure INTO the breaker context.
++
++    Never escapes `fetch_bytes`; see the comment at the raise site.
++    """
++
++
++#: Verdicts that count as a failure against the injected circuit breaker.
++#:
++#: Transport failures only. A `404` and a `429` are the SERVER ANSWERING — the host
++#: is up and reachable, and tripping a per-host breaker on them would take a healthy
++#: host out of service because one URL is missing. `connection_error` is included
++#: even though `_status_to_verdict` also produces it for a 5xx: a 5xx is exactly the
++#: case a breaker exists for.
++_BREAKER_TRIPPING = frozenset(
++    {
++        FetchVerdict.timeout,
++        FetchVerdict.connection_error,
++        FetchVerdict.dns_error,
++        FetchVerdict.proxy_unavailable,
++    }
++)
++
++
+ def _failure(url: str, verdict: FetchVerdict) -> FetchOutcome:
+     return FetchOutcome(body=b"", content_type="", status_code=0, final_url=url, headers={}, verdict=verdict)
+ 
+ 
++async def _through_breaker(
++    url: str,
++    do: Callable[[], Awaitable[FetchOutcome]],
++    breaker: AbstractAsyncContextManager[object],
++) -> FetchOutcome:
++    """Run `do` inside `breaker`, letting the breaker SEE a transport failure.
++
++    **The breaker only counts what raises inside its context.** `do` never raises
++    — it maps every transport failure to a `FetchVerdict` and returns normally —
++    so before 2026-08-02 the breaker exited cleanly on every call and could not
++    open. Five consecutive connection failures against a dead host, with
++    `default_threshold=2`, left a real `purgatory` breaker `closed` with
++    `failure_count=0`: measured, not reasoned about. Every consumer passing
++    `breaker=` was carrying a decoration.
++
++    Raising a private sentinel is what lets the breaker record the failure
++    without breaking `fetch_bytes`'s never-raises contract: it is caught here and
++    the real `FetchOutcome` is returned. The caller cannot observe it — including
++    when the breaker's own `__aexit__` propagates rather than swallowing.
++    """
++    outcome: FetchOutcome | None = None
++    try:
++        async with breaker:
++            outcome = await do()
++            if outcome.verdict in _BREAKER_TRIPPING:
++                # The raise IS the mechanism here — moving it
++                # into a helper would put it outside the breaker context, which
++                # is exactly the bug being fixed.
++                raise _TransportFailureError  # noqa: TRY301
++    except _TransportFailureError:
++        if outcome is None:  # pragma: no cover — set immediately before the raise
++            return _failure(url, FetchVerdict.connection_error)
++        return outcome
++    except Exception:  # noqa: BLE001 — the breaker is duck-typed; any open/entry error is a connection failure
++        return _failure(url, FetchVerdict.connection_error)
++    return outcome
++
++
+ async def fetch_bytes(
+     url: str,
+     *,
+@@ -151,9 +214,4 @@ async def fetch_bytes(
+ 
+     if breaker is None:
+         return await _do()
+-
+-    try:
+-        async with breaker:
+-            return await _do()
+-    except Exception:  # noqa: BLE001 — the breaker is duck-typed; any open/entry error is a connection failure
+-        return _failure(url, FetchVerdict.connection_error)
++    return await _through_breaker(url, _do, breaker)
+diff --git a/packages/http-fetch/tests/test_http_fetch.py b/packages/http-fetch/tests/test_http_fetch.py
+index 61bc33fc..16b9a8c8 100644
+--- a/packages/http-fetch/tests/test_http_fetch.py
++++ b/packages/http-fetch/tests/test_http_fetch.py
+@@ -274,6 +274,80 @@ async def test_breaker_open_returns_connection_error(monkeypatch: Any) -> None:
+     assert result.verdict is FetchVerdict.connection_error
+ 
+ 
++class _CountingBreaker:
++    """A breaker that records what its context actually SAW.
++
++    The pre-existing `_FakeBreaker` asserted only that `__aenter__` ran. That is
++    the whole reason the defect survived: entering a breaker is not using one.
++    What decides whether a real breaker ever opens is the exception type reaching
++    `__aexit__`, and nothing looked at it.
++    """
++
++    def __init__(self) -> None:
++        self.failures = 0
++        self.calls = 0
++
++    async def __aenter__(self) -> Self:
++        self.calls += 1
++        return self
++
++    async def __aexit__(self, exc_type: object, *_: object) -> bool:
++        if exc_type is not None:
++            self.failures += 1
++        return False
++
++
++async def test_a_transport_failure_is_recorded_by_the_breaker(monkeypatch: Any) -> None:
++    """The defect. `_do` maps every transport error to a verdict and returns
++    normally, so the breaker context used to exit cleanly and could never open.
++    """
++    _patch_session(monkeypatch, ce.Timeout("slow"))
++    breaker = _CountingBreaker()
++    result = await fetch_bytes("https://example.com/", breaker=breaker)
++    assert result.verdict is FetchVerdict.timeout  # the caller still sees a verdict, not a raise
++    assert breaker.calls == 1
++    assert breaker.failures == 1
++
++
++async def test_a_served_response_is_not_recorded_by_the_breaker(monkeypatch: Any) -> None:
++    """The anti-vacuity half, and a real policy statement.
++
++    A `404` and a `429` are the SERVER ANSWERING — the host is up. Counting them
++    would let one missing URL take a healthy host out of service for every other
++    URL on it, so a breaker that trips on everything is a different bug from a
++    breaker that trips on nothing. Without this test, "raise unconditionally"
++    would pass the test above.
++    """
++    for status, verdict in ((200, FetchVerdict.ok), (404, FetchVerdict.not_found), (429, FetchVerdict.rate_limited)):
++        _patch_session(monkeypatch, _FakeResponse(status_code=status))
++        breaker = _CountingBreaker()
++        result = await fetch_bytes("https://example.com/", breaker=breaker)
++        assert result.verdict is verdict
++        assert breaker.calls == 1
++        assert breaker.failures == 0, f"a {status} must not count against the breaker"
++
++
++async def test_the_sentinel_never_escapes(monkeypatch: Any) -> None:
++    """`fetch_bytes` promises it never raises on a routine failure.
++
++    The fix carries the failure into the breaker by raising, so the contract is
++    only intact if that raise is caught on the way out — including when the
++    breaker's own `__aexit__` re-raises rather than swallowing.
++    """
++
++    class _ReRaising(_CountingBreaker):
++        async def __aexit__(self, exc_type: object, *_: object) -> bool:
++            if exc_type is not None:
++                self.failures += 1
++            return False  # propagate
++
++    _patch_session(monkeypatch, ce.ConnectionError("down"))
++    breaker = _ReRaising()
++    result = await fetch_bytes("https://example.com/", breaker=breaker)
++    assert result.verdict is FetchVerdict.connection_error
++    assert breaker.failures == 1
++
++
+ async def test_cookies_not_in_outcome_diagnostic_repr(monkeypatch: Any) -> None:
+     _patch_session(monkeypatch, _FakeResponse())
+     result = await fetch_bytes("https://example.com/", cookies={"sid": "supersecret"})

@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The change does what the ticket asks: the Context parameter and session_id attribute are gone, the tool description states that a report must be self-contained, the session-id test is replaced by an exact-attribute-set test and a direct-call test is added, and the deptry DEP002 ignore, README and 0.2.0 bump are present. Only two documentation-level nits remain.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/mcp-feedback/pyproject.toml",
+      "line": 25,
+      "what": "The comment justifying the DEP002 ignore cites a \"design D5 addendum\" that does not exist in the repository. The only design document for this package still describes D5 as \"Correlation: session_id only\", and the open spec still says the tool SHALL attach session_id to every report, so a reader following the reference finds the opposite of what the code now does.",
+      "evidence": "grep for \"addendum\" under openspec/changes/add-mcp-feedback-package/ finds no D5 addendum; design.md line 109 is still \"### D5 — Correlation: `session_id` only, explicitly a stopgap\" and specs/mcp-feedback-tool/spec.md lines 55-64 still require session_id. The diff touches none of those files."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/mcp-feedback/tests/test_mcp_feedback.py",
+      "line": 118,
+      "what": "The new direct-call test only covers the unconfigured path (endpoint=\"\", api_key=\"\"), where the function returns sent=False. Calling the function outside a session with a configured endpoint, which is what the a2web CLI would do when feedback is enabled, is not exercised. The code path has no session dependency left, so this is a coverage gap, not a defect.",
+      "evidence": "test_tool_function_callable_without_a_live_mcp_session registers with endpoint=\"\" and asserts result.sent is False; _tool.py lines 80-119 no longer reference ctx anywhere, so the configured path differs only inside post_feedback_logs."
+    }
+  ]
+}

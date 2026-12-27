@@ -1,0 +1,54 @@
+{
+  "verdict": "request_changes",
+  "summary": "The inline code-span scan is a whole-document regex that does not follow CommonMark, so ordinary text with a stray backtick can drop real links or report and rewrite links that sit inside code spans. Real links inside HTML blocks are also silently skipped, which the ticket does not ask for.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "packages/any-markdown/src/any_markdown/__init__.py",
+      "line": 39,
+      "what": "_INLINE_CODE_RE pairs backticks across paragraphs, headings and list items, although a CommonMark code span cannot cross a block. For \"the 90`s.\\n\\nSee [[Robin]], use `[[me]]`\" the match runs from the apostrophe backtick to the one before [[me]]. The real link [[Robin]] is dropped, and the code example [[me]] is reported and rewritten by replace_wikilinks. It should yield only Robin.",
+      "evidence": "`(`+)(?:.|\\n)*?\\1` is run with finditer over the whole text (line 156) with no block boundaries. The lone-backtick test only covers a document with a single backtick."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-markdown/src/any_markdown/__init__.py",
+      "line": 156,
+      "what": "Backticks inside block code are still consumed by the inline scan. For \"~~~\\necho `date\\n~~~\\n\\nUse `[[me]]`\" the match starts at the backtick inside the fence, ends at the one before [[me]], and is then discarded because it starts in code. The real opening backtick is used up, so [[me]] is reported as a link and rewritten inside a code span. The same happens with an unpaired backtick in an indented block or HTML comment.",
+      "evidence": "Lines 156-158: finditer runs over the full text and only filters each match by its start afterwards. This contradicts the code_spans docstring, which says a fence's contents can never be re-scanned for backticks."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-markdown/src/any_markdown/__init__.py",
+      "line": 40,
+      "what": "html_block is treated as code, so real links in HTML blocks are neither reported nor rewritten. For \"<br>\\n[[Robin]]\" or \"<details>\\n<summary>x</summary>\\nsee [[Robin]]\\n</details>\", wikilinks is empty. The ticket excludes only fenced blocks, indented blocks and inline code spans, so a rename pass would silently miss these links.",
+      "evidence": "_BLOCK_CODE_TOKENS includes \"html_block\". A CommonMark HTML block runs until a blank line, so the text line following the tag is part of it. No test covers this."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-markdown/src/any_markdown/__init__.py",
+      "line": 39,
+      "what": "The regex also ignores backslash escapes and exact backtick-run length. \"\\`[[a]]\\`\" is literal prose in CommonMark but the link is treated as code. In \"` ``[[x]] \" followed by no other backtick, there is no valid code span, yet the regex matches part of the longer run.",
+      "evidence": "The backreference \\1 can match inside a longer backtick run or after backtracking to a shorter opener, and escaped backticks are not excluded."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-markdown/src/any_markdown/__init__.py",
+      "line": 173,
+      "what": "Only the start of a wikilink match is checked against code, and the anchor class matches newlines. For \"see [[ here\\n\\n```\\narr]]\\n```\" a link spanning into the fence is reported, and replace_wikilinks overwrites the fenced code.",
+      "evidence": "WIKILINK_RE uses [^\\]|]+, which includes \\n, and the filter is `not self.is_code(m.start())`."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-markdown/src/any_markdown/__init__.py",
+      "line": 131,
+      "what": "For a CRLF file opened with from_path, universal-newline reading turns every CRLF into LF. replace_wikilinks(...).text, written back, therefore changes every line ending, not only the links.",
+      "evidence": "self._path.read_text(encoding=self._encoding) does not preserve newlines."
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The new workspace_config loader is sound and well tested, but the ticket's central requirement is not wired: main() in loop.py still requires --board-allowed-actor when --board-repo is given and never calls the new _board_allowed_actors helper, so the config file is never read by the command. The tests exercise only the helper, so they do not catch this.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/runtime/loop.py",
+      "line": 643,
+      "what": "The board allowlist is not wired to the config. In main(), when --board-repo is given, the code still does `if not args.board_allowed_actor: parser.error(...)` (line 646-647) and builds BoardConfig with `allowed_actors=frozenset(args.board_allowed_actor)` (line 651). The new helper _board_allowed_actors (line 474) has no caller anywhere in src/. Concrete case: `--board-repo owner/repo` with a valid <repo>/.factory/config.json and no --board-allowed-actor exits with a usage error, which the ticket says must not happen when the config can supply the allowlist. The author's claim that the board allowlist is wired to the config is false.",
+      "evidence": "Read the full patch and the tree at /tmp/rv/tree/c16. grep for '_board_allowed_actors' under src/ returns only its definition (loop.py:474). Lines 643-651 of loop.py are unchanged by the diff, and the patch's only loop.py hunks are the new helper (around line 474) and the help-text change (around line 586)."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 67,
+      "what": "The version check `version != SUPPORTED_VERSION` uses Python equality, and True == 1 in Python. A config of {\"version\": true, \"users\": {\"allowed\": [\"denis\"]}} is accepted as version 1 and returned as WorkspaceConfig(version=True). The ticket asks for refusal of an unknown version. This needs an odd input, so it is minor. The fix is an explicit type check such as `type(version) is not int or version != 1`.",
+      "evidence": "Traced loads('{\"version\": true, \"users\": {\"allowed\": [\"denis\"]}}') through the patch's line 'if version != SUPPORTED_VERSION: raise'. True != 1 evaluates to False, so no error is raised. No test covers a boolean version."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/runtime/test_loop.py",
+      "line": 1093,
+      "what": "The tests for 'flag-versus-config resolution' call _board_allowed_actors directly and never run main() with --board-repo. That is why the missing wiring above passes the suite. No test checks that the CLI reads the config or exits with a usage error when neither source supplies an allowlist.",
+      "evidence": "The three new tests in the patch call loop_mod._board_allowed_actors(...) only. Searching tests/ for the helper name or for board-repo wiring finds no test that goes through main()."
+    }
+  ]
+}

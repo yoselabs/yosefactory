@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The feature itself is done as the ticket asks (abbreviations off on root, group and verb parsers via _Parser; single-value flags refuse a repeat, shared ones included; list, MANY and boolean flags untouched), but the change also deletes an unrelated, still-valid lenient-parsing test that the ticket does not ask to touch.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "packages/verb-cli/tests/test_lenient.py",
+      "line": 95,
+      "what": "test_a_number_for_a_str_or_list_flag_stays_the_word was deleted. It pinned that `pick --version 2024` / `--version true` for a `str | list[str]` flag reaches the function as the word '2024' / 'true' (lenient_kwargs_of + _is_text), not as a decoded number or boolean. The flag is given once per parse, so the new refusal does not affect it; the ticket only asks for verb-cli usage-refusal tests and for the verbs tests to be updated. After the deletion nothing in the repo's tests covers that behaviour (no other test passes a JSON-looking scalar to a str-union flag), so a regression in lenient._is_text would go unnoticed. The author's claim does not mention removing it.",
+      "evidence": "Patch hunk `@@ -92,16 +92,6 @@` in packages/verb-cli/tests/test_lenient.py removes the whole test. Traced it against the changed code: each loop iteration builds a fresh parser and namespace, `--version` appears once, _OnceAction stores the string, lenient_kwargs_of is unchanged, so the test would still pass. grep for 'stays the word' and for other `str | list[str]` lenient cases in packages/*/tests finds no replacement."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/verb-cli/tests/test_usage_refusals.py",
+      "line": 36,
+      "what": "The 'refused at every level' test only abbreviates a verb's flag (on a root-level verb and on a grouped verb). No case puts an abbreviation on the root or group parser itself (for example `--hel` before the command, or `store --hel`), so the allow_abbrev=False default on those two parsers set in _Parser.__init__ is not exercised by any test.",
+      "evidence": "Parametrized argv list: ['put','--file','f','--prev'], ['put','--fil','f'], ['store','put','--file','f','--prev'], ['store','put','--fi','f']; all four abbreviations are parsed by a leaf verb parser. The code does cover root and group (GroupedCli.parser builds the root as _Parser and add_parser inherits the class), so this is only missing coverage."
+    }
+  ]
+}

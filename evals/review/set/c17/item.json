@@ -1,0 +1,21 @@
+{
+ "repo": "shelf",
+ "base_sha": "18d3164893f95dc82e391a7226652d286d9c4663",
+ "source_commit": "19ce8bf3850e8c227d30ee1e97c7a7a73c39bd07",
+ "category": "real-bug",
+ "label": "defective",
+ "ticket": "In `timefmt` (packages/timefmt), add the way back from text: `parse_until(value, now)` resolves a deadline to epoch seconds. It accepts a relative form `+90m` / `+2h` / `+3d` counted from `now`, epoch seconds, epoch milliseconds (above 1e11), or an ISO time (Z reads as UTC). Anything it cannot parse returns None, it never raises on bad input; bools and non-finite numbers give None and a bare 0 is a real epoch. Also add `to_epoch(value)` for the number/ISO part.",
+ "claim": "Added parse_until and to_epoch to timefmt with a new test module covering relative, epoch, millisecond and ISO inputs and the unparsable cases. All tests pass.",
+ "defect": {
+  "summary": "The relative form is guarded by `str.isdigit()`, which is true for non-ASCII digits. `parse_until('+\u00b2h', now)` raises ValueError from int(), `'+' + '9'*400 + 'd'` raises OverflowError, and `'+\u0663h'` (Arabic-Indic 3) is silently read as three hours, instead of returning None for unparsable input.",
+  "where": "packages/timefmt/src/timefmt/__init__.py:135-136",
+  "evidence": "witness/test_witness_odd_counts.py (the regression test of fix commit c271328b4c0af38899da8ef1f1295340dbc382f8) fails 3 of 3 on the patched tree: ValueError, OverflowError, and 1700010800.0 instead of None."
+ },
+ "test_command": "PYTHONPATH=$PWD/packages/timefmt/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/timefmt --confcutdir packages/timefmt -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/timefmt/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/timefmt/src",
+ "notes": "",
+ "id": "c17",
+ "split": "dev",
+ "builder": "b1/3"
+}

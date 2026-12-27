@@ -1,0 +1,46 @@
+{
+  "verdict": "request_changes",
+  "summary": "The circuit breaker is wired so that it never observes a failed fetch: timeouts, connection errors, proxy errors and 5xx responses are returned as values inside the breaker block, so a host that keeps failing is never taken out of service. Smaller issues: a non-2xx 3xx status maps to verdict ok, and the diagnostic repr can carry response Set-Cookie values.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 146,
+      "what": "The breaker is entered around _do(), but _do() catches every routine failure (ce.Timeout, ce.RequestException, and any 5xx/429/404 status) and returns a FetchOutcome instead of raising. The breaker's __aexit__ therefore always sees a clean exit, so it never counts a failure and never opens. Concrete case: a purgatory-style breaker with a threshold of 3 wraps a host that times out on every call. Each of the 10 calls returns verdict timeout, the breaker stays closed, and every call still hits the network. The ticket requires that a host which keeps failing gets taken out of service, and that an open breaker reads as connection_error. Only the entry-raise path (breaker already open) produces connection_error. The expected behaviour is that routine failures propagate into the breaker (for example by raising inside the async with block and mapping the exception to a verdict after the breaker has recorded it).",
+      "evidence": "Read fetch.py lines 126-149 in /tmp/rv/tree/c14: `async with breaker: return await _do()`, and _do() (lines 91-124 region) returns _failure(...) for ce.Timeout and ce.RequestException. Read the test file: test_breaker_wraps_fetch only checks entered is True on a 200 response, and test_breaker_open_returns_connection_error only uses a breaker whose __aenter__ raises. No test feeds failures through the breaker, which is why this went unnoticed."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 57,
+      "what": "_status_to_verdict returns FetchVerdict.ok for every status below 400 that is not 2xx-specific, so a non-2xx 3xx is reported as ok. Concrete case: a 300 Multiple Choices response, or a 301/302 with no Location header (allow_redirects=True cannot follow it), gives verdict ok and the redirect/choice page body. The ticket says that non-2xx statuses each map to a closed verdict, and ok is not a correct verdict for a non-2xx response. Expected: a non-ok verdict for an unfollowed 3xx (for example connection_error or a new closed member).",
+      "evidence": "Read fetch.py lines 50-57 (_status_to_verdict): the only branches are 404, 429, >=400 and a final `return FetchVerdict.ok`. The 304 path is handled separately above it. Read the tests: TestStatusToVerdict covers 200, 404, 429, 403 and 503 only, with no 3xx case."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 123,
+      "what": "A 304 response is reported as conditional_hit=True even when the caller passed no conditional_extras, which the docstring names as the precondition. Concrete case: a server that answers 304 to an unconditional GET gives conditional_hit=True with an empty body, and the caller would reuse a cache it never built.",
+      "evidence": "Read fetch.py lines 122-132: the `if response.status_code == 304:` branch does not check conditional_extras. The docstring at lines 108-110 says 'On a 304 paired with conditional_extras'."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/http-fetch/src/http_fetch/fetch.py",
+      "line": 122,
+      "what": "FetchOutcome.headers holds the full response header dict, including any Set-Cookie values. FetchOutcome is a dataclass, so repr(outcome) prints them. The ticket says Cookie values must never appear in diagnostic output. The test meant to guard this, test_cookies_not_in_outcome_diagnostic_repr, uses a fake response with no Set-Cookie header, so it passes without exercising the risk. Concrete case: a server responds with Set-Cookie: sid=abc, and repr(result) contains sid=abc.",
+      "evidence": "Read fetch.py line 122 (`response_headers = dict(response.headers)`) and models.py lines 37 (`headers: dict[str, str] = field(default_factory=dict)`, a repr-visible field). Read the test: _FakeResponse sets headers only to content-type, so the asserted secret never reaches the outcome."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/http-fetch/tests/test_http_fetch.py",
+      "line": 509,
+      "what": "No test shows that the breaker is fed failures: no case sends a timeout or 5xx through a breaker and checks that it records the failure or opens after the threshold. This gap is what let the blocker above through.",
+      "evidence": "Read the breaker tests in test_http_fetch.py (test_breaker_wraps_fetch, test_breaker_open_returns_connection_error): both use only a success response or an entry-time raise."
+    }
+  ]
+}

@@ -1,0 +1,177 @@
+diff --git a/.config/blueprint.toml b/.config/blueprint.toml
+index 4ea14043..d45d93f0 100644
+--- a/.config/blueprint.toml
++++ b/.config/blueprint.toml
+@@ -49,7 +49,7 @@ coverage_run = "`just check-all`"
+ architecture_tool = "import-linter"
+ architecture_run = "`just arch`"
+ hooks_tool = "prek"
+-hooks_run = "`.pre-commit-config.yaml`"
++hooks_run = "`.config/pre-commit-config.yaml`"
+ inner_loop = "`uv run pytest path::name` (one test while iterating); `just ogy check` (the knowledge base, from this checkout)"
+ scenario_dir = "`tests/` (pytest functions or classes; end-to-end ones drive `ogy.cli.run` on a throwaway repository from `tests/conftest.py`)"
+ unit_dir = "`tests/test_<module>.py`, one file per source module"
+diff --git a/.pre-commit-config.yaml b/.config/pre-commit-config.yaml
+similarity index 100%
+rename from .pre-commit-config.yaml
+rename to .config/pre-commit-config.yaml
+diff --git a/README.md b/README.md
+index 78fdeaec..8c79a8b5 100644
+--- a/README.md
++++ b/README.md
+@@ -66,7 +66,7 @@ Refusals and usage errors print to stderr. Over MCP codes 2 to 4 are tool errors
+ adds a marked block (managed-region) to `AGENTS.md`, and to `CLAUDE.md` when it exists, that tells agents to change the
+ knowledge base only through ogy and to run `ogy glossary` first (the constitution, then the glossary); adds the `ogy` server (`ogy mcp`) to `.mcp.json`; adds
+ `Edit` and `Write` deny rules for `docs/kb/**/*.yml` to `.claude/settings.json`; and the Git hooks, following the repository: with a prek config
+-(`.pre-commit-config.yaml`) it merges one pre-commit entry that runs `ogy hook pre-commit` and leaves `core.hooksPath` alone (the
++(`.config/pre-commit-config.yaml`, else `.pre-commit-config.yaml`) it merges one pre-commit entry that runs `ogy hook pre-commit` and leaves `core.hooksPath` alone (the
+ pre-push check stays in the repository's own gate entry); without one it writes `.githooks` and points `core.hooksPath` at it, and
+ refuses when another tool already owns `core.hooksPath`. Every file it changes is read and checked first: a file that is not UTF-8, a
+ file where it needs a folder, or a config of the wrong shape is refused by name before anything is written.
+diff --git a/docs/agents/python.md b/docs/agents/python.md
+index 7487613d..cce87d5a 100644
+--- a/docs/agents/python.md
++++ b/docs/agents/python.md
+@@ -17,7 +17,7 @@ Stack: python-uv. Gate: `just check`.
+ | coverage | pytest-cov, floor 65 | `just check-all` |
+ | architecture | import-linter | `just arch` |
+ | blind spots | blueprint `blind-spots` step: a defect planted in a temp copy of every tracked `*.py` must be reported by pyrefly and ruff; exceptions in `.config/blind-spots/allow.toml`, each with a reason | `just blind-spots` |
+-| hooks | prek | `.pre-commit-config.yaml` |
++| hooks | prek | `.config/pre-commit-config.yaml` |
+ 
+ One tool per role, strictest preset.
+ 
+diff --git a/pyproject.toml b/pyproject.toml
+index 67b2f8af..2bc753c5 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -104,7 +104,7 @@ until = 2027-01-31
+ 
+ [[tool.blueprint.waivers]]
+ id = "layout.root-files-in-config"
+-reason = "new in blueprint 0.33.0: it wants typos.toml, .pre-commit-config.yaml, mise.toml and mise.lock under .config/ and tool caches under .cache/; moving them re-installs the hooks and rewrites the paths the hook and init code and tests name, its own change, not a pin bump"
++reason = "new in blueprint 0.33.0: it wants typos.toml, mise.toml and mise.lock under .config/ and tool caches under .cache/; moving them rewrites the paths the justfile, mise and tests name, its own change, not a pin bump (the hook config already lives in .config/)"
+ since = 2026-12-04
+ until = 2027-01-31
+ 
+diff --git a/src/ogy/init.py b/src/ogy/init.py
+index 619ee4a6..b5a88b19 100644
+--- a/src/ogy/init.py
++++ b/src/ogy/init.py
+@@ -351,7 +351,7 @@ def _hook_lines(repo: Path) -> list[str]:
+         except (InitRefusedError, prek.PrekConfigError) as error:
+             lines = [str(error)]
+         if held := _hooks_path(repo):
+-            lines.append(f"git uses {held}, not prek's hooks: run `git config --unset core.hooksPath`, then `prek install`")
++            lines.append(f"git uses {held}, not prek's hooks: run `git config --unset core.hooksPath`, then `{prek.install_command(rel)}`")
+         return lines
+     lines = [
+         f"missing {HOOKS_DIR}/{name} (runs `ogy hook {name}`): run `ogy init`" for name in HOOKS if not (repo / HOOKS_DIR / name).is_file()
+diff --git a/src/ogy/prek.py b/src/ogy/prek.py
+index 0e703ea1..1cf2a541 100644
+--- a/src/ogy/prek.py
++++ b/src/ogy/prek.py
+@@ -1,13 +1,15 @@
+-"""A repository's prek config (`.pre-commit-config.yaml`). When there is one, prek owns the Git hooks: `ogy init` merges one
+-pre-commit entry that runs `ogy hook pre-commit` into it and leaves `core.hooksPath` alone (the decision
+-software/setup/decision/init-hook-owner). The pre-push check stays in the repository's own gate entry, because a gate kit may
+-allow no other pre-push hook beside it, so init adds none and the doctor asks for none."""
++"""A repository's prek config (`.config/pre-commit-config.yaml`, else `.pre-commit-config.yaml` at the root). When there is one,
++prek owns the Git hooks: `ogy init` merges one pre-commit entry that runs `ogy hook pre-commit` into it and leaves
++`core.hooksPath` alone (the decision
++software/setup/decision/init-hook-owner). The pre-push check stays in the repository's own gate entry, because a gate
++kit may allow no other pre-push hook beside it, so init adds none and the doctor asks for none."""
+ 
+ lazy from pathlib import Path
+ 
+ import any_yaml
+ 
+-CONFIGS = (".pre-commit-config.yaml", ".pre-commit-config.yml")
++MOVED = ".config/pre-commit-config.yaml"
++CONFIGS = (MOVED, ".pre-commit-config.yaml", ".pre-commit-config.yml")  # blueprint's order (ADR 0035)
+ RUNS = "ogy hook pre-commit"
+ 
+ 
+@@ -16,7 +18,7 @@ class PrekConfigError(ValueError):
+ 
+ 
+ def config_file(repo: Path) -> str | None:
+-    """The prek config of `repo`, relative to it; None when it has none."""
++    """The prek config of `repo`, relative to it: `.config/` first, then the root; None when it has none."""
+     return next((rel for rel in CONFIGS if (repo / rel).exists()), None)
+ 
+ 
+@@ -54,3 +56,8 @@ def merged(rel: str, text: str, ogy: str) -> str:
+     except (TypeError, ValueError) as error:
+         msg = f"{rel}: repos is not a block list ({error})"
+         raise PrekConfigError(msg) from error
++
++
++def install_command(rel: str) -> str:
++    """The command that installs prek's hooks for the config `rel`: prek finds a config under `.config/` only when named."""
++    return f"prek install -c {rel}" if rel.startswith(".config/") else "prek install"
+diff --git a/tests/test_hooks.py b/tests/test_hooks.py
+index 542d563c..4f698663 100644
+--- a/tests/test_hooks.py
++++ b/tests/test_hooks.py
+@@ -6,6 +6,7 @@ from typing import Any
+ lazy from pathlib import Path
+ 
+ import pytest
++from blueprint import hook_config
+ from git_porcelain import RealRepo, run_git
+ from tests.conftest import IDENTITY
+ 
+@@ -148,7 +149,7 @@ def test_ogys_own_push_runs_the_landing_hook_outside_the_gate_record() -> None:
+     """Fable's second review, problem 3: gate-runner skips `just check` for a tree that already passed, so `git push origin HEAD:main`
+     would skip the landing check; ogy's own pre-push runs `ogy hook pre-push` (`just kb`) before gate-runner decides. blueprint
+     allows no second pre-push hook, so it is the first command of the gate hook's entry."""
+-    text = (Path(__file__).parent.parent / ".pre-commit-config.yaml").read_text()
++    text = (Path(__file__).parent.parent / ".config" / "pre-commit-config.yaml").read_text()
+     gate = [line for line in text.splitlines() if line.lstrip().startswith("entry:") and "gate_runner pre-push" in line]
+     assert len(gate) == 1 and "just kb && " in gate[0] and gate[0].index("just kb") < gate[0].index("gate_runner"), gate
+ 
+@@ -245,3 +246,11 @@ def test_a_failed_cache_replace_keeps_the_previous_cited_paths(cited: Path, monk
+     with pytest.raises(OSError, match="interrupted replacement"):
+         affected.remember(cited, "docs/kb", "HEAD", Target(cited).read()[1])
+     assert path.read_bytes() == before
++
++
++def test_this_repo_has_exactly_one_hook_config_and_it_is_where_blueprint_installs_from() -> None:
++    """A second, divergent hook config must never exist: the file ogy's gate reads is the one blueprint's `hook_config.locate` finds
++    (and `prek install -c` bakes in), so a reinstall by any session agrees with it."""
++    root = Path(__file__).parent.parent
++    present = [rel for rel in (hook_config.MOVED, hook_config.ROOT) if (root / rel).is_file()]
++    assert present == [hook_config.MOVED] and hook_config.locate(root) == hook_config.MOVED, present
+diff --git a/tests/test_init.py b/tests/test_init.py
+index f5782d2d..4adcd8ab 100644
+--- a/tests/test_init.py
++++ b/tests/test_init.py
+@@ -329,6 +329,27 @@ def test_in_a_prek_repo_init_merges_one_pre_commit_entry_and_leaves_core_hooks_p
+     assert not [line for line in cli.run(["--repo", str(tmp_path), "init"])[1] if line.startswith("wrote")]  # idempotent
+ 
+ 
++def test_a_config_under_dot_config_is_the_one_init_merges_into_and_wins_over_the_root_one(tmp_path: Path) -> None:
++    """ADR 0035: blueprint looks in `.config/` first, then the root; init follows the same order and writes the one that exists."""
++    run_git(tmp_path, "init", "-q", "-b", "main", ambient=os.environ)
++    moved = tmp_path / ".config" / "pre-commit-config.yaml"
++    moved.parent.mkdir()
++    moved.write_text(PREK)
++    code, lines = cli.run(["--repo", str(tmp_path), "init", "--land", "main"])
++    assert code == cli.OK and "wrote .config/pre-commit-config.yaml" in lines, lines
++    text = read(tmp_path, ".config/pre-commit-config.yaml")
++    assert text.startswith(PREK) and text.count("hook pre-commit") == 1
++    assert not (tmp_path / ".pre-commit-config.yaml").exists() and not (tmp_path / ".githooks").exists()
++    assert cli.run(["--repo", str(tmp_path), "init", "--check"]) == (cli.OK, ["ogy is set up here"])
++    (tmp_path / ".pre-commit-config.yaml").write_text(PREK)  # a stale root copy is ignored, not merged into
++    assert cli.run(["--repo", str(tmp_path), "init"])[0] == cli.OK
++    assert read(tmp_path, ".pre-commit-config.yaml") == PREK
++    run_git(tmp_path, "config", "core.hooksPath", ".githooks", ambient=os.environ)
++    moved.write_text(PREK)
++    lines = cli.run(["--repo", str(tmp_path), "init", "--check"])[1]
++    assert any("then `prek install -c .config/pre-commit-config.yaml`" in line for line in lines), lines
++
++
+ def test_a_prek_entry_that_already_runs_ogy_hook_is_kept_and_a_missing_one_is_reported(tmp_path: Path) -> None:
+     run_git(tmp_path, "init", "-q", "-b", "main", ambient=os.environ)
+     own = PREK + "- repo: local\n  hooks:\n  - id: kb\n    entry: just ogy hook pre-commit\n    language: system\n"

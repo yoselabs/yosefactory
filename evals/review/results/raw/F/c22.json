@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "Journaled itself reads as doing what the ticket asks (reuse on name+version+input digest, journal after finish, guarded append), though the any-pipeline/sqlite-journal/any-fence sources are not in the tree so their API could not be checked. The change also loosens the repository's ruff line-length limit to 140 so its own long lines pass, and re-pins the gate tooling, neither of which the ticket asks for or the claim mentions.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 52,
+      "what": "Adds `line-length = 140` under [tool.ruff]. Before the change no line length was set, so ruff's default of 88 applied to E501 (the \"E\" and \"W\" families are selected) and to the formatter. This is a repository-wide check setting the ticket does not call for and the author's claim does not mention; it loosens the lint gate for all present and future code rather than wrapping the new lines.",
+      "evidence": "git show HEAD:pyproject.toml has [tool.ruff] with only cache-dir. The new files contain lines far over 88 columns that would fail without the edit: src/yosefactory/resume.py lines 1 (123 cols), 19 (115), 21 (123), 22 (124), 23 (105), 51 (105); tests/test_resume.py line 73 (108). The value 140 is not referenced in AGENTS.md, README.md or the justfile."
+    },
+    {
+      "severity": "minor",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 36,
+      "what": "The pins of the gate tooling itself (blueprint, gate-runner-python, gate-runner) are moved from tag blueprint-v0.43.12 to tag sqlite-journal-v0.1.0. The ticket only needs any-pipeline (plus the test dependencies) added; the claim says dependencies were added, not that the checking tools were re-pinned. Whatever version of the gate that tag carries now decides `just check`, which may differ from the version the repository was onboarded with.",
+      "evidence": "pyproject.toml [tool.uv.sources]: the three existing lines with tag blueprint-v0.43.12 are removed and re-added with tag sqlite-journal-v0.1.0 alongside the three new sources."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_resume.py",
+      "line": 79,
+      "what": "Missing test coverage for parts of the reuse rule: no test changes the version string and checks the stage runs again, and test_a_changed_input_is_not_reused only asserts counts.plan == 2, not that the code stage also re-ran or what result came back. The fenced-writer test checks the journal is empty but not that the failure came from the plan stage's write rather than elsewhere.",
+      "evidence": "tests/test_resume.py: every stage is built with version=\"1\"; line 85 is the only assertion in the changed-input test."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "Locking, the shared phase stack, restore and `started` work as described, but `elapsed=float(\"inf\")` is accepted although the ticket says a value that is not a real duration must raise ValueError. CONTRACT.md and README.md also still describe the old single-threaded behaviour.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-clock/src/any_clock/clock.py",
+      "line": 43,
+      "what": "`PhaseClock(now, elapsed=float(\"inf\"))` is accepted instead of raising ValueError. `started` becomes -inf, `wall()` and `totals()[\"run\"]` are inf, and any budget is immediately reported as exceeded. `book(\"wait\", float(\"inf\"))` then leaves `run` as NaN (inf - inf). The check should require a finite, non-negative number.",
+      "evidence": "The guard is only `if not elapsed >= 0:`, and `inf >= 0` is True. `_t0 = start - elapsed` and `_totals = {root: elapsed}` then take the infinity. The parametrized test covers only -1.0 and NaN."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/any-clock/CONTRACT.md",
+      "line": 11,
+      "what": "The contract still says the clock is single-threaded and that `phase()` or `book()` from another thread raises RuntimeError. README.md line 32 says the same. Neither lists `elapsed=` or `started`, so a consumer reading them gets the opposite of the new behaviour.",
+      "evidence": "grep for 'Single-threaded' matches CONTRACT.md:11 and README.md:32. `git diff --stat` shows that only clock.py and test_phase_clock.py changed."
+    }
+  ]
+}

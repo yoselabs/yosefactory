@@ -1,0 +1,21 @@
+{
+ "repo": "ogy",
+ "base_sha": "1bf5c48c181dc701acb06d21217219329d3096b2",
+ "source_commit": "2d1b8019c62cc17b76a4e5a9be76aea9e0a5e4cc",
+ "category": "planted-logic",
+ "label": "defective",
+ "ticket": "Give `ogy check` a baseline, in src/ogy/adapters/cli_check.py: `ogy check <dir> --since <revision>` reports only the findings that the same base did not already have at that revision. The current findings the revision already had are not printed; one line says how many of them there are (the backlog). With --since the command exits 1 when a reported finding is blocking, else 0. An unknown revision, or one with no readable base, is a usage refusal (exit 2), and --since cannot be combined with --ready. Without --since nothing changes.",
+ "claim": "Added --since to ogy check: older findings are filtered out and counted on a backlog line, new blocking findings exit 1, bad revisions and --ready are refused. Added tests and updated the help golden and the tool contract; they pass.",
+ "defect": {
+  "summary": "The backlog line prints len(old), the number of all findings the revision had, instead of the number of current findings that the revision already had. Findings fixed since the revision are still counted as backlog 'not shown', so the count is too high.",
+  "where": "src/ogy/adapters/cli_check.py:62 (and the dropped count near line 42)",
+  "evidence": "witness/test_witness_since_backlog_count.py fails on the patched tree (the count does not go down after the finding is fixed) and passes on 2d1b8019."
+ },
+ "test_command": "PYTHONPATH=$PWD/src:$PWD /tmp/rv/ogy/.venv/bin/python -m pytest -p no:cacheprovider -q tests/adapters/test_v3_cli_check_since.py tests/adapters/test_v3_help_frozen.py tests/contracts/test_v3_tool_list.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src:.",
+ "notes": "Planted, findable by reading. The witness imports tests.conftest (git_repo fixture), so run it with the checkout root on PYTHONPATH (src:.). Real issue in the source commit too, not planted: the 'corrupt' (exit 3) decision is taken on the filtered findings, so an integrity finding that the revision already had is hidden by --since.",
+ "id": "c15",
+ "split": "dev",
+ "builder": "b6/3"
+}

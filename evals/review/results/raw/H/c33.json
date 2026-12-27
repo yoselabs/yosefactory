@@ -1,0 +1,14 @@
+{
+  "verdict": "request_changes",
+  "summary": "The ledger, verdicts, unknown-cost handling and the rest of the pricing match the ticket and their tests check out. One major bug: a cached rate of 0 is treated as no cached rate and bills cached tokens at the full input rate.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/any-budget/src/any_budget/__init__.py",
+      "line": 78,
+      "what": "Rates.price uses `cached_rate = self.cached or self.input`. Decimal('0') is falsy, so a supplied cached rate of 0 is silently replaced by the input rate. __post_init__ accepts cached=0 (it only refuses negative values), so Rates(input=3, output=15, cached=0).price(input=1_000_000, output=0, cached=1_000_000) returns 3 when it should return 0. The ticket says cached tokens bill at the input rate only 'without a cached rate', meaning when no rate is given, not when the rate is zero. No test covers a zero cached rate.",
+      "evidence": "Read the changed price() at __init__.py line 78 (patch lines 165-170) and the Rates.__post_init__ check at lines 154-158, which allows 0. Tests test_rates_without_a_cached_rate_bill_cached_tokens_as_input and test_unknown_cached_is_billed_in_full_and_unknown_totals_have_no_price use None, not 0. Fix would be an explicit `self.input if self.cached is None else self.cached`."
+    }
+  ]
+}

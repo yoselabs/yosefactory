@@ -1,0 +1,21 @@
+{
+ "repo": "shelf",
+ "base_sha": "5d86d0985195681d58481a0cdf685f19ba44afd4",
+ "source_commit": "22faacead8eac3c5e402055e95c026c7e5c26572",
+ "category": "real-bug",
+ "label": "defective",
+ "ticket": "Add a new package `any-markdown` (packages/any-markdown) that reads the `[[anchor|name]]` wikilinks a markdown document actually makes. A `Markdown` object holds the text and yields `WikiLink` objects (anchor, name, span, text, display) for every well-formed wikilink in prose; links inside fenced or indented code blocks and inline code spans are not links and are skipped, with the block grammar taken from markdown-it-py. `replace_wikilinks(fn)` rewrites exactly the links that `wikilinks` reports and leaves all other text untouched. Also expose `parse_one` and `anchor_of` for a caller that holds one authored value instead of a document.",
+ "claim": "Added the any-markdown package: Markdown with wikilinks and replace_wikilinks sharing one code-aware scan, plus parse_one and anchor_of. Unit and boundary tests added; all tests pass.",
+ "defect": {
+  "summary": "WIKILINK_RE lets the name part match `[` characters, so an unclosed `[[x|...` opener swallows the next well-formed link: `broken [[x|never closed, then [[real|Name]]` yields one link with anchor `x` (name `never closed, then [[real|Name`) and the real link is lost; replace_wikilinks then rewrites the wrong span.",
+  "where": "packages/any-markdown/src/any_markdown/__init__.py:34",
+  "evidence": "witness/test_witness_unclosed_opener.py (the regression test of fix commit ffaa7cc0cbeeffabad9891684172b696e094056e) fails on the patched tree: got ['x', 'also'], expected ['real', 'also']. The fix excludes `[` from both character classes."
+ },
+ "test_command": "PYTHONPATH=$PWD/packages/any-markdown/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/any-markdown --confcutdir packages/any-markdown -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-markdown/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/any-markdown/src",
+ "notes": "New-package commit trimmed to src and tests (pyproject, README, catalog, ledger, lock dropped). Needs markdown-it-py in the venv.",
+ "id": "c10",
+ "split": "dev",
+ "builder": "b1/1"
+}

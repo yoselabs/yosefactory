@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The reason-only exemption works only for cited entries that the answer itself wrote (those listed in the event's `before`); a dependency the answer merely cites (uses, applies_to, call targets and so on) still reopens the card when only its `because` changes. Found by reading only; no code was run.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/ogy/review_history.py",
+      "line": 141,
+      "what": "reason_only_change takes the reviewed form from event.child(\"before\").value(root) and returns False when that is not a string. An answer event's `before` holds only the decision and the targets its option sets, while the receipt's dependency targets also include entries the question merely cites (`uses`, `applies_to`, delegate conditions, accepted calls, call results). Concrete case: decision D has `uses: [parameter/limit]` and its options set a different entry; D is answered; then only `because` is added to parameter/limit. The entry is in the receipt targets, its fingerprint differs, `before` has no parameter/limit, so the helper returns False and the card reopens with 'parameter/limit changed since ...'. The ticket requires the card to stay closed for any entry the receipt depends on.",
+      "evidence": "src/ogy/answers.py:78-84 builds `before`/`after` only from transition.targets, which is frozenset({decision, *targets}) of prescribed/set targets (src/ogy/transitions.py:115,135). retained_targets (src/ogy/review_dependencies.py:58) returns the card's targets, which come from question_targets/relevant_targets and include applies_to, uses, delegates.when uses/reads, accepts call and results (review_dependencies.py:21-37). The two new tests only exercise parameter/duration, which the chosen option sets and which the test helper `account` puts in `before` (tests/test_v3_history_review.py:57-58), so they do not reach this path."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_v3_question_meaning.py",
+      "line": 68,
+      "what": "The new tests cover a reason added and a changed `says` with a reason, but not a reason changed or removed on a cited entry (the path that restores the stored `because`), nor a part addressed with '#', nor a dependency that the answer cites without writing.",
+      "evidence": "Only test_a_reason_added_to_a_cited_target_leaves_the_answered_card_closed and test_a_changed_says_on_a_cited_target_reopens_the_answered_card were added; the seeded parameter/duration has no `because` before the edit."
+    }
+  ]
+}

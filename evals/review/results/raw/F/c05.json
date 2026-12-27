@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The config is moved, every path the ticket lists is updated, `ogy init` looks in `.config/` first and leaves a stale root copy alone, and `init --check` prints `prek install -c <path>` for a config under `.config/`; the new tests cover the lookup order, the stale copy, the printed command and the single config. One stale install instruction remains in the moved file's header comment.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": ".config/pre-commit-config.yaml",
+      "line": 4,
+      "what": "The header comment of the moved config still says \"Install: `prek install`\". With the file under `.config/`, plain `prek install` does not find it (the change's own `prek.install_command` docstring and docs/agents/gate.md say the config must be named with `-c`), so a person following the comment installs hooks that do not read this file. The comment should read `prek install -c .config/pre-commit-config.yaml`.",
+      "evidence": "The patch renames the file at 100% similarity, so line 4 is unchanged; src/ogy/prek.py:62 says \"prek finds a config under `.config/` only when named\"; docs/agents/gate.md:137-138 gives the `-c` form."
+    }
+  ]
+}

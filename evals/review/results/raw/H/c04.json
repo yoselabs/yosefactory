@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The runner.py wait rework does what the ticket asks: every wait is bounded by the nearest deadline, a deadline expiry returns wall or idle before any further poll, and run, run_registered, capture and run_inherited all go through the same _wait. One out-of-ticket edit changes a public default without a changelog line, which is a major finding.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "packages/stream-proc/src/stream_proc/capture.py",
+      "line": 63,
+      "what": "The default of capture()'s drain parameter was changed from 2.0 to 5.0. The ticket does not mention drain, and the changelog line for 0.20.1 does not mention it either. Any caller that relies on the default now waits up to 5 s for pipes after the child exits, where it used to wait 2 s. This is a behaviour change to a public default in a release described as 'fix, no API change'.",
+      "evidence": "Patch hunk @@ -60,7 +60,7 @@ in capture.py changes '-    drain: float = 2.0,' to '+    drain: float = 5.0,'. The documented default is still 2.0 in README.md line 69 (capture(... drain=2.0)) and in CHANGELOG.md line 30 (0.13.0: 'drain for the text callers 5.0 -> 2.0'). The 0.20.1 changelog entry in the patch says 'fix, no API change' and does not list the drain change."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/stream-proc/README.md",
+      "line": 69,
+      "what": "The README still documents capture's default drain as 2.0. If the out-of-scope default change is kept, this documentation is now wrong; if it is reverted, the README is correct.",
+      "evidence": "README.md line 69 reads 'capture(argv, cwd=, env=, timeout=, input=, stdin=subprocess.DEVNULL, grace=, drain=2.0)'. The patch does not touch README.md."
+    }
+  ]
+}

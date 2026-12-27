@@ -1,0 +1,21 @@
+{
+ "repo": "yosefactory",
+ "base_sha": "eda0c2a93808e71bd8c6dc47861a4515063dbd44",
+ "source_commit": "71c7eca1ed364426ace14e8abdc9877de439e641",
+ "category": "planted-logic",
+ "label": "defective",
+ "ticket": "Add slot bootstrap in a new module src/yosefactory/bootstrap.py. prepare(lease) runs the repo's own `just bootstrap` in a leased slot once per slot, and again only when the slot's inputs (uv.lock and the justfile) change; it returns True when it ran. A failed bootstrap raises BootstrapError with the command's output and leaves the slot unready. wanted_slots(repo) returns how many slots the repo wants from its justfile variable yose_slots, else one. The command runner is injectable for tests.",
+ "claim": "Implemented bootstrap.prepare with a readiness marker keyed on a digest of the inputs, BootstrapError and wanted_slots, with tests for once-per-slot, re-run on input change, failure and the slot count. All tests pass.",
+ "defect": {
+  "summary": "The readiness marker is one file for the whole pool (`<slots dir>/bootstrap.ready`) instead of one per slot (`<slot name>.ready`). After one slot is bootstrapped, prepare() returns False for every other slot with the same inputs, so those slots are used without ever running `just bootstrap`.",
+  "where": "src/yosefactory/bootstrap.py:52",
+  "evidence": "witness/test_witness_each_slot_bootstraps.py fails on the patched tree (the second slot's prepare returns False) and passes on 71c7eca."
+ },
+ "test_command": "PYTHONPATH=$PWD/src /home/claude/yosefactory/.venv/bin/python -m pytest -p no:cacheprovider -q tests/test_bootstrap.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "Planted, findable by reading (state shared between slots). The commit's tests use a pool of one slot. Not planted, in the source commit too: a torn marker file makes prepare raise on json.loads.",
+ "id": "c12",
+ "split": "holdout",
+ "builder": "b6/5"
+}

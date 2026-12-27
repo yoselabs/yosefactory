@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The per-removal legal_returns and its use in validate_retirements do what the ticket asks, and the new parametrized test covers both ways of removing. But the change also raises the repository's cyclomatic-complexity ceiling from 12 to 15, which the ticket does not call for and the changed code does not need, and it rewrites an unrelated existing test.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "out-of-scope",
+      "file": "pyproject.toml",
+      "line": 223,
+      "what": "The ruff mccabe ceiling is raised from max-complexity = 12 to 15 for the whole repository. The ticket only asks for a change in returns.py/history.py and a test; this loosens a lint check for every file. The changed code does not need it: legal_returns is a single comprehension, and validate_retirements only had one line moved into the inner loop (no added branch). The author's claim does not mention it.",
+      "evidence": "Patch hunk pyproject.toml '[tool.ruff.lint.mccabe] -max-complexity = 12 +max-complexity = 15'; 'C90' is in the selected rule set (pyproject.toml line 159). Diff of history.py is a pure move of the 'returns = legal_returns(...)' line; returns.py adds no branching statements."
+    },
+    {
+      "severity": "minor",
+      "kind": "out-of-scope",
+      "file": "tests/write/test_v3_switches.py",
+      "line": 624,
+      "what": "The existing test test_show_prints_the_kept_copy_and_the_answer_says_it_stays_out was changed although the ticket only asks for a new test: the first answer now goes through run(['answer', ..., '--where', 'the desk']) instead of command_answer, and the assertion 'where: unknown' became 'where: the desk'. The assertion is as strict as before (not loosened), and the author states the edit, but it is unrelated to the fix and the test no longer checks that a removal answered without a stated place shows 'where: unknown'.",
+      "evidence": "Patch lines 57-70; command_answer in tests/v3_records.py:152 passes no --where, so the CLI default 'unknown' (src/ogy/adapters/cli_answer.py:117) was what the old assertion covered."
+    }
+  ]
+}

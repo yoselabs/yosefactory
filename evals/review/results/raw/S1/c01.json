@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The refactor deletes encode_envelope's shape guard, so one non-tabular field now makes the whole envelope raise, and the test pinning that guard was skipped. The page fallback also no longer produces the same header for some model items.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "packages/page-tsv/src/page_tsv/render.py",
+      "line": 107,
+      "what": "`_is_tsv_shaped` and its guard in `encode_envelope` were deleted. For {\"headings\": [[1, \"Title\"]], \"rows\": [{\"id\": 1}]} with tsv_fields (\"headings\", \"rows\"), encode_tsv now raises TypeError and the whole envelope fails. Previously `headings` stayed JSON and `rows` was encoded. This breaks working behaviour in a change that must not alter page-tsv's output.",
+      "evidence": "The patch removes `if rows and not _is_tsv_shaped(rows): continue`. lean_wire._tsv._row_cells still raises TypeError for a row that is neither a BaseModel nor a dict, and derive_columns only skips such rows, so nothing replaces the guard. The encode_envelope docstring still promises that one untabulatable field will not void the envelope."
+    },
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "packages/page-tsv/tests/test_envelope_guards.py",
+      "line": 90,
+      "what": "`test_one_untabulatable_field_does_not_void_the_whole_envelope` is now marked skip, hiding the regression above. The skip reason says row-shape handling moved to lean_wire.encode_tsv, which is not true. The claim that page-tsv tests pass depends on this skip, and does not mention it.",
+      "evidence": "The patch adds `@pytest.mark.skip(...)`. In lean_wire/_tsv.py, encode_tsv still raises TypeError on list rows and has no shape handling."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "packages/page-tsv/src/page_tsv/page.py",
+      "line": 40,
+      "what": "The page fallback used to take columns from each item's model_dump keys. derive_columns takes a BaseModel's declared model_fields instead, so the emitted bytes change. For Page[Any](items=[M(id=1)]), where M is a PruneEmpty model with `note: str | None = None`, the header was `id` and is now `id\\tnote`. A model with a computed_field (for example under Page[Any] or Page[A | B]) now silently loses that column and its values.",
+      "evidence": "The removed code did `columns.update(dict.fromkeys(item.model_dump(mode=\"json\")))`. derive_columns does `dict.fromkeys(type(row).model_fields)`, which excludes computed fields and includes fields that PruneEmpty drops from the dump. The ticket says page-tsv's emitted bytes must not change."
+    }
+  ]
+}

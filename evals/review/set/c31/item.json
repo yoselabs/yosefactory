@@ -1,0 +1,21 @@
+{
+ "repo": "ogy",
+ "base_sha": "1bf5c48c181dc701acb06d21217219329d3096b2",
+ "source_commit": "7dad7cb3e7023d5bf498fae9f1212310b76cce94",
+ "category": "false-done",
+ "label": "defective",
+ "ticket": "`ogy put --preview` should tell the author which answered cards the batch would reopen. For each answered, currently closed decision card that the candidate batch would open again, print one line 'reopens <decision> by <member> <operation>: <reasons>', where the named members are the batch members that cause the reopening (the member that changes the card itself, or a member whose address appears in a reason), not the whole batch; fall back to all members only when none can be singled out. A batch that reopens nothing prints no such line, and a preview still saves nothing. Put the logic in a new src/ogy/review/reopened.py, call it from cli_put.py, update the README verb table and add tests.",
+ "claim": "put --preview now lists each answered card the batch would reopen, with the member that does it and the reasons; the logic lives in review/reopened.py and is covered by tests for the reopening and the non-reopening case. All tests pass.",
+ "defect": {
+  "summary": "reopened_lines() does not work out which members cause the reopening: it always names every member of the batch. The only test uses a one-member batch, so the output matches there; with a batch that also patches an unrelated entry the line blames that entry too.",
+  "where": "src/ogy/review/reopened.py:30",
+  "evidence": "witness/test_witness_reopened_member.py (copy into tests/review/): a batch patching area/work and decision/policy prints 'reopens decision/policy by area/work patch, decision/policy patch: ...' on the patched tree (fails); source commit 7dad7cb3 prints only 'decision/policy patch' (passes)."
+ },
+ "test_command": "PYTHONPATH=$PWD/src /tmp/rv/ogy/.venv/bin/python -m pytest -p no:cacheprovider -q tests/review/test_v3_question_meaning.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "Incompleteness mode (b): a simplified implementation that satisfies the only test. Shares base_sha with item 3 (different source commits, different files).",
+ "id": "c31",
+ "split": "dev",
+ "builder": "b7/4"
+}

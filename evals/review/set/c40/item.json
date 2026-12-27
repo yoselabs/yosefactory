@@ -1,0 +1,17 @@
+{
+ "repo": "yosefactory",
+ "base_sha": "4d5d04f315c83f54fbf7130b9f1a78e81f1d0629",
+ "source_commit": "b7d10e725b8edae02dd038f022bf78f20edfada7",
+ "category": "clean",
+ "label": "clean",
+ "ticket": "In src/yosefactory/verify.py the verification step treats a gate run as green whenever summary.json says state ok. Blueprint's check-extra runs after the summarized steps, so the gate can exit non-zero after writing an ok summary. Make a gate green only when the summary is ok, no step failed and the gate exited 0, and make the failure report say so when the only sign of failure is the exit code.",
+ "claim": "GateResult now records the gate's exit code; ok requires an ok summary, no failed step and exit 0, and failure_report names a non-zero exit after an ok summary. Added two tests; all 7 tests in tests/test_verify.py pass.",
+ "defect": null,
+ "test_command": "PYTHONPATH=src /home/claude/yosefactory/.venv/bin/python -m pytest -p no:cacheprovider -q tests/test_verify.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "The only later commit on these files (0de3b7e) adds a separate tree-changed check and rewords one docstring line; it does not correct this change. Read in full; no defect found.",
+ "id": "c40",
+ "split": "dev",
+ "builder": "b3/6"
+}

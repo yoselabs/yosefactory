@@ -1,0 +1,38 @@
+{
+  "verdict": "request_changes",
+  "summary": "The core change does what the ticket asks: allow_abbrev is off on every parser built by verb-cli, a single-value flag given twice exits 2 with '<flag> was given twice', and list, MANY and boolean flags are untouched. The one surviving major finding is a deleted lenient test that still passes under the new code, plus stale 'first wins' documentation.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "test-weakened",
+      "file": "packages/verb-cli/tests/test_lenient.py",
+      "line": 95,
+      "what": "test_a_number_for_a_str_or_list_flag_stays_the_word was deleted. The ticket does not ask for it, and the change does not break the behaviour it pins. With the new code, `pick --version 2024` stores the string '2024' via _OnceAction, lenient_kwargs_of sees str in the union and json.loads gives int (not in {str, list, NoneType}), so it rewrites to json.dumps('2024') and kwargs_of decodes it back to '2024'. The same holds for 'true'. No other test in verb-cli/tests covers this, so the behaviour is now unpinned.",
+      "evidence": "Patch hunk @@ -92,16 +92,6 @@ removes the whole test. Read src/verb_cli/__init__.py (_OnceAction, to_argparse needs_json branch) and src/verb_cli/lenient.py (_is_text, lenient_kwargs_of) in /tmp/rv/tree/c28. grep for '\"2024\"' in packages/verb-cli/tests finds nothing else. Not executed, per the review rules; the pass result is from tracing the code."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/verbs/src/verbs/_app.py",
+      "line": 365,
+      "what": "The public docstring of App.cli still says a shared option given twice is resolved with 'the first wins'. The change makes that a refusal (exit 2), so the docstring now misdescribes the behaviour.",
+      "evidence": "Line 365: '`shared` is a class whose parameters are flags of every verb, before or after the command (given twice, the first wins).' The new test packages/verbs/tests/test_shared_params.py::test_a_shared_option_given_twice_is_refused asserts exit 2."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/verbs/README.md",
+      "line": 97,
+      "what": "The README table row still says a shared option given twice has 'the first one wins' and that 'a pinned test says so', with 'none yet' for a reversal. That pinned test was rewritten to expect a refusal, so the README is now wrong. The ticket does not name the README, but the author claims the docs were updated.",
+      "evidence": "packages/verbs/README.md:97 in /tmp/rv/tree/c28; the diff touches only packages/verbs/CHANGELOG.md, not the README."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/verb-cli/tests/test_usage_refusals.py",
+      "line": 40,
+      "what": "test_an_abbreviated_flag_is_refused_at_every_level is named for every level of the tree, but every case uses a flag of a verb's own parser. Nothing tests abbreviation at the root parser or the group parser (for example, a root-level --he for --help), so the claim that root and group parsers refuse abbreviations is only covered by the allow_abbrev=False default in _Parser.__init__.",
+      "evidence": "The parametrized argv list in the test uses only put/store put with --file/--prev/--fil/--fi, all of which are verb-level flags. Traced: _Parser.__init__ sets allow_abbrev=False for root and group parsers too, so the behaviour is likely correct; only the test coverage is missing."
+    }
+  ]
+}

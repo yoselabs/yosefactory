@@ -1,0 +1,30 @@
+{
+  "verdict": "approve",
+  "summary": "The area page and the tile counts now follow the groups declared in ontology.yml, in declared order, with per-group counts and holds text, and the old SECTIONS list is gone with no remaining importers. The only issues are minor: the new order test cannot fail, and kinds outside every declared group are silently dropped.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "test-weakened",
+      "file": "tests/test_view.py",
+      "line": 109,
+      "what": "The test added for the declared group order cannot fail on order. `shown` is built by iterating `groups` in declared order, so `shown == sorted(shown, key=groups.index)` is true by construction. The test only checks that at least one group heading appears, so a page that printed the groups in the wrong order would still pass. The author's claim that the test covers group order is therefore not borne out.",
+      "evidence": "tests/test_view.py:104-110 in /tmp/rv/tree/c27 and the patch. `shown = [group for group in groups if f\"<h3>{group} <small>\" in page]` preserves the order of `groups`, so the sorted() comparison is an identity check. The code itself does iterate `sections(snapshot)` in declared order (src/ogy/view.py:44), so the behaviour is right; only the test is not guarding it."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/view.py",
+      "line": 25,
+      "what": "When the ontology declares groups, `sections()` returns only the kinds named in a group. A kind that stands on its own and is in no group, but has entries, is then left off the area page and the tile counts with no warning. `kindmap._groups` handles the same case with an 'in no group' bucket, and `declared.ungrouped` exists for it, so the two views now disagree. The ticket's wording does not cover this case, so this is minor.",
+      "evidence": "src/ogy/view.py:25-29 builds the list only from `group.kinds`. src/ogy/kindmap.py:54-55 appends `(\"in no group\", ...)` from `ungrouped(...)`. src/ogy/declared.py:138-141 documents an ungrouped kind as a supported state (a kind file added with no edit to ontology.yml)."
+    },
+    {
+      "severity": "minor",
+      "kind": "not-done",
+      "file": "src/ogy/view.py",
+      "line": 46,
+      "what": "The ticket says 'one heading per declared group'. A declared group with no entries in the area gets no heading at all (the `continue` skips it), so a literal reading of the ticket is not met. This follows the old behaviour of skipping empty sections and may be a defensible choice, but it is not what the ticket literally asks.",
+      "evidence": "src/ogy/view.py:45-47: `if not lists: continue` runs before the `<h3>` is appended at line 50."
+    }
+  ]
+}

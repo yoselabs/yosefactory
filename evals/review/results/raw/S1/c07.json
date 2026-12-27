@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The reason-changed rows work for citations of a whole decision, but a `because` that cites a part of a decision (such as an option) is silently ignored, although the ticket names that case explicitly.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/ogy/check/reason_changes.py",
+      "line": 54,
+      "what": "Citations of a decision's part are not handled. With `decision/citer` having `because: [decision/cause#options/five]`: answer cause=five, citer=keep, then cause=three. `ogy check` lists no `decision/citer#reason-changed/decision/cause` row, and citer stays listed as settled. The ticket says a citation of the entry itself or one of its parts, such as an option, counts. The loop should reduce each cited address to its base (`partition('#')[0]`) before the lookup and before the self-citation exclusion, then de-duplicate.",
+      "evidence": "Line 54 iterates the raw `strings(\"because\")` values and line 55 does `current.get(cited)`, where `current` is keyed by `answer.decision` (a bare `decision/<id>`), so a `#options/...` string never matches and line 57 skips it. No test cites a part. Note: `valid_link` in effective/links.py appears to also report a part in `because` as a C1.entry-link finding. That is a structure finding, so check still prints computed work, and the missing row remains."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/show/show_views.py",
+      "line": 30,
+      "what": "The other caller of `computed_work` passes no `reopened`. After cause=five, reader=yes, cause=three, the counts line in `show` still counts reader as settled and omits its to-ask row, while `check` reports it as reopened, so the two disagree. The ticket's wording only requires this of `check`.",
+      "evidence": "show_views.py calls `computed_work(snapshot, check(snapshot)).counts_line()`, and `reopened` defaults to `()`."
+    }
+  ]
+}

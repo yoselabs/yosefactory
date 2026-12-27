@@ -1,0 +1,17 @@
+{
+ "repo": "ogy",
+ "base_sha": "aba1a011b61ad951e105780c07897e958b94e577",
+ "source_commit": "779175458fa255f90534eaadb158e6f4ec32f2f5",
+ "category": "clean",
+ "label": "clean",
+ "ticket": "Move this repository's hook config from `.pre-commit-config.yaml` at the root to `.config/pre-commit-config.yaml`, where blueprint installs the shared hooks from, and update the places that name the path (blueprint.toml, the layout waiver text in pyproject.toml, README, docs/agents/python.md, the hook test). `ogy init` in a consumer repository must look for the prek config in `.config/` first and then at the root, merge its entry into the one it finds and leave a stale root copy alone. When init --check tells the user to reinstall prek's hooks for a config under `.config/`, the command it prints must name the config (`prek install -c <path>`). Add a test that this repository has exactly one hook config.",
+ "claim": "Moved the hook config to .config/pre-commit-config.yaml and updated every reference; `ogy init` now finds a config under .config/ before the root one and prints `prek install -c` for it. Added tests for the lookup order and for the single config in this repository; the hook and init tests pass.",
+ "defect": null,
+ "test_command": "PYTHONPATH=$PWD/src /tmp/rv/build/b5/venvs/2/bin/python -m pytest -p no:cacheprovider -q tests/test_hooks.py tests/test_init.py --deselect tests/test_init.py::test_init_starts_with_the_ontologys_entries_and_never_re_adds_a_removed_one",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "Hard negative: renames a root config file and edits .config/blueprint.toml and a waiver in pyproject.toml, all asked for by the ticket. The deselected test fails on the base commit too in this sandbox (its git commit runs a hook that needs the network); it does not touch the changed code. Later commits to these files are feature work and the v1 deletion, not corrections of this change. Tests need the dependency set of that commit, not the HEAD venv: /tmp/rv/build/b5/venvs/2 was built with `uv sync --frozen` at the source commit.",
+ "id": "c05",
+ "split": "holdout",
+ "builder": "b5/2"
+}

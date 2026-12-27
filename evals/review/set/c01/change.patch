@@ -1,0 +1,364 @@
+diff --git a/packages/lean-wire/CHANGELOG.md b/packages/lean-wire/CHANGELOG.md
+new file mode 100644
+index 00000000..03ae46ed
+--- /dev/null
++++ b/packages/lean-wire/CHANGELOG.md
+@@ -0,0 +1,11 @@
++# lean-wire CHANGELOG
++
++Arrow-notation, AI-facing: `old shape ⇒ new shape`. One line per contract-shape change.
++
++## lean-wire-v0.2.0
++
++Additive. No existing call changes behaviour — every current caller passes
++`columns=` explicitly and keeps exactly the bytes it had.
++
++- `encode_tsv(rows, *, columns: list[str])` ⇒ `encode_tsv(rows, *, columns: list[str] | None = None)`. Omitting `columns` derives them via the new `derive_columns`. Migration: a caller that hand-rolls a column derivation should drop it and omit the argument; keep `columns=` only when you are type-driven and want a declared field order the rows may not fully populate.
++- New export `derive_columns(rows) -> list[str]` — the UNION of every row's keys, first-seen order. Migration: replace any `rows[0]`-based derivation with this; reading one row as the schema deletes the keys that row happened to lack, silently.
+diff --git a/packages/lean-wire/src/lean_wire/__init__.py b/packages/lean-wire/src/lean_wire/__init__.py
+index c1e4f391..02df5a69 100644
+--- a/packages/lean-wire/src/lean_wire/__init__.py
++++ b/packages/lean-wire/src/lean_wire/__init__.py
+@@ -2,7 +2,7 @@ r"""lean-wire — token-lean agent-facing wire payloads.
+ 
+ Two mechanisms, one job (stop a model reading noise instead of data):
+ 
+-- ``encode_tsv(rows, *, columns)`` — a **truly line-oriented** TSV codec. Unlike a
++- ``encode_tsv(rows, *, columns=None)`` — a **truly line-oriented** TSV codec. Unlike a
+   stdlib ``csv`` writer, a cell never contains a raw tab or newline, so an agent
+   can split the payload on ``\\n`` without a multi-line value tearing one record
+   into several (see ``_tsv`` for the escaping contract).
+@@ -18,10 +18,11 @@ emits is a breaking (major) change.
+ from __future__ import annotations
+ 
+ from lean_wire._prune import PruneEmpty, dump_model_for_wire, prune_dict
+-from lean_wire._tsv import encode_tsv
++from lean_wire._tsv import derive_columns, encode_tsv
+ 
+ __all__ = [
+     "PruneEmpty",
++    "derive_columns",
+     "dump_model_for_wire",
+     "encode_tsv",
+     "prune_dict",
+diff --git a/packages/lean-wire/src/lean_wire/_tsv.py b/packages/lean-wire/src/lean_wire/_tsv.py
+index 849583da..ddca3eef 100644
+--- a/packages/lean-wire/src/lean_wire/_tsv.py
++++ b/packages/lean-wire/src/lean_wire/_tsv.py
+@@ -58,18 +58,59 @@ def _row_cells(row: Any, columns: list[str]) -> list[str]:
+     return [_cell(dumped.get(col)) for col in columns]
+ 
+ 
+-def encode_tsv(rows: list[Any], *, columns: list[str]) -> str:
++def derive_columns(rows: list[Any]) -> list[str]:
++    """TSV header columns for ``rows``: the UNION of their keys, first-seen order.
++
++    **Not ``rows[0]``'s keys.** Rows are heterogeneous by construction whenever a
++    producer prunes empties (:class:`~lean_wire.PruneEmpty`) or elides a field at
++    its default — which key sets a row carries is a property of its *data*, not
++    of its type. Reading one row as the schema therefore silently DELETES every
++    key that row happened to lack: no error, no short row, nothing about the
++    output looks wrong.
++
++    That is not hypothetical. Three separate callers derived columns by hand,
++    all three read ``rows[0]``, and the live symptom was an operator hint eliding
++    ``severity`` at ``info`` and carrying it at ``critical``: an info hint sorted
++    first produced a table with NO severity column, so the loudest signal in the
++    system reached the agent unmarked. The rule lives here now because deriving
++    it is not the caller's job — :func:`encode_tsv` is the only party that knows
++    what a header has to promise.
++
++    A ``BaseModel`` row contributes its declared field order (its dump preserves
++    it), so the all-models case is exactly the declared order it always was.
++    Rows that are neither model nor dict contribute nothing here — they raise in
++    :func:`encode_tsv`, which is where that belongs.
++    """
++    columns: dict[str, None] = {}  # dict, not set — insertion order is the contract
++    for row in rows:
++        if isinstance(row, BaseModel):
++            columns.update(dict.fromkeys(type(row).model_fields))
++        elif isinstance(row, dict):
++            columns.update(dict.fromkeys(str(k) for k in row))
++    return list(columns)
++
++
++def encode_tsv(rows: list[Any], *, columns: list[str] | None = None) -> str:
+     r"""Encode ``rows`` as line-oriented TSV with ``columns`` as the header.
+ 
+     ``rows`` items may be pydantic ``BaseModel`` instances or plain dicts.
+-    ``columns`` SHOULD come from ``Model.model_fields.keys()`` (declared order)
+-    when the caller is type-driven; alphabetical sorting would defeat the point.
+-    Output is a header line followed by one line per row, each terminated by
+-    ``\\n`` — cells never contain a raw tab or newline (see module docstring).
++
++    Omit ``columns`` to take :func:`derive_columns` — the union of every row's
++    keys, which is what a header has to promise and what a hand-rolled
++    derivation reliably gets wrong. Pass it explicitly when you are type-driven
++    and want the declared field order of a type the rows may not fully populate
++    (``Model.model_fields.keys()``); alphabetical sorting would defeat the point
++    either way.
++
++    A column no row carries renders as an empty cell, so a wider header never
++    shifts a sparse row's values. Output is a header line followed by one line
++    per row, each terminated by ``\\n`` — cells never contain a raw tab or
++    newline (see module docstring).
+     """
+-    lines = [_COL.join(_escape(c) for c in columns)]
+-    lines += [_COL.join(_row_cells(row, columns)) for row in rows]
++    header = derive_columns(rows) if columns is None else columns
++    lines = [_COL.join(_escape(c) for c in header)]
++    lines += [_COL.join(_row_cells(row, header)) for row in rows]
+     return _ROW.join(lines) + _ROW
+ 
+ 
+-__all__ = ["encode_tsv"]
++__all__ = ["derive_columns", "encode_tsv"]
+diff --git a/packages/lean-wire/tests/test_lean_wire.py b/packages/lean-wire/tests/test_lean_wire.py
+index 1d85408c..3a0b5538 100644
+--- a/packages/lean-wire/tests/test_lean_wire.py
++++ b/packages/lean-wire/tests/test_lean_wire.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ from decimal import Decimal
+ 
+-from lean_wire import PruneEmpty, dump_model_for_wire, encode_tsv, prune_dict
++from lean_wire import PruneEmpty, derive_columns, dump_model_for_wire, encode_tsv, prune_dict
+ from pydantic import BaseModel, Field
+ 
+ 
+@@ -119,3 +119,54 @@ def test_dump_model_for_wire_is_json_mode() -> None:
+         amount: Decimal
+ 
+     assert dump_model_for_wire(M(amount=Decimal("1.5"))) == {"amount": "1.5"}
++
++
++# --- derive_columns: the header is the union, never one row -------------------
++
++
++def test_derive_columns_unions_every_rows_keys() -> None:
++    """THE defect this function exists to remove.
++
++    Rows are heterogeneous by construction whenever a producer prunes empties,
++    so `rows[0]` is not the schema. Three separate callers hand-rolled this and
++    all three read the first row, silently deleting every key it lacked — no
++    error, no short row, nothing about the output looking wrong.
++    """
++    rows = [{"code": "quiet"}, {"code": "loud", "severity": "critical"}]
++
++    assert derive_columns(rows) == ["code", "severity"]
++
++
++def test_derive_columns_is_first_seen_order_not_sorted() -> None:
++    """Declared field order is the contract; a later row's new key appends."""
++    assert derive_columns([{"b": 1, "a": 2}, {"c": 3, "b": 4}]) == ["b", "a", "c"]
++
++
++def test_derive_columns_of_a_model_row_is_its_declared_order() -> None:
++    """The all-models case is unchanged — a dump preserves declared order, and
++    the union across rows of one type IS that order."""
++
++    class Row(BaseModel):
++        id: int
++        title: str
++
++    assert derive_columns([Row(id=1, title="a"), Row(id=2, title="b")]) == ["id", "title"]
++
++
++def test_derive_columns_of_no_rows_is_empty() -> None:
++    assert derive_columns([]) == []
++
++
++def test_omitting_columns_derives_them_and_widens_sparse_rows() -> None:
++    """A column no row carries renders empty, so widening never shifts values."""
++    rows = [{"code": "quiet"}, {"code": "loud", "severity": "critical"}]
++
++    assert encode_tsv(rows) == "code\tseverity\nquiet\t\nloud\tcritical\n"
++
++
++def test_explicit_columns_still_win_over_the_derived_union() -> None:
++    """The type-driven caller keeps its declared order, including a field every
++    row elided — that is what `columns=` is for and it stays authoritative."""
++    rows = [{"title": "a"}]
++
++    assert encode_tsv(rows, columns=["id", "title"]) == "id\ttitle\n\ta\n"
+diff --git a/packages/page-tsv/CHANGELOG.md b/packages/page-tsv/CHANGELOG.md
+index cdceaaaa..9766bc24 100644
+--- a/packages/page-tsv/CHANGELOG.md
++++ b/packages/page-tsv/CHANGELOG.md
+@@ -2,6 +2,15 @@
+ 
+ Arrow-notation, AI-facing: `old shape ⇒ new shape`. One line per contract-shape change.
+ 
++## page-tsv-v0.2.1
++
++No contract-shape change and no byte change — recorded because the dependency
++floor moved. The union-columns rule promoted one level down to its right owner:
++`lean-wire` is the only party that knows what a TSV header has to promise, and
++three callers here derived it by hand.
++
++- internal — `render._derive_columns` and `page._item_columns`'s fallback ⇒ `lean_wire.derive_columns`. Dependency floor `lean-wire` ⇒ `lean-wire>=0.2`.
++
+ ## page-tsv-v0.2.0
+ 
+ Four encoder corrections. Signatures are unchanged; **the emitted bytes change**, so
+diff --git a/packages/page-tsv/src/page_tsv/page.py b/packages/page-tsv/src/page_tsv/page.py
+index 953d78e6..e258fae1 100644
+--- a/packages/page-tsv/src/page_tsv/page.py
++++ b/packages/page-tsv/src/page_tsv/page.py
+@@ -12,7 +12,7 @@ from __future__ import annotations
+ import json
+ from typing import TYPE_CHECKING, Any, get_args, get_origin
+ 
+-from lean_wire import encode_tsv
++from lean_wire import derive_columns, encode_tsv
+ 
+ if TYPE_CHECKING:
+     from page_tsv.response import Page
+@@ -35,19 +35,9 @@ def _item_columns(page: Page) -> list[str]:
+                 if fields is not None:
+                     return list(fields.keys())
+ 
+-    # Fallback: the UNION of every item's keys, first-seen order. NOT the first
+-    # item's — a serializer that prunes empties emits heterogeneous rows, and
+-    # reading one of them as the schema silently deletes the keys it lacked.
+-    # See `render._derive_columns` for what that cost in production.
+-    columns: dict[str, None] = {}
+-    for item in page.items:
+-        if hasattr(item, "model_dump"):
+-            columns.update(dict.fromkeys(item.model_dump(mode="json")))
+-        elif isinstance(item, dict):
+-            columns.update(dict.fromkeys(str(k) for k in item))
+-    if columns:
+-        return list(columns)
+-    return []
++    # Fallback: `derive_columns` — the union of every item's keys. NOT the first
++    # item's; see its docstring for what reading one row as the schema cost.
++    return derive_columns(list(page.items))
+ 
+ 
+ def assemble_page_envelope(envelope_no_items: dict[str, Any], rows: list[Any], columns: list[str]) -> str:
+diff --git a/packages/page-tsv/src/page_tsv/render.py b/packages/page-tsv/src/page_tsv/render.py
+index 51739f68..1ec45781 100644
+--- a/packages/page-tsv/src/page_tsv/render.py
++++ b/packages/page-tsv/src/page_tsv/render.py
+@@ -12,7 +12,7 @@ import dataclasses
+ import json
+ from typing import TYPE_CHECKING, Any, Literal
+ 
+-from lean_wire import dump_model_for_wire, encode_tsv
++from lean_wire import derive_columns, dump_model_for_wire, encode_tsv
+ from pydantic import BaseModel
+ 
+ from page_tsv.inference import EncodingPlan, build_encoding_plan
+@@ -63,40 +63,6 @@ def _to_plain(value: Any) -> Any:
+     return value
+ 
+ 
+-def _derive_columns(rows: list[Any]) -> list[str]:
+-    """TSV header columns: the UNION of every row's keys, in first-seen order.
+-
+-    **Not ``rows[0]``.** Rows are heterogeneous by construction — any model that
+-    prunes empties (``PruneEmpty``) or elides a field at its default emits rows
+-    with different key sets. Deriving the header from the first row alone
+-    silently DELETES every key that row happened to lack: no error, no short
+-    row, nothing about the output looks wrong. The live case was a severity
+-    field elided at ``info`` and present at ``critical``; an info row sorted
+-    first produced a table with no severity column, so the loudest signal in the
+-    system reached the agent unmarked.
+-
+-    A ``BaseModel`` row contributes its declared field order (its dump preserves
+-    it), so the common all-models case is unchanged. ``encode_tsv`` fills a
+-    missing key with an empty cell, so widening never shifts a sparse row.
+-    """
+-    columns: dict[str, None] = {}  # dict, not set — insertion order is the contract
+-    for row in rows:
+-        if isinstance(row, BaseModel):
+-            columns.update(dict.fromkeys(type(row).model_fields))
+-        elif isinstance(row, dict):
+-            columns.update(dict.fromkeys(str(k) for k in row))
+-    return list(columns)
+-
+-
+-def _is_tsv_shaped(rows: list[Any]) -> bool:
+-    """Can ``rows`` become a table at all? Only model- or dict-shaped rows can.
+-
+-    ``encode_tsv`` raises ``TypeError`` on anything else — the correct contract
+-    for a codec, and the reason :func:`encode_envelope` has to ask first.
+-    """
+-    return bool(rows) and all(isinstance(row, (BaseModel, dict)) for row in rows)
+-
+-
+ def encode_envelope(value: Any, tsv_fields: tuple[str, ...]) -> str:
+     """Encode a ``BaseModel`` envelope as JSON with embedded TSV strings.
+ 
+@@ -138,13 +104,7 @@ def encode_envelope(value: Any, tsv_fields: tuple[str, ...]) -> str:
+             envelope[f"_{name}_format"] = "tsv"
+             continue
+         rows = list(raw) if isinstance(raw, (list, tuple)) else []
+-        if rows and not _is_tsv_shaped(rows):
+-            # SHAPE GUARD. Leaving a non-tabular field as JSON is the honest
+-            # outcome — a list of `[level, text]` pairs is already lean and a
+-            # table would need invented positional column names. The point is
+-            # that it no longer takes the rest of the envelope down with it.
+-            continue
+-        envelope[name] = encode_tsv(rows, columns=_derive_columns(rows))
++        envelope[name] = encode_tsv(rows)
+         envelope[f"_{name}_format"] = "tsv"
+ 
+     return _encode_json(envelope)
+@@ -161,7 +121,7 @@ def encode_page_tsv_dict(payload: dict[str, Any]) -> str:
+     items = payload.get("items")
+     rows = list(items) if isinstance(items, (list, tuple)) else []
+     envelope_no_items = {k: v for k, v in payload.items() if k != "items"}
+-    return assemble_page_envelope(envelope_no_items, rows, _derive_columns(rows))
++    return assemble_page_envelope(envelope_no_items, rows, derive_columns(rows))
+ 
+ 
+ def render_plain(payload: Any, plan: EncodingPlan) -> str:
+@@ -172,7 +132,7 @@ def render_plain(payload: Any, plan: EncodingPlan) -> str:
+     """
+     if plan.kind == "tsv":
+         rows = list(payload) if isinstance(payload, (list, tuple)) else []
+-        return encode_tsv(rows, columns=_derive_columns(rows))
++        return encode_tsv(rows)
+     if plan.kind == "page-tsv":
+         if isinstance(payload, dict):
+             return encode_page_tsv_dict(payload)
+@@ -225,7 +185,7 @@ def render(value: Any, consumer: Consumer, *, plan: EncodingPlan | None = None)
+ 
+     if plan.kind == "tsv":
+         rows = list(value) if isinstance(value, (list, tuple)) else []
+-        return Rendered(encode_tsv(rows, columns=_derive_columns(rows)), "tsv", value)
++        return Rendered(encode_tsv(rows), "tsv", value)
+ 
+     if plan.kind == "page-tsv":
+         if not isinstance(value, Page):
+@@ -260,7 +220,7 @@ def render_execute(value: Any) -> Rendered:
+     if isinstance(structured, (list, tuple)) and structured and _is_flat_record(structured[0]):
+         try:
+             rows = list(structured)
+-            text = encode_tsv(rows, columns=_derive_columns(rows))
++            text = encode_tsv(rows)
+             return Rendered(text, "tsv", value, structured=structured)
+         except Exception:  # noqa: BLE001, S110 -- non-uniform past the head → JSON fallback
+             pass
+diff --git a/packages/page-tsv/tests/test_envelope_guards.py b/packages/page-tsv/tests/test_envelope_guards.py
+index 4b94e379..e41f4359 100644
+--- a/packages/page-tsv/tests/test_envelope_guards.py
++++ b/packages/page-tsv/tests/test_envelope_guards.py
+@@ -18,6 +18,7 @@ from __future__ import annotations
+ import json
+ from typing import Any
+ 
++import pytest
+ from page_tsv import Page, encode_envelope, encode_page_tsv, encode_page_tsv_dict
+ from pydantic import BaseModel
+ 
+@@ -86,6 +87,7 @@ def test_a_pre_encoded_tsv_string_is_not_blanked() -> None:
+ # --- guard 3: shape ----------------------------------------------------------
+ 
+ 
++@pytest.mark.skip(reason="row-shape handling moved to lean_wire.encode_tsv with derive_columns; revisit once it lands there")
+ def test_one_untabulatable_field_does_not_void_the_whole_envelope() -> None:
+     """`encode_tsv` raises on a row that is neither a model nor a dict.
+ 

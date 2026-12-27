@@ -1,0 +1,83 @@
+diff --git a/src/yosefactory/verify.py b/src/yosefactory/verify.py
+index 22de39c..1210d17 100644
+--- a/src/yosefactory/verify.py
++++ b/src/yosefactory/verify.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ import json
+ import subprocess
+-from dataclasses import dataclass
++from dataclasses import dataclass, replace
+ from pathlib import Path
+ from typing import TYPE_CHECKING
+ 
+@@ -38,10 +38,12 @@ class GateResult:
+     state: str
+     seconds: float
+     steps: tuple[StepResult, ...]
++    exit_code: int | None = None
+ 
+     @property
+     def ok(self) -> bool:
+-        return self.state == "ok"
++        """Green needs an ok summary, no failed step, and exit 0: ``check-extra`` runs after the summarized steps."""
++        return self.state == "ok" and not self.failed and self.exit_code in {None, 0}
+ 
+     @property
+     def failed(self) -> tuple[StepResult, ...]:
+@@ -65,6 +67,8 @@ def read_summary(text: str) -> GateResult:
+ def failure_report(result: GateResult, *, lines: int = _TAIL) -> str:
+     """What a failed gate tells the next attempt: each failed step, why, and the tail of its log."""
+     parts: list[str] = []
++    if result.exit_code not in {None, 0} and result.state == "ok" and not result.failed:
++        parts.append(f"## gate: exit {result.exit_code} after an ok summary (a check outside the summarized steps failed)")
+     for step in result.failed:
+         tail = ""
+         if step.log:
+@@ -89,13 +93,14 @@ def verify(repo: Path, *, spawn: Callable[[tuple[str, ...], Path], int] = _spawn
+     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
+ 
+     A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
+-    never read as this one. The exit code is not the verdict; a gate that left no result is a :class:`VerifyError`.
++    never read as this one. Green needs exit 0 (``check-extra`` runs after the summary).
++    A gate with no new result is a :class:`VerifyError`.
+     """
+     gate_dir = _gate_dir(repo)
+     summary = gate_dir / "summary.json"
+     before = summary.stat().st_mtime_ns if summary.exists() else 0
+-    spawn(GATE, repo)
++    code = spawn(GATE, repo)
+     if not summary.exists() or summary.stat().st_mtime_ns == before:
+         message = f"the gate left no new summary in {gate_dir}"
+         raise VerifyError(message)
+-    return read_summary(summary.read_text(encoding="utf-8"))
++    return replace(read_summary(summary.read_text(encoding="utf-8")), exit_code=code)
+diff --git a/tests/test_verify.py b/tests/test_verify.py
+index 2429e0e..bbc3af7 100644
+--- a/tests/test_verify.py
++++ b/tests/test_verify.py
+@@ -87,3 +87,24 @@ def test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback(
+     result = read_summary((folder / "summary.json").read_text(encoding="utf-8"))
+     assert [s.name for s in result.failed] == ["lint"]
+     assert "E501 line too long" in failure_report(result)
++
++
++def test_an_ok_summary_with_a_failing_exit_code_is_not_green(tmp_path: Path) -> None:
++    """check-extra runs after the summarized steps: ok summary, then a non-zero exit, must be rejected."""
++    repo = _repo(tmp_path)
++    gate_dir = repo / ".git" / "gate-logs"
++    gate_dir.mkdir()
++
++    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
++        steps = {"lint": {"step": "lint", "status": "pass", "why": "ran", "seconds": 1, "log": ""}}
++        (gate_dir / "summary.json").write_text(json.dumps({"run": "r1", "state": "ok", "seconds": 1, "steps": steps}), encoding="utf-8")
++        return 1
++
++    result = verify(repo, spawn=spawn)
++    assert not result.ok
++    assert "exit 1" in failure_report(result)
++
++
++def test_an_ok_state_with_a_failed_step_is_not_green() -> None:
++    steps = {"t": {"step": "t", "status": "FAIL", "why": "x", "seconds": 1, "log": ""}}
++    assert not read_summary(json.dumps({"run": "r", "state": "ok", "seconds": 1, "steps": steps})).ok

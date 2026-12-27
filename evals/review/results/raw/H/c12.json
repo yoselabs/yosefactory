@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The readiness marker is written to lease.path.parent, which is the shared .yose/slots directory rather than the slot, so the bootstrap runs once per repo instead of once per slot. The tests only exercise a single slot and cannot catch this.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 52,
+      "what": "The ticket requires bootstrap to run once per slot. The marker path is lease.path.parent / 'bootstrap.ready'. Slots are worktrees at <repo>/.yose/slots/slot-N (slots.py: Pool._root = repo/.yose/slots, and Lease.path is the slot directory), so the parent is the same directory for every slot and there is one marker for all of them. Concrete case: Pool.ensure(2, 'HEAD') creates slot-1 and slot-2 with identical uv.lock and justfile. prepare(lease for slot-1) runs 'just bootstrap' and writes the marker with digest D. prepare(lease for slot-2) finds the marker with digest D, returns False, and never bootstraps slot-2. Slot-2 is then used without its dependencies. If the two slots' inputs ever differ, the marker flips between them and each prepare call re-runs bootstrap, so it is not once per slot either. Should be a marker inside the slot itself (e.g. lease.path / 'bootstrap.ready', or a per-slot name), so each slot has its own state.",
+      "evidence": "Read src/yosefactory/bootstrap.py line 52 (marker = lease.path.parent / \"bootstrap.ready\") and slots.py (Pool.__init__: self._root = repo / SLOTS, SLOTS = .yose/slots; ensure creates self._root / name; Pool.acquire returns Lease(slot.name, slot.path, held)). Checked that no other caller exists (grep for bootstrap in the tree: only the new module and its test). The test test_bootstrap_runs_once_per_slot_and_again_when_its_inputs_change (tests/test_bootstrap.py line 111) calls pool.ensure(1, 'HEAD') only, so it never has two slots and does not detect the shared marker."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_bootstrap.py",
+      "line": 111,
+      "what": "The test named 'runs once per slot' only ever uses one slot (pool.ensure(1, ...)). There is no test that two slots each bootstrap once, which is the behaviour the ticket asks for and the reason the blocker above goes unnoticed.",
+      "evidence": "Read tests/test_bootstrap.py lines 111-127; the only ensure call is pool.ensure(1, \"HEAD\") at line 114."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 54,
+      "what": "If the marker file exists but is not valid JSON (for example empty or truncated after a crash during marker.write_text on line 59), json.loads raises JSONDecodeError on every later prepare call instead of treating the slot as unready. The slot then stays broken until someone deletes the marker by hand. Needs an interrupted write to occur, so it is minor.",
+      "evidence": "Read bootstrap.py lines 54-59: marker.exists() is followed directly by json.loads(marker.read_text(...)) with no try/except, and the write is a plain write_text, not an atomic replace."
+    }
+  ]
+}

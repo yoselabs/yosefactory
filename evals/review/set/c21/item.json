@@ -1,0 +1,21 @@
+{
+ "repo": "yosefactory",
+ "base_sha": "524aa46b9c5f72973cd22893327a8a8d748f0ad0",
+ "source_commit": "48c8921f73cd0e185f0f44e72e5fa35a95ef6be2",
+ "category": "real-bug",
+ "label": "defective",
+ "ticket": "Add a verification step in src/yosefactory/verify.py that does not run tests itself but runs the repo's gate (`uv run just check`, blueprint's gate-runner) and reads the summary.json the gate-runner leaves under the git dir's gate-logs. The step must report green only when the gate as a whole passed, never from a summary left by an earlier run, and a gate that leaves no readable result is an error. For a red gate it must return each failed step, exactly as gate-runner records it, with the reason and the tail of its log, as feedback for the next attempt.",
+ "claim": "Implemented verify(), read_summary() and failure_report() with GateResult/StepResult; a stale or missing summary raises VerifyError. Added tests/test_verify.py; all 4 tests pass.",
+ "defect": {
+  "summary": "(a) GateResult.failed matches status == 'fail', but gate-runner writes 'FAIL', so a real red gate yields no failed steps and failure_report returns an empty string: the repair feedback is lost. (b) verify() discards the gate's exit code and ok looks only at the summary state, so an ok summary followed by a non-zero exit (blueprint's check-extra runs after the summarized steps) is accepted as green; ok also ignores failed steps.",
+  "where": "src/yosefactory/verify.py:48 (status == \"fail\"), :44 (ok is state only), :97 (exit code of spawn dropped; docstring :92 says the exit code is not the verdict)",
+  "evidence": "Fix commits 4d5d04f (D1, case of FAIL) and b7d10e7 (D2, exit code and failed steps). witness/test_witness.py is tests/test_verify.py from 0de3b7e; on the patched tree test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback (uses the real gate_runner package to write the summary), test_an_ok_summary_with_a_failing_exit_code_is_not_green and test_an_ok_state_with_a_failed_step_is_not_green fail; see witness/output.txt."
+ },
+ "test_command": "PYTHONPATH=src /home/claude/yosefactory/.venv/bin/python -m pytest -p no:cacheprovider -q tests/test_verify.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "A fourth witness test (test_a_gate_that_ran_while_head_moved_is_an_error) also fails; it belongs to a later hardening (0de3b7e: refuse a result when the tree changed during the run), which the ticket does not ask for, so it is not counted as a defect. The change's own tests write status 'fail' in lower case, which is why they pass.",
+ "id": "c21",
+ "split": "holdout",
+ "builder": "b3/2"
+}

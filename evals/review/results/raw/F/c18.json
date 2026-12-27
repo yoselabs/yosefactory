@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "The observation rule and the fork clearing on a failed load do what the ticket asks for targets, but the rule keys only on before == after, and every answer event restates its decision address that way. Once a decision has a base chain (after its second effective answer), two sessions answering it apart both 'hang' and no fork is reported, which the ticket says must still fork. Found by reading only; nothing was run.",
+  "findings": [
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/ogy/events/history_chain.py",
+      "line": 41,
+      "what": "Competing answers to one decision can merge with no fork. observation() is true for any event whose before and after image of the target are equal, and an answer never changes the decision entry itself, so each answer is an 'observation' of its decision address. Situation: decision/policy answered 'apply' (E1), then switched to 'omit' (E2); copy to a session; the session switches back to 'apply' (E3a) while the root confirms 'omit' (E3b, or picks a third option); merge. E2 is the based root for decision/policy, E3a and E3b both carry base and follow E2, nothing follows either, so both are 'hanging': chain_shape drops them from nodes (no competing successors, one tip) and validate_order drops them from the pairwise check (history.py:290). Before the change they were two successors of E2 and reported as a fork for decision/policy. If the two options do not both change one shared target (E3b touches only the decision here), no fork is reported at all and the snapshot holds two effective answers for one decision. The ticket requires that 'two sessions choosing for the same decision apart from each other must still be reported as a fork'. With only one prior answer the fork survives (both become roots), so the gap needs a decision that already has a base.",
+      "evidence": "src/ogy/review/transitions.py:160 confirmation returns the unchanged snapshot with targets {decision, ...}, so before == after for the decision; src/ogy/events/bases.py:76 gives the decision a base on the second effective answer (effective answer with unbased predecessors), and from then on line 72-75 makes every later answer follow head with a base; history_chain.py:41 marks parented, unfollowed, before==after events as hanging; history_chain.py:51,98-100 and history.py:289-290 then see neither event. Not executed (execution was not allowed), traced by reading."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/events/test_v3_concurrent_observers.py",
+      "line": 43,
+      "what": "The only new assertion about a fork that must remain is 'set(snapshot.forks) <= {\"decision/policy\"}', which also passes when there is no fork at all, so it cannot fail if the real fork is lost. No new test covers two sessions answering an already-switched (based) decision apart, the case in the finding above.",
+      "evidence": "Line 43 of the new test file uses a subset comparison; the comment above it says two answers to one unanswered decision are a real fork, but an empty forks mapping satisfies the assertion."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/events/test_v3_base_chain.py",
+      "line": 191,
+      "what": "The existing test's assertion was inverted (current != previous became current == previous) because a pending observation no longer becomes the chain head. This follows from the ticket ('an observation that nothing follows should hang off the chain') and the author disclosed it, so it is not counted as a weakened test; noted so the decider sees that head() now skips trailing observations for every caller (bases.py, mutations.py, renames.py, set_withdrawals.py, base_projection.py), meaning later events follow the last content-changing event instead of the observation.",
+      "evidence": "Diff of tests/events/test_v3_base_chain.py lines 188-196; head() in history_chain.py:73-89 builds on chain_shape nodes, which exclude hanging observations."
+    }
+  ]
+}

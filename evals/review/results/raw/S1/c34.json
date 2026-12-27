@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "The module does what the ticket asks: host_cpus, cgroup v2/v1 quota with round-up and the no-quota cases, Cpus, available_cpus, the CGROUP_DIR default, version, README and changelog. The only gap found is an unrealistic edge case in the v1 read path.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/any-proc/src/any_proc/cpus.py",
+      "line": 45,
+      "what": "A v1 quota or period file that is not valid UTF-8 (e.g. cpu/cpu.cfs_quota_us containing byte 0xff) makes cgroup_quota and available_cpus raise UnicodeDecodeError. It should return None, as the v2 path does for the same content.",
+      "evidence": "The v1 loop catches only OSError around read_text(encoding=\"utf-8\"). UnicodeDecodeError is a ValueError, and the later `except (ValueError, ZeroDivisionError)` covers only the int conversion, not the reads."
+    }
+  ]
+}

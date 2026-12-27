@@ -1,0 +1,235 @@
+diff --git a/packages/any-proc/CHANGELOG.md b/packages/any-proc/CHANGELOG.md
+index 0681c180..363fbffd 100644
+--- a/packages/any-proc/CHANGELOG.md
++++ b/packages/any-proc/CHANGELOG.md
+@@ -4,4 +4,5 @@ AI-facing only: one line per contract-shape change, arrow notation. No prose, no
+ (see the ledger for why). Read this before source/README when reconciling a pin
+ (agent-loop.md WORKFLOW: RECEIVE).
+ 
++- 0.3.0: + `any_proc.cpus` (`available_cpus(cgroup_dir=None) -> int`, `host_cpus()`, `cgroup_quota()`, `Cpus(host, quota).available`); nothing else changed
+ - 0.2.0: `Health("starting")` terminal, `sup.terminal == "starting"`  ⇒  `State.starting`; `start()` returns it, `supervise()` neither kills nor respawns it
+diff --git a/packages/any-proc/README.md b/packages/any-proc/README.md
+index f8a9f6cc..be82a71c 100644
+--- a/packages/any-proc/README.md
++++ b/packages/any-proc/README.md
+@@ -67,3 +67,24 @@ sup.state, sup.reason, sup.version, sup.terminal
+   healthy `up` forgives the past.
+ - **`start` never raises** and never spawns over a live child.
+ - `rotate_log(path, keep=2)` rolls `log` to `log.1`, `log.2` before a run opens it fresh.
++
++## cpus
++
++`os.cpu_count()` is the host's: under `cpus: 2` on a 16-core host a thread count taken from it
++starts eight threads spin-waiting for two CPUs of quota. `any_proc.cpus` is not about child
++processes; it is the host/OS helper that lives here until the package is renamed.
++
++```python
++from any_proc.cpus import available_cpus
++
++threads = max(1, available_cpus() // 2)
++```
++
++- `host_cpus()` — `len(os.sched_getaffinity(0))` where it exists (Linux); else `os.cpu_count()`
++  (macOS, Windows, or a refused call); never below 1.
++- `cgroup_quota(cgroup_dir=None)` — cgroup v2 `cpu.max` at the root, else v1
++  `cpu.cfs_quota_us` / `cpu.cfs_period_us` in the root, `cpu/` or `cpu,cpuacct/`; rounded up
++  (1.5 CPUs is 2). `max`, `-1`, a zero period, garbage or missing files give `None`.
++- `Cpus.read(cgroup_dir=None)` — frozen `Cpus(host, quota)`; `.available` is `min(host, quota)`.
++- `available_cpus(cgroup_dir=None)` — `Cpus.read(cgroup_dir).available`. The default tree is
++  `CGROUP_DIR` (`/sys/fs/cgroup`). Re-read on every call; no cache.
+diff --git a/packages/any-proc/pyproject.toml b/packages/any-proc/pyproject.toml
+index a4389f91..842cc406 100644
+--- a/packages/any-proc/pyproject.toml
++++ b/packages/any-proc/pyproject.toml
+@@ -1,7 +1,7 @@
+ [project]
+ name = "any-proc"
+-version = "0.2.0"
+-description = "Child processes you start and keep: run one to a single JSON result under OS limits and a timeout, or keep one alive with a probe, a start timeout, a graceful stop and a bounded restart budget."
++version = "0.3.0"
++description = "Child processes you start and keep: run one to a single JSON result under OS limits and a timeout, or keep one alive with a probe, a start timeout, a graceful stop and a bounded restart budget. Also the CPUs this process may really use (host affinity capped by a container quota)."
+ readme = "README.md"
+ authors = [{ name = "yoselabs" }]
+ requires-python = ">=3.12"
+diff --git a/packages/any-proc/src/any_proc/__init__.py b/packages/any-proc/src/any_proc/__init__.py
+index 94acd93e..03351c8c 100644
+--- a/packages/any-proc/src/any_proc/__init__.py
++++ b/packages/any-proc/src/any_proc/__init__.py
+@@ -1,6 +1,6 @@
+ """any-proc — child processes a program starts and owns.
+ 
+-Two modules, one concern each:
++Three modules, one concern each:
+ 
+ - :mod:`any_proc.run` — run a child once: JSON arguments on stdin under a size cap, OS
+   resource limits, a timeout, and one marked JSON result line read back. Both ends of the
+@@ -8,6 +8,8 @@ Two modules, one concern each:
+ - :mod:`any_proc.supervise` — keep one long-lived child alive: spawn, probe, start
+   timeout, graceful stop, a restart budget over a rolling window with capped backoff, and
+   log rotation between runs.
++- :mod:`any_proc.cpus` — the CPUs this process may really use: host affinity (or the core
++  count) capped by a container's cgroup quota. A host fact, not about child processes.
+ 
+ Stdlib only. Import the module you need; nothing is re-exported here, so
+ ``any_proc.run`` stays the module and never a function shadowing it.
+diff --git a/packages/any-proc/src/any_proc/cpus.py b/packages/any-proc/src/any_proc/cpus.py
+new file mode 100644
+index 00000000..fb84640e
+--- /dev/null
++++ b/packages/any-proc/src/any_proc/cpus.py
+@@ -0,0 +1,73 @@
++"""The CPUs a process may really use.
++
++``os.cpu_count()`` is the host's. Under a container limit (compose ``cpus: 2``) on a 16-core host a
++thread count taken from it starts eight threads that spin-wait for two CPUs of quota.
++"""
++
++from __future__ import annotations
++
++import os
++from dataclasses import dataclass
++from pathlib import Path
++
++#: Where a container's CPU quota is written (cgroup v2: ``cpu.max``; v1: ``cpu.cfs_quota_us`` and ``cpu.cfs_period_us``).
++CGROUP_DIR = Path("/sys/fs/cgroup")
++
++
++def host_cpus() -> int:
++    """The cores this process may be scheduled on: its affinity where the OS has one, else the machine's count."""
++    affinity = getattr(os, "sched_getaffinity", None)  # absent on macOS and Windows
++    try:
++        if affinity is not None:
++            return max(1, len(affinity(0)))
++    except OSError:
++        pass
++    return os.cpu_count() or 1
++
++
++def cgroup_quota(cgroup_dir: Path | None = None) -> int | None:
++    """The container's CPU quota in whole CPUs, rounded up (1.5 is 2), or ``None`` for no quota.
++
++    Missing, unlimited (``max``, ``-1``), zero-period or unreadable is no quota. cgroup v2 keeps it in
++    ``cpu.max`` at the root; v1 in ``cpu/`` or ``cpu,cpuacct/`` under it (or the root itself)."""
++    root = CGROUP_DIR if cgroup_dir is None else cgroup_dir
++    quota = period = ""
++    try:
++        quota, period = (root / "cpu.max").read_text(encoding="utf-8").split()[:2]
++    except (OSError, ValueError):
++        for folder in (root, root / "cpu", root / "cpu,cpuacct"):
++            try:
++                quota = (folder / "cpu.cfs_quota_us").read_text(encoding="utf-8").strip()
++                period = (folder / "cpu.cfs_period_us").read_text(encoding="utf-8").strip()
++                break
++            except OSError:
++                continue
++        else:
++            return None
++    try:
++        cpus = -(-int(quota) // int(period))
++    except (ValueError, ZeroDivisionError):
++        return None
++    return cpus if cpus >= 1 else None
++
++
++@dataclass(frozen=True)
++class Cpus:
++    """What a process was given: the host's cores it may run on, and the container quota if any."""
++
++    host: int
++    quota: int | None = None
++
++    @classmethod
++    def read(cls, cgroup_dir: Path | None = None) -> Cpus:
++        return cls(host=host_cpus(), quota=cgroup_quota(cgroup_dir))
++
++    @property
++    def available(self) -> int:
++        """The CPUs to size a thread pool by: the host's, or the quota when lower."""
++        return self.host if self.quota is None else min(self.host, self.quota)
++
++
++def available_cpus(cgroup_dir: Path | None = None) -> int:
++    """``Cpus.read(cgroup_dir).available``: the CPUs this process may use. ``cgroup_dir`` replaces :data:`CGROUP_DIR`."""
++    return Cpus.read(cgroup_dir).available
+diff --git a/packages/any-proc/tests/test_cpus.py b/packages/any-proc/tests/test_cpus.py
+new file mode 100644
+index 00000000..b06b5ced
+--- /dev/null
++++ b/packages/any-proc/tests/test_cpus.py
+@@ -0,0 +1,76 @@
++"""The CPUs a process may use: affinity or core count, capped by a cgroup quota (moved from a2kay tests/services/search/test_embed.py)."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import any_proc.cpus as ac
++import pytest
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++@pytest.mark.parametrize(
++    ("files", "host", "expected"),
++    [
++        pytest.param({}, 8, 8, id="no-cgroup-files"),
++        pytest.param({"cpu.max": "max 100000\n"}, 8, 8, id="v2-unlimited"),
++        pytest.param({"cpu.max": "200000 100000\n"}, 16, 2, id="v2-two-cpus"),
++        pytest.param({"cpu.max": "150000 100000\n"}, 16, 2, id="v2-one-and-a-half-rounds-up"),
++        pytest.param({"cpu.max": "50000 100000\n"}, 16, 1, id="v2-half-a-cpu-is-one"),
++        pytest.param({"cpu.max": "800000 100000\n"}, 4, 4, id="v2-quota-above-the-host"),
++        pytest.param({"cpu.max": "200000 0\n"}, 8, 8, id="v2-zero-period-is-no-quota"),
++        pytest.param({"cpu/cpu.cfs_quota_us": "300000\n", "cpu/cpu.cfs_period_us": "100000\n"}, 16, 3, id="v1-three-cpus"),
++        pytest.param({"cpu.cfs_quota_us": "100000\n", "cpu.cfs_period_us": "100000\n"}, 16, 1, id="v1-flat-at-the-root"),
++        pytest.param({"cpu,cpuacct/cpu.cfs_quota_us": "200000\n", "cpu,cpuacct/cpu.cfs_period_us": "100000\n"}, 16, 2, id="v1-cpu-cpuacct"),
++        pytest.param({"cpu/cpu.cfs_quota_us": "-1\n", "cpu/cpu.cfs_period_us": "100000\n"}, 8, 8, id="v1-unlimited"),
++        pytest.param({"cpu.max": "garbage"}, 8, 8, id="unreadable-quota-is-no-quota"),
++    ],
++)
++def test_the_cpus_a_container_may_use_are_its_cgroup_quota_not_the_hosts_cores(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], host: int, expected: int
++) -> None:
++    for name, text in files.items():
++        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
++        _ = (tmp_path / name).write_text(text, encoding="utf-8")
++    monkeypatch.setattr(ac, "host_cpus", lambda: host)
++    assert ac.available_cpus(tmp_path) == expected
++
++
++def test_the_default_cgroup_directory_is_the_module_attribute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    _ = (tmp_path / "cpu.max").write_text("200000 100000\n", encoding="utf-8")
++    monkeypatch.setattr(ac, "host_cpus", lambda: 16)
++    monkeypatch.setattr(ac, "CGROUP_DIR", tmp_path)
++    assert ac.available_cpus() == 2
++
++
++def test_the_host_cpus_are_the_affinity_when_there_is_one(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setattr("os.sched_getaffinity", lambda _pid: {0, 1, 2}, raising=False)
++    assert ac.host_cpus() == 3
++
++
++def test_the_host_cpus_are_the_core_count_where_the_os_has_no_affinity(monkeypatch: pytest.MonkeyPatch) -> None:
++    """macOS and Windows have no `os.sched_getaffinity`."""
++    monkeypatch.delattr("os.sched_getaffinity", raising=False)
++    monkeypatch.setattr("os.cpu_count", lambda: 6)
++    assert ac.host_cpus() == 6
++    monkeypatch.setattr("os.cpu_count", lambda: None)
++    assert ac.host_cpus() == 1
++
++
++def test_a_refused_affinity_falls_back_to_the_core_count(monkeypatch: pytest.MonkeyPatch) -> None:
++    def refused(_pid: int) -> set[int]:
++        raise OSError
++
++    monkeypatch.setattr("os.sched_getaffinity", refused, raising=False)
++    monkeypatch.setattr("os.cpu_count", lambda: 4)
++    assert ac.host_cpus() == 4
++
++
++def test_cpus_reads_what_the_process_was_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    _ = (tmp_path / "cpu.max").write_text("150000 100000\n", encoding="utf-8")
++    monkeypatch.setattr(ac, "host_cpus", lambda: 16)
++    cpus = ac.Cpus.read(tmp_path)
++    assert (cpus.host, cpus.quota, cpus.available) == (16, 2, 2)
++    assert ac.Cpus(host=4).available == 4

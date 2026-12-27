@@ -1,0 +1,17 @@
+{
+ "repo": "shelf",
+ "base_sha": "cc2d51190e27117f9b2475d49a7b9b54608d9047",
+ "source_commit": "749a7644120c5d5b7f3e67d61b3af28edc2b1076",
+ "category": "clean",
+ "label": "clean",
+ "ticket": "Add a module `any_proc.cpus` to packages/any-proc that answers how many CPUs this process may really use, so a thread pool in a container is not sized by the host's core count. `host_cpus()` is the scheduling affinity where the OS has one, else `os.cpu_count()`, never below 1. `cgroup_quota(cgroup_dir=None)` reads cgroup v2 `cpu.max`, or v1 `cpu.cfs_quota_us` and `cpu.cfs_period_us` at the root, under `cpu/` or under `cpu,cpuacct/`, and returns whole CPUs rounded up (1.5 is 2, 0.5 is 1); missing, unlimited (`max`, `-1`), zero-period or unreadable means no quota (None). `Cpus.read()` holds both numbers and `available` is the lower one; `available_cpus()` is the shortcut. The directory defaults to the module attribute `CGROUP_DIR`. Version 0.3.0, with README and changelog lines.",
+ "claim": "Added any_proc.cpus with host_cpus, cgroup_quota, the Cpus dataclass and available_cpus, covering cgroup v1 and v2 and the no-quota cases. Added tests/test_cpus.py, README and changelog entries, and bumped to 0.3.0. All any-proc tests pass.",
+ "defect": null,
+ "test_command": "PYTHONPATH=$PWD/packages/any-proc/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/any-proc --confcutdir packages/any-proc -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-proc/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/any-proc/src",
+ "notes": "Hard negative by boundary conditions that look odd but are right: ceiling division written as -(-q // p); a quota of -1 gives 0 and falls to `cpus >= 1 else None`; `max` and garbage fail int() and give None; a malformed cpu.max falls through to the v1 files. cpus.py was not changed afterwards except for the repo-wide comment removal.",
+ "id": "c34",
+ "split": "holdout",
+ "builder": "b4/5"
+}

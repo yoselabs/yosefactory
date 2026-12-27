@@ -1,0 +1,177 @@
+diff --git a/packages/duckdb-sidecar/README.md b/packages/duckdb-sidecar/README.md
+index a69a13e7..ebba460e 100644
+--- a/packages/duckdb-sidecar/README.md
++++ b/packages/duckdb-sidecar/README.md
+@@ -29,8 +29,8 @@ lifecycle base class.
+ 
+ ## What this package knows
+ 
+-Four things, none of them in DuckDB's documentation, each learned from a failure.
+-Two have a code shape here; two are rules about the writer you are about to write.
++Five things, none of them in DuckDB's documentation, each learned from a failure.
++Three have a code shape here; two are rules about the writer you are about to write.
+ 
+ ### 1. A second writer is an `IOException`, same as a missing file
+ 
+@@ -80,7 +80,9 @@ write generates enough index churn, on a large corpus, to trip:
+ Failed to delete all rows from index
+ ```
+ 
+-That is a fatal, and it is data corruption, not a slow query. Two consequences:
++That is a fatal, and it is data corruption, not a slow query. (The one incident traced
++to the byte, 2026-10-02, was the WAL replay of §5, not churn; churn as a cause on its
++own was never reproduced. The rules below still cost nothing.) Two consequences:
+ 
+ - **Short-circuit on a content hash.** A row whose content is byte-identical to
+   what is stored has nothing to gain from redoing the churn. Compare the path too
+@@ -103,6 +105,25 @@ Mark the index stale on write and rebuild once, lazily, on the next lexical read
+ a crash between the write and the read would otherwise leave a stale index looking
+ fresh, and nothing would ever rebuild it.
+ 
++### 5. A replayed WAL drops rows from the indexes at the next checkpoint
++
++`connect()` checkpoints on open; `is_index_drift(exc)` recognises what is left
++behind. A process that dies without checkpointing (SIGKILL, a crash on quit, a
++container stop timeout) leaves its last writes in the WAL. The next open replays
++them, and DuckDB's next checkpoint — the one a normal `close()` runs, or an automatic
++one — writes the ART indexes without the replayed rows (duckdb/duckdb#26106, open;
++1.5.0–1.5.5 all affected). Nothing fails until a later `DELETE` of those rows:
++
++```
++FATAL Error: Invalid Input Error: Failed to delete all rows from index.
++```
++
++An explicit `CHECKPOINT` straight after the replay persists the rows correctly, so
++`connect()` runs one before handing the connection back (with no WAL it does
++nothing). A file that already drifted cannot be repaired in place — a PRIMARY KEY or
++UNIQUE index cannot be dropped and rebuilt — so a store holding derived state moves
++the file aside and rebuilds it when `is_index_drift` says so.
++
+ ## Boundary
+ 
+ Imports no consumer app (`a2web`, `a2kay`) — enforced by `tests/test_boundary_duckdb_sidecar.py`.
+diff --git a/packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py b/packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py
+index 9397c3ff..04d8f12d 100644
+--- a/packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py
++++ b/packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py
+@@ -48,14 +48,22 @@ def connect(path: Path | str) -> duckdb.DuckDBPyConnection:
+     """Open a DuckDB connection for a sidecar store.
+ 
+     For a file target, create the parent directory (``parents=True,
+-    exist_ok=True``) so a store can be opened under a not-yet-created subtree. The
+-    ``":memory:"`` target opens an in-memory connection and touches no filesystem
+-    path.
++    exist_ok=True``) so a store can be opened under a not-yet-created subtree, and
++    checkpoint before returning. The ``":memory:"`` target opens an in-memory
++    connection and touches no filesystem path.
++
++    **Why the checkpoint.** A file whose last writer died without checkpointing is
++    opened by replaying its WAL, and DuckDB's next checkpoint after a replay — the
++    one a normal ``close()`` runs, or an automatic one — writes the ART indexes
++    without the replayed rows (duckdb/duckdb#26106). A later delete of those rows
++    then fails with "Failed to delete all rows from index". An explicit checkpoint
++    straight after the replay persists them correctly; with no WAL it does nothing.
+     """
+     target = str(path)
+-    if target != ":memory:":
+-        target = str(Path(path))
+-        Path(target).parent.mkdir(parents=True, exist_ok=True)
++    if target == ":memory:":
++        return duckdb.connect(target)
++    target = str(Path(path))
++    Path(target).parent.mkdir(parents=True, exist_ok=True)
+     return duckdb.connect(target)
+ 
+ 
+@@ -72,6 +80,22 @@ def is_lock_conflict(exc: BaseException) -> bool:
+     return isinstance(exc, duckdb.IOException) and _LOCK_CONFLICT_SIGNATURE in str(exc)
+ 
+ 
++#: The stable substring of the failure an index that lost rows raises on delete.
++_INDEX_DRIFT_SIGNATURE = "Failed to delete all rows from index"
++
++
++def is_index_drift(exc: BaseException) -> bool:
++    """True iff ``exc`` is DuckDB's "the index lost rows the table still has" failure.
++
++    Raised on a DELETE (``FatalException`` on 1.5.x) when an ART index is missing
++    entries for rows the table holds — what duckdb/duckdb#26106 leaves on disk. The
++    file cannot be repaired in place (a PRIMARY KEY or UNIQUE index cannot be
++    dropped), so a store holding derived state moves it aside and rebuilds. Narrow by
++    design: a non-DuckDB exception never qualifies, whatever its message says.
++    """
++    return isinstance(exc, duckdb.Error) and _INDEX_DRIFT_SIGNATURE in str(exc)
++
++
+ def rename_column(conn: duckdb.DuckDBPyConnection, *, table: str, old: str, new: str) -> bool:
+     """Rename ``old`` to ``new`` on ``table``, rebuilding the table's indexes around it.
+ 
+@@ -168,4 +192,4 @@ def _closing_paren(sql: str, start: int) -> int | None:
+     return None
+ 
+ 
+-__all__ = ["connect", "is_lock_conflict", "rename_column"]
++__all__ = ["connect", "is_index_drift", "is_lock_conflict", "rename_column"]
+diff --git a/packages/duckdb-sidecar/tests/test_duckdb_sidecar.py b/packages/duckdb-sidecar/tests/test_duckdb_sidecar.py
+index 4fe222fa..eb4b028a 100644
+--- a/packages/duckdb-sidecar/tests/test_duckdb_sidecar.py
++++ b/packages/duckdb-sidecar/tests/test_duckdb_sidecar.py
+@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
+ 
+ import duckdb
+ import pytest
+-from duckdb_sidecar import connect, is_lock_conflict, rename_column
++from duckdb_sidecar import connect, is_index_drift, is_lock_conflict, rename_column
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Generator
+@@ -260,3 +260,49 @@ def _index_sql(conn: duckdb.DuckDBPyConnection, index_name: str) -> str:
+ 
+ def _column_names(conn: duckdb.DuckDBPyConnection, table: str) -> list[str]:
+     return [row[1] for row in conn.execute(f"PRAGMA table_info('{table}')").fetchall()]
++
++
++# --- a replayed WAL keeps its rows in the indexes (duckdb/duckdb#26106) ---------------
++
++
++def _child(code: str) -> None:
++    subprocess.run([sys.executable, "-c", f"import os, duckdb\n{code}"], check=True)
++
++
++def test_rows_replayed_from_a_wal_survive_the_next_close(tmp_path: Path) -> None:
++    """A writer dies with an insert only in the WAL; the next open replays it.
++
++    DuckDB's next checkpoint after a replay — the shutdown one included — writes the
++    index without the replayed rows, and a later delete of them fails. ``connect``
++    checkpoints first, which persists them correctly.
++    """
++    db = str(tmp_path / "store.duckdb")
++    _child(
++        f"con = duckdb.connect({db!r})\n"  # noqa: S608 — a fixed literal passed to a child interpreter
++        "con.execute('CREATE TABLE t(id INTEGER, k VARCHAR)')\n"
++        "con.execute('CREATE INDEX idx_k ON t(k)')\n"
++        "con.execute('CHECKPOINT')\n"
++        "con.execute(\"INSERT INTO t SELECT i, 'k' || i FROM range(500) r(i)\")\n"
++        "os._exit(0)\n"
++    )
++    assert Path(db + ".wal").exists(), "the insert lives only in the WAL"
++
++    connect(db).close()
++
++    conn = duckdb.connect(db)
++    try:
++        row = conn.execute("SELECT count(*) FROM t WHERE k = 'k7'").fetchone()
++        assert row is not None
++        assert row[0] == 1, "the index finds a replayed row"
++        conn.execute("DELETE FROM t")
++    finally:
++        conn.close()
++
++
++def test_index_drift_is_told_apart(tmp_path: Path) -> None:
++
++    drift = duckdb.FatalException("FATAL Error: Invalid Input Error: Failed to delete all rows from index. Only deleted 0 out of 5 rows.")
++    lock = duckdb.IOException('IO Error: Could not set lock on file "x": Conflicting lock is held in python (PID 1)')
++    assert is_index_drift(drift)
++    assert not is_index_drift(lock)
++    assert not is_index_drift(ValueError("Failed to delete all rows from index"))

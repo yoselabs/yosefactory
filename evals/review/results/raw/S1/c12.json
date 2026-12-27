@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The readiness marker is shared by every slot in the pool, so bootstrap does not run once per slot. A failed bootstrap also leaves an earlier success record in place.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 52,
+      "what": "The marker is lease.path.parent / \"bootstrap.ready\", which is the slots root (.yose/slots) shared by all slots, not a per-slot location. With two slots at the same uv.lock and justfile, prepare(slot-1) runs and writes the marker, then prepare(slot-2) reads it, returns False and never bootstraps slot-2, which has no installed dependencies. Slots with differing inputs also overwrite each other's record and keep re-running. The marker should be kept per slot, for example keyed on lease.name, and outside the worktree so it does not count as a leftover.",
+      "evidence": "slots.py Pool.ensure creates each slot at self._root / name, so every lease.path.parent is the same directory. The ticket says \"once per slot\". The tests call pool.ensure(1, \"HEAD\") only, so they never exercise a second slot."
+    },
+    {
+      "severity": "major",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 56,
+      "what": "A failed bootstrap does not remove the previous success marker, so the slot is not left unready. Bootstrap succeeds with lock v1; the slot moves to lock v2, bootstrap fails partway (having possibly altered the installed environment) and raises; the next run resets the slot to v1, prepare finds the v1 digest and returns False, handing out a half-bootstrapped slot as ready. The marker should be removed before the command runs.",
+      "evidence": "Lines 54-59: the marker is only read and, on success, written; the failure path raises without unlinking it. The failure test starts from a slot with no marker, so this case is not covered. Pool.acquire resets a slot to any requested base, so inputs can go back to an earlier version."
+    }
+  ]
+}

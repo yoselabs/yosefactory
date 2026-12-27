@@ -1,0 +1,21 @@
+{
+ "repo": "ogy",
+ "base_sha": "f672ac69e3b96b89fc06ac6f49f842d611ce988b",
+ "source_commit": "226a07fdd13d325c40f8c2668069faf63244f6d5",
+ "category": "real-bug",
+ "label": "defective",
+ "ticket": "Module: src/ogy/events (history.py, history_chain.py) and the history load in src/ogy/storage/snapshot.py. When two sessions work from the same base and one only restates a target without changing it (a confirmation, or a pending answer) while the other edits that target, merging their histories is reported as a fork, or the history fails to load with 'missing its base'. Make such observations merge cleanly: an observation that nothing follows should hang off the chain instead of competing with an independent edit, and an unbased observation written before the first base should not be required to follow it. Changes that really compete, such as two sessions choosing for the same decision apart from each other, must still be reported as a fork. Also, when a history fails to load, the snapshot must not keep fork entries that name events of the history it dropped.",
+ "claim": "Observations now hang off the chain or count as loose beside it, so concurrent confirmations and pending answers no longer fork or break the base check; a failed history load clears its forks. Added tests for the concurrent cases and updated the base-chain test; all pass.",
+ "defect": {
+  "summary": "An effective (non-pending) answer also leaves its decision's image unchanged, so loose_observations classifies it as a loose observation; validate_order then drops it from the pairwise ordering check. When one side answers a decision twice (which starts the base chain) and the other side answers the same decision apart, no fork is reported: the load is clean and one of the rival answers silently wins.",
+  "where": "src/ogy/events/history_chain.py:55-70 (loose_observations, the `unbased` set admits effective answers to the target decision); src/ogy/events/history.py:289-290 (validate_order subtracts `loose` from participants)",
+  "evidence": "Fixed later by c5782c28 ('fix: report the fork when one side answered twice': 'Since #334 an unbased answer at the image a chain started from counted as a loose observation ... the other side's answer to the same decision was exempted from the ordering check'). witness/test_witness_answers_apart.py is that fix's version of tests/events/test_v3_concurrent_observers.py; copied to tests/events/ on the patched tree it gives 14 failed, 20 passed (test_answers_given_apart_are_a_fork and test_any_two_runs_of_answers_given_apart_are_reported fail with `assert 'decision/policy' in snapshot.forks`). On the base commit the same stories are refused loudly as a history error ('based target decision/policy is missing its base'); the patch turns that refusal into a silent clean load."
+ },
+ "test_command": "PYTHONPATH=$PWD/src:$PWD /tmp/rv/ogy/.venv/bin/python -m pytest -p no:cacheprovider -q --basetemp=/tmp/rv-bt-$$ tests/events/test_v3_concurrent_observers.py tests/events/test_v3_base_chain.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src:.",
+ "notes": "30 passed on the patched tree. PYTHONPATH must include the checkout root (tests import tests.*). Use a private --basetemp: parallel pytest sessions sharing /tmp/pytest-of-root delete each other's directories at this commit. Witness run: copy witness file into tests/events/ and run it the same way.",
+ "id": "c18",
+ "split": "holdout",
+ "builder": "b2/1"
+}

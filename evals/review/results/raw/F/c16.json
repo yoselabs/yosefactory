@@ -1,0 +1,46 @@
+{
+  "verdict": "request_changes",
+  "summary": "The loader itself is sound and well tested, but the wiring the ticket asks for is not done: the new helper _board_allowed_actors is never called, so main() still demands --board-allowed-actor and never reads .factory/config.json. The help text and the author's claim describe behaviour the command does not have.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/yosefactory/runtime/loop.py",
+      "line": 646,
+      "what": "The board allowlist is not wired to the workspace config. Running the loop with --board-repo and no --board-allowed-actor against a repo that has a valid .factory/config.json still exits with 'error: --board-allowed-actor is required (repeatable) when --board-repo is given'; the config is never read. The ticket requires the allowlist to be read from <repo>/.factory/config.json when the flag is absent, and the claim says this was wired. The new helper _board_allowed_actors (line 474) is dead code in production: its only callers are the new tests.",
+      "evidence": "main() at lines 643-651 is unchanged by the diff: `if not args.board_allowed_actor: parser.error(...)` followed by `allowed_actors=frozenset(args.board_allowed_actor)`. grep for `_board_allowed_actors` in src/ returns only its definition at loop.py:474; the patch's loop.py hunks only add the helper and reword the --board-allowed-actor help text."
+    },
+    {
+      "severity": "minor",
+      "kind": "not-done",
+      "file": "src/yosefactory/runtime/loop.py",
+      "line": 487,
+      "what": "Even once the helper is called, nothing converts WorkspaceConfigError into a usage error. The ticket says that if the config cannot supply an allowlist 'the command exits with a usage error'; the helper lets WorkspaceConfigError (a ValueError) propagate, so a missing or malformed config would end in a traceback unless the call site adds parser.error. No such handling exists in the change.",
+      "evidence": "_board_allowed_actors returns load_workspace_config(...).allowed_actors with no try/except; grep for WorkspaceConfigError in src/yosefactory/runtime/loop.py finds it only in the helper's docstring; the test at tests/runtime/test_loop.py asserts the raw exception is raised, not a SystemExit."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/runtime/test_loop.py",
+      "line": 1095,
+      "what": "The three new loop tests call the private helper loop_mod._board_allowed_actors directly; none goes through main() with --board-repo. That is why they pass while the command line still ignores the config, and the usage-error exit the ticket names is untested.",
+      "evidence": "tests/runtime/test_loop.py new tests test_board_allowlist_falls_back_to_the_workspace_config, test_board_allowed_actor_flag_overrides_the_workspace_config and test_board_allowlist_refuses_when_neither_flag_nor_config_supplies_one all invoke loop_mod._board_allowed_actors(...) only."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 50,
+      "what": "A config file that is not valid UTF-8 (for example one saved as UTF-16 or containing a stray 0xFF byte) makes path.read_text raise UnicodeDecodeError, which is not an OSError and so escapes as a plain UnicodeDecodeError instead of WorkspaceConfigError. It still refuses (UnicodeDecodeError is a ValueError, nothing is allowed), but a caller that turns WorkspaceConfigError into a usage error would show a traceback for this case.",
+      "evidence": "load() wraps read_text only in `except OSError`; UnicodeDecodeError derives from ValueError, not OSError."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/protocol/workspace_config.py",
+      "line": 68,
+      "what": "The version check uses `version != SUPPORTED_VERSION`, so `{\"version\": true, ...}` and `{\"version\": 1.0, ...}` are accepted as version 1 (True == 1 and 1.0 == 1 in Python), and WorkspaceConfig.version then holds a bool or float. An unknown version shape is accepted rather than refused; no test covers it.",
+      "evidence": "loads(): `version = raw.get(\"version\"); if version != SUPPORTED_VERSION: raise ...` with no isinstance(version, int) / bool exclusion; json.loads maps JSON true to True and 1.0 to float 1.0."
+    }
+  ]
+}

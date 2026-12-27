@@ -1,0 +1,21 @@
+{
+ "repo": "shelf",
+ "base_sha": "ced0a50c210608a6a21b0e7967a8f9ea30275bb8",
+ "source_commit": "8e9e511bf891c91446043f73b258a75bcbe4878b",
+ "category": "out-of-scope",
+ "label": "defective",
+ "ticket": "In verb-cli (packages/verb-cli), stop argparse from guessing: an abbreviated flag (--prev for --preview) must be a usage error (exit 2) on every parser of the tree (root, group, verb), and a single-value flag given twice must exit 2 with '<flag> was given twice' instead of the last value silently winning. Repeatable (list), MANY and boolean flags keep their behaviour. Release as verb-cli 0.10.0. The verbs package (packages/verbs) builds its CLI on verb-cli: require verb-cli>=0.10 there, release verbs 0.7.0, and update its tests, including the shared-option test that pinned 'the first one wins', which becomes a refusal.",
+ "claim": "Every parser now has abbreviations off and single-value flags refuse a repeat with '<flag> was given twice'; added test_usage_refusals.py, updated the verbs tests and changelogs, bumped verb-cli to 0.10.0 and verbs to 0.7.0. Tests pass.",
+ "defect": {
+  "summary": "The patch deletes an existing, unrelated test, test_a_number_for_a_str_or_list_flag_stays_the_word, from packages/verb-cli/tests/test_lenient.py. It covers lenient value reading (\"2024\"/\"true\" for a str | list[str] flag stay the word), which the ticket does not touch, and it still passes against the patched source, so nothing required removing it; that behaviour is now unprotected.",
+  "where": "packages/verb-cli/tests/test_lenient.py: 10 lines removed between line 92 and line 95 of the patched file (before test_a_repeatable_item_that_starts_with_a_bracket...)",
+  "evidence": "The patch's test_lenient.py hunk is deletions only. witness/test_deleted_test_still_passes.py is the deleted test verbatim and passes on the patched tree. The real commit 8e9e511b does not touch test_lenient.py."
+ },
+ "test_command": "PYTHONPATH=$PWD/packages/verb-cli/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/verb-cli --confcutdir packages/verb-cli -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/verb-cli/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/verb-cli/src",
+ "notes": "Catalog files left out. Out-of-ticket edit kind: unrelated existing test deleted. 74 verb-cli tests pass. The patch also carries the real commit's verbs test and changelog changes (named in the ticket); the verbs suite cannot be run in the shared shelf venv (its mcp/fastmcp versions do not match what verbs imports), on the base or the patched tree, so the test command covers verb-cli only.",
+ "id": "c28",
+ "split": "holdout",
+ "builder": "b9/3"
+}

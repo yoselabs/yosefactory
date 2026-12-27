@@ -1,0 +1,269 @@
+diff --git a/packages/any-clock/src/any_clock/clock.py b/packages/any-clock/src/any_clock/clock.py
+index fde7fe60..838c49de 100644
+--- a/packages/any-clock/src/any_clock/clock.py
++++ b/packages/any-clock/src/any_clock/clock.py
+@@ -15,7 +15,15 @@ class PhaseClock:
+ 
+     Entering a phase pauses the one around it; leaving resumes it. Time outside every `phase()` block belongs to
+     `root`, so no instant is unowned and `sum(totals().values()) == wall()` (both share one clock read). The clock cannot stop a caller
+-    entering the wrong phase. Not thread-safe: `phase()` or `book()` from a thread other than the creating one raises.
++    entering the wrong phase.
++
++    Thread-safe: one lock guards all state, and no time is lost or counted twice under concurrent calls. The phase stack
++    is shared by every thread, not kept per thread: `phase()` from two threads at once nests in arrival order (the
++    later one sits inside the earlier), exits pop the innermost open phase whichever thread leaves, and `book()`'s donor
++    is the innermost open phase at the moment of the call. Time is attributed to that one shared stack, so use
++    `phase()` from several threads only if that reading is what you mean; `book()` from many threads is the safe case.
++
++    `elapsed` starts the clock part-way through: it has already run that many seconds, all owned by `root`.
+     """
+ 
+     def __init__(
+@@ -26,15 +34,25 @@ class PhaseClock:
+         root: str = "run",
+         exempt: Iterable[str] = (),
+         budget: float | None = None,
++        elapsed: float = 0.0,
+     ) -> None:
+         self._now = now
+         self._limits = dict(limits or {})
+         self._exempt = frozenset(exempt)
+         self._budget = budget
+-        self._owner = threading.get_ident()
+-        self._t0 = self._last = now()
++        if not elapsed >= 0:
++            msg = f"elapsed must be a non-negative number of seconds, got {elapsed!r}"
++            raise ValueError(msg)
++        self._lock = threading.Lock()
++        start = self._last = now()
++        self._t0 = start - elapsed
+         self._stack = [root]
+-        self._totals = {root: 0.0}
++        self._totals = {root: elapsed}
++
++    @property
++    def started(self) -> float:
++        """The `now()` reading the clock counts from: the construction reading minus `elapsed` (back-dated)."""
++        return self._t0
+ 
+     def _book(self) -> float:
+         """Book the time since the last read to the owning phase; returns the high-water clock reading.
+@@ -46,25 +64,21 @@ class PhaseClock:
+         self._last = t
+         return t
+ 
+-    def _check_thread(self, caller: str) -> None:
+-        if threading.get_ident() != self._owner:
+-            msg = f"PhaseClock is single-threaded: {caller}() called from another thread"
+-            raise RuntimeError(msg)
+-
+     @contextmanager
+     def phase(self, name: str) -> Iterator[None]:
+         """Own the time inside the block; the surrounding phase pauses. Leaves cleanly on an exception."""
+-        self._check_thread("phase")
+-        self._book()
+-        self._stack.append(name)
+-        self._totals.setdefault(name, 0.0)
++        with self._lock:
++            self._book()
++            self._stack.append(name)
++            self._totals.setdefault(name, 0.0)
+         try:
+             yield
+         finally:
+-            try:
+-                self._book()
+-            finally:
+-                self._stack.pop()
++            with self._lock:
++                try:
++                    self._book()
++                finally:
++                    self._stack.pop()
+ 
+     def book(self, phase: str, seconds: float) -> float:
+         """Move already-measured `seconds` from the innermost open phase (the donor) into `phase`; returns what moved.
+@@ -73,32 +87,37 @@ class PhaseClock:
+         `current()` at call time, so the moved seconds were being counted there and `sum(totals().values())` stays
+         `wall()`. The move is capped at the donor's total so no total goes negative; a negative, zero or NaN `seconds`
+         moves nothing, and booking into the donor itself moves nothing (returns 0.0). A booked exempt phase lowers
+-        `charged()`; a booked limited phase can make `over()` report it. Same single-thread rule as `phase()`.
++        `charged()`; a booked limited phase can make `over()` report it. Safe from any thread;
++        the donor is the shared stack's innermost phase.
+         """
+-        self._check_thread("book")
+-        self._book()
+-        donor = self._stack[-1]
+-        if phase == donor or not seconds > 0:
+-            return 0.0
+-        moved = min(seconds, self._totals[donor])
+-        self._totals[donor] -= moved
+-        self._totals[phase] = self._totals.get(phase, 0.0) + moved
+-        return moved
++        with self._lock:
++            self._book()
++            donor = self._stack[-1]
++            if phase == donor or not seconds > 0:
++                return 0.0
++            moved = min(seconds, self._totals[donor])
++            self._totals[donor] -= moved
++            self._totals[phase] = self._totals.get(phase, 0.0) + moved
++            return moved
+ 
+     def current(self) -> str:
+-        return self._stack[-1]
++        with self._lock:
++            return self._stack[-1]
+ 
+     def wall(self) -> float:
+-        return self._book() - self._t0
++        with self._lock:
++            return self._book() - self._t0
+ 
+     def total(self, name: str) -> float:
+         """Seconds owned by `name` so far, live while it is open; 0 for a phase never entered."""
+-        self._book()
+-        return self._totals.get(name, 0.0)
++        with self._lock:
++            self._book()
++            return self._totals.get(name, 0.0)
+ 
+     def totals(self) -> dict[str, float]:
+-        self._book()
+-        return dict(self._totals)
++        with self._lock:
++            self._book()
++            return dict(self._totals)
+ 
+     def charged(self) -> float:
+         """Seconds owned by every phase that is not exempt."""
+diff --git a/packages/any-clock/tests/test_phase_clock.py b/packages/any-clock/tests/test_phase_clock.py
+index 64cb4f54..50eddee7 100644
+--- a/packages/any-clock/tests/test_phase_clock.py
++++ b/packages/any-clock/tests/test_phase_clock.py
+@@ -158,24 +158,6 @@ def test_clock_raising_inside_the_exit_still_pops_the_phase() -> None:
+     assert clock.current() == "run"
+ 
+ 
+-def test_other_thread_is_refused() -> None:
+-    clock = PhaseClock(Tick())
+-    errors: list[BaseException] = []
+-
+-    def enter() -> None:
+-        try:
+-            with clock.phase("x"):
+-                pass
+-        except RuntimeError as exc:
+-            errors.append(exc)
+-
+-    worker = threading.Thread(target=enter)
+-    worker.start()
+-    worker.join()
+-    assert len(errors) == 1
+-    assert clock.current() == "run"
+-
+-
+ def test_book_moves_seconds_out_of_the_owning_phase() -> None:
+     tick = Tick()
+     clock = PhaseClock(tick)
+@@ -264,20 +246,89 @@ def test_book_of_nothing_or_nonsense_books_zero(seconds: float) -> None:
+     assert clock.totals() == {"run": 5}
+ 
+ 
+-def test_book_from_another_thread_is_refused() -> None:
++def test_elapsed_starts_the_clock_part_way_owned_by_root() -> None:
+     tick = Tick()
+-    clock = PhaseClock(tick)
+-    tick.advance(5)
++    clock = PhaseClock(tick, elapsed=90)
++    assert clock.wall() == 90
++    assert clock.totals() == {"run": 90}
++    tick.advance(10)
++    assert clock.wall() == 100
++    assert sum(clock.totals().values()) == clock.wall()
++
++
++def test_started_is_the_back_dated_reading() -> None:
++    tick = Tick()
++    assert PhaseClock(tick).started == 1000
++    assert PhaseClock(tick, elapsed=250).started == 750
++
++
++def test_restore_then_book_moves_the_waited_part_out_of_root() -> None:
++    tick = Tick()
++    clock = PhaseClock(tick, exempt={"wait"}, elapsed=600)
++    assert clock.book("wait", 200) == 200
++    tick.advance(60)
++    assert clock.charged() == pytest.approx(460)
++    assert clock.wall() == 660
++
++
++def test_book_after_restore_is_capped_at_elapsed() -> None:
++    tick = Tick()
++    clock = PhaseClock(tick, elapsed=30)
++    assert clock.book("wait", 100) == 30
++    assert clock.totals() == {"run": 0, "wait": 30}
++
++
++@pytest.mark.parametrize("elapsed", [-1.0, float("nan")])
++def test_elapsed_must_be_a_non_negative_number(elapsed: float) -> None:
++    with pytest.raises(ValueError, match="elapsed"):
++        PhaseClock(Tick(), elapsed=elapsed)
++
++
++def test_restored_clock_keeps_the_high_water_mark() -> None:
++    tick = Tick()
++    clock = PhaseClock(tick, elapsed=5)
++    tick.advance(10)
++    assert clock.wall() == 15
++    tick.advance(-10)
++    assert clock.wall() == 15
++
++
++def test_concurrent_book_and_phase_lose_and_double_count_nothing() -> None:
++    clock_t = [0.0]
++    step = threading.Lock()
++
++    def now() -> float:
++        with step:  # every read moves time on, so threads really interleave
++            clock_t[0] += 0.001
++            return clock_t[0]
++
++    clock = PhaseClock(now, exempt={"wait"}, elapsed=1000)
+     errors: list[BaseException] = []
++    start = threading.Barrier(16)
+ 
+-    def go() -> None:
++    def work(n: int) -> None:
+         try:
+-            clock.book("wait", 1)
+-        except RuntimeError as exc:
++            start.wait()
++            for i in range(200):
++                if n % 4 == 0:
++                    with clock.phase(f"p{n}"):
++                        clock.book("wait", 0.0005)
++                else:
++                    clock.book(f"lane{n}", 0.001)
++                if i % 20 == 0:
++                    assert sum(clock.totals().values()) == pytest.approx(clock.wall(), abs=0.5)
++                    clock.over()
++                    clock.charged()
++        except BaseException as exc:  # noqa: BLE001 - surfaced below
+             errors.append(exc)
+ 
+-    worker = threading.Thread(target=go)
+-    worker.start()
+-    worker.join()
+-    assert len(errors) == 1
+-    assert clock.totals() == {"run": 5}
++    threads = [threading.Thread(target=work, args=(n,)) for n in range(16)]
++    for th in threads:
++        th.start()
++    for th in threads:
++        th.join()
++    assert errors == []
++    assert clock.current() == "run"
++    totals = clock.totals()
++    assert all(s >= 0 for s in totals.values())
++    assert sum(totals.values()) == pytest.approx(clock.wall())

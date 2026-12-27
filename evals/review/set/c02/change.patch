@@ -1,0 +1,181 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 2d59561..f4b68b4 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -5,6 +5,7 @@ description = "Personal AI factory, v2: restarted from scratch on the shelf."
+ readme = "README.md"
+ requires-python = ">=3.12"
+ dependencies = [
++    "any-agent",
+     "any-fence",
+     "any-lease",
+     "any-pipeline",
+@@ -34,6 +35,7 @@ dev = [
+ ]
+ 
+ [tool.uv.sources]
++any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-agent", tag = "any-workflow-v0.1.0" }
+ any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-lease", tag = "any-workflow-v0.1.0" }
+ any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
+ verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
+diff --git a/src/yosefactory/agent.py b/src/yosefactory/agent.py
+new file mode 100644
+index 0000000..98013e1
+--- /dev/null
++++ b/src/yosefactory/agent.py
+@@ -0,0 +1,46 @@
++"""The ``prompt`` executor (the one for a node of kind agent): one headless Claude Code run in the slot, through shelf's any-agent.
++
++The node's ``prompt`` is a file in the slot (the repo's own), the task and the last failure are appended to it, and the run may edit
++the slot. The run is ok when any-agent says it finished (``done``); its answer text is the node's output.
++"""
++
++from __future__ import annotations
++
++import os
++from typing import TYPE_CHECKING
++
++from any_agent import ClaudeHarness, LaunchInputs, RunOutcome, finish_attempt, run
++
++from yosefactory.runner import Context, Outcome
++
++if TYPE_CHECKING:
++    from any_workflow import Node
++
++__all__ = ["agent", "compose"]
++
++_KEEP = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR")
++_TAIL = 4000
++
++
++def compose(node: Node, ctx: Context) -> str:
++    """The prompt: the node's prompt file, the task, what earlier nodes said and what the last attempt failed on."""
++    parts = [(ctx.slot / node.prompt).read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
++    parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if text.strip()]
++    if ctx.feedback:
++        parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}")
++    return "\n\n".join(parts)
++
++
++def agent(node: Node, ctx: Context) -> Outcome:
++    """Run the node's prompt as one Claude Code run with the slot as its working folder."""
++    env = {k: os.environ[k] for k in _KEEP if k in os.environ}
++    harness = ClaudeHarness(env=env)
++    inputs = LaunchInputs(exe="claude", cwd=str(ctx.slot), model=node.model, effort="", prompt=compose(node, ctx), env=env, write=True)
++
++    def execute() -> RunOutcome:
++        return run(harness, harness.launch_spec(inputs), float(node.timeout_s))
++
++    result = finish_attempt(harness, execute, env)
++    ok = result.outcome.state == "done"
++    text = result.summary.text or result.outcome.detail or result.outcome.reason
++    return Outcome(ok=ok, output=text[-_TAIL:] if ok else f"{result.outcome.state}: {result.outcome.reason} {text}"[-_TAIL:])
+diff --git a/src/yosefactory/app.py b/src/yosefactory/app.py
+index a61e43c..22199e6 100644
+--- a/src/yosefactory/app.py
++++ b/src/yosefactory/app.py
+@@ -14,6 +14,7 @@ import any_workflow
+ import verbs
+ from sqlite_journal import SqliteJournal
+ 
++from yosefactory.agent import agent
+ from yosefactory.bootstrap import wanted_slots
+ from yosefactory.executors import shell
+ from yosefactory.runner import run_plan
+@@ -62,7 +63,7 @@ class Verbs:
+         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died."""
+         plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+         result = await run_plan(
+-            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell}
++            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell, "prompt": agent}
+         )
+         return {
+             "state": result.state,
+diff --git a/tests/test_agent.py b/tests/test_agent.py
+new file mode 100644
+index 0000000..bda1927
+--- /dev/null
++++ b/tests/test_agent.py
+@@ -0,0 +1,82 @@
++"""The agent executor against a fake ``claude`` on PATH: real any-agent parsing, no model, no network."""
++
++from __future__ import annotations
++
++import json
++import os
++from typing import TYPE_CHECKING
++
++from any_workflow import compile_plan, load
++
++from yosefactory.agent import agent, compose
++from yosefactory.runner import Context
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++    import pytest
++    from any_workflow import Node
++
++WORKFLOW = """\
++schema: factory.workflow/2
++name: w
++version: 1
++nodes:
++  - id: implement
++    kind: agent
++    exec: prompt
++    prompt: prompts/implement.md
++    timeout_s: 60
++"""
++RESULT = json.dumps(
++    {
++        "type": "result",
++        "result": "did it",
++        "session_id": "s1",
++        "is_error": False,
++        "num_turns": 1,
++        "usage": {"input_tokens": 1, "output_tokens": 1},
++    }
++)
++
++
++def _node() -> Node:
++    return compile_plan(load(WORKFLOW)).steps[0].node
++
++
++def _slot(tmp_path: Path) -> Path:
++    slot = tmp_path / "slot"
++    (slot / "prompts").mkdir(parents=True)
++    (slot / "prompts" / "implement.md").write_text("Implement the task.\n", encoding="utf-8")
++    return slot
++
++
++def _fake_claude(tmp_path: Path, body: str, monkeypatch: pytest.MonkeyPatch) -> None:
++    bin_dir = tmp_path / "bin"
++    bin_dir.mkdir()
++    exe = bin_dir / "claude"
++    exe.write_text(f"#!/bin/sh\ncat >/dev/null\n{body}\n", encoding="utf-8")
++    exe.chmod(0o755)
++    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
++
++
++def test_the_prompt_is_the_file_then_the_task_the_earlier_outputs_and_the_last_failure(tmp_path: Path) -> None:
++    ctx = Context("fix the bug", _slot(tmp_path), {"plan": "step one"}, "gate red: lint", 2, "run-1")
++    text = compose(_node(), ctx)
++    assert text.startswith("Implement the task.")
++    assert text.index("## Task\nfix the bug") < text.index("## Output of plan\nstep one") < text.index("gate red: lint")
++    assert "attempt 1" in text
++
++
++def test_a_run_that_finishes_is_ok_and_its_answer_is_the_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    _fake_claude(tmp_path, f"echo '{RESULT}'", monkeypatch)
++    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
++    assert outcome.ok
++    assert "did it" in outcome.output
++
++
++def test_a_run_that_dies_is_not_ok_and_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    _fake_claude(tmp_path, "echo boom >&2; exit 3", monkeypatch)
++    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
++    assert not outcome.ok
++    assert outcome.output

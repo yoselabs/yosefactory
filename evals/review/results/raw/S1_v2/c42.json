@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The ticket is done: hashes computed across a cycle cut are no longer memoised, transition from/to read their states, the order test and the tightened migrate assertion are in place, and the two ui fixtures show the matching changes. Only minor points remain.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "src/ogy/snapshot.py",
+      "line": 151,
+      "what": "Nothing computed across a cut is memoised, so every entry in or upstream of a content cycle is recomputed on each request and along every path inside the cycle. With several entities linked back and forth (derived attributes reading each other's entity, `of` links back), the number of recomputations grows with the number of simple paths, which can make a full hashing pass very slow. A small cycle such as tool -> attribute/out -> loan -> attribute/tool -> tool in the fixture is cheap.",
+      "evidence": "build_hash stores into _prints only when self._cuts is unchanged; _along recurses into build_hash for every =@fingerprint target, and only _visiting (the current path) stops it."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "src/ogy/kindtracked.py",
+      "line": 58,
+      "what": "The lint message for a parent read that its parent reads back still says it is 'a cycle the build hash cuts by visit order'. A user who writes such a kind file is told the hash depends on visit order, which this change removes. The docstring of _cycle was updated but the message was not.",
+      "evidence": "grep for 'visit order' finds only this message; snapshot.py no longer memoises across cuts."
+    }
+  ]
+}

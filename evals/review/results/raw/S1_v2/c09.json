@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "An unreadable --since revision is not refused: the load errors are ignored and the run treats the backlog as empty, which the ticket explicitly forbids. No test covers that case.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "src/ogy/adapters/cli_check.py",
+      "line": 30,
+      "what": "`ogy check entries --since nosuchrev` (or a revision with no entry directory) is not refused with exit 2. `backlog_of` never looks at `older.errors`, so every current finding is reported as new, the output says `backlog since nosuchrev: 0 older findings`, and the run exits 0 or 1. A non-commit revision (for example a tree hash) instead raises `SnapshotUsageError` from inside the verb body, where nothing turns it into the required usage refusal naming the revision. It should exit 2 with a stderr message naming the revision. No test covers an unknown or unreadable revision.",
+      "evidence": "storage/snapshot.py `load` calls `load_locked` for a revision, which catches ValueError and GitError and returns a Snapshot with `errors` set. git_reader.py `RevisionReader.open` raises ValueError 'revision unavailable' for unknown revisions, and `revision_files` raises ValueError 'entry directory unavailable at revision'. It raises SnapshotUsageError for non-commits, which `load_locked` does not catch. In adapters/verb_run.py `execute`, only the main load is inside try and checks `snapshot.errors`; `body(...)` is called outside it."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/ogy/adapters/cli_check.py",
+      "line": 38,
+      "what": "Old findings are filtered out before the integrity test. If the base has an integrity error that was already committed at the --since revision, plain `check` exits 3 ('no trustworthy base'), but `check --since HEAD` omits the footer, computes work over the corrupt base and exits 0.",
+      "evidence": "Lines 38-55: `findings` is reassigned to the new ones only, and then `corrupt = any(finding.category == \"integrity\" ...)` and `computed_work(snapshot, findings)` use that filtered list."
+    }
+  ]
+}

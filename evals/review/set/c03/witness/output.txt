@@ -1,0 +1,71 @@
+.......FFF                                                               [100%]
+=================================== FAILURES ===================================
+_ test_attempts_two_and_three_of_a_node_are_journaled_apart_so_a_resume_runs_the_missing_one _
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-16/test_attempts_two_and_three_of0')
+
+    async def test_attempts_two_and_three_of_a_node_are_journaled_apart_so_a_resume_runs_the_missing_one(tmp_path: Path) -> None:
+        text = WORKFLOW.replace("retry: {max: 2, goto: implement}", "retry: {max: 3, goto: implement, stop_if_same: false}")
+        path, pool = tmp_path / "j.sqlite", _pool(tmp_path)
+    
+        async def go(fakes: Fakes) -> RunResult:
+            return await run_plan(
+                compile_plan(load(text)),
+                task="t1",
+                run_id="run-1",
+                pool=pool,
+                base="HEAD",
+                journal=SqliteJournal(path),
+                guard=lambda: None,
+                executors=fakes.executors(),
+            )
+    
+        with pytest.raises(RuntimeError, match="killed"):
+            await go(Crashing(die_on=3, reds=2))  # attempts 1 and 2 red with the same text, the third is cut
+        second = Steady()
+        result = await go(second)
+>       assert result.state == "done"
+E       AssertionError: assert 'failed' == 'done'
+E         
+E         - done
+E         + failed
+
+tests/test_zz_witness.py:237: AssertionError
+____ test_a_retry_does_not_carry_the_outputs_of_the_nodes_it_goes_back_over ____
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-16/test_a_retry_does_not_carry_th0')
+
+    async def test_a_retry_does_not_carry_the_outputs_of_the_nodes_it_goes_back_over(tmp_path: Path) -> None:
+        seen: list[tuple[str, int, tuple[str, ...]]] = []
+    
+        class Seeing(Fakes):
+            @override
+            def prompt(self, node: Node, ctx: Context) -> Outcome:
+                seen.append((node.id, ctx.attempt, tuple(ctx.outputs)))
+                return super().prompt(node, ctx)
+    
+        result = await _run(tmp_path, Seeing(reds=1))
+        assert result.state == "done"
+>       assert ("implement", 2, ("plan",)) in seen  # not ("plan", "implement"): the first implement output is stale now
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: assert ('implement', 2, ('plan',)) in [('plan', 1, ()), ('implement', 1, ('plan',)), ('implement', 2, ('plan', 'implement')), ('reflect', 1, ('plan', 'implement', 'checks'))]
+
+tests/test_zz_witness.py:252: AssertionError
+_ test_the_failed_node_is_the_one_that_stopped_the_run_and_empty_when_a_retry_recovered _
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-16/test_the_failed_node_is_the_on0')
+
+    async def test_the_failed_node_is_the_one_that_stopped_the_run_and_empty_when_a_retry_recovered(tmp_path: Path) -> None:
+        recovered = await _run(tmp_path, Fakes(reds=1))
+>       assert (recovered.state, recovered.failed_node) == ("done", "")
+E       AssertionError: assert ('done', 'checks') == ('done', '')
+E         
+E         At index 1 diff: 'checks' != ''
+E         Use -v to get more diff
+
+tests/test_zz_witness.py:257: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_zz_witness.py::test_attempts_two_and_three_of_a_node_are_journaled_apart_so_a_resume_runs_the_missing_one
+FAILED tests/test_zz_witness.py::test_a_retry_does_not_carry_the_outputs_of_the_nodes_it_goes_back_over
+FAILED tests/test_zz_witness.py::test_the_failed_node_is_the_one_that_stopped_the_run_and_empty_when_a_retry_recovered
+3 failed, 7 passed in 4.08s

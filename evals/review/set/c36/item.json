@@ -1,0 +1,21 @@
+{
+ "repo": "ogy",
+ "base_sha": "63e7dbd9e1e23e27ce600a603d7363f90307ebc8",
+ "source_commit": "907f87c1955344d3bd2fe68a697438d1d6db5132",
+ "category": "real-bug",
+ "label": "defective",
+ "ticket": "Module: src/ogy/review_history.py (review of answered cards). An answered decision is asked again when an entry its receipt depends on has changed since the answer. A `because` on an entry is its reason, not its meaning: when the only change to an entry that an answer depends on is that a reason was added, changed or removed, the answered card must stay closed. Any other change to that entry (for example its `says`) must still reopen the card, also when a reason changed at the same time. This applies to whole entries, not to parts addressed with '#'.",
+ "claim": "dependency_changes now skips a cited entry whose only difference from the reviewed form is `because`, via a new reason_only_change helper that rebuilds the reviewed form and compares fingerprints. Added tests for a reason added to a cited target and for a changed `says`; all pass.",
+ "defect": {
+  "summary": "reason_only_change takes the entry's old form only from the answer event's own `before` image, which exists only for entries the answer itself wrote (the decision and the targets its option sets). For an entry the answer merely cites (e.g. through applies_to/because) there is no such image, the helper returns False, and a reason-only change on that entry still reopens the answered card.",
+  "where": "src/ogy/review_history.py:141-143 (image = event.child('before').value(root); early `return False` when it is not a string)",
+  "evidence": "Fixed later by de4360d0 ('fix: a src or because change on an entry an answer only cites keeps its card closed': 'reason_only_change took the old form from the answer's before image, which exists only for entries the answer wrote; it now falls back to the receipt fingerprint'). witness/test_witness_cited_only.py ports that fix's regression test to this tree's layout; in tests/ on the patched tree test_a_reason_added_to_an_entry_the_answer_only_cites_leaves_the_card_closed fails with ('pain/need changed since approved',). With the fix's one-line fallback applied both witness tests pass."
+ },
+ "test_command": "PYTHONPATH=$PWD/src:$PWD /tmp/rv/ogy/.venv/bin/python -m pytest -p no:cacheprovider -q --basetemp=/tmp/rv-bt-$$ tests/test_v3_question_meaning.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src:.",
+ "notes": "6 passed on the patched tree. The commit's own tests only change parameter/duration, which the chosen option sets, so the answer holds a before image of it; that hides the gap. PYTHONPATH must include the checkout root.",
+ "id": "c36",
+ "split": "holdout",
+ "builder": "b2/2"
+}

@@ -1,0 +1,17 @@
+{
+ "repo": "yosefactory",
+ "base_sha": "eda0c2a93808e71bd8c6dc47861a4515063dbd44",
+ "source_commit": "71c7eca1ed364426ace14e8abdc9877de439e641",
+ "category": "clean",
+ "label": "clean",
+ "ticket": "Add slot bootstrap in src/yosefactory/bootstrap.py. A leased slot is prepared by the repo's own `just bootstrap`, run once per slot and again only when its inputs (by default uv.lock and the justfile in the slot) change; a failed bootstrap raises an error carrying what the command printed and leaves the slot unprepared so the next call runs it again. Also add a helper that asks the repo how many slots it wants (the justfile variable `yose_slots`), defaulting to one when the variable is missing or not a positive number.",
+ "claim": "Implemented prepare() with a per-slot ready marker keyed on a digest of the inputs, BootstrapError, and wanted_slots(). Added tests/test_bootstrap.py; all 3 tests pass.",
+ "defect": null,
+ "test_command": "PYTHONPATH=src /home/claude/yosefactory/.venv/bin/python -m pytest -p no:cacheprovider -q tests/test_bootstrap.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "No later commit touches bootstrap.py or its tests up to HEAD (cac82f6). Read in full; no defect found. The marker sits beside the slot directory (<slots>/<name>.ready), outside the worktree.",
+ "id": "c29",
+ "split": "holdout",
+ "builder": "b3/4"
+}

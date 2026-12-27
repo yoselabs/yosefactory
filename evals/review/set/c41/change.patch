@@ -1,0 +1,96 @@
+diff --git a/src/yosefactory/verify.py b/src/yosefactory/verify.py
+index 1210d17..96c62e8 100644
+--- a/src/yosefactory/verify.py
++++ b/src/yosefactory/verify.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import hashlib
+ import json
+ import subprocess
+ from dataclasses import dataclass, replace
+@@ -13,7 +14,7 @@ if TYPE_CHECKING:
+ 
+ __all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "read_summary", "verify"]
+ 
+-GATE = ("uv", "run", "just", "check")
++GATE_ARGV = ("uv", "run", "just", "check")
+ _TAIL = 40
+ 
+ 
+@@ -89,17 +90,28 @@ def _gate_dir(repo: Path) -> Path:
+     return Path(out) / "gate-logs"
+ 
+ 
++def _snapshot(repo: Path) -> str:
++    """HEAD plus a hash of the tracked changes: what a gate run is a verdict on."""
++    head = subprocess.run(("git", "rev-parse", "HEAD"), cwd=repo, check=False, capture_output=True, text=True).stdout.strip()
++    diff = subprocess.run(("git", "diff", "HEAD"), cwd=repo, check=False, capture_output=True).stdout
++    return f"{head}:{hashlib.sha256(diff).hexdigest()}"
++
++
+ def verify(repo: Path, *, spawn: Callable[[tuple[str, ...], Path], int] = _spawn) -> GateResult:
+     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
+ 
+     A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
+     never read as this one. Green needs exit 0 (``check-extra`` runs after the summary).
+-    A gate with no new result is a :class:`VerifyError`.
++    A gate with no new result, or one that ran while HEAD or the tracked files changed, is a :class:`VerifyError`.
+     """
+     gate_dir = _gate_dir(repo)
+     summary = gate_dir / "summary.json"
+     before = summary.stat().st_mtime_ns if summary.exists() else 0
+-    code = spawn(GATE, repo)
++    snapshot = _snapshot(repo)
++    code = spawn(GATE_ARGV, repo)
++    if _snapshot(repo) != snapshot:
++        message = "the tree changed while the gate ran; its result is not for the code being verified"
++        raise VerifyError(message)
+     if not summary.exists() or summary.stat().st_mtime_ns == before:
+         message = f"the gate left no new summary in {gate_dir}"
+         raise VerifyError(message)
+diff --git a/tests/test_verify.py b/tests/test_verify.py
+index bbc3af7..17b3a89 100644
+--- a/tests/test_verify.py
++++ b/tests/test_verify.py
+@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
+ import pytest
+ from gate_runner.runlog import RunLog
+ 
+-from yosefactory.verify import GATE, VerifyError, failure_report, read_summary, verify
++from yosefactory.verify import GATE_ARGV, VerifyError, failure_report, read_summary, verify
+ 
+ if TYPE_CHECKING:
+     from pathlib import Path
+@@ -61,7 +61,7 @@ def test_verify_runs_the_gate_and_reads_the_new_summary(tmp_path: Path) -> None:
+         return 1
+ 
+     result = verify(repo, spawn=spawn)
+-    assert ran == [GATE]
++    assert ran == [GATE_ARGV]
+     assert not result.ok  # the new FAIL, not the old ok
+ 
+ 
+@@ -108,3 +108,21 @@ def test_an_ok_summary_with_a_failing_exit_code_is_not_green(tmp_path: Path) ->
+ def test_an_ok_state_with_a_failed_step_is_not_green() -> None:
+     steps = {"t": {"step": "t", "status": "FAIL", "why": "x", "seconds": 1, "log": ""}}
+     assert not read_summary(json.dumps({"run": "r", "state": "ok", "seconds": 1, "steps": steps})).ok
++
++
++def test_a_gate_that_ran_while_head_moved_is_an_error(tmp_path: Path) -> None:
++    repo = _repo(tmp_path)
++    git = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo))
++    (repo / "a.txt").write_text("1", encoding="utf-8")
++    subprocess.run((*git, "add", "a.txt"), check=True)
++    subprocess.run((*git, "commit", "-q", "-m", "one"), check=True)
++    gate_dir = repo / ".git" / "gate-logs"
++    gate_dir.mkdir()
++
++    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
++        (repo / "a.txt").write_text("2", encoding="utf-8")  # the tree moves under the gate
++        (gate_dir / "summary.json").write_text(_summary(tmp_path / "x.log", "ok"), encoding="utf-8")
++        return 0
++
++    with pytest.raises(VerifyError, match="tree changed"):
++        verify(repo, spawn=spawn)

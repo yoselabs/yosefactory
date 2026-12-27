@@ -1,0 +1,30 @@
+{
+  "verdict": "request_changes",
+  "summary": "Every answer leaves the decision entry unchanged, so competing choices on a decision now count as harmless observations and can merge with no fork. Concurrent confirmations of a first answer still fork.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/ogy/events/history_chain.py",
+      "line": 41,
+      "what": "Competing choices for one decision are no longer reported. Example: answer `apply`, answer it again so the decision has a chain, then copy the history. One session confirms `apply` and the other switches to `omit`. Both events follow the same head, and both have before == after on decision/policy, so both are `hanging` and are dropped from the chain and from validate_order. On term/animal the confirmation is also an observation, so only the switch counts there. The merge loads with no fork and two effective answers for the decision. The next answer then fails with 'ambiguous effective predecessor'. Two concurrent confirmations end the same way. Choices whose sides leave the target untouched are hidden too. Such choices must be reported as a fork.",
+      "evidence": "observation() (history_chain.py:28-31) is true on the decision address for any answer, since answer_data records the decision's unchanged image in before and after. confirmation() in review/transitions.py supersedes only the prior answer, so sibling answers do not order or displace each other. answer_transition requires len(predecessors) <= 1. validate_order (history.py:290) excludes loose events. The unbased rule (history_chain.py:62-70) likewise exempts unbased answers on a decision, because they also have before == after. Traced by reading; not executed."
+    },
+    {
+      "severity": "major",
+      "kind": "not-done",
+      "file": "src/ogy/events/history_chain.py",
+      "line": 41,
+      "what": "Concurrent confirmations of a first answer still fork. Answer `apply` once, copy, and confirm `apply` in both sessions, then merge. Each confirmation gets a base on decision/policy (unbased_follows) with no based parent, so each is a chain root. `hanging` requires parents[key], so neither hangs, and two roots are reported as a fork on the decision. The ticket and claim say such observations merge cleanly.",
+      "evidence": "events/bases.py event_bases gives an effective answer a base and follows edges to unbased events only. chain_parents filters those edges out. validate_chains adds roots to `competing` when len(roots) > 1. No added test has two concurrent confirmations: test_confirmation_beside_an_edit confirms in one session only."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/events/test_v3_concurrent_observers.py",
+      "line": 43,
+      "what": "The activation test says two answers to one unanswered decision are a real fork, but asserts only `set(snapshot.forks) <= {\"decision/policy\"}`. It passes when no fork is reported at all, so it cannot catch a lost decision fork.",
+      "evidence": "An empty set is a subset of any set. No other added test asserts that competing choices still fork."
+    }
+  ]
+}

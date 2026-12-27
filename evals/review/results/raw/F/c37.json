@@ -1,0 +1,14 @@
+{
+  "verdict": "approve",
+  "summary": "All four encoder defects are fixed as the ticket describes (presence guard, string pass-through with format key, non-tabular field left as JSON, union-of-keys header in render._derive_columns and the page._item_columns fallback), with a new test file covering each and a 0.2.0 changelog; no existing tests were touched and nothing outside the ticket was changed. One minor residual edge noted.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "packages/page-tsv/src/page_tsv/render.py",
+      "line": 140,
+      "what": "A tsv field that is present but holds a non-list, non-string value (for example None from an Optional field on a model that does not prune, or a dict) still falls to `rows = []` and is overwritten with the empty marker \"\\n\" plus `_x_format`. This is unchanged pre-existing behaviour and the ticket only names absent, empty-list, string and non-tabular-row cases, so it is not a ticket miss, but it is the same 'content replaced by empty marker' class the change sets out to remove and it has no test.",
+      "evidence": "render.py line 140: `rows = list(raw) if isinstance(raw, (list, tuple)) else []`; the shape guard on line 141 is `if rows and not _is_tsv_shaped(rows)`, so empty rows skip it and line 147 writes encode_tsv([], columns=[]) == \"\\n\". Tracing {\"rows\": None} or {\"rows\": {\"a\": 1}} with tsv_fields=(\"rows\",) gives {\"rows\": \"\\n\", \"_rows_format\": \"tsv\"}."
+    }
+  ]
+}

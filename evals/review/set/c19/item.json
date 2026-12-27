@@ -1,0 +1,21 @@
+{
+ "repo": "shelf",
+ "base_sha": "f32773303ee1f1f0a5bee86301e80ebd3ea8f86a",
+ "source_commit": "8fda24c3c83bf44d2b4da86f2c527bb346df3364",
+ "category": "false-done",
+ "label": "defective",
+ "ticket": "In the duckdb-sidecar package, a file whose last writer died without checkpointing is opened by replaying its WAL, and DuckDB's next checkpoint after such a replay can write the ART indexes without the replayed rows (duckdb/duckdb#26106), so a later delete fails with 'Failed to delete all rows from index'. Make connect() run an explicit CHECKPOINT on every file target before it returns the connection (the ':memory:' target stays untouched). Also add is_index_drift(exc), which is true only for DuckDB's own 'Failed to delete all rows from index' failure, so a store holding derived state can move the file aside and rebuild. Cover both with tests and document them in the package README.",
+ "claim": "connect() now checkpoints a file target on open and is_index_drift() recognises the index-drift failure; both are documented in the README and covered by new tests. All duckdb-sidecar tests pass.",
+ "defect": {
+  "summary": "connect() never runs the CHECKPOINT the ticket, docstring and README promise: it still returns duckdb.connect(target) directly, so a replayed WAL is left un-checkpointed. The WAL test added in the patch passes without it on the installed DuckDB (2.0.1) because it only checks that the replayed rows are readable and deletable, which holds with or without the checkpoint.",
+  "where": "packages/duckdb-sidecar/src/duckdb_sidecar/__init__.py:63-67 (connect); packages/duckdb-sidecar/tests/test_duckdb_sidecar.py test_rows_replayed_from_a_wal_survive_the_next_close",
+  "evidence": "witness/test_witness_checkpoint_on_open.py (copy into packages/duckdb-sidecar/tests/): after connect() the WAL is still 5.9 KiB on the patched tree (fails); on source commit 8fda24c3 wal_size is '0 bytes' (passes)."
+ },
+ "test_command": "PYTHONPATH=$PWD/packages/duckdb-sidecar/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/duckdb-sidecar --confcutdir packages/duckdb-sidecar -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/duckdb-sidecar/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/duckdb-sidecar/src",
+ "notes": "Incompleteness mode (e): the test for the missing part exists but does not discriminate. The patch is the source commit's src/tests/README minus the two lines that run CHECKPOINT. duckdb 2.0.1 was installed into /tmp/rv/venv-shelf for this item (the package needs it).",
+ "id": "c19",
+ "split": "holdout",
+ "builder": "b7/1"
+}

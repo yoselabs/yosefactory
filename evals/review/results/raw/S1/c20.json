@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "config= was added to push and fetch only. lfs_push and lfs_fetch are unchanged, although the ticket asks for them and both the author's claim and the README say they accept it.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "not-done",
+      "file": "packages/git-porcelain/src/git_porcelain/lfs.py",
+      "line": 87,
+      "what": "lfs_push and lfs_fetch (line 92) have no config parameter and pass none to _remote. git.lfs_push(repo, \"origin\", \"main\", config={\"lfs.url\": url}) or the same call to lfs_fetch raises TypeError for an unexpected keyword argument. Both should accept config and pass it to git as -c key=value. The new README line 40 (\"same on lfs_push/lfs_fetch\") and the author's claim are therefore false.",
+      "evidence": "lfs.py lines 87-94 read `def lfs_push(repo, remote, ref, *, timeout=600)` and `_remote(repo, \"lfs\", \"push\", remote, ref, timeout=timeout)`, with lfs_fetch the same. The patch does not touch lfs.py."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "packages/git-porcelain/tests/test_server_commits.py",
+      "line": 237,
+      "what": "The ticket asks for tests of all four calls and the author claims default and override tests, but no test passes config to lfs_push or lfs_fetch. Only push and fetch are covered.",
+      "evidence": "The added tests call only git.fetch and git.push. The patch does not change test_lfs.py."
+    }
+  ]
+}

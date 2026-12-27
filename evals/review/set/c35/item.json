@@ -1,0 +1,17 @@
+{
+ "repo": "shelf",
+ "base_sha": "762f34e7e66bbf56acfa74ddf1a50415eb0bfe7e",
+ "source_commit": "1fcaf98cbc5464e37d0a7c1160fa19e4b7ac781b",
+ "category": "clean",
+ "label": "clean",
+ "ticket": "In packages/http-fetch, a circuit breaker passed to `fetch_bytes(url, breaker=...)` never opens: against a dead host with a real purgatory breaker at threshold 2, five connection failures in a row leave it closed with a failure count of 0. Make transport failures (timeout, connection error, DNS error, proxy unavailable) count against the injected breaker. A 404 or a 429 is the server answering and must not count. `fetch_bytes` must still never raise on a routine failure, whatever the breaker does with the failure. Bump the version to 0.3.0 and note the behaviour change in the changelog.",
+ "claim": "Transport failures now reach the injected breaker and are recorded; 200, 404 and 429 are not counted, and fetch_bytes still returns a verdict instead of raising. Added three tests, bumped to 0.3.0 with a changelog entry; the package tests pass.",
+ "defect": null,
+ "test_command": "PYTHONPATH=$PWD/packages/http-fetch/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/http-fetch --confcutdir packages/http-fetch -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/http-fetch/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/http-fetch/src",
+ "notes": "Real fix commit, not corrected later (later commits on fetch.py are type cleanups, a body cap and comment removal). From the validated corpus (http-fetch-breaker-never-opens).",
+ "id": "c35",
+ "split": "dev",
+ "builder": "b4/1"
+}

@@ -1,0 +1,66 @@
+diff --git a/src/ogy/review_history.py b/src/ogy/review_history.py
+index 20e9e4da..1165b05a 100644
+--- a/src/ogy/review_history.py
++++ b/src/ogy/review_history.py
+@@ -130,11 +130,27 @@ def dependency_changes(snapshot: Snapshot, active: Snapshot, answer: EffectiveAn
+         current_ref = None if is_missing(value) else fingerprint(value)
+         if isinstance(expected_ref, str):  # a move rewrote the citation only: the reviewed content is its rewritten form
+             expected_ref = rewritten.get(expected_ref, expected_ref)
+-        if current_ref != expected_ref:
++        if current_ref != expected_ref and not reason_only_change(snapshot, event, target, expected_ref, value):
+             reasons.add(f"{target} changed since {answer.id}")
+     return reasons
+ 
+ 
++def reason_only_change(snapshot: Snapshot, event: Record, target: str, expected_ref: Value, current: Value) -> bool:
++    """A cited whole entry whose only difference from its stored image is `because` is the same thing cited."""
++    root = target.partition("#")[0]
++    image = event.child("before").value(root)  # the stored record's own fingerprint; the receipt's covers its effective view
++    if target != root or not isinstance(image, str) or not isinstance(expected_ref, str) or not isinstance(current, dict):
++        return False
++    try:
++        stored = snapshot.history.resolve(root, image, snapshot.entries)
++    except ValueError:
++        return False
++    restored = {key: value for key, value in current.items() if key != "because"}
++    if "because" in stored:
++        restored["because"] = stored["because"]
++    return fingerprint(restored) == expected_ref
++
++
+ def review_selection(snapshot: Snapshot) -> tuple[str, ...]:
+     base = review_base(snapshot)
+     return tuple(
+diff --git a/tests/test_v3_question_meaning.py b/tests/test_v3_question_meaning.py
+index 20eff6b3..6f3f3818 100644
+--- a/tests/test_v3_question_meaning.py
++++ b/tests/test_v3_question_meaning.py
+@@ -52,3 +52,28 @@ def test_changing_says_or_options_reopens_the_answered_card(tmp_path, change):
+     answered(root)
+     rewrite(root, **change)
+     assert any("question meaning differs" in text for text in reasons(root)), reasons(root)
++
++
++def rewrite_target(root, **fields):
++    baseline = read_baseline(root)
++    seen = fingerprint(record_data(baseline.snapshot.entries["parameter/duration"]))
++    batch: Value = {
++        "members": [{"address": "parameter/duration", "patch": fields}],
++        "inspection": {"targets": [{"address": "parameter/duration", "seen": seen}]},
++    }
++    result = save_batch(root, baseline, batch)
++    assert result.can_save, result.findings
++
++
++def test_a_reason_added_to_a_cited_target_leaves_the_answered_card_closed(tmp_path):
++    root = tmp_path / "entries"
++    answered(root)
++    rewrite_target(root, because=["pain/need"])
++    assert reasons(root) == (), reasons(root)
++
++
++def test_a_changed_says_on_a_cited_target_reopens_the_answered_card(tmp_path):
++    root = tmp_path / "entries"
++    answered(root)
++    rewrite_target(root, says="How long a hold lasts.", because=["pain/need"])
++    assert any("parameter/duration changed since" in text for text in reasons(root)), reasons(root)

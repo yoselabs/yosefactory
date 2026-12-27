@@ -1,0 +1,22 @@
+{
+  "verdict": "approve",
+  "summary": "The config move, the .config/-first lookup in init, the `prek install -c` message and the requested tests are all present, and I found no behaviour defect. Two minor leftovers: a stale install instruction in the moved config, and a single-config test that misses the .yml spelling.",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "not-done",
+      "file": ".config/pre-commit-config.yaml",
+      "line": 4,
+      "what": "The moved file's header still says `Install: `prek install``. A contributor who follows it after the move gets no config found, because prek does not look under .config/ unless given `-c`. It should say `prek install -c .config/pre-commit-config.yaml`.",
+      "evidence": "The patch renames the file with 100% similarity, so the comment is unchanged. docs/agents/gate.md:137-138 and the new prek.install_command docstring both say prek finds a config under .config/ only when it is named."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_hooks.py",
+      "line": 255,
+      "what": "The exactly-one-hook-config test checks only hook_config.MOVED and hook_config.ROOT. A stray root `.pre-commit-config.yml`, which ogy itself treats as a prek config, would leave the test passing although the repository has two hook configs.",
+      "evidence": "src/ogy/prek.py:12 lists `.pre-commit-config.yml` in CONFIGS. The test's `present` list is built from only the two blueprint constants."
+    }
+  ]
+}

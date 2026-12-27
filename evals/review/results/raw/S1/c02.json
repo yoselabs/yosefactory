@@ -1,0 +1,22 @@
+{
+  "verdict": "request_changes",
+  "summary": "The executor is wired into `yose run`, but the prompt includes every earlier node's output rather than only the dependencies', and a long failed run loses the state and reason the ticket says the output must begin with.",
+  "findings": [
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/agent.py",
+      "line": 46,
+      "what": "The failure output is built as f\"{state}: {reason} {text}\"[-4000:], which keeps the tail. When a run fails with answer text of about 4000 characters or more (for example a long partial answer before hitting a limit), the state and reason are cut off and the node output, and so the retry feedback, begins mid-text. It should begin with state and reason, then as much of the text as fits, e.g. head = f\"{state}: {reason} \" followed by text[-(4000 - len(head)):].",
+      "evidence": "agent.py line 46 slices the whole concatenated string with [-_TAIL:], _TAIL = 4000. The ticket says the output must begin with the run's state and reason. tests/test_agent.py's failure test only asserts that the output is non-empty, so it does not catch this."
+    },
+    {
+      "severity": "blocker",
+      "kind": "bug",
+      "file": "src/yosefactory/agent.py",
+      "line": 28,
+      "what": "compose() adds every entry of ctx.outputs, not only the outputs of the nodes this node depends on. In a chain plan -> implement -> review, where review depends only on implement, review's prompt also carries plan's output; an unrelated shell node that ran earlier (its install log, up to 4000 characters) is included too. It should include only the outputs named in the node's depends_on.",
+      "evidence": "agent.py line 28 iterates ctx.outputs.items() with no filter on node.depends_on. runner.py _loop passes dict(outputs), which accumulates the output of every successful node so far. The new compose test passes a \"plan\" output to a node with no depends_on and asserts it appears."
+    }
+  ]
+}

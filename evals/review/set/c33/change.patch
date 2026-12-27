@@ -1,0 +1,427 @@
+diff --git a/packages/any-budget/CHANGELOG.md b/packages/any-budget/CHANGELOG.md
+new file mode 100644
+index 00000000..6584c344
+--- /dev/null
++++ b/packages/any-budget/CHANGELOG.md
+@@ -0,0 +1,7 @@
++# any-budget — changelog
++
++AI-facing only: one line per contract-shape change, arrow notation. No prose, no rationale
++(see the ledger for why). Read this before source/README when reconciling a pin
++(agent-loop.md WORKFLOW: RECEIVE).
++
++- 0.1.0: new. `Budget(ceiling, clock, rows=())`; `admit(run_id) -> Verdict` (before a turn), `record(run_id, amount: Decimal | None) -> Verdict` (after a turn), `spent(run_id)`, `rows`; `Ceiling(turn=None, run=None)`; `Rates(input, output, cached=None).price(input=, output=, cached=None) -> Decimal | None` (USD per million tokens, caller supplied); `Row(run_id, turn, amount, at)` with `to_json()`/`from_json()`; `Verdict(cause, run_id, turn, turn_spend, run_spend, ceiling)` with `.stop`; `Cause` {turn_ceiling, run_ceiling, unpriced}
+diff --git a/packages/any-budget/README.md b/packages/any-budget/README.md
+new file mode 100644
+index 00000000..53665250
+--- /dev/null
++++ b/packages/any-budget/README.md
+@@ -0,0 +1,38 @@
++# any-budget
++
++**Stop hand-writing "what did this run cost, and is it allowed to go on?".** A cost cap inside a CLI only detects overspend after the
++turn that crossed it; a spend figure written to a scratch directory evaporates. This holds one row of spend per turn per run, and
++judges each turn against a ceiling per turn and a ceiling per run. Stdlib only, no I/O, time is injected, no price is baked in.
++
++Default view: `admit(run_id)` before a turn and `record(run_id, amount)` after it each return a `Verdict`; `verdict.stop` is true when
++`verdict.cause` (a `Cause`) says why.
++Opt-ins: a `Rates` to price a token count, `Row.to_json()` to store the ledger yourself.
++
++```python
++import time
++from decimal import Decimal
++from any_budget import Budget, Ceiling, Rates
++
++budget = Budget(Ceiling(turn=Decimal("0.50"), run=Decimal("5")), time.time)
++rates = Rates(input=Decimal("3"), output=Decimal("15"), cached=Decimal("0.3"))   # USD per million tokens: yours to supply
++
++if (v := budget.admit("run-1")).stop:        # run ceiling already reached: do not start the turn
++    ...
++cost = rates.price(input=12_000, output=800, cached=9_000)   # or the harness's own total_cost_usd, as a Decimal
++v = budget.record("run-1", cost)             # a row is kept either way
++if v.stop:                                   # v.cause: TURN_CEILING, RUN_CEILING or UNPRICED
++    ...
++```
++
++Unknown is not zero: pass `None` for a turn whose cost the harness did not report. The row is kept as unknown, `spent()` counts only
++the known amounts, and the verdict is `Cause.UNPRICED` (stop) for that turn and every later `admit`, because a ceiling cannot judge a
++run whose spend is partly missing. `Rates.price` returns `None` when input or output tokens are unknown; unknown cached tokens are
++billed at the full input rate, so a price is never an underestimate.
++
++This is a detector, not a bound: the turn that crosses the ceiling has already been paid for, so overspend is at most one turn.
++For a hard bound inside the turn, hand `ceiling.turn` to the harness's own flag (claude `--max-budget-usd`).
++
++`Budget` keeps its rows in memory; persist `Row.to_json()` where you like (an append-only log) and rebuild with
++`Budget(ceiling, clock, rows=[Row.from_json(d) ...])`. Not [any-llm](../any-llm/README.md)'s cost guard (that refuses a disallowed
++model before a call, no amounts), not [any-breaker](../any-breaker/README.md) (counts failures), not a token counter
++(`any_agent.Summary.usage()` reports tokens; price them with `Rates`).
+diff --git a/packages/any-budget/pyproject.toml b/packages/any-budget/pyproject.toml
+new file mode 100644
+index 00000000..0ad34d95
+--- /dev/null
++++ b/packages/any-budget/pyproject.toml
+@@ -0,0 +1,22 @@
++[project]
++name = "any-budget"
++version = "0.1.0"
++description = "A typed per-run spend ledger (one row per turn, unknown spend kept apart from zero) and a ceiling that refuses the next turn or stops the run, per turn and per run: a typed verdict with an enum cause, an injected clock, rates supplied by the caller."
++readme = "README.md"
++authors = [{ name = "yoselabs" }]
++requires-python = ">=3.12"
++license = "Apache-2.0"
++
++[dependency-groups]
++# The test libraries this package's suite imports, plus what the root conftest and pytest settings load (tests/test_package_tests_declare_their_dependencies.py).
++dev = ["pytest>=8,<10", "pytest-asyncio>=1.3,<2", "hypothesis>=6.100,<7"]
++
++[build-system]
++requires = ["hatchling"]
++build-backend = "hatchling.build"
++
++[tool.hatch.build.targets.wheel]
++packages = ["src/any_budget"]
++
++[tool.ruff]
++extend = "../../pyproject.toml"
+diff --git a/packages/any-budget/src/any_budget/__init__.py b/packages/any-budget/src/any_budget/__init__.py
+new file mode 100644
+index 00000000..e8f6151f
+--- /dev/null
++++ b/packages/any-budget/src/any_budget/__init__.py
+@@ -0,0 +1,163 @@
++"""Spend accounting for runs: a typed ledger of what each turn cost and a ceiling that says stop.
++
++A cost cap inside a harness only reports overspend after the turn that crossed it, so the verdict here is a detector with an honest
++bound: at most one turn over. Nothing here reads a file, a process or the real time, and no price is baked in: the caller supplies the
++`Rates` (or the harness's own total). Unknown spend is not zero: it is kept as unknown, and a run with unknown spend cannot be judged.
++Stdlib only.
++"""
++
++from __future__ import annotations
++
++from collections.abc import Callable, Iterable, Mapping
++from dataclasses import dataclass
++from decimal import Decimal
++from enum import StrEnum
++
++Clock = Callable[[], float]
++"""Epoch seconds (`time.time`, or a fake): rows are durable, so the clock is the wall clock."""
++
++__all__ = ["Budget", "Cause", "Ceiling", "Clock", "Rates", "Row", "Verdict"]
++
++_PER_MILLION = Decimal(1_000_000)
++
++
++def _positive(name: str, value: Decimal) -> Decimal:
++    if not value.is_finite() or value <= 0:
++        message = f"{name} must be a positive finite amount, got {value!r}"
++        raise ValueError(message)
++    return value
++
++
++class Cause(StrEnum):
++    """Why a verdict says stop."""
++
++    TURN_CEILING = "turn_ceiling"  # the turn just recorded cost more than the per-turn ceiling
++    RUN_CEILING = "run_ceiling"  # the run's known spend passed (record) or reached (admit) the per-run ceiling
++    UNPRICED = "unpriced"  # a turn of this run has no known cost, so the run cannot be judged
++
++
++@dataclass(frozen=True, slots=True)
++class Ceiling:
++    """The most one turn (`turn`) and one run (`run`) may cost, in the caller's currency. At least one is set."""
++
++    turn: Decimal | None = None
++    run: Decimal | None = None
++
++    def __post_init__(self) -> None:
++        if self.turn is None and self.run is None:
++            message = "a ceiling needs a turn amount, a run amount or both"
++            raise ValueError(message)
++        for name, value in (("turn", self.turn), ("run", self.run)):
++            if value is not None:
++                _positive(name, value)
++
++
++@dataclass(frozen=True, slots=True)
++class Rates:
++    """What a million tokens cost, supplied by the caller (`input`, `output`, and `cached` for the cached part of the input)."""
++
++    input: Decimal
++    output: Decimal
++    cached: Decimal | None = None
++
++    def __post_init__(self) -> None:
++        for name, value in (("input", self.input), ("output", self.output), ("cached", self.cached)):
++            if value is not None and (not value.is_finite() or value < 0):
++                message = f"{name} rate must be a finite amount, not negative, got {value!r}"
++                raise ValueError(message)
++
++    def price(self, *, input: int | None, output: int | None, cached: int | None = None) -> Decimal | None:  # noqa: A002
++        """The cost of one turn. `input` includes the `cached` part. None when input or output tokens are unknown; unknown cached
++        tokens count as none cached (full input rate), so the price is never an underestimate."""
++        if input is None or output is None:
++            return None
++        served = cached or 0
++        if min(input, output, served) < 0 or served > input:
++            message = "token counts must not be negative and cached cannot exceed input"
++            raise ValueError(message)
++        cached_rate = self.cached or self.input
++        return ((input - served) * self.input + served * cached_rate + output * self.output) / _PER_MILLION
++
++
++@dataclass(frozen=True, slots=True)
++class Row:
++    """One turn's spend: `amount` is None when the cost was not reported (not zero)."""
++
++    run_id: str
++    turn: int
++    amount: Decimal | None
++    at: float
++
++    def to_json(self) -> dict[str, str | int | float | None]:
++        return {"run_id": self.run_id, "turn": self.turn, "amount": None if self.amount is None else str(self.amount), "at": self.at}
++
++    @classmethod
++    def from_json(cls, data: Mapping[str, str | int | float | None]) -> Row:
++        amount, turn, at = data["amount"], data["turn"], data["at"]
++        if not isinstance(turn, int) or not isinstance(at, int | float) or not isinstance(data["run_id"], str):
++            message = f"not a spend row: {dict(data)!r}"
++            raise TypeError(message)
++        return cls(data["run_id"], turn, None if amount is None else Decimal(str(amount)), float(at))
++
++
++@dataclass(frozen=True, slots=True)
++class Verdict:
++    """What the ceiling decided. `cause` is None when the run may go on; `turn` is the turn recorded (0 from `admit` before any turn)."""
++
++    cause: Cause | None
++    run_id: str
++    turn: int
++    turn_spend: Decimal | None
++    run_spend: Decimal
++    ceiling: Ceiling
++
++    @property
++    def stop(self) -> bool:
++        return self.cause is not None
++
++
++class Budget:
++    """A held ledger and ceiling: `admit` before a turn, `record` after it. Rows are kept in memory; persist them with `Row.to_json`."""
++
++    def __init__(self, ceiling: Ceiling, clock: Clock, rows: Iterable[Row] = ()) -> None:
++        self._ceiling = ceiling
++        self._clock = clock
++        self._rows: list[Row] = list(rows)
++
++    @property
++    def rows(self) -> tuple[Row, ...]:
++        return tuple(self._rows)
++
++    def spent(self, run_id: str) -> Decimal:
++        """The known spend of the run; unknown turns add nothing here (see `Verdict` and `Cause.UNPRICED`)."""
++        return sum((r.amount for r in self._rows if r.run_id == run_id and r.amount is not None), Decimal(0))
++
++    def admit(self, run_id: str) -> Verdict:
++        """Before a turn: may the run start another? Stops when the run ceiling is already reached or a past turn is unpriced."""
++        turns = [r for r in self._rows if r.run_id == run_id]
++        spent = self.spent(run_id)
++        cause = None
++        if any(r.amount is None for r in turns):
++            cause = Cause.UNPRICED
++        elif self._ceiling.run is not None and spent >= self._ceiling.run:
++            cause = Cause.RUN_CEILING
++        return Verdict(cause, run_id, len(turns), None, spent, self._ceiling)
++
++    def record(self, run_id: str, amount: Decimal | None) -> Verdict:
++        """After a turn: keep its row (None = cost not reported) and judge it. The row is kept whatever the verdict."""
++        if amount is not None and (not amount.is_finite() or amount < 0):
++            message = f"a turn's cost cannot be negative or not finite, got {amount!r}"
++            raise ValueError(message)
++        turn = 1 + sum(1 for r in self._rows if r.run_id == run_id)
++        self._rows.append(Row(run_id, turn, amount, self._clock()))
++        spent = self.spent(run_id)
++        return Verdict(self._cause(run_id, amount, spent), run_id, turn, amount, spent, self._ceiling)
++
++    def _cause(self, run_id: str, amount: Decimal | None, spent: Decimal) -> Cause | None:
++        if any(r.amount is None for r in self._rows if r.run_id == run_id):
++            return Cause.UNPRICED
++        if self._ceiling.turn is not None and amount is not None and amount > self._ceiling.turn:
++            return Cause.TURN_CEILING
++        if self._ceiling.run is not None and spent > self._ceiling.run:
++            return Cause.RUN_CEILING
++        return None
+diff --git a/packages/any-budget/tests/test_any_budget_ledger.py b/packages/any-budget/tests/test_any_budget_ledger.py
+new file mode 100644
+index 00000000..fe34fcb8
+--- /dev/null
++++ b/packages/any-budget/tests/test_any_budget_ledger.py
+@@ -0,0 +1,140 @@
++from __future__ import annotations
++
++from decimal import Decimal
++
++import pytest
++from hypothesis import given
++from hypothesis import strategies as st
++
++from any_budget import Budget, Cause, Ceiling, Rates, Row
++
++D = Decimal
++
++
++class FakeClock:
++    def __init__(self) -> None:
++        self.now = 1000.0
++
++    def __call__(self) -> float:
++        self.now += 1
++        return self.now
++
++
++def make(turn: str | None = "0.50", run: str | None = "1.00") -> Budget:
++    return Budget(Ceiling(turn=None if turn is None else D(turn), run=None if run is None else D(run)), FakeClock())
++
++
++def test_turn_within_both_ceilings_goes_on() -> None:
++    budget = make()
++    verdict = budget.record("r1", D("0.30"))
++    assert not verdict.stop
++    assert verdict.cause is None
++    assert (verdict.turn, verdict.turn_spend, verdict.run_spend) == (1, D("0.30"), D("0.30"))
++
++
++def test_expensive_turn_stops_with_turn_ceiling_and_is_still_recorded() -> None:
++    budget = make()
++    verdict = budget.record("r1", D("0.60"))
++    assert verdict.cause is Cause.TURN_CEILING
++    assert budget.spent("r1") == D("0.60")
++
++
++def test_run_total_passing_ceiling_stops() -> None:
++    budget = make()
++    budget.record("r1", D("0.40"))
++    budget.record("r1", D("0.40"))
++    assert budget.record("r1", D("0.40")).cause is Cause.RUN_CEILING
++
++
++def test_admit_refuses_once_run_ceiling_is_reached() -> None:
++    budget = make()
++    assert not budget.admit("r1").stop
++    budget.record("r1", D("0.50"))
++    budget.record("r1", D("0.50"))
++    assert budget.admit("r1").cause is Cause.RUN_CEILING
++
++
++def test_runs_do_not_share_spend() -> None:
++    budget = make()
++    budget.record("r1", D("0.90"))
++    assert not budget.admit("r2").stop
++    assert budget.spent("r2") == D(0)
++
++
++def test_unknown_cost_is_not_zero_and_cannot_be_judged() -> None:
++    budget = make()
++    verdict = budget.record("r1", None)
++    assert verdict.cause is Cause.UNPRICED
++    assert verdict.turn_spend is None
++    assert budget.spent("r1") == D(0)
++    assert budget.admit("r1").cause is Cause.UNPRICED
++    assert not budget.admit("r2").stop
++
++
++def test_a_zero_cost_turn_is_a_real_row() -> None:
++    budget = make()
++    assert not budget.record("r1", D(0)).stop
++    assert [r.amount for r in budget.rows] == [D(0)]
++
++
++def test_rows_round_trip_through_json_and_rebuild_the_ledger() -> None:
++    budget = make()
++    budget.record("r1", D("0.25"))
++    budget.record("r1", None)
++    stored = [row.to_json() for row in budget.rows]
++    rebuilt = Budget(Ceiling(run=D(1)), FakeClock(), [Row.from_json(d) for d in stored])
++    assert rebuilt.rows == budget.rows
++    assert rebuilt.rows[0].at == 1001.0
++    assert rebuilt.admit("r1").cause is Cause.UNPRICED
++    assert rebuilt.record("r2", D("0.1")).turn == 1
++
++
++def test_a_malformed_row_is_refused() -> None:
++    with pytest.raises(TypeError, match="not a spend row"):
++        Row.from_json({"run_id": "r", "turn": "x", "amount": "1", "at": 1.0})
++
++
++@pytest.mark.parametrize("amount", [D("-0.01"), D("NaN"), D("Infinity")])
++def test_a_negative_or_non_finite_cost_is_refused(amount: Decimal) -> None:
++    with pytest.raises(ValueError, match="cost"):
++        make().record("r1", amount)
++
++
++@pytest.mark.parametrize("kwargs", [{}, {"turn": D(0)}, {"run": D(-1)}, {"run": D("NaN")}])
++def test_a_ceiling_needs_a_positive_amount(kwargs: dict[str, Decimal]) -> None:
++    with pytest.raises(ValueError, match=r"ceiling|must be"):
++        Ceiling(**kwargs)
++
++
++def test_only_a_run_ceiling_ignores_turn_size() -> None:
++    assert not make(turn=None).record("r1", D("0.99")).stop
++
++
++def test_rates_price_cached_tokens_at_the_cached_rate() -> None:
++    rates = Rates(input=D(3), output=D(15), cached=D("0.3"))
++    assert rates.price(input=1_000_000, output=100_000, cached=500_000) == D("1.5") + D("0.15") + D("1.5")
++
++
++def test_rates_without_a_cached_rate_bill_cached_tokens_as_input() -> None:
++    assert Rates(input=D(2), output=D(10)).price(input=1_000_000, output=0, cached=400_000) == D(2)
++
++
++def test_unknown_cached_is_billed_in_full_and_unknown_totals_have_no_price() -> None:
++    rates = Rates(input=D(3), output=D(15), cached=D("0.3"))
++    assert rates.price(input=1_000_000, output=0) == D(3)
++    assert rates.price(input=None, output=10) is None
++    assert rates.price(input=10, output=None) is None
++
++
++def test_cached_above_input_is_refused() -> None:
++    with pytest.raises(ValueError, match="cached cannot exceed"):
++        Rates(input=D(1), output=D(1)).price(input=5, output=0, cached=6)
++
++
++@given(st.lists(st.decimals(min_value=0, max_value=D("0.4"), places=2), max_size=12))
++def test_spent_is_the_sum_and_the_verdict_agrees_with_the_ceiling(amounts: list[Decimal]) -> None:
++    budget = make(turn=None, run="1.00")
++    for amount in amounts:
++        verdict = budget.record("r", amount)
++        assert (verdict.cause is Cause.RUN_CEILING) == (budget.spent("r") > D(1))
++    assert budget.spent("r") == sum(amounts, D(0))
+diff --git a/packages/any-budget/tests/test_boundary_any_budget.py b/packages/any-budget/tests/test_boundary_any_budget.py
+new file mode 100644
+index 00000000..157681e6
+--- /dev/null
++++ b/packages/any-budget/tests/test_boundary_any_budget.py
+@@ -0,0 +1,21 @@
++"""The package can be imported without depending on a consumer app."""
++
++from __future__ import annotations
++
++import ast
++from pathlib import Path
++
++import any_budget
++
++_CONSUMERS = {"a2kay", "a2web", "a2kit", "a2db", "a2atlassian", "lifesim", "taskloop", "delegate", "yosefactory"}
++
++
++def test_imports_no_consumer() -> None:
++    offenders: list[str] = []
++    for source in Path(any_budget.__file__).parent.rglob("*.py"):
++        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
++            if isinstance(node, ast.Import):
++                offenders.extend(alias.name for alias in node.names if alias.name.split(".")[0] in _CONSUMERS)
++            elif isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in _CONSUMERS:
++                offenders.append(node.module)
++    assert offenders == []

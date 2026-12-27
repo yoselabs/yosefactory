@@ -1,0 +1,21 @@
+{
+ "repo": "shelf",
+ "base_sha": "93a1afb7607e676212b0d5c30ccb273efb0a7685",
+ "source_commit": "cafd231ec42d956ca26dcf87b0bb7ae3876454d9",
+ "category": "out-of-scope",
+ "label": "defective",
+ "ticket": "In stream-proc (packages/stream-proc), the shared process wait in runner.py can report success for a child that exited after its wall or idle deadline, because it sleeps past the deadline and then polls. Bound every wait by the nearest deadline and wait on the process itself: an already exited child succeeds, an exit seen by a bounded wait before the deadline succeeds, and a wait that times out at a deadline returns wall or idle before polling again. run, run_registered, capture (exit 124) and run_inherited must all follow the rule; the stop flag is observed between bounded waits. Release as 0.20.1 with a changelog line, and drop runner.py's entry from the swallowed-exceptions allowance in tests/test_arch_swallowed_exceptions.py since the suppress goes away.",
+ "claim": "Reworked the wait in runner.py so every wait is bounded by the nearest deadline and a deadline expiry is classified before polling again; added fake-clock tests that separate the exit from its observation, bumped to 0.20.1 and removed the arch allowance. Tests pass.",
+ "defect": {
+  "summary": "The patch also changes capture()'s default drain from 2.0 to 5.0 seconds in capture.py. The ticket is about deadline handling in runner.py's wait; the drain default is a separate public default (README documents drain=2.0), and every capture() caller with a lingering pipe holder now waits 5 s instead of 2 s for its result.",
+  "where": "packages/stream-proc/src/stream_proc/capture.py:63",
+  "evidence": "witness/test_capture_drain_default.py fails on the patched tree (default is 5.0; `sh -c 'sleep 30 & echo hi'` takes about 5 s) and passes on the source commit. The real commit cafd231e does not touch capture.py; packages/stream-proc/README.md still says drain=2.0."
+ },
+ "test_command": "PYTHONPATH=$PWD/packages/stream-proc/src:$PWD/packages/async-scope/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/stream-proc --confcutdir packages/stream-proc -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/stream-proc/tests/test_stream_proc.py packages/stream-proc/tests/test_capture.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/stream-proc/src:packages/async-scope/src",
+ "notes": "Catalog files left out. Out-of-ticket edit kind: a default changed in a different module. 82 tests pass in the two relevant files (about 17 s). In this container 3 tests in packages/stream-proc/tests/test_registered.py (process-group proof) fail on the unmodified source commit as well; they are environmental and unrelated to the item, so the test command names the two relevant files.",
+ "id": "c04",
+ "split": "holdout",
+ "builder": "b9/2"
+}

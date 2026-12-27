@@ -1,0 +1,30 @@
+{
+  "verdict": "approve",
+  "summary": "prepare() and wanted_slots() do what the ticket asks on the ordinary paths: bootstrap runs once per slot, reruns when uv.lock or the justfile changes, a failure raises BootstrapError with the output and records nothing, and a missing or non-positive yose_slots defaults to one. The three findings are minor edge cases (stale marker after a slot is recreated, a non-digit Unicode input that would raise, and an untested justfile-change rerun).",
+  "findings": [
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 58,
+      "what": "The ready marker lives outside the slot at .yose/slots/<name>.ready, but the bootstrap output (e.g. a .venv) lives inside the slot directory. If a slot worktree is removed and recreated under the same name, the old marker survives; if uv.lock and the justfile are unchanged, prepare() returns False and bootstrap never runs in the new, unprepared slot. The ticket says bootstrap runs once per slot, so a recreated slot should run it again.",
+      "evidence": "prepare() builds marker = lease.path.parent / f\"{lease.name}.ready\" and only compares the digest of inputs. Pool.ensure() creates missing worktrees with add_worktree() and nothing in the diff removes or clears the marker. Scenario: prepare succeeds for slot-1, the worktree is deleted and recreated, prepare is called again with the same lock file and it returns False."
+    },
+    {
+      "severity": "minor",
+      "kind": "bug",
+      "file": "src/yosefactory/bootstrap.py",
+      "line": 49,
+      "what": "wanted_slots() uses str.isdigit() before int(). Unicode digits such as '²' pass isdigit() but int('²') raises ValueError, so the helper raises instead of falling back to one when the variable prints such a value. The ticket asks for a default of one for 'not a positive number'.",
+      "evidence": "Line 49: return int(text) if code == 0 and text.isdigit() and int(text) > 0 else 1. With run returning (0, '²'), '²'.isdigit() is True and int('²') raises ValueError. Not covered by tests in tests/test_bootstrap.py lines 141-144, which use '3', an error code, and 'nonsense'."
+    },
+    {
+      "severity": "minor",
+      "kind": "other",
+      "file": "tests/test_bootstrap.py",
+      "line": 111,
+      "what": "The tests do not show that a change to the justfile (the other default input) triggers a rerun. Only uv.lock is changed in test_bootstrap_runs_once_per_slot_and_again_when_its_inputs_change. The ticket names both files as the default inputs.",
+      "evidence": "Lines 124-125 write only lease.path / 'uv.lock'. No test writes to 'justfile' in the slot. The digest code in _digest (bootstrap.py lines 69-74) covers both names, so the missing test is a coverage gap, not a known defect."
+    }
+  ]
+}

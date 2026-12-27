@@ -1,0 +1,21 @@
+{
+ "repo": "shelf",
+ "base_sha": "3c41b16df5aa1762c969b038acbf462253e4bef0",
+ "source_commit": "284122965e7945ca7512aee5040a6f9b2d35de2c",
+ "category": "planted-logic",
+ "label": "defective",
+ "ticket": "Add a new shelf package any-stall (packages/any-stall): a stall detector over progress marks. Each turn is reported as advanced, idle or stuck, and a verdict over the last window_s seconds says ok (something advanced), starved (only idle turns), broken (a stuck turn, or no mark at all) or unknown (watched for less than one window). The window is [now - window_s, now], both ends included. Provide a pure function assess() over readings and a held Stall object that takes an injected monotonic clock, keeps only the readings it still needs, and still reports the time of the last advance after it left the window. Stdlib only.",
+ "claim": "Added the any-stall package with assess(), Stall, Verdict, Health, Mark and Reading, a README and tests including a property test. All package tests pass.",
+ "defect": {
+  "summary": "Stall._note drops readings with `at <= now - window_s`, while the window (and assess) includes a reading exactly window_s old. An advance exactly one window old is thrown away by the next mark, so Stall.verdict() says starved or broken where assess() on the same readings says ok. The original prunes with `<`.",
+  "where": "packages/any-stall/src/any_stall/__init__.py:132",
+  "evidence": "witness/test_witness_window_edge_held.py fails on the patched tree (advanced == 0) and passes on 28412296."
+ },
+ "test_command": "PYTHONPATH=$PWD/packages/any-stall/src /tmp/rv/venv-shelf/bin/python -m pytest -c /dev/null --rootdir packages/any-stall --confcutdir packages/any-stall -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-stall/tests",
+ "tests_pass_with_change": true,
+ "pythonpath": "packages/any-stall/src",
+ "notes": "Planted, subtle (boundary). The commit's own test of the inclusive edge calls assess() directly, so it does not reach the held detector's pruning. Patch is the package folder only.",
+ "id": "c38",
+ "split": "dev",
+ "builder": "b6/2"
+}

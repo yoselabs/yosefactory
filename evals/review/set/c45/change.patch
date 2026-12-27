@@ -1,0 +1,418 @@
+diff --git a/src/ogy/adapters/cli_answer.py b/src/ogy/adapters/cli_answer.py
+index 4043a701..611e2f33 100644
+--- a/src/ogy/adapters/cli_answer.py
++++ b/src/ogy/adapters/cli_answer.py
+@@ -16,6 +16,7 @@ from ogy.adapters.verb_run import contain_batch, execute, locate
+ from ogy.events import speaker
+ from ogy.review.impact import round_text
+ from ogy.write.answers import answer_batch
++from ogy.write.look_at_main import answered_on_main
+ lazy from ogy.entries.model import Value
+ lazy from ogy.storage.snapshot import Snapshot
+ lazy from ogy.storage.storage import StorageBaseline
+@@ -53,6 +54,10 @@ def answer(
+             if note is not None:
+                 choice["note"] = note
+             records = [choice]
++        look = answered_on_main(snapshot, records)
++        out.write(look.text)
++        if look.refused:
++            return 3
+         result = answer_batch(
+             directory,
+             records,
+diff --git a/src/ogy/adapters/cli_put.py b/src/ogy/adapters/cli_put.py
+index 77392836..7e7d3942 100644
+--- a/src/ogy/adapters/cli_put.py
++++ b/src/ogy/adapters/cli_put.py
+@@ -17,6 +17,7 @@ from ogy.effective.links import Finding
+ from ogy.entries.model import literal_data, record_data
+ from ogy.entries.rules import Rule
+ from ogy.review.reopened import reopened_lines
++from ogy.write.look_at_main import similar_on_main
+ from ogy.write.mutations import preview_losses
+ from ogy.write.transactions import preview_batch
+ from ogy.write.writer import save_batch
+@@ -55,6 +56,7 @@ def preview_command(out: Out, snapshot: Snapshot, path: Path, *, root: Path | No
+     if result.snapshot is None:
+         return 3
+     print_similar(snapshot, result.snapshot, out)
++    out.write(similar_on_main(snapshot, result.snapshot))
+     if root is not None:
+         if not result.can_save:
+             out.write("batch remains a preview; saving requires an inspected envelope\n")
+diff --git a/src/ogy/storage/git_reader.py b/src/ogy/storage/git_reader.py
+index eb1977c1..d48edce0 100644
+--- a/src/ogy/storage/git_reader.py
++++ b/src/ogy/storage/git_reader.py
+@@ -13,9 +13,16 @@ from git_porcelain import GitError, MissingRevision, NotRegularFile, RealRepo, T
+ from ogy.storage.path_inspection import InspectionError, inspect_path
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Sequence
++    from collections.abc import Callable, Sequence
+ 
+-__all__ = ["GitError", "NonRegularBlobError", "RevisionReader", "SnapshotUsageError", "Tree", "blob_sha"]
++__all__ = ["GitError", "NoLookError", "NonRegularBlobError", "RevisionReader", "SnapshotUsageError", "Tree", "blob_sha"]
++
++# Each of the two calls that reach the network (where main is, then the fetch) is cut off after this long.
++NETWORK_SECONDS = 5.0
++
++
++class NoLookError(Exception):
++    """Why the remote's main branch could not be looked at, in a few words."""
+ 
+ 
+ class SnapshotUsageError(Exception):
+@@ -148,14 +155,64 @@ def head_event_files(root: Path, repository: Path | None) -> dict[Path, bytes]:
+             if exists.rc == 1:
+                 return {}  # A genuinely unborn branch has no committed events yet.
+         raise
++    return committed_files(reader, root, "history/events")
++
++
++def committed_files(reader: RevisionReader, root: Path, folder: str, wanted: Callable[[str], bool] = lambda _: True) -> dict[Path, bytes]:
++    """The `.yml` files under `folder` of the base `root` in the reader's commit; `wanted` picks by file stem."""
+     tree = reader.tree()
+     relative = root.relative_to(reader.root)
+-    prefix = (relative / "history" / "events").as_posix() + "/"
+-    paths = [path for path in tree.files if path.startswith(prefix) and path.endswith(".yml")]
++    prefix = (relative / folder).as_posix() + "/"
++    paths = [path for path in tree.files if path.startswith(prefix) and path.endswith(".yml") and wanted(Path(path).stem)]
+     result: dict[Path, bytes] = {}
+     for path, content in tree.read_many(paths).items():
+         if content is None:
+-            message = f"HEAD history event unavailable: {path}"
++            message = f"committed file unavailable: {path}"
+             raise ValueError(message)
+         result[root / Path(path).relative_to(relative)] = content
+     return result
++
++
++@dataclass(frozen=True)
++class RemoteMain:
++    """The main branch as the remote has it now: its default branch, whatever its name."""
++
++    remote: str
++    branch: str
++    reader: RevisionReader
++    merged: bool  # HEAD already holds it, so main has nothing this checkout lacks
++
++
++def remote_main(start: Path) -> RemoteMain:
++    """Ask the remote where its main is and fetch it if it moved: only the remote-tracking ref changes."""
++    root = containing_repository(start)
++    if root is None:
++        message = "not in a Git repository"
++        raise NoLookError(message)
++    repo = RealRepo(root, ambient=os.environ, env={"GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"})
++    remotes = repo.run(root, "remote").out.split()
++    # Git's own reading: the only remote there is, else the one a clone names.
++    remote = remotes[0] if len(remotes) == 1 else "origin"
++    if remote not in remotes:
++        message = "no remote"
++        raise NoLookError(message)
++    try:
++        advertised = repo.run(root, "ls-remote", "--symref", "--", remote, "HEAD", timeout=NETWORK_SECONDS).out
++        rows = [line.split("\t") for line in advertised.splitlines()]
++        head = next((name.removeprefix("ref: ") for name, of in rows if of == "HEAD" and name.startswith("ref: ")), None)
++        tip = next((name for name, of in rows if of == "HEAD" and not name.startswith("ref: ")), None)
++        if head is None or tip is None:
++            message = f"{remote} has no main branch"
++            raise NoLookError(message)
++        branch = head.removeprefix("refs/heads/")
++        tracking = f"refs/remotes/{remote}/{branch}"
++        if repo.try_run(root, "rev-parse", "--verify", "--quiet", tracking).out.strip() != tip:
++            # The empty refmap and no tags keep a configured refspec from writing any other ref.
++            flags = ("--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=")
++            repo.run(root, "fetch", *flags, "--", remote, f"+{head}:{tracking}", timeout=NETWORK_SECONDS)
++    except GitError as error:
++        message = f"{remote} did not answer"
++        raise NoLookError(message) from error
++    reader = RevisionReader.open(tracking, start=root)
++    merged = not repo.try_run(root, "merge-base", "--is-ancestor", reader.commit, "HEAD").rc
++    return RemoteMain(remote, branch, reader, merged)
+diff --git a/src/ogy/write/look_at_main.py b/src/ogy/write/look_at_main.py
+new file mode 100644
+index 00000000..f6761849
+--- /dev/null
++++ b/src/ogy/write/look_at_main.py
+@@ -0,0 +1,105 @@
++"""Before a write, what the remote's main holds that this copy lacks (decision/look-before-answer-save, duplicate-check-reach)."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from typing import TYPE_CHECKING, cast
++
++import any_yaml
++
++from ogy.check.similar import similar_decisions
++from ogy.entries.model import Record, Value, validate_entry
++from ogy.events.history_events import read_event
++from ogy.events.history_moves import move_aliases
++from ogy.events.set_aside import set_aside
++from ogy.storage.git_reader import GitError, NoLookError, RemoteMain, committed_files, remote_main
++from ogy.storage.snapshot import Snapshot
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
++    from pathlib import Path
++
++
++@dataclass(frozen=True)
++class Look:
++    """What to tell the caller; `refused` when main holds an answer that must be merged first."""
++
++    text: str = ""
++    refused: bool = False
++
++
++def missed(reason: object) -> str:
++    return f"could not look at main: {reason}; only this copy was checked\n"
++
++
++def read_main(snapshot: Snapshot, folder: str, wanted: Callable[[str], bool]) -> tuple[RemoteMain, dict[Path, Value]]:
++    """The base's files under `folder` on the remote's main that `wanted` picks by stem, read and parsed."""
++    root = snapshot.storage_root
++    if root is None:
++        message = "the base has no directory"
++        raise NoLookError(message)
++    try:
++        root = root.resolve()
++        main = remote_main(root)
++        files = {} if main.merged else committed_files(main.reader, root, folder, wanted)
++        return main, {path: cast("Value", any_yaml.load_plain(content.decode("utf-8"))) for path, content in files.items()}
++    except (GitError, OSError, ValueError, any_yaml.YAMLError) as error:
++        message = "main could not be read"
++        raise NoLookError(message) from error
++
++
++def answered_on_main(snapshot: Snapshot, choices: Value) -> Look:
++    """Answers on main, absent here, to a decision in `choices`. Events are compared by id, so only the new ones are read."""
++    asked = [choice.get("decision") for choice in choices if isinstance(choice, dict)] if isinstance(choices, list) else []
++    local = snapshot.history.stored_events
++    try:
++        main, files = read_main(snapshot, "history/events", lambda identity: identity not in local)
++        missing = {path.stem: read_event(path.stem, value) for path, value in files.items()}
++    except (NoLookError, ValueError) as error:
++        return Look(missed(error))
++    events = {**local, **missing}
++    aliases, discarded = move_aliases(events), set_aside(events)
++    wanted = {aliases.get(address, address) for address in asked if isinstance(address, str)}
++    held = sorted(
++        (
++            event
++            for identity, event in missing.items()
++            if event.text("operation") == "answer"
++            and identity not in discarded
++            and aliases.get(address := event.child("choice").text("decision"), address) in wanted
++        ),
++        key=lambda event: event.text("at"),
++    )
++    if not held:
++        return Look()
++    fetch = f"git fetch {main.remote} && git merge {main.remote}/{main.branch}"
++    tail = f"nothing saved; fetch and merge {main.branch} first ({fetch}), then review the card again\n"
++    return Look("".join(answer_line(main, event) for event in held) + tail, refused=True)
++
++
++def answer_line(main: RemoteMain, event: Record) -> str:
++    choice = event.child("choice")
++    pending = ", pending" if event.text("condition") == "pending" else ""
++    said = " ".join(event.text("said").split())
++    return (
++        f"{main.branch} already answered {choice.text('decision')}: option {choice.text('option')}{pending}, "
++        f"by {event.text('by')} at {event.text('at')}, in {event.text('where')}: {said}\n"
++    )
++
++
++def similar_on_main(before: Snapshot, after: Snapshot) -> str:
++    """For each decision the batch creates, those only main has that ask or set alike, by the rule used for local ones."""
++    created = sorted(address for address in set(after.entries) - set(before.entries) if after.entries[address].text("kind") == "decision")
++    if not created:
++        return ""
++    try:
++        main, files = read_main(before, "decision", lambda identity: f"decision/{identity}" not in before.entries)
++        theirs = Snapshot(entries={f"decision/{path.stem}": validate_entry(value) for path, value in files.items()})
++    except (NoLookError, ValueError) as error:
++        return missed(error)
++    lines = []
++    for address in created:
++        found = [(address, "the same id")] if address in theirs.entries else []
++        found += similar_decisions(theirs, after.entries[address], address)
++        lines += [f"similar to {address}: {other} on {main.branch} ({why}); say whether it is the same question\n" for other, why in found]
++    return "".join(lines)
+diff --git a/tests/write/test_v3_look_at_main.py b/tests/write/test_v3_look_at_main.py
+new file mode 100644
+index 00000000..08691634
+--- /dev/null
++++ b/tests/write/test_v3_look_at_main.py
+@@ -0,0 +1,167 @@
++"""Before an answer is saved, and when a decision is created, ogy looks at the remote's main (ogy-7himn).
++
++The remote is a bare repository on disk and its main branch is named `trunk`, so no name is assumed.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++from typing import TYPE_CHECKING
++
++import pytest
++from git_porcelain import run_git
++from tests.conftest import IDENTITY, commit, init_repo
++from tests.git_spawns import _spawned
++from tests.review.test_v3_receipts import persist_snapshot, shop
++from tests.v3_records import command_answer, files
++
++from ogy.adapters.cli import run
++from ogy.entries.fingerprints import fingerprint
++from ogy.entries.model import record_data
++from ogy.storage.snapshot import load
++from ogy.storage.storage import read_baseline
++from ogy.write.writer import save_batch
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++POLICY = "decision/policy"
++
++
++def git(where: Path, *args: str) -> str:
++    return run_git(where, *IDENTITY, *args, ambient=os.environ).strip()
++
++
++@pytest.fixture
++def two(tmp_path: Path) -> tuple[Path, Path, Path]:
++    """The shop published to a bare remote, and two clones of it: `mine` and `theirs`, each as its base directory."""
++    remote = tmp_path / "remote.git"
++    remote.mkdir()
++    git(remote, "init", "-q", "--bare", "-b", "trunk")
++    mine = tmp_path / "mine"
++    mine.mkdir()
++    init_repo(mine, "trunk")
++    persist_snapshot(mine / "entries", shop())
++    commit(mine, "shop")
++    git(mine, "remote", "add", "origin", str(remote))
++    git(mine, "push", "-q", "-u", "origin", "trunk")
++    git(tmp_path, "clone", "-q", str(remote), str(tmp_path / "theirs"))
++    return mine / "entries", tmp_path / "theirs/entries", remote
++
++
++def publish(root: Path) -> None:
++    commit(root.parent, "theirs")
++    git(root.parent, "push", "-q", "origin", "trunk")
++
++
++def refs(root: Path) -> str:
++    return git(root.parent, "for-each-ref", "--format=%(refname) %(objectname)")
++
++
++def test_an_answer_main_already_holds_saves_nothing_and_says_who_answered_what(two, capsys):
++    """Given main gained an answer to the same decision, when a person answers, then nothing is saved and ogy shows who
++    answered what and asks to fetch and merge. Only the remote-tracking ref moves: no tag, branch or file."""
++    mine, theirs, _ = two
++    assert command_answer(theirs, POLICY, "three", said="Three days is enough.") == 0
++    publish(theirs)
++    git(theirs.parent, "tag", "released")
++    git(theirs.parent, "push", "-q", "origin", "released")
++    before, held = files(mine), refs(mine)
++    capsys.readouterr()
++    assert command_answer(mine, POLICY, "five") == 3
++    said = capsys.readouterr().err
++    assert f"trunk already answered {POLICY}: option three, by owner at " in said
++    assert "Three days is enough." in said
++    assert "nothing saved; fetch and merge trunk first (git fetch origin && git merge origin/trunk)" in said
++    assert files(mine) == before
++    tip = git(theirs.parent, "rev-parse", "HEAD")
++    assert refs(mine) == held.replace(
++        f"refs/remotes/origin/trunk {git(mine.parent, 'rev-parse', 'HEAD')}", f"refs/remotes/origin/trunk {tip}"
++    )
++    assert git(mine.parent, "status", "--porcelain") == ""
++
++    git(mine.parent, "merge", "-q", "origin/trunk")
++    assert command_answer(mine, POLICY, "five") == 0
++    assert "could not look" not in capsys.readouterr().out
++
++
++def test_an_unmoved_main_is_not_fetched_and_the_answer_saves(two, capsys, monkeypatch):
++    mine, _, _ = two
++    spawned = _spawned(monkeypatch)
++    assert command_answer(mine, POLICY, "three") == 0
++    output = capsys.readouterr().out
++    assert "could not look" not in output
++    assert "already answered" not in output
++    assert [args[0] for args in spawned if args[0] in ("ls-remote", "fetch")] == ["ls-remote"]
++
++
++@pytest.mark.parametrize(
++    ("case", "why"),
++    [
++        ("unreachable", "origin did not answer"),
++        ("no-remote", "no remote"),
++        ("no-main", "origin has no main branch"),
++        ("no-repository", "not in a Git repository"),
++    ],
++)
++def test_without_a_main_to_look_at_ogy_says_so_in_one_line_and_saves(two, tmp_path, capsys, case, why):
++    """Given no network, no remote or no main, when a person answers, then ogy says it could not look and still saves."""
++    mine = two[0]
++    if case == "unreachable":
++        git(mine.parent, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
++    elif case == "no-remote":
++        git(mine.parent, "remote", "remove", "origin")
++    elif case == "no-main":
++        git(two[2], "update-ref", "-d", "refs/heads/trunk")
++    else:
++        mine = tmp_path / "plain/entries"
++        persist_snapshot(mine, shop())
++    events = len(load(mine).history.events)
++    assert command_answer(mine, POLICY, "three") == 0
++    output = capsys.readouterr().out
++    assert output.count("could not look") == 1
++    assert f"could not look at main: {why}; only this copy was checked\n" in output
++    assert len(load(mine).history.events) == events + 1
++
++
++def test_an_answer_main_holds_under_the_decision_new_id_is_found(two, capsys):
++    mine, theirs, _ = two
++    baseline = read_baseline(theirs)
++    move = {
++        "members": [{"address": POLICY, "move": {"id": "hold-days"}}],
++        "inspection": {"targets": [{"address": POLICY, "seen": fingerprint(record_data(baseline.snapshot.entries[POLICY]))}]},
++    }
++    assert save_batch(theirs, baseline, move).can_save
++    assert command_answer(theirs, "decision/hold-days", "three") == 0
++    publish(theirs)
++    capsys.readouterr()
++    assert command_answer(mine, POLICY, "five") == 3
++    assert "trunk already answered decision/hold-days: option three" in capsys.readouterr().err
++
++
++def test_put_names_a_similar_question_that_only_main_has(two, tmp_path, capsys):
++    """Given main has a similar question, when ogy put creates a decision, then ogy names it."""
++    mine, theirs, _ = two
++    question = "How long does the shop keep a reserved animal waiting?"
++
++    def create(root: Path, identity: str) -> int:
++        address = f"decision/{identity}"
++        member = {"address": address, "create": {"area": "shop", "says": question, "options": [{"id": "a"}, {"id": "b"}]}}
++        batch = tmp_path / f"{identity}.json"
++        batch.write_text(json.dumps({"members": [member], "inspection": {"absent": [address]}}))
++        return run(["put", str(root), "--file", str(batch)])
++
++    assert create(theirs, "waiting") == 0
++    assert create(theirs, "shared") == 0
++    publish(theirs)
++    capsys.readouterr()
++    assert create(mine, "shared") == 0
++    output = capsys.readouterr().out
++    assert "similar to decision/shared: decision/shared on trunk (the same id); say whether it is the same question\n" in output
++    assert "similar to decision/shared: decision/waiting on trunk (100% of the question's main words)" in output
++    assert load(mine).entries["decision/shared"].text("says") == question
++
++    git(mine.parent, "remote", "remove", "origin")
++    assert create(mine, "later") == 0
++    assert "could not look at main: no remote; only this copy was checked\n" in capsys.readouterr().out

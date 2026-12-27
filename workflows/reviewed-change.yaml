@@ -1,0 +1,37 @@
+# A change by an agent, the gate, then an advisory AI review. The repo under work brings prompts/implement.md.
+#
+# The review node: `call: yosefactory.review:review`, after the gate, depending on the node(s) whose output is the author's claim.
+# It runs one read-only Claude run (model: sonnet unless the node names one) with workflows/prompts/review.md of the factory,
+# the task, those outputs and the slot's diff against where it left the default branch.
+# It writes <repo>/.yose/runs/<run>/<node id>.json and its output is the verdict plus one line per blocker or major finding.
+# Advisory: the node is ok whatever the verdict; a reviewer that fails or answers unreadably is recorded as `unavailable`.
+# Leave the node out and the workflow runs as it did before.
+schema: factory.workflow/2
+name: reviewed-change
+version: 1
+nodes:
+  - id: install
+    kind: tool
+    exec: shell
+    argv: [just, install]
+    timeout_s: 1200
+  - id: implement
+    kind: agent
+    exec: prompt
+    prompt: prompts/implement.md
+    model: sonnet
+    depends_on: [install]
+  - id: checks
+    kind: gate
+    exec: shell
+    depends_on: [implement]
+    argv: [just, check]
+    timeout_s: 3000
+    retry: {max: 2, goto: implement}
+  - id: review
+    kind: tool
+    exec: python
+    call: yosefactory.review:review
+    model: sonnet
+    depends_on: [implement, checks]
+    timeout_s: 900

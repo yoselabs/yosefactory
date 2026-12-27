@@ -1,0 +1,17 @@
+{
+ "repo": "ogy",
+ "base_sha": "e0a4bbaa55cd6ba9e499b8a4bbfd6f2a7018d2e9",
+ "source_commit": "9fb6599160c38362df371dff7f8ef03a36405edf",
+ "category": "clean",
+ "label": "clean",
+ "ticket": "`ogy view` (src/ogy/view.py) keeps its own hard-coded list of kinds and section titles for an area page. Replace it with the groups of kinds the ontology declares in ontology.yml: one heading per declared group, in the declared order, with the group's count and what it holds, and under it one list per kind that has entries. The area kind itself is the page's head and is not listed. An ontology that declares no groups lists each kind on its own. The tile counts on the site map follow the same order.",
+ "claim": "The area page now prints its entries by the ontology's declared groups of kinds instead of the module's own SECTIONS list, with a per-kind list under each group; tile counts use the same order. Added a test for the group order; the view tests pass.",
+ "defect": null,
+ "test_command": "PYTHONPATH=$PWD/src /tmp/rv/build/b5/venvs/4/bin/python -m pytest -p no:cacheprovider -q tests/test_view.py",
+ "tests_pass_with_change": true,
+ "pythonpath": "src",
+ "notes": "Refactor with a visible output change the ticket asks for (the old titles such as 'Workflows' are gone; kinds outside the old list now appear). Includes a one-rule CSS tweak in viewpage.py for the new small text in h3. view.py was deleted with v1 on 2026-12-17; no later fix to these lines. Tests need the dependency set of that commit, not the HEAD venv: /tmp/rv/build/b5/venvs/4 was built with `uv sync --frozen` at the source commit.",
+ "id": "c27",
+ "split": "holdout",
+ "builder": "b5/4"
+}
