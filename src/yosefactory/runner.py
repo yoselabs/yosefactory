@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from yosefactory.slots import Lease, Pool
 
-__all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
+__all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "recorded_slot", "run_plan"]
 
 _CAPPED = 4000
 SLOT_NODE = "__slot__"
@@ -93,15 +93,20 @@ async def run_plan(
         )
 
 
+async def recorded_slot(journal: Journal, run_id: str) -> str | None:
+    """The slot the journal holds for ``run_id``, or None for a run that never leased one."""
+    fp = fingerprint(SLOT_NODE, "", run_id)
+    return next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+
+
 async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
     """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
-    fp = fingerprint(SLOT_NODE, "", run_id)
-    for entry in await journal.read(run_id):
-        if entry.fingerprint == fp:
-            return pool.reacquire(entry.value, label=run_id)
+    recorded = await recorded_slot(journal, run_id)
+    if recorded is not None:
+        return pool.reacquire(recorded, label=run_id)
     lease = pool.acquire(base, label=run_id)
     try:
-        await journal.append(Entry(run_id, fp, lease.name, time.time()), guard=guard)
+        await journal.append(Entry(run_id, fingerprint(SLOT_NODE, "", run_id), lease.name, time.time()), guard=guard)
     except BaseException:
         lease.release()
         raise

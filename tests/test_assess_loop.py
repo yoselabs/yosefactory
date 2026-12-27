@@ -6,11 +6,9 @@ import asyncio
 import contextlib
 import os
 import subprocess
-import threading
 import time
 from typing import TYPE_CHECKING
 
-import any_fence
 import pytest
 from any_pipeline import MemoryJournal
 from any_workflow import compile_plan, load
@@ -174,35 +172,6 @@ async def test_running_a_failed_run_again_tries_the_node_that_failed(tmp_path: P
     result = await _run(text, pool, second, journal=journal)
     assert "checks" in second.ids()
     assert result.state == "done"
-
-
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-async def test_asking_to_resume_a_run_that_is_still_alive_does_not_kill_it(tmp_path: Path) -> None:
-    """L5/app: app._setup takes the fence before the slot lease is tried; the second call fails on the lease and the live run is fenced."""
-    path, pool = tmp_path / "j.sqlite", _pool(tmp_path)
-    fence = any_fence.connect(str(path))
-    journal = SqliteJournal(tmp_path / "journal.sqlite")
-    live = fence.take("run-1", "yose")
-    second_ended: list[str] = []
-
-    def second_call() -> None:
-        late = fence.take("run-1", "yose")  # what app._setup does first
-        try:
-            asyncio.run(_run(DEFAULT, pool, Script(), journal=SqliteJournal(tmp_path / "journal.sqlite"), guard=lambda: fence.check(late)))
-        except Exception as exc:  # noqa: BLE001  the test records how the second call ended
-            second_ended.append(type(exc).__name__)
-
-    def while_implementing(node: Node, _ctx: Context) -> None:
-        if node.id == "implement":
-            thread = threading.Thread(target=second_call)
-            thread.start()
-            thread.join()
-
-    script = Script()
-    script.hook = while_implementing
-    result = await _run(DEFAULT, pool, script, journal=journal, guard=lambda: fence.check(live))
-    assert second_ended == ["NoFreeSlotError"]  # the second call could not have the slot, so it did no work
-    assert result.state == "done"  # and the run that holds the slot goes on
 
 
 async def test_a_resumed_run_does_not_work_on_a_slot_another_run_has_reset(tmp_path: Path) -> None:

@@ -12,7 +12,6 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-import any_fence
 import any_workflow
 import pytest
 from sqlite_journal import SqliteJournal
@@ -62,6 +61,10 @@ def _plan(text: str = TWO_NODES) -> Plan:
 
 def _nothing() -> None:
     return None
+
+
+def _one_slot(_root: Path) -> int:
+    return 1
 
 
 def _commit_on_run_branch(slot: Path, run: str, name: str) -> str:
@@ -217,32 +220,20 @@ def test_a_slot_is_not_leased_again_while_a_dead_runs_child_is_still_alive_in_it
 # --- 4. starting a live run id again kills the live run ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-async def test_starting_a_run_id_that_is_still_running_does_not_stop_the_live_run(repo: Path, tmp_path: Path) -> None:
-    """A second start of a live run id fails on the slot; it must not also fence the live run out of its own journal."""
-    pool = Pool(repo, ENV)
-    pool.ensure(1, "HEAD")
-    store = str(tmp_path / "fence.sqlite")
-    plan = _plan()
+async def test_starting_a_run_id_that_is_still_running_does_not_stop_the_live_run(
+    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second `yose run` of a live run id is refused before it takes the fence, so the live run keeps its journal and ends done."""
+    workflow = tmp_path / "w.yaml"
+    workflow.write_text(TWO_NODES, encoding="utf-8")
     second_error: list[BaseException] = []
 
+    async def start() -> dict[str, object]:
+        return await app_module.Verbs().run(str(workflow), str(clone), "t", "run-1")
+
     def second_start() -> None:
-        fence = any_fence.connect(store)
-        claim = fence.take("run-1", "yose")  # what app._setup does before anything is leased
-        journal = SqliteJournal(tmp_path / "j.sqlite")
         try:
-            asyncio.run(
-                run_plan(
-                    plan,
-                    task="t",
-                    run_id="run-1",
-                    pool=Pool(repo, ENV),
-                    base="main",
-                    journal=journal,
-                    guard=lambda: fence.check(claim),
-                    executors={"shell": lambda _n, _c: Outcome(ok=True, output="second")},
-                )
-            )
+            asyncio.run(start())
         except Exception as exc:  # noqa: BLE001 - the test reads what the second start died of
             second_error.append(exc)
 
@@ -253,27 +244,13 @@ async def test_starting_a_run_id_that_is_still_running_does_not_stop_the_live_ru
             other.join()
         return Outcome(ok=True, output="first")
 
-    fence = any_fence.connect(store)
-    claim = fence.take("run-1", "yose")
-    result = None
-    first_error: BaseException | None = None
-    try:
-        result = await run_plan(
-            plan,
-            task="t",
-            run_id="run-1",
-            pool=pool,
-            base="main",
-            journal=SqliteJournal(tmp_path / "j.sqlite"),
-            guard=lambda: fence.check(claim),
-            executors={"shell": live},
-        )
-    except any_fence.FencedError as exc:
-        first_error = exc
-    assert [type(e) for e in second_error] == [NoFreeSlotError]  # the second start did nothing: the slot is held
-    assert first_error is None, f"the live run was stopped after its node ran: {first_error}"
-    assert result is not None
-    assert result.state == "done"
+    monkeypatch.setattr(app_module, "wanted_slots", _one_slot)
+    monkeypatch.setattr(app_module, "shell", live)
+    for name, value in ENV.items():
+        monkeypatch.setenv(name, value)
+    result = await start()  # before: the second start took the fence, and this run died of FencedError after its node ran
+    assert [type(e) for e in second_error] == [app_module.RunLiveError]
+    assert result["state"] == "done"
 
 
 # --- 5. a failed reset leaks the slot lock ---
@@ -386,10 +363,6 @@ async def test_running_a_failed_run_id_again_runs_the_failed_node_again(repo: Pa
 # --- 8. _setup ---
 
 
-def _one_slot(_root: Path) -> int:
-    return 1
-
-
 @pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_setup_fetches_the_base_it_is_given_not_always_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A repo whose default branch is not `main` can run with `base=origin/trunk`."""
@@ -401,7 +374,7 @@ def test_setup_fetches_the_base_it_is_given_not_always_main(tmp_path: Path, monk
     workflow = tmp_path / "w.yaml"
     workflow.write_text(BOOT, encoding="utf-8")
     monkeypatch.setattr(app_module, "wanted_slots", _one_slot)
-    app_module._setup(str(workflow), str(tmp_path / "repo"), "run-1", "origin/trunk")  # today: git fetch origin main fails
+    app_module._setup(str(workflow), str(tmp_path / "repo"), "origin/trunk")  # today: git fetch origin main fails
 
 
 @pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
@@ -410,9 +383,9 @@ def test_setup_does_not_need_the_network_to_resume(clone: Path, tmp_path: Path, 
     workflow = tmp_path / "w.yaml"
     workflow.write_text(BOOT, encoding="utf-8")
     monkeypatch.setattr(app_module, "wanted_slots", _one_slot)
-    app_module._setup(str(workflow), str(clone), "run-1", "origin/main")
+    app_module._setup(str(workflow), str(clone), "origin/main")
     _git(clone, "remote", "set-url", "origin", str(tmp_path / "gone"))
-    app_module._setup(str(workflow), str(clone), "run-1", "origin/main")  # today: CalledProcessError before the journal is read
+    app_module._setup(str(workflow), str(clone), "origin/main")  # today: CalledProcessError before the journal is read
 
 
 # --- 9. two first starts race on making the slots ---

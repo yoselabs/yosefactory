@@ -17,16 +17,15 @@ from sqlite_journal import SqliteJournal
 from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.executors import shell
-from yosefactory.runner import run_plan
+from yosefactory.runner import recorded_slot, run_plan
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
+    from any_fence import Fence
     from any_workflow import Plan
 
-__all__ = ["ALIASES", "app"]
+__all__ = ["ALIASES", "RunLiveError", "app"]
 
 ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
 
@@ -66,7 +65,11 @@ class Verbs:
 
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
         """
-        plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+        plan, pool, journal, fence = await asyncio.to_thread(_setup, workflow, repo, base)
+        slot = await recorded_slot(journal, run_id)
+        if slot is not None and any(s.name == slot and s.state == "leased" for s in pool.status()):
+            raise RunLiveError(run_id, slot)
+        claim = fence.take(run_id, "yose")  # only now: taking it sooner would cut a live run of this id off from its journal
         result = await run_plan(
             plan,
             task=task,
@@ -74,7 +77,7 @@ class Verbs:
             pool=pool,
             base=base,
             journal=journal,
-            guard=guard,
+            guard=lambda: fence.check(claim),
             executors={"shell": shell, "prompt": agent},
             budget_usd=budget_usd,
         )
@@ -86,15 +89,23 @@ class Verbs:
         }
 
 
-def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
+class RunLiveError(Exception):
+    """A run with this id holds its slot right now; starting it again would do nothing but stop it."""
+
+    def __init__(self, run_id: str, slot: str) -> None:
+        super().__init__(f"run {run_id} is running in {slot}; wait for it to end or stop it before resuming")
+        self.run_id = run_id
+        self.slot = slot
+
+
+def _setup(workflow: str, repo: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Fence]:
     root = Path(repo).resolve()
     plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
     subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
     pool = Pool(root, dict(os.environ))
     pool.ensure(wanted_slots(root), base)
     fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
-    claim = fence.take(run_id, "yose")
-    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim)
+    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), fence
 
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")
