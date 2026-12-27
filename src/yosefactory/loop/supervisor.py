@@ -12,16 +12,18 @@ ticket until a person resets it.
 
 from __future__ import annotations
 
+import contextlib
 import signal
 import sys
 import threading
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING
 
 from any_lease import Leases
 
 from yosefactory.loop.faults import point
+from yosefactory.loop.files import write_json
 from yosefactory.loop.state import ACTIVE, Store, Work
 from yosefactory.loop.tracker import Claim, Held, StaleError, Tickets, TrackerError
 
@@ -36,6 +38,7 @@ __all__ = ["AlreadyRunningError", "Loop", "request_stop"]
 
 _NOTE = 1500
 _QUOTA_FLOOR_S = 5.0
+_NO_TIME_WAIT_S = 300.0  # a wait that named no time
 _SLOT_WAIT_S = 60.0
 _BACKOFF_CAP_S = 900.0
 _POLL_CAP_S = 600.0
@@ -69,12 +72,12 @@ class Loop:
         *,
         clock: Callable[[], float] = time.time,
         command: Callable[[Work, str], Sequence[str]] | None = None,
-        intents: Callable[[str], Sequence[str]] | None = None,
+        intents: Callable[[str], Sequence[tuple[str, str]]] | None = None,
     ) -> None:
         self._repo, self._config, self._tickets, self._store, self._launcher = repo, config, tickets, store, launcher
         self._clock = clock
         self._command = command or self._yose_run
-        self._intents = intents  # run id -> what the owner asked of it and nobody acted on yet: answer | approve | retry | stop
+        self._intents = intents  # run id -> (kind, id) of what the owner asked and the run has not confirmed: answer | approve | retry
         self._next_intents = float("-inf")
         self._stop_file = repo / ".yose" / "loop" / "stop"
         self._signal = ""
@@ -83,6 +86,7 @@ class Loop:
         self._poll_fails = 0
         self._poll_s = config.poll_s
         self._nothing_ready = False
+        self._published: list[object] | None = None
 
     # --- the loop ---
 
@@ -115,10 +119,18 @@ class Loop:
                             return "drained"
                         if once and idle:
                             return "idle"
+                    self._publish()
                     sleep(self._config.tick_s)
             finally:
                 for signum, handler in old.items():
                     signal.signal(signum, handler)
+
+    def _publish(self) -> None:
+        """The rows as a file (``.yose/loop/status.json``), rewritten when they change, for readers that only read files."""
+        rows: list[object] = [{**asdict(w), "run_id": w.run_id} for w in self._store.all()]
+        if rows != self._published:
+            self._published = rows
+            write_json(self._stop_file.with_name("status.json"), {"tripped": self._store.meta("tripped"), "tickets": rows})
 
     def _on_signal(self, _signum: int, _frame: object) -> None:
         self._signal = "now"
@@ -134,10 +146,20 @@ class Loop:
     def halt(self) -> None:
         """Stop every run. The row is set back to queued first, so a kill here leaves nothing that reads as a crash."""
         now = self._clock()
+        stopping: list[Work] = []
         for work in self._store.active():
-            if work.state == "running":
-                self._requeue(work, now, wait="stopped", note="stopped with the loop; resumes at the next start", unspent=True)
-                self._launcher.kill(work.run_id, self._config.kill_grace_s)
+            if work.state != "running":
+                continue
+            seen = self._launcher.seen(work.run_id, work.launches)
+            if seen.result is not None:  # it ended just now: act on that, or the next start would run a finished ticket again
+                self._finish(work, seen.result, now)
+                continue
+            # The launch number stays: if this loop dies before the run does, the next one adopts it and must know its result.
+            self._requeue(work, now, wait="stopped", note="stopped with the loop; resumes at the next start")
+            self._launcher.ask(work.run_id)  # everyone is asked first, so their grace periods run side by side
+            stopping.append(work)
+        for work in stopping:
+            self._launcher.kill(work.run_id, self._config.kill_grace_s)
 
     def tick(self, *, drain: bool = False) -> bool:
         """One pass over every held ticket, then new ones. True when nothing is held and the last look found nothing to take."""
@@ -193,12 +215,23 @@ class Loop:
         self._next_intents = now + self._poll_s
         for work in self._store.all():
             if work.state == "queued" and work.wait == "owner" and work.wake_at is not None and work.wake_at > now:
-                if {"answer", "approve"} & set(self._intents(work.run_id)):
+                if any(kind in ("answer", "approve") for kind, _ in self._intents(work.run_id)):
                     self._store.put(replace(work, wake_at=None))
-            elif work.state == "parked" and "retry" in self._intents(work.run_id):
-                again = replace(work, state="claiming", launches=0, crashes=0, wake_at=None, wait="", note="")
-                if self._claim(again, Held(work.ticket, "", work.fingerprint), now):  # the same run: the run itself takes the retry
-                    self._store.set_meta("streak", "0")
+            elif work.state == "parked":
+                self._retry(work, now)
+
+    def _retry(self, work: Work, now: float) -> None:
+        """Start a parked run again for a retry the owner asked for, once per request: a run that dies before it confirms the
+        request leaves it pending, and acting on it again and again would be a loop of launches."""
+        if self._intents is None:
+            return
+        asked = [intent for kind, intent in self._intents(work.run_id) if kind == "retry"]
+        acted = self._store.meta(f"retried/{work.run_id}")
+        if not asked or asked[-1] == acted:
+            return
+        self._store.set_meta(f"retried/{work.run_id}", asked[-1])
+        again = replace(work, state="claiming", launches=0, crashes=0, wake_at=None, wait="", note="")
+        self._claim(again, Held(work.ticket, "", work.fingerprint), now)  # the same run id: the run itself takes the retry
 
     def _eligible(self, held: Held) -> Work | None:
         """The row a ready ticket would start with, or None when it must not be started (held already, or ended and unchanged)."""
@@ -225,7 +258,7 @@ class Loop:
                 self._store.put(previous)
             return 0
         except TrackerError:
-            return 0  # taken or not is unknown: the row stays claiming and the next pass asks
+            return 1  # taken or not is unknown: the row stays claiming, counts as taken, and the next pass asks
         point("claim.after")
         self._store.put(replace(row, state="queued", since=now))
         return 1
@@ -318,7 +351,7 @@ class Loop:
             self._store.set_meta("streak", "0")
         elif result.state == "waiting":
             point("wait.before")
-            wake = max(result.wake_at or 0.0, now + _QUOTA_FLOOR_S)
+            wake = max(result.wake_at or now + _NO_TIME_WAIT_S, now + _QUOTA_FLOOR_S)
             owner = result.waiting_on == "owner"
             self._requeue(
                 work, now, wait="owner" if owner else "quota", note="asked the owner" if owner else "no license has quota", wake_at=wake
@@ -349,16 +382,15 @@ class Loop:
         """Give the ticket back with the reason on it and never start it again as it is. Safe to do twice."""
         text = f"yose stopped working on this (run {work.run_id}): {why[:_NOTE]}\n"
         text += "It starts again when the ticket text changes or it is retried."
-        try:
-            self._tickets.note(work.ticket, text)
-        except TrackerError:
-            return  # the row stays as it is; the next pass parks
+        self._launcher.kill(work.run_id, self._config.kill_grace_s)  # a ticket is never given back with its run alive
         try:
             self._tickets.release(Claim(work.ticket, self._config.holder))
         except StaleError:
             pass
         except TrackerError:
-            return
+            return  # the row stays as it is; the next pass parks
+        with contextlib.suppress(TrackerError):  # the reason is in the row either way
+            self._tickets.note(work.ticket, text)
         point("park.released")
         self._store.put(replace(work, state="parked", since=now, wake_at=None, wait="", note=why[:_NOTE]))
         if not counts:  # the owner's own stop says nothing about the factory's health

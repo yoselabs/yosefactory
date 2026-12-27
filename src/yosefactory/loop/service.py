@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import launchd_agent
 
+from yosefactory.loop.config import load
+
 if TYPE_CHECKING:
     from launchd_agent import Launchctl, LoginItemStatus
 
@@ -27,7 +29,13 @@ def label(repo: Path) -> str:
 
 
 def install(repo: Path, *, agents_dir: Path | None = None, run_launchctl: Launchctl = launchd_agent.run_launchctl) -> Path:
-    """Write and load the login item for ``repo``; returns the plist. Settings come from ``<repo>/.yose/loop.toml``."""
+    """Write and load the login item for ``repo``; returns the plist. Settings come from ``<repo>/.yose/loop.toml``.
+
+    Refused when that file names no workflow: the loop would end at once and launchd would start it again without end.
+    """
+    if not load(repo).workflow:
+        message = f"set workflow in {repo / '.yose' / 'loop.toml'} first"
+        raise ValueError(message)
     return launchd_agent.install(
         label=label(repo),
         argv=[sys.executable, "-m", "yosefactory.loop", "run", "--repo", str(repo), "--service"],

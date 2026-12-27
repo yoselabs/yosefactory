@@ -41,7 +41,8 @@ def _printed(stdout: str) -> dict[str, object] | None:
 def _result(launch: object, code: int, stdout: str, log: str, events: Path | None = None) -> dict[str, object]:
     printed = _printed(stdout) if code == 0 else None
     if printed is None or not isinstance(printed.get("state"), str):
-        state = "no_slot" if "no free slot" in log else "error"
+        last = log.strip().rsplit("\n", 1)[-1]  # the exception that ended it, not any text that quotes one
+        state = "no_slot" if "NoFreeSlotError" in last else "error"
         return {"launch": launch, "state": state, "detail": f"yose run exited {code}: {log[-_TAIL:]}".strip()}
     failed = str(printed.get("failed_node") or "")
     outputs = printed.get("outputs")
