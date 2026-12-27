@@ -152,6 +152,18 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(jsdom@26.1.0)
 
+  packages/landing:
+    devDependencies:
+      jsdom:
+        specifier: ^26.0.0
+        version: 26.1.0
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(jsdom@26.1.0)
+
   packages/status:
     dependencies:
       '@yose/contract':
