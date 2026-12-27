@@ -14,8 +14,9 @@ from any_lease import Leases
 from git_porcelain import Change
 
 from yosefactory.github import GhCli, GitHubError, PullRequest
-from yosefactory.land import GateRun, Lander
+from yosefactory.land import GateRun, Lander, _place
 from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
+from yosefactory.slots import Pool
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -334,6 +335,69 @@ def test_undo_takes_only_the_full_id_of_a_commit_this_factory_landed(world: Worl
     assert len((world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8").splitlines()) == 7  # every refusal is on record
 
 
+def _off_world(tmp_path: Path) -> tuple[World, PullRequest, str]:
+    """Landing off, a pull request that would pass, and a commit (never pushed to main) whose tree carries an enabled policy."""
+    world = World(tmp_path, policy=None)
+    pr = world.branch("wants-in", {"b.n": "1\n"})
+    world.branch("forged", {POLICY_PATH: ON})
+    return world, pr, _git(world.origin, "rev-parse", "refs/heads/forged")
+
+
+def test_off_stays_off_when_a_replace_ref_swaps_main_for_a_commit_with_a_policy(tmp_path: Path) -> None:
+    world, pr, forged = _off_world(tmp_path)
+    before = world.main()
+    _git(world.repo, "fetch", "-q", "origin", "forged")
+    _git(world.repo, "replace", before, forged)  # git now reads the forged commit wherever main's tip is asked for
+    assert _git(world.repo, "show", f"{before}:{POLICY_PATH}") == ON.strip()  # the attack works on plain git
+    assert world.lander().land(pr.number, pr.head_sha).state == "off"
+    assert world.lander().undo(before).state == "off"
+    assert world.main() == before
+
+
+def test_off_stays_off_when_the_config_fetches_from_one_place_and_pushes_to_another(tmp_path: Path) -> None:
+    world, pr, _forged = _off_world(tmp_path)
+    before = world.main()
+    evil = tmp_path / "evil.git"  # a copy of the origin whose main carries an enabled policy
+    _git(tmp_path, "clone", "-q", "--bare", str(world.origin), str(evil))
+    _git(evil, "update-ref", "refs/heads/main", "refs/heads/forged")
+    _git(evil, "update-ref", f"refs/pull/{pr.number}/head", pr.head_sha)
+    _git(world.repo, "config", "remote.origin.url", str(evil))
+    _git(world.repo, "config", "remote.origin.pushurl", str(world.origin))
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert (done.state, "must be one place" in done.detail) == ("rejected", True)
+    assert world.lander().undo(before).state == "rejected"
+    assert world.main() == before
+    assert world.gates == []
+
+
+def test_a_repository_that_holds_slots_is_refused_whatever_its_policy_says(world: World) -> None:
+    pr = world.branch("b", {"b.n": "1\n"})
+    before = world.main()
+    Pool(world.repo, ENV).ensure(1, "HEAD")
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert (done.state, "a clone of its own" in done.detail) == ("rejected", True)
+    assert world.lander().undo(before).state == "rejected"
+    assert world.main() == before
+
+
+def test_a_pull_request_from_a_fork_is_rejected(world: World) -> None:
+    pr = world.branch("b", {"b.n": "1\n"})
+    world.github.pulls[pr.number] = replace(pr, fork=True)
+    assert world.lander().land(pr.number, pr.head_sha).detail == "the pull request comes from another repository"
+    assert world.gates == []
+
+
+def test_one_place_whatever_the_transport() -> None:
+    same = (
+        "https://github.com/Yoselabs/yosefactory.git",
+        "git@github.com:yoselabs/yosefactory",
+        "ssh://git@github.com/yoselabs/yosefactory/",
+    )
+    assert len({_place(url) for url in same}) == 1
+    assert _place("https://github.com/evil/yosefactory") != _place(same[0])
+    assert _place("ssh://git@host:2222/a/b.git") == "host:2222/a/b"
+
+
 def test_undo_is_off_without_a_policy(tmp_path: Path) -> None:
     world = World(tmp_path, policy=None)
     assert world.lander().undo(world.main()).state == "off"
@@ -357,7 +421,9 @@ def test_a_broken_policy_lands_nothing(tmp_path: Path) -> None:
 
 def test_gh_reads_a_pull_request_and_refuses_a_malformed_answer(tmp_path: Path) -> None:
     calls: list[tuple[str, ...]] = []
-    answer = {"state": "open", "draft": False, "title": "T", "base": {"ref": "main"}, "head": {"ref": "yose/r1", "sha": "abc"}}
+    ours = {"full_name": "o/r"}
+    answer: dict[str, object] = {"state": "open", "draft": False, "title": "T", "base": {"ref": "main", "repo": ours}}
+    answer["head"] = {"ref": "yose/r1", "sha": "abc", "repo": ours}
 
     def run(argv: tuple[str, ...], _cwd: Path) -> tuple[int, str]:
         calls.append(argv)
@@ -365,12 +431,16 @@ def test_gh_reads_a_pull_request_and_refuses_a_malformed_answer(tmp_path: Path) 
 
     gh = GhCli(tmp_path, run=run)
     assert gh.pull(7) == PullRequest(7, "open", draft=False, base_ref="main", head_ref="yose/r1", head_sha="abc", title="T")
+    answer["head"] = {"ref": "yose/r1", "sha": "abc", "repo": {"full_name": "stranger/r"}}
+    assert gh.pull(7).fork is True
+    answer["head"] = {"ref": "yose/r1", "sha": "abc", "repo": None}  # the fork was deleted
+    assert gh.pull(7).fork is True
     gh.comment(7, "hello")
     gh.status("abc", "passed")
-    assert calls[2][:3] == ("gh", "api", "repos/{owner}/{repo}/statuses/abc")
-    assert "context=yose/land" in calls[2]
+    assert calls[4][:3] == ("gh", "api", "repos/{owner}/{repo}/statuses/abc")
+    assert "context=yose/land" in calls[4]
     assert calls[0] == ("gh", "api", "repos/{owner}/{repo}/pulls/7")
-    assert calls[1][-1] == "body=hello"
+    assert calls[3][-1] == "body=hello"
     with pytest.raises(GitHubError):
         GhCli(tmp_path, run=lambda _argv, _cwd: (0, '{"state": "open"}')).pull(7)
     with pytest.raises(GitHubError):

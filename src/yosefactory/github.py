@@ -29,6 +29,7 @@ class PullRequest:
     head_ref: str
     head_sha: str
     title: str
+    fork: bool = False  # the head branch lives in another repository
 
 
 class GitHub(Protocol):
@@ -43,6 +44,12 @@ class GitHub(Protocol):
     def status(self, sha: str, description: str) -> None:
         """Mark commit ``sha`` with a success status ``yose/land``: the record on GitHub that the gate passed on it here."""
         ...
+
+
+def _name(side: dict[str, object]) -> object:
+    """The repository a side of a pull request lives in; None when GitHub names none (a deleted fork)."""
+    repo = side.get("repo")
+    return repo.get("full_name") if isinstance(repo, dict) else None
 
 
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
@@ -72,6 +79,7 @@ class GhCli:
                 head_ref=str(head["ref"]),
                 head_sha=str(head["sha"]),
                 title=str(found["title"]),
+                fork=_name(head) != _name(base),
             )
         except (ValueError, KeyError, TypeError) as exc:
             message = f"unreadable pull request {number} ({type(exc).__name__}: {exc})"
