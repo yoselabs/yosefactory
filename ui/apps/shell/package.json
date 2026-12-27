@@ -24,7 +24,9 @@
     "@yose/ticket": "workspace:*",
     "@yose/transcript": "workspace:*",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "@yose/briefing": "workspace:*",
+    "@yose/timeline": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

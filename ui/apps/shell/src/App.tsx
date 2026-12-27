@@ -3,6 +3,12 @@ import { board, type Board } from "@yose/board";
 import "@yose/board/src/board.css";
 import { capacity } from "@yose/capacity";
 import "@yose/capacity/src/capacity.css";
+import { briefing, runLine, sampleDay, type Day } from "@yose/briefing";
+import "@yose/briefing/src/briefing.css";
+import { timeline } from "@yose/timeline";
+import "@yose/timeline/src/timeline.css";
+import { dayFromSnapshot } from "./dayLive";
+import { rankWarnings, ACTION_LABEL, warningIcon, type HoldQuestion, type RunLine, type Warning, type WarningAction } from "@yose/contract";
 import { floor } from "@yose/floor";
 import "@yose/floor/src/floor.css";
 import { compare, type Compare } from "@yose/compare";
@@ -146,7 +152,7 @@ function TicketView({ card, tab, onTab, newSince, live, ticketData, stageData }:
     <>
     <div ref={bar} />
     <div className="summary"><span ref={sum} /><span ref={place} className="place" /></div>
-    <div ref={stg} hidden={live && !stageData?.length} />
+    <div className="stg" ref={stg} hidden={live && !stageData?.length} />
     <Tabs.Root className="tabs inner" value={tab} onValueChange={(v) => onTab(String(v))}>
       <Tabs.List className="tablist">
         <Tabs.Tab className="tab" value="work">Work</Tabs.Tab>
@@ -180,8 +186,10 @@ function TicketView({ card, tab, onTab, newSince, live, ticketData, stageData }:
 }
 
 /** The factory's sign of life, visible on every tab: how many are working, stuck or waiting, and how long since anything moved. */
-function Alive({ data }: { data: Data }) {
-  const c = floorCounts(data.slots);
+function Alive({ data, day }: { data: Data; day?: Day }) {
+  const c = day
+    ? { running: day.runs.filter((r) => ["stage", "answer", "setup"].includes(r.position.stop)).length, stuck: day.warnings.filter((w) => w.kind === "stuck" && !w.dismissed).length, waiting: day.runs.filter((r) => r.position.stop === "quota").length }
+    : floorCounts(data.slots);
   const [last, setLast] = useState(Date.now() / 1000);
   const [now, setNow] = useState(Date.now() / 1000);
   useEffect(() => {
@@ -197,21 +205,105 @@ function Alive({ data }: { data: Data }) {
   return <span className="alive" data-tone={tone} title="Everything the factory is doing right now"><i />{bits.join(" · ")} · last activity {age}s ago</span>;
 }
 
-function Cubes({ pick, notify, data }: { pick?: string; notify: Notify; data: Data }) {
-  const kb = useRef<HTMLDivElement>(null);
-  const b = useRef<Board | null>(null);
-  const [selected, setSelected] = useState<RunCard | undefined>(data.cards[0]);
+const cardFromRun = (r: RunLine): RunCard => ({
+  id: r.ticket.id, title: r.ticket.title, lane: r.position.stop === "look" ? "hold" : ["stage", "answer", "quota", "setup"].includes(r.position.stop) ? "run" : "ready",
+  slot: r.slot, cost: r.costUsd, elapsedSec: r.activeSec ?? undefined,
+});
+type Focus = { warning?: string; stage?: string };
+interface WarnApi { onWarning: (w: Warning, verdict: "expected" | "real", action?: WarningAction) => void }
+
+/** The ticket's own line and its warnings, on top of the drawer: the same thing the row and the hover card show, at the third size. */
+function RunHeader({ run, warnings, now, onWarning, focus }: { run: RunLine; warnings: Warning[]; now: number; focus?: string } & WarnApi) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => { el.current?.replaceChildren(runLine(run, { now, showSlot: true })); }, [run, now]);
+  const mine = warnings.filter((w) => w.run === run.id || w.runs?.includes(run.id));
+  return (
+    <div className="run-head">
+      <div ref={el} />
+      {mine.map((w) => (
+        <div key={w.id} className="run-warn" data-bad={w.severity === "bad"} data-dismissed={!!w.dismissed} data-focus={focus === w.id}>
+          <span>{warningIcon(w.kind)} {w.text}</span>
+          {w.dismissed ? <em>dismissed as {w.dismissed.verdict}</em> : <>
+            <button className="btn" onClick={() => onWarning(w, "expected")}>✓ Expected</button>
+            {w.actions[0] && <button className="btn" onClick={() => onWarning(w, "real", w.actions[0])}>{ACTION_LABEL[w.actions[0]]}</button>}
+          </>}
+        </div>
+      ))}
+      <div className="run-quiet">{run.workflow.experiment ? `🧪 ${run.workflow.experiment.name} · ` : ""}{run.workflow.name}@v{run.workflow.version}{run.baseline ? ` · usual from ${run.baseline.n} runs` : " · no baseline yet"}</div>
+    </div>
+  );
+}
+
+function BriefingView({ day, needs, onOpen, onWarning, onAnswer, goto, notify }: { day: Day; needs: HoldQuestion[]; onOpen: (id: string, f?: Focus) => void; onAnswer: (q: HoldQuestion, a: string) => void; goto: (v: string) => void; notify: Notify } & WarnApi) {
+  const el = useRef<HTMLDivElement>(null);
+  const cube = useRef<ReturnType<typeof briefing> | null>(null);
+  const cb = useRef({ onOpen, onWarning, onAnswer });
+  cb.current = { onOpen, onWarning, onAnswer };
+  useEffect(() => {
+    cube.current = briefing(el.current!, {
+      onOpen: (id, f) => cb.current.onOpen(id, f),
+      onWarning: (w, v, a) => cb.current.onWarning(w, v, a),
+      onAnswer: (q, a) => cb.current.onAnswer(q, a),
+      onUndo: (pr) => notify(`Undo requested for #${pr}.`),
+      onFloor: () => goto("floor"),
+      onTrials: () => goto("trials"),
+      sinceLabel: new Date(day.lastSeen * 1000).toTimeString().slice(0, 5),
+    });
+    const t = setInterval(() => cube.current?.tick(), 1000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => { cube.current?.update(day, needs); }, [day, needs]);
+  return <section className="box single"><div ref={el} /></section>;
+}
+
+function TimelineView({ day, onOpen, data }: { day: Day; onOpen: (id: string, f?: Focus) => void; data: Data }) {
+  const el = useRef<HTMLDivElement>(null);
+  const cube = useRef<ReturnType<typeof timeline> | null>(null);
+  const cb = useRef(onOpen);
+  cb.current = onOpen;
+  useEffect(() => {
+    cube.current = timeline(el.current!, { onOpen: (id, f) => cb.current(id, f) });
+    const t = setInterval(() => cube.current?.tick(), 1000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => { cube.current?.update(day); }, [day]);
+  return (
+    <>
+      <section className="box single"><h2>Floor</h2><div ref={el} /></section>
+      <details className="more"><summary>Plans and limits</summary><Capacity onOpen={(id) => onOpen(id)} data={data} /></details>
+      <details className="more"><summary>Landing queue</summary><Landing notify={() => {}} data={data} /></details>
+    </>
+  );
+}
+
+function Trials({ day, notify }: { day: Day; notify: Notify }) {
+  const [comparing, setComparing] = useState(true);
+  return (
+    <section className="box single">
+      <h2>Trials</h2>
+      {day.experiment ? <p className="run-quiet">🧪 {day.experiment.name}: {day.experiment.text}. Pick two runs of the same case to compare them.</p> : <p className="run-quiet">No experiments yet. A workflow version that runs as an experiment shows here, arm against arm.</p>}
+      {comparing && <CompareView onClose={() => setComparing(false)} notify={notify} />}
+      {!comparing && <button className="btn" onClick={() => setComparing(true)}>Show the comparison</button>}
+    </section>
+  );
+}
+
+/** The views plus the drawer, which is the only place for one ticket's detail. */
+function Workspace({ view, pick, notify, data, day, needs, onWarning, onAnswer, goto }: { view: string; pick?: string; notify: Notify; data: Data; day: Day; needs: HoldQuestion[]; onAnswer: (q: HoldQuestion, a: string) => void; goto: (v: string) => void } & WarnApi) {
+  const [selected, setSelected] = useState<RunCard | undefined>();
+  const [run, setRun] = useState<RunLine | undefined>();
+  const [focus, setFocus] = useState<string>();
   const [tab, setTab] = useState("work");
-  const [mode, setMode] = useState("slots");
   const [open, setOpen] = useState(false);
-  const [lastSeen, setLastSeen] = useState(() => seen.get(data.cards[0]?.id ?? ""));
-  const [comparing, setComparing] = useState(false);
+  const [lastSeen, setLastSeen] = useState(0);
   const ctl = (c: RunControl) => notify(`Sent: ${c.kind} ${c.ticket}${"text" in c ? ` "${c.text}"` : ""}. The runner does not take it yet.`);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("yose-drawer")) || 0);
+  const [now, setNow] = useState(Date.now() / 1000);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
+    const t = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => { window.removeEventListener("keydown", esc); clearInterval(t); };
   }, []);
   function drag(e: React.PointerEvent) {
     e.preventDefault();
@@ -224,53 +316,36 @@ function Cubes({ pick, notify, data }: { pick?: string; notify: Notify; data: Da
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   }
-
-  const boardCards = () => data.cards.map((c, i) => ({ ...c, swim: mode === "slots" ? (c.slot ?? (i % 3 === 0 ? "slot-3" : undefined)) : "sandboxes" }));
-  /** Opening a ticket: remember when it was last looked at (for the "new since" divider), then count it as seen so its dot clears. */
-  function openTicket(c: RunCard) {
+  /** Opening a ticket: remember when it was last looked at (for the "new since" divider), then count it as seen. */
+  function openRun(id: string, f?: Focus) {
+    const r = day.runs.find((x) => x.id === id || x.ticket.id === id);
+    const c = data.live ? data.cards.find((x) => x.id === id || x.id === r?.id) ?? (r && cardFromRun(r)) : r && cardFromRun(r);
+    if (!c) return;
     setLastSeen(seen.get(c.id));
     seen.mark(c.id, Date.now() / 1000);
-    b.current?.update(boardCards());
     setSelected(c);
-    setTab("work");
+    setRun(r);
+    setFocus(f?.warning);
+    setTab(f?.stage ? "exec" : "work");
     setOpen(true);
   }
-  useEffect(() => {
-    const c = data.cards.find((x) => x.id === pick);
-    if (c) openTicket(c);
-  }, [pick]);
-
-  useEffect(() => { b.current?.update(boardCards()); }, [data]);
-
-  useEffect(() => {
-    b.current = board(kb.current!, {
-      lanes: [...LANES],
-      cards: boardCards(),
-      swimlanes: data.live && mode === "slots" ? data.slots.map((x) => ({ id: x.name, title: x.name, note: x.state === "free" ? "free" : undefined })) : SWIM[mode],
-      seenAt: (id) => seen.get(id),
-      onSelect: openTicket,
-    });
-  }, [mode, data.slots.length, data.live]);
-
+  useEffect(() => { if (pick) openRun(pick); }, [pick]);
+  const warnings = day.warnings;
+  const wrapped = { ...{ onWarning } };
   return (
     <div className="split" data-open={open} style={width ? ({ "--drawer": `${width}px` } as React.CSSProperties) : undefined}>
-      <section className="box board-box">
-        <h2>
-          Board
-          <select className="btn" value={mode} onChange={(e) => setMode(e.target.value)} aria-label="board layout">
-            <option value="slots">Slot pool (pre-warmed)</option>
-            <option value="sandboxes">Sandbox per task</option>
-          </select>
-        </h2>
-        <div ref={kb} style={comparing ? { display: "none" } : undefined} />
-        {comparing && <CompareView onClose={() => setComparing(false)} notify={notify} />}
-      </section>
+      <div className="main">
+        {view === "briefing" && <BriefingView day={day} needs={needs} onOpen={openRun} onAnswer={onAnswer} goto={goto} notify={notify} {...wrapped} />}
+        {view === "floor" && <TimelineView day={day} onOpen={openRun} data={data} />}
+        {view === "trials" && <Trials day={day} notify={notify} />}
+      </div>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
       {open && selected && (
       <section className="box drawer">
         <div className="grip" onPointerDown={drag} onDoubleClick={() => { setWidth(0); localStorage.removeItem("yose-drawer"); }} title="drag to resize, double-click to reset" />
-        <h2>{selected.id} <span className="ttl">{selected.title}</span><span className="grow" />{(selected.lane === "run" || selected.lane === "gate" || selected.id === "T-101") && <TicketMenu card={selected} onControl={(c) => (data.live && (c.kind === "stop" || c.kind === "retry") ? void sendIntent({ run: c.ticket, kind: c.kind }).then(notify) : ctl(c))} onCompare={() => setComparing(true)} />}<button className="btn" onClick={() => setOpen(false)} aria-label="close drawer" title="close (Esc)">✕</button></h2>
-        <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} live={data.live} ticketData={data.tickets[selected.id]} stageData={data.stages?.[selected.id]} />
+        <h2>{selected.id} <span className="ttl">{selected.title}</span><span className="grow" />{(selected.lane === "run" || selected.lane === "gate") && <TicketMenu card={selected} onControl={(c) => (data.live && (c.kind === "stop" || c.kind === "retry") ? void sendIntent({ run: c.ticket, kind: c.kind }).then(notify) : ctl(c))} onCompare={() => { setOpen(false); goto("trials"); }} />}<button className="btn" onClick={() => setOpen(false)} aria-label="close">✕</button></h2>
+        {run && <RunHeader run={run} warnings={warnings} now={now} focus={focus} onWarning={onWarning} />}
+        <div className={run && !data.live ? "lean" : undefined}><TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} live={data.live} ticketData={data.tickets[selected.id]} stageData={data.stages?.[selected.id]} /></div>
       </section>
       )}
     </div>
@@ -289,7 +364,7 @@ function TicketMenu({ card, onControl, onCompare }: { card: RunCard; onControl: 
         {live && <button className="btn" onClick={() => { if (window.confirm(`Stop ${card.id}? The agent ends and the slot is released.`)) onControl({ kind: "stop", ticket: card.id }); }}>Stop</button>}
         {live && <input className="steer" value={steer} placeholder="Tell the agent…" aria-label="tell the agent" onChange={(e) => setSteer(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && steer.trim()) { onControl({ kind: "steer", ticket: card.id, text: steer.trim() }); setSteer(""); } }} />}
-        {card.id === "T-101" && <button className="btn" onClick={onCompare} title="Same ticket, two workflows, side by side">Compare trials</button>}
+        {<button className="btn" onClick={onCompare} title="Same ticket, two workflows, side by side">Compare trials</button>}
       </div>
     </details>
   );
@@ -380,9 +455,9 @@ function Cost({ data }: { data: Data }) {
 }
 
 export function App() {
-  const [top, setTop] = useState("board");
+  const [top, setTop] = useState("briefing");
   const [pick, setPick] = useState<string>();
-  const open = (id: string) => { setPick(id); setTop("board"); };
+  const open = (id: string) => { setPick(id); };
   const [data, setData] = useState<Data>(sample);
   useEffect(() => {
     // Served by the local server: show its state, kept live. Anywhere else (the hosted preview) there is none, so the sample data stays.
@@ -394,29 +469,49 @@ export function App() {
     });
     return () => stop();
   }, []);
-  const needCount = needsYou(data.questions, data.needRuns, Date.now() / 1000).length;
   const [toast, setToast] = useState("");
   const notify: Notify = (t) => { setToast(t); window.setTimeout(() => setToast(""), 4000); };
+
+  // The sample day lives here; with a server the day is built from its snapshot.
+  const [demo, setDemo] = useState<Day>(() => sampleDay(Date.now() / 1000));
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [dismissed, setDismissed] = useState<Record<string, Warning["dismissed"]>>({});
+  const base = data.live ? dayFromSnapshot(data, Date.now() / 1000) : demo;
+  const day: Day = { ...base, warnings: base.warnings.map((w) => (dismissed[w.id] ? { ...w, dismissed: dismissed[w.id] } : w)) };
+  const sampleQuestions = data.live ? data.questions : [{ id: "q-641", run: "shf-641", prompt: "Filter by status only, or by status and label?", options: ["Status only", "Both"], since: demo.now - 42 * 60 }, ...data.questions.slice(1)];
+  const needs = needsYou(sampleQuestions.map((q) => (answers[q.id] ? { ...q, answer: answers[q.id] } : q)), data.live ? data.needRuns : [], Date.now() / 1000).filter((q) => q.kind !== "stuck");
+  const off = rankWarnings(day.warnings).length;
+
+  function onAnswer(q: HoldQuestion, answer: string) {
+    if (data.live) { void sendIntent({ run: q.run, kind: q.kind === "gate" ? "approve" : "answer", question: q.id, value: answer }).then(notify); return; }
+    setAnswers((a) => ({ ...a, [q.id]: answer }));
+    notify(`Answered "${answer}". Sample data: nothing was sent.`);
+  }
+  function onWarning(w: Warning, verdict: "expected" | "real", action?: WarningAction) {
+    const mark = { at: Date.now() / 1000, value: w.value, verdict };
+    setDismissed((d) => ({ ...d, [w.id]: mark }));
+    if (verdict === "expected") { if (data.live) void sendIntent({ run: w.run ?? "", kind: "dismiss_warning", id: w.id }); return; }
+    if (data.live && action) void sendIntent({ run: w.run ?? "", kind: action === "stop" ? "stop" : action === "retry" ? "retry" : "confirm_warning", id: w.id, action }).then(notify);
+    else notify(`Sent: ${action ?? "confirm"}${w.run ? ` ${w.run}` : ""}. Sample data: nothing happened.`);
+  }
   return (
     <>
       <header>
         Yose factory
-        <Alive data={data} />
-        <button className="btn need" onClick={() => setTop("hold")} title="Things waiting for you">🙋 {needCount} need you</button>
+        <Alive data={data} day={data.live ? undefined : day} />
+        <span className="hdr-counts">
+          <button className="btn need" onClick={() => setTop("briefing")} title="Things waiting for you">🙋 {needs.length} need you</button>
+          <button className="btn off" onClick={() => setTop("briefing")} title="Runs that may be wasting time or tokens">👀 {off} look off</button>
+          <span className="hdr-spend" title="Spent today · fresh tokens">{day.today.costUsd === null ? "$?" : `$${day.today.costUsd.toFixed(2)}`}{day.today.freshTokens ? ` · ${day.today.freshTokens >= 1e6 ? (day.today.freshTokens / 1e6).toFixed(1) + "M" : Math.round(day.today.freshTokens / 1e3) + "k"}` : ""}</span>
+        </span>
       </header>
       <Tabs.Root className="tabs" value={top} onValueChange={(v) => setTop(String(v))}>
         <Tabs.List className="tablist">
-          <Tabs.Tab className="tab" value="board">Board</Tabs.Tab>
-          <Tabs.Tab className="tab" value="floor">Floor</Tabs.Tab>
-          <Tabs.Tab className="tab" value="landing">Landing</Tabs.Tab>
-          <Tabs.Tab className="tab" value="hold">Needs you ({needCount})</Tabs.Tab>
-          <Tabs.Tab className="tab" value="capacity">Budget</Tabs.Tab>
+          <Tabs.Tab className="tab" value="briefing">🏠 Briefing</Tabs.Tab>
+          <Tabs.Tab className="tab" value="floor">🏭 Floor</Tabs.Tab>
+          <Tabs.Tab className="tab" value="trials">🧪 Trials</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel className="panel" value="board"><Cubes pick={pick} notify={notify} data={data} /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="floor"><Floor onOpen={open} data={data} /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="landing"><Landing notify={notify} data={data} /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="hold"><Hold data={data} notify={notify} /></Tabs.Panel>
-        <Tabs.Panel className="panel" value="capacity"><Capacity onOpen={open} data={data} /><Cost data={data} /></Tabs.Panel>
+        <Workspace view={top} pick={pick} notify={notify} data={data} day={day} needs={needs} onWarning={onWarning} onAnswer={onAnswer} goto={setTop} />
       </Tabs.Root>
       {toast && <div className="toast" role="status">{toast}</div>}
     </>

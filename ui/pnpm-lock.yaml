@@ -16,6 +16,9 @@ importers:
       '@yose/board':
         specifier: workspace:*
         version: link:../../packages/board
+      '@yose/briefing':
+        specifier: workspace:*
+        version: link:../../packages/briefing
       '@yose/capacity':
         specifier: workspace:*
         version: link:../../packages/capacity
@@ -46,6 +49,9 @@ importers:
       '@yose/ticket':
         specifier: workspace:*
         version: link:../../packages/ticket
+      '@yose/timeline':
+        specifier: workspace:*
+        version: link:../../packages/timeline
       '@yose/transcript':
         specifier: workspace:*
         version: link:../../packages/transcript
@@ -77,6 +83,25 @@ importers:
       '@yose/contract':
         specifier: workspace:*
         version: link:../contract
+    devDependencies:
+      jsdom:
+        specifier: ^26.0.0
+        version: 26.1.0
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(jsdom@26.1.0)
+
+  packages/briefing:
+    dependencies:
+      '@yose/contract':
+        specifier: workspace:*
+        version: link:../contract
+      '@yose/hold':
+        specifier: workspace:*
+        version: link:../hold
     devDependencies:
       jsdom:
         specifier: ^26.0.0
@@ -215,6 +240,25 @@ importers:
 
   packages/ticket:
     dependencies:
+      '@yose/contract':
+        specifier: workspace:*
+        version: link:../contract
+    devDependencies:
+      jsdom:
+        specifier: ^26.0.0
+        version: 26.1.0
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(jsdom@26.1.0)
+
+  packages/timeline:
+    dependencies:
+      '@yose/briefing':
+        specifier: workspace:*
+        version: link:../briefing
       '@yose/contract':
         specifier: workspace:*
         version: link:../contract

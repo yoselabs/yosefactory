@@ -48,3 +48,20 @@ header{gap:12px}.alive{margin-left:16px;margin-right:auto;font-size:12px;font-we
 .menu{position:relative;margin-right:6px}.menu summary{list-style:none;cursor:pointer}.menu summary::-webkit-details-marker{display:none}
 .menu-pop{position:absolute;right:0;top:100%;z-index:10;display:flex;flex-direction:column;gap:6px;padding:8px;background:var(--yose-panel);border:1px solid var(--yose-line);border-radius:8px;min-width:200px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
 @media(prefers-reduced-motion:reduce){.alive i{animation:none}}
+
+/* one balanced set of views: the main column scrolls, the drawer opens beside it */
+.main{min-width:0;overflow:auto;display:flex;flex-direction:column}
+.main .single{margin:0 0 12px;flex:none}
+.hdr-counts{display:inline-flex;align-items:center;gap:8px;font-weight:400}
+.hdr-spend{font-size:12px;color:var(--yose-mut);font-variant-numeric:tabular-nums}
+.btn.off{color:var(--yose-warn)}
+.more{margin:0 0 12px;font-size:12px;color:var(--yose-mut)}
+.more>summary{cursor:pointer;padding:6px 2px}
+.run-head{padding:8px 12px;border-bottom:1px solid var(--yose-line);display:flex;flex-direction:column;gap:6px}
+.run-warn{display:flex;gap:6px;align-items:center;font-size:12px;padding:4px 6px;border-radius:6px;background:color-mix(in srgb,var(--yose-warn) 10%,transparent)}
+.run-warn[data-bad=true]{background:color-mix(in srgb,var(--yose-bad,#d9534f) 12%,transparent)}
+.run-warn[data-dismissed=true]{opacity:.5;background:none}
+.run-warn[data-focus=true]{outline:1px solid var(--yose-warn)}
+.run-warn span{flex:1;min-width:0}
+.run-quiet{font-size:11px;color:var(--yose-mut)}
+.lean .summary,.lean .stg{display:none!important}
