@@ -32,11 +32,11 @@ WHERE = ("direct", "sandbox")
 
 _BASE = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "XDG_CONFIG_HOME", *child_env.NETWORK_NAMES)
 # check: no credential and no ssh agent, so a gate cannot push or publish. tool: the workflow's own shell steps, which push today.
-# agent: its login folders (Claude Code, Codex), and no ssh agent: publishing is a workflow step, not something the agent does.
+# agent: its login (Claude Code's folder or headless token, Codex's folder), and no ssh agent: publishing is a workflow step, not something the agent does.
 ROLES: Mapping[str, tuple[str, ...]] = {
     "check": _BASE,
     "tool": (*_BASE, "SSH_AUTH_SOCK"),
-    "agent": (*_BASE, "CLAUDE_CONFIG_DIR", "CODEX_HOME"),
+    "agent": (*_BASE, "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME"),
 }
 
 

@@ -1,8 +1,8 @@
 """The ``prompt`` executor (the one for a node of kind agent): one headless agent CLI run in the slot, through shelf's any-agent.
 
 The node's ``prompt`` is a file in the workflow's folder (in the slot when the run has none). The task and the last failure are
-appended to it, and the run may edit the slot. The run is ok when any-agent says it finished (``done``); its answer text is the
-node's output.
+appended to it, and the run may edit the slot. The run is ok when any-agent says it finished (``done``) and its result event was
+seen; its answer text is the node's output.
 
 Routing picks the license, model and effort (:mod:`yosefactory.routing`). Every launch is a row in the usage ledger. A launch the
 vendor refused for an exhausted window moves the node to the next license; with none open the node asks the runner to wait.
@@ -42,7 +42,12 @@ def compose(node: Node, ctx: Context) -> str:
 
     Only ``depends_on`` outputs go in: a prompt that repeated every earlier output would grow with the workflow.
     """
-    parts = [((ctx.home or ctx.slot) / node.prompt).read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
+    folder = (ctx.home or ctx.slot).resolve()
+    path = (folder / node.prompt).resolve()
+    if not path.is_relative_to(folder):
+        message = f"prompt {node.prompt!r} is outside {'the workflow folder' if ctx.home else 'the slot'}"
+        raise ValueError(message)
+    parts = [path.read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
     parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if name in node.depends_on and text.strip()]
     if ctx.feedback:
         parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}")
@@ -55,7 +60,10 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
 
     def execute(node: Node, ctx: Context) -> Outcome:
         env = env_for("agent", os.environ)
-        prompt = compose(node, ctx)
+        try:
+            prompt = compose(node, ctx)
+        except (OSError, ValueError) as exc:  # a prompt that cannot be read fails the node before anything is launched
+            return Outcome(ok=False, output=f"no launch: {exc}")
         tier, pinned = tier_of(node, routes, ctx.attempt)
         while True:
             now = clock()
@@ -159,6 +167,9 @@ def _row(node: Node, ctx: Context, choice: Pick, result: AttemptResult, *, at: f
 
 
 def _outcome(result: AttemptResult) -> Outcome:
+    if result.outcome.state == "done" and result.summary.res.get("usage_incomplete"):
+        # Exit 0 with no result event: the run ended before it answered, and what it printed is raw stream, not an answer.
+        return Outcome(ok=False, output="no result: the agent run ended without its result event")
     text = result.summary.text or result.outcome.detail or result.outcome.reason
     if result.outcome.state == "done":
         return Outcome(ok=True, output=text[-_TAIL:])

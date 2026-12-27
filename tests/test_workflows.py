@@ -57,7 +57,7 @@ shift
 export PYTHONDONTWRITEBYTECODE=1  # a same-second, same-size edit must not be judged by a stale cache
 if [ "$1 $2" = "just check" ]; then
   dir="$(git rev-parse --absolute-git-dir)/gate-logs"; mkdir -p "$dir"
-  if python -m pytest -q -p no:cacheprovider >"$dir/tests.log" 2>&1; then state=ok status=ok; else state=failed status=FAIL; fi
+  if python -m pytest -q -p no:cacheprovider >"$dir/tests.log" 2>&1; then state=ok status=pass; else state=failed status=FAIL; fi
   printf '{"run":"r","state":"%s","steps":{"tests":{"step":"tests","status":"%s","why":"pytest","log":"%s"}}}' \\
     "$state" "$status" "$dir/tests.log" >"$dir/summary.json"
   [ "$state" = ok ]; exit
@@ -181,7 +181,7 @@ def test_bugfix_returns_a_red_gate_to_the_fix_and_publishes_only_the_green_commi
 
 def test_direct_is_one_agent_step_then_the_same_checks_and_publish(world: tuple[Path, dict[str, str]]) -> None:
     result = _yose(world, "direct", "good")
-    assert result["state"] == "done"
+    assert result["state"] == "done", result
     assert _ran(result) == ["install", "seal", "implement", "scope", "checks", "publish", "findings"]
     assert _published(world) == ["Make add return the sum", "first"]
 

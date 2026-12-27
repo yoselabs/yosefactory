@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -79,17 +80,16 @@ def test_the_gate_is_spawned_with_the_check_environment(tmp_path: Path, monkeypa
     repo = _repo(tmp_path, None)
     monkeypatch.setenv("GH_TOKEN", "ghp_x")
     monkeypatch.setenv("SSH_AUTH_SOCK", "/run/agent.sock")
-    seen: dict[str, str] = {}
-
-    def spawn(argv: tuple[str, ...], _cwd: Path, env: Mapping[str, str]) -> int:
-        assert argv == verify_module.GATE
-        seen.update(env)
-        (repo / ".git" / "gate-logs").mkdir()
-        (repo / ".git" / "gate-logs" / "summary.json").write_text(json.dumps({"run": "r", "state": "ok", "steps": {}}), encoding="utf-8")
-        return 0
-
-    assert verify(repo, spawn=spawn).ok
-    assert "PATH" in seen
+    steps = {"lint": {"step": "lint", "status": "pass", "why": "ran", "seconds": 1, "log": ""}}
+    summary = json.dumps({"run": "r", "state": "ok", "seconds": 1, "steps": steps})
+    uv = tmp_path / "bin" / "uv"  # the gate command is `uv run just check`: this one writes down the environment it was given
+    uv.parent.mkdir()
+    uv.write_text(f"#!/bin/sh\nenv > {tmp_path}/env.txt\nmkdir -p .git/gate-logs\necho '{summary}' > .git/gate-logs/summary.json\n")
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{uv.parent}{os.pathsep}{os.environ['PATH']}")
+    assert verify(repo).ok
+    seen = (tmp_path / "env.txt").read_text(encoding="utf-8")
+    assert "PATH=" in seen
     assert "GH_TOKEN" not in seen
     assert "SSH_AUTH_SOCK" not in seen
 

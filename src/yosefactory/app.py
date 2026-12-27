@@ -25,18 +25,17 @@ from yosefactory.github import GhCli
 from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.place import Place, load as load_place
 from yosefactory.routing import DEFAULT, load_routes
-from yosefactory.runner import run_plan
+from yosefactory.runner import recorded_slot, run_plan
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
+    from any_fence import Fence
     from any_workflow import Plan
 
     from yosefactory.runner import Executor, Slots
 
-__all__ = ["ALIASES", "app"]
+__all__ = ["ALIASES", "RunLiveError", "app"]
 
 ALIASES = {
     "case_capture": ("case", "capture"),
@@ -93,6 +92,9 @@ class Verbs:
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
         setup = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+        slot = await recorded_slot(setup.journal, run_id)
+        if slot is not None and any(s.name == slot and s.state == "leased" for s in setup.pool.status()):
+            raise RunLiveError(run_id, slot)
         return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Freeze a task as a re-runnable case")
@@ -154,6 +156,15 @@ def _plain(done: Landing) -> Plain:
     return {**asdict(done), "reasons": list(done.reasons)}
 
 
+class RunLiveError(Exception):
+    """A run with this id holds its slot right now; starting it again would do nothing but stop it."""
+
+    def __init__(self, run_id: str, slot: str) -> None:
+        super().__init__(f"run {run_id} is running in {slot}; wait for it to end or stop it before resuming")
+        self.run_id = run_id
+        self.slot = slot
+
+
 @dataclass(frozen=True, slots=True)
 class _Setup:
     """What one run needs besides its task: read once, before anything starts."""
@@ -162,7 +173,7 @@ class _Setup:
     plan: Plan
     pool: Pool
     journal: SqliteJournal
-    guard: Callable[[], None]
+    fence: Fence
     prompt: Executor
     events: EventLog
     place: Place
@@ -178,15 +189,13 @@ def _setup(workflow: str, repo: str, run_id: str, base: str, *, fetch: bool = Tr
         subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
         pool.ensure(wanted_slots(root), base)
     place = load_place(root, base)
-    fence = any_fence.connect(str(state / "fence.sqlite"))
-    claim = fence.take(run_id, "yose")
     routes = load_routes(state / "routes.toml") if (state / "routes.toml").is_file() else DEFAULT
     return _Setup(
         root=root,
         plan=plan,
         pool=pool,
         journal=SqliteJournal(state / "journal.sqlite"),
-        guard=lambda: fence.check(claim),
+        fence=any_fence.connect(str(state / "fence.sqlite")),
         prompt=routed(routes, state / usage.LEDGER),
         events=EventLog(state / "events" / f"{run_id}.jsonl"),
         place=place,
@@ -195,6 +204,7 @@ def _setup(workflow: str, repo: str, run_id: str, base: str, *, fetch: bool = Tr
 
 
 async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str, budget_usd: float | None) -> Plain:
+    claim = setup.fence.take(run_id, "yose")  # only after the live check: sooner would cut a live run of this id off from its journal
     result = await run_plan(
         setup.plan,
         task=task,
@@ -202,7 +212,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         pool=pool,
         base=base,
         journal=setup.journal,
-        guard=setup.guard,
+        guard=lambda: setup.fence.check(claim),
         executors={"shell": shell, "prompt": setup.prompt},
         budget_usd=budget_usd,
         events=setup.events,

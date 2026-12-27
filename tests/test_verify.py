@@ -54,7 +54,7 @@ def test_verify_runs_the_gate_and_reads_the_new_summary(tmp_path: Path) -> None:
     (gate_dir / "summary.json").write_text(_summary(tmp_path / "x.log", "ok"), encoding="utf-8")  # an old run's result
     ran: list[tuple[str, ...]] = []
 
-    def spawn(argv: tuple[str, ...], cwd: Path, _env: object) -> int:
+    def spawn(argv: tuple[str, ...], cwd: Path) -> int:
         ran.append(argv)
         assert cwd == repo
         (gate_dir / "summary.json").write_text(_summary(tmp_path / "x.log", "FAIL"), encoding="utf-8")
@@ -70,7 +70,7 @@ def test_a_gate_that_leaves_no_new_summary_is_an_error(tmp_path: Path) -> None:
     (repo / ".git" / "gate-logs").mkdir()
     (repo / ".git" / "gate-logs" / "summary.json").write_text(_summary(tmp_path / "x.log", "ok"), encoding="utf-8")
     with pytest.raises(VerifyError, match="no new summary"):
-        verify(repo, spawn=lambda _argv, _cwd, _env: 0)
+        verify(repo, spawn=lambda _argv, _cwd: 0)
 
 
 def test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback(tmp_path: Path) -> None:
@@ -95,7 +95,7 @@ def test_an_ok_summary_with_a_failing_exit_code_is_not_green(tmp_path: Path) -> 
     gate_dir = repo / ".git" / "gate-logs"
     gate_dir.mkdir()
 
-    def spawn(_argv: tuple[str, ...], _cwd: Path, _env: object) -> int:
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
         steps = {"lint": {"step": "lint", "status": "pass", "why": "ran", "seconds": 1, "log": ""}}
         (gate_dir / "summary.json").write_text(json.dumps({"run": "r1", "state": "ok", "seconds": 1, "steps": steps}), encoding="utf-8")
         return 1
@@ -119,7 +119,7 @@ def test_a_gate_that_ran_while_head_moved_is_an_error(tmp_path: Path) -> None:
     gate_dir = repo / ".git" / "gate-logs"
     gate_dir.mkdir()
 
-    def spawn(_argv: tuple[str, ...], _cwd: Path, _env: object) -> int:
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
         (repo / "a.txt").write_text("2", encoding="utf-8")  # the tree moves under the gate
         (gate_dir / "summary.json").write_text(_summary(tmp_path / "x.log", "ok"), encoding="utf-8")
         return 0

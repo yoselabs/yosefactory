@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import time
 from typing import TYPE_CHECKING
 
+from yosefactory import proc
 from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome
-from yosefactory.verify import failure_report, verify
+from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
     from any_workflow import Node
@@ -29,28 +29,34 @@ def shell(node: Node, ctx: Context) -> Outcome:
 
     A node whose argv is ``just check`` is the repo's gate: it runs as blueprint's gate and a failure carries each failed step's
     log tail, with the ``check`` environment. Any other command is the workflow's own step: it is ok when it
-    exits 0, and its output (last 4000 characters) is the node's output.
+    exits 0, and its output (last 4000 characters) is the node's output. A command that runs past the node's ``timeout_s`` or
+    cannot be started is a failed node, never an exception out of the run.
     """
     fill = {"{task}": ctx.task, "{slot}": str(ctx.slot), "{run}": ctx.run, "{home}": str(ctx.home or ctx.slot)}
     argv = tuple(_PLACEHOLDER.sub(lambda m: fill[m.group(0)], a) for a in node.argv)  # one pass: text put in is never filled again
     if argv == _GATE_ARGV:
-        result = verify(ctx.slot)
+        try:
+            result = verify(ctx.slot, timeout=node.timeout_s)
+        except VerifyError as err:  # no verdict is a failed node with the cause, never an exception out of the run
+            return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
         return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
     env = env_for("tool", os.environ)
     started = time.monotonic()
-    done = subprocess.run(argv, cwd=ctx.slot, env=env, check=False, capture_output=True, text=True, timeout=node.timeout_s)
+    code, output = proc.run(argv, ctx.slot, env=env, timeout=node.timeout_s)
     if ctx.events:
-        text = " ".join(argv)
         ctx.events.write(
             "tool",
             node=node.id,
             attempt=ctx.attempt,
             id=f"{node.id}-{ctx.attempt}",
-            text=text,
+            text=" ".join(argv),
             done=True,
-            ok=done.returncode == 0,
-            exit=done.returncode,
+            ok=code == 0,
+            exit=code,
             ms=round((time.monotonic() - started) * 1000),
-            out=(done.stdout + done.stderr)[-_TAIL:],
+            out=output[-_TAIL:],
         )
-    return Outcome(ok=done.returncode == 0, output=(done.stdout + done.stderr)[-_TAIL:])
+    if code is None:
+        note = f"\n(stopped: ran past its {node.timeout_s}s limit)"
+        return Outcome(ok=False, output=output[-(_TAIL - len(note)) :] + note)
+    return Outcome(ok=code == 0, output=output[-_TAIL:])

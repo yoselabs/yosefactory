@@ -6,7 +6,10 @@ it again with the same ``run_id``: a node whose input is unchanged is read back 
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
@@ -24,10 +27,23 @@ if TYPE_CHECKING:
     from yosefactory.events import EventLog
     from yosefactory.slots import Lease
 
-__all__ = ["Context", "Executor", "Outcome", "RunResult", "Slots", "UnsupportedError", "run_plan"]
+__all__ = [
+    "Context",
+    "Executor",
+    "Outcome",
+    "RunChangedError",
+    "RunResult",
+    "Slots",
+    "UnsupportedError",
+    "recorded_slot",
+    "run_plan",
+]
 
 _CAPPED = 4000
+_HEAD = 500
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SLOT_NODE = "__slot__"
+START_NODE = "__start__"
 
 
 class Slots(Protocol):
@@ -109,6 +125,9 @@ async def run_plan(
     ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap. ``events``, ``place`` and ``home`` reach
     every executor through its :class:`Context`.
     """
+    if not _RUN_ID.fullmatch(run_id):
+        message = f"run id {run_id!r}: use letters, digits, '.', '_' and '-' (it names a branch and is put into commands)"
+        raise ValueError(message)
     for step in plan.steps:
         if step.node.when or step.node.foreach:
             message = f"node {step.node.id}: when/foreach are not run yet"
@@ -117,19 +136,46 @@ async def run_plan(
             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
             raise UnsupportedError(message)
     with await _lease(pool, base, run_id, journal, guard) as lease:
+        await _same_start(journal, guard, run_id, plan.digest, task)
         shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
         return await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
 
 
+class RunChangedError(Exception):
+    """A run id is being resumed with another workflow or task than it started with; nothing was run."""
+
+
+async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, digest: str, task: str) -> None:
+    """Record what the run started with, or refuse a resume that differs.
+
+    The journal key of every node holds the plan digest and the task, so a resume with either changed would miss every
+    entry and run all nodes again in the slot the first start already worked in.
+    """
+    fp = fingerprint(START_NODE, "", run_id)
+    now = json.dumps({"plan": digest, "task": hashlib.sha256(task.encode()).hexdigest()})
+    was = next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+    if was is None:
+        await journal.append(Entry(run_id, fp, now, time.time()), guard=guard)
+    elif was != now:
+        what = "workflow" if json.loads(was)["plan"] != digest else "task"
+        message = f"run {run_id} started with another {what}; resume it with the same one, or start a new run id"
+        raise RunChangedError(message)
+
+
+async def recorded_slot(journal: Journal, run_id: str) -> str | None:
+    """The slot the journal holds for ``run_id``, or None for a run that never leased one."""
+    fp = fingerprint(SLOT_NODE, "", run_id)
+    return next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+
+
 async def _lease(pool: Slots, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
     """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
-    fp = fingerprint(SLOT_NODE, "", run_id)
-    for entry in await journal.read(run_id):
-        if entry.fingerprint == fp:
-            return pool.reacquire(entry.value, label=run_id)
+    recorded = await recorded_slot(journal, run_id)
+    if recorded is not None:
+        return pool.reacquire(recorded, label=run_id)
     lease = pool.acquire(base, label=run_id)
     try:
-        await journal.append(Entry(run_id, fp, lease.name, time.time()), guard=guard)
+        await journal.append(Entry(run_id, fingerprint(SLOT_NODE, "", run_id), lease.name, time.time()), guard=guard)
     except BaseException:
         lease.release()
         raise
@@ -147,6 +193,7 @@ async def _loop(
     outputs: dict[str, str] = {}
     ran: list[tuple[str, int, bool]] = []
     attempts: dict[str, int] = {}
+    failures: dict[str, int] = {}
     last_failure: dict[str, str] = {}
     feedback, failure_state, failed_node = "", "", ""
     i = 0
@@ -165,7 +212,8 @@ async def _loop(
         else:
             if events:
                 events.write("node", node=node.id, attempt=attempt, state="start")
-            outcome = executors[node.exec](node, replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt))
+            ctx = replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt)
+            outcome = await asyncio.to_thread(executors[node.exec], node, ctx)  # a node takes minutes: the event loop stays free
             if outcome.wait_until is not None:
                 if events:
                     events.write("node", node=node.id, attempt=attempt, state="waiting", until=outcome.wait_until)
@@ -175,11 +223,13 @@ async def _loop(
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
+            last_failure.pop(node.id, None)  # "the same failure twice in a row" ends at a pass
             outputs[node.id] = outcome.output
             feedback = ""
             i += 1
             continue
-        if step.back_to and attempt < step.max_tries:
+        failures[node.id] = failures.get(node.id, 0) + 1  # a retry is spent by a failure, not by a visit another node's retry caused
+        if step.back_to and failures[node.id] < step.max_tries:
             if last_failure.get(node.id) == outcome.output and node.retry and node.retry.stop_if_same:
                 failure_state, failed_node = failure_state or "stuck", failed_node or node.id
             else:
@@ -196,4 +246,9 @@ async def _loop(
 
 def _feedback(node: Node, output: str) -> str:
     mode = node.retry.feedback if node.retry else "none"
-    return "" if mode == "none" else output if mode == "full" else output[-_CAPPED:]
+    if mode == "none":
+        return ""
+    if mode == "full" or len(output) <= _CAPPED:
+        return output
+    cut = f"\n[... {len(output) - _CAPPED} characters cut ...]\n"  # the start names what failed, the end holds the last error
+    return output[:_HEAD] + cut + output[-(_CAPPED - _HEAD) :]
