@@ -209,7 +209,6 @@ def test_a_stream_cut_before_its_result_is_not_ok(tmp_path: Path, monkeypatch: p
 
 
 @pytest.mark.parametrize("subtype", ["error_max_turns", "error_max_budget_usd", "error_during_execution"])
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_result_with_an_error_subtype_is_not_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtype: str) -> None:
     """A result whose subtype says it stopped early is not green whatever ``is_error`` says (only is_error and the exit code are read)."""
     line = json.loads(_result(subtype=subtype))
@@ -307,7 +306,6 @@ def test_a_cut_dependency_output_says_it_was_cut(tmp_path: Path) -> None:
 # -- 6. the failure text --------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_the_reason_a_run_died_is_in_the_failure_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """stderr's reason (``outcome.detail``) survives; today any stdout at all (``summary.text``) wins and the reason is lost."""
     step = json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "reading the repo"}]}})
