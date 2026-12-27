@@ -35,13 +35,14 @@ __all__ = [
     "RunResult",
     "Slots",
     "UnsupportedError",
+    "check_run_id",
     "recorded_slot",
     "run_plan",
 ]
 
 _CAPPED = 4000
 _HEAD = 500
-_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SLOT_NODE = "__slot__"
 START_NODE = "__start__"
 
@@ -128,9 +129,7 @@ async def run_plan(
     ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap. ``events``, ``place`` and ``home`` reach
     every executor through its :class:`Context`.
     """
-    if not _RUN_ID.fullmatch(run_id):
-        message = f"run id {run_id!r}: use letters, digits, '.', '_' and '-' (it names a branch and is put into commands)"
-        raise ValueError(message)
+    check_run_id(run_id)
     for step in plan.steps:
         if step.node.when or step.node.foreach:
             message = f"node {step.node.id}: when/foreach are not run yet"
@@ -146,6 +145,13 @@ async def run_plan(
             return result  # it comes back for its slot at ``wake_at``: what it left stays where it is
         # The run has ended and will not come back for what it left: park it on a branch, so the slot is free for the next run.
         return replace(result, parked=pool.park(lease, run_id, result.state))
+
+
+def check_run_id(run_id: str) -> None:
+    """Refuse a run id that could be read as shell, a path or an option: it names a branch and a file and is put into commands."""
+    if not _RUN_ID.fullmatch(run_id):
+        message = f"run id (run_id) {run_id!r}: use letters, digits, '.', '_' and '-', at most 64, starting with a letter or digit"
+        raise ValueError(message)
 
 
 class RunChangedError(Exception):

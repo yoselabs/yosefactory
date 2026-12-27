@@ -30,7 +30,7 @@ from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes
-from yosefactory.runner import recorded_slot, run_plan
+from yosefactory.runner import check_run_id, recorded_slot, run_plan
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import VerifyError, failure_report, verify
 
@@ -98,6 +98,10 @@ class Verbs:
         ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
+        check_run_id(run_id)  # before anything is named after it: the fence, the journal, the event file
+        if not base or base.startswith("-"):
+            message = f"base {base!r} is not a git revision"
+            raise ValueError(message)
         setup = await asyncio.to_thread(_setup, workflow, repo, base)
         slot = await recorded_slot(setup.journal, run_id)
         if slot is not None and setup.pool.held(slot):
