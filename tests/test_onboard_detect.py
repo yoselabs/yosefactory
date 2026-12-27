@@ -9,7 +9,8 @@ import pytest
 
 from yosefactory.onboard.detect import detect, override
 from yosefactory.onboard.measure import instrument, pick_canaries
-from yosefactory.onboard.model import Command
+from yosefactory.onboard.model import Command, Verdict
+from yosefactory.onboard.report import settings
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -174,3 +175,12 @@ def test_recipes_with_default_parameters_and_makefile_lines_with_two_targets_are
     assert make.test is not None
     assert make.test.argv == ("make", "test")
     assert make.install == ()
+
+
+def test_the_proposed_settings_name_the_install_command_the_factorys_install_step_reads(tmp_path: Path) -> None:
+    locked = detect(_repo(tmp_path / "a", {"pyproject.toml": "", "uv.lock": ""}), which=_everything)
+    assert '[run]\ninstall = ["uv", "sync"]' in settings(locked, Verdict("ready", ()), commit="abc")
+    loose = detect(_repo(tmp_path / "b", {"requirements.txt": ""}), which=_everything)
+    one = 'install = ["bash", "-c", "uv venv .venv && uv pip install --python .venv pytest -r requirements.txt"]'
+    assert one in settings(loose, Verdict("ready", ()), commit="abc")  # two steps become the one command the setting holds
+    assert "[run]" not in settings(detect(_repo(tmp_path / "c", {"pom.xml": ""}), which=_everything), Verdict("ready", ()), commit="abc")

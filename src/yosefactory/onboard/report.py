@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import platform
+import shlex
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -33,6 +34,9 @@ def _toml_list(argv: tuple[str, ...]) -> str:
 def settings(found: Detection, verdict: Verdict, *, commit: str) -> str:
     """The proposed ``yose.toml``: a proposal until a person commits it."""
     timeout = max(120, int(verdict.seconds * 3)) if verdict.seconds else 900
+    steps = [c.argv for c in found.install]
+    install = steps[0] if len(steps) == 1 else ("bash", "-c", " && ".join(shlex.join(argv) for argv in steps))
+    run = ["", "[run]", f"install = {_toml_list(install)}  # the factory's install step reads this one command"] if steps else []
     lines = [
         f"# Proposed by `yose onboard` at commit {commit[:12] or 'unknown'} on {machine()}. A proposal: review it, then commit it.",
         "[repo]",
@@ -42,6 +46,7 @@ def settings(found: Detection, verdict: Verdict, *, commit: str) -> str:
         f"test = {_toml_list(found.test.argv) if found.test else '[]'}",
         f"timeout_s = {timeout}  # three times the slowest measured run, at least 120",
         f"slots = {1 if 'unity' in found.kinds else 2}",
+        *run,
         "",
         "[baseline]",
         "# Known failures are per machine and live in .yose/onboard/baseline.json, not here.",
