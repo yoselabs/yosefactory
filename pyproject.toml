@@ -54,11 +54,11 @@ any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "package
 any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
 verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
-any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-json-doc", tag = "any-json-doc-v0.4.0" }
+any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-json-doc", rev = "cb9429f836fff35caf066c92f8b29e41f8f72b59" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
-factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/factory-ui", tag = "factory-ui-v0.1.0" }
-any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-repo-detect", tag = "any-repo-detect-v0.1.0" }
-any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-test-results", tag = "any-test-results-v0.1.0" }
+factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/factory-ui", rev = "cb9429f836fff35caf066c92f8b29e41f8f72b59" }
+any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-repo-detect", rev = "cb9429f836fff35caf066c92f8b29e41f8f72b59" }
+any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-test-results", rev = "cb9429f836fff35caf066c92f8b29e41f8f72b59" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
 stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/stream-proc", tag = "any-workflow-v0.1.0" }
 sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "any-workflow-v0.1.0" }
@@ -74,6 +74,7 @@ build-backend = "hatchling.build"
 packages = ["src/yosefactory"]
 
 [tool.uv]
+override-dependencies = ["atomic-io @ git+https://github.com/yoselabs/shelf@cb9429f836fff35caf066c92f8b29e41f8f72b59#subdirectory=packages/atomic-io", "content-digest @ git+https://github.com/yoselabs/shelf@cb9429f836fff35caf066c92f8b29e41f8f72b59#subdirectory=packages/content-digest", "process-lock @ git+https://github.com/yoselabs/shelf@cb9429f836fff35caf066c92f8b29e41f8f72b59#subdirectory=packages/process-lock", "stream-proc @ git+https://github.com/yoselabs/shelf@cb9429f836fff35caf066c92f8b29e41f8f72b59#subdirectory=packages/stream-proc"]
 required-version = ">=0.13.0"
 
 [tool.ruff]

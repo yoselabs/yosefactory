@@ -12,6 +12,14 @@ resolution-markers = [
     "python_full_version < '3.14' and sys_platform != 'win32'",
 ]
 
+[manifest]
+overrides = [
+    { name = "atomic-io", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59" },
+    { name = "content-digest", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59" },
+    { name = "process-lock", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59" },
+    { name = "stream-proc", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fstream-proc&tag=any-workflow-v0.1.0" },
+]
+
 [[package]]
 name = "a2effect"
 version = "0.6.0"
@@ -258,6 +266,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "any-json-doc"
+version = "0.4.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-json-doc&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59#cb9429f836fff35caf066c92f8b29e41f8f72b59" }
+dependencies = [
+    { name = "atomic-io" },
+    { name = "content-digest" },
+    { name = "process-lock" },
+]
+
+[[package]]
 name = "any-lease"
 version = "0.6.0"
 source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
@@ -279,6 +297,16 @@ dependencies = [
 name = "any-printable"
 version = "0.2.0"
 source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-printable&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
+
+[[package]]
+name = "any-repo-detect"
+version = "0.1.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-repo-detect&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59#cb9429f836fff35caf066c92f8b29e41f8f72b59" }
+
+[[package]]
+name = "any-test-results"
+version = "0.1.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-test-results&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59#cb9429f836fff35caf066c92f8b29e41f8f72b59" }
 
 [[package]]
 name = "any-workflow"
@@ -325,7 +353,7 @@ source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fasyn
 [[package]]
 name = "atomic-io"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fatomic-io&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59#cb9429f836fff35caf066c92f8b29e41f8f72b59" }
 
 [[package]]
 name = "attrs"
@@ -721,7 +749,7 @@ wheels = [
 [[package]]
 name = "content-digest"
 version = "0.4.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fcontent-digest&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59#cb9429f836fff35caf066c92f8b29e41f8f72b59" }
 
 [[package]]
 name = "contourpy"
@@ -1139,6 +1167,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/bf/89/780e11f9588d9e712
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ab/84/02fc1827e8cdded4aa65baef11296a9bbe595c474f0d6d758af082d849fd/execnet-2.1.2-py3-none-any.whl", hash = "sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec", size = 40708, upload-time = "2025-11-12T09:56:36.333Z" },
 ]
+
+[[package]]
+name = "factory-ui"
+version = "0.1.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Ffactory-ui&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59#cb9429f836fff35caf066c92f8b29e41f8f72b59" }
 
 [[package]]
 name = "fastapi"
@@ -2924,7 +2957,7 @@ wheels = [
 [[package]]
 name = "process-lock"
 version = "0.7.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fprocess-lock&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59#cb9429f836fff35caf066c92f8b29e41f8f72b59" }
 dependencies = [
     { name = "stream-proc" },
 ]
@@ -4631,10 +4664,14 @@ source = { editable = "." }
 dependencies = [
     { name = "any-agent" },
     { name = "any-fence" },
+    { name = "any-json-doc" },
     { name = "any-lease" },
     { name = "any-pipeline" },
+    { name = "any-repo-detect" },
+    { name = "any-test-results" },
     { name = "any-workflow" },
     { name = "child-env" },
+    { name = "factory-ui" },
     { name = "git-porcelain" },
     { name = "sqlite-journal" },
     { name = "stream-proc" },
@@ -4654,6 +4691,7 @@ dev = [
     { name = "gate-runner" },
     { name = "gate-runner-python" },
     { name = "import-linter" },
+    { name = "jsonschema" },
     { name = "pip-audit" },
     { name = "pyrefly" },
     { name = "pytest" },
@@ -4669,10 +4707,14 @@ dev = [
 requires-dist = [
     { name = "any-agent", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-agent&tag=any-workflow-v0.1.0" },
     { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-fence&tag=any-workflow-v0.1.0" },
+    { name = "any-json-doc", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-json-doc&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59" },
     { name = "any-lease", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-lease&tag=any-workflow-v0.1.0" },
     { name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-pipeline&tag=any-workflow-v0.1.0" },
+    { name = "any-repo-detect", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-repo-detect&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59" },
+    { name = "any-test-results", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-test-results&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59" },
     { name = "any-workflow", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-workflow&tag=any-workflow-v0.1.0" },
     { name = "child-env", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fchild-env&tag=any-workflow-v0.1.0" },
+    { name = "factory-ui", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Ffactory-ui&rev=cb9429f836fff35caf066c92f8b29e41f8f72b59" },
     { name = "git-porcelain", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgit-porcelain&tag=any-workflow-v0.1.0" },
     { name = "mlflow", marker = "extra == 'mlflow'", specifier = ">=3.4,<4" },
     { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=any-workflow-v0.1.0" },
@@ -4689,6 +4731,7 @@ dev = [
     { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner&tag=any-workflow-v0.1.0" },
     { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgate-runner-python&tag=any-workflow-v0.1.0" },
     { name = "import-linter", specifier = ">=2.15,<3" },
+    { name = "jsonschema", specifier = ">=4,<5" },
     { name = "pip-audit", specifier = ">=2.10.1" },
     { name = "pyrefly", specifier = "==1.5.2" },
     { name = "pytest", specifier = ">=9.2.0" },
