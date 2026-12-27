@@ -1,18 +1,19 @@
-import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
 import { board, type Board } from "@yose/board";
 import "@yose/board/src/board.css";
-import { project, type RunCard, type RunStatus } from "@yose/contract";
-import { status } from "@yose/status";
-import "@yose/status/src/status.css";
-import { transcript, type Transcript } from "@yose/transcript";
-import "@yose/transcript/src/transcript.css";
-import { useEffect, useRef, useState } from "react";
+import { project, type RunCard, type Ticket } from "@yose/contract";
 import { cost } from "@yose/cost";
 import "@yose/cost/src/cost.css";
 import { hold } from "@yose/hold";
 import "@yose/hold/src/hold.css";
-import { cards, costs, demoEvents, journal, questions } from "./fixture";
+import { status } from "@yose/status";
+import "@yose/status/src/status.css";
+import { ticket } from "@yose/ticket";
+import "@yose/ticket/src/ticket.css";
+import { transcript, type Transcript } from "@yose/transcript";
+import "@yose/transcript/src/transcript.css";
+import { useEffect, useRef, useState } from "react";
+import { baseStatus, cards, costs, demoEvents, journal, questions, ticketFor } from "./fixture";
 
 const LANES = [
   { id: "ready", title: "Ready", color: "#7f8799" },
@@ -31,39 +32,25 @@ const SWIM: Record<string, { id: string; title: string; note?: string }[]> = {
   sandboxes: [{ id: "sandboxes", title: "New sandbox per task", note: "cold start each" }],
 };
 
-const START = Date.now() / 1000;
-const baseStatus = (): RunStatus => ({
-  harness: "claude-code", model: "sonnet-5.5", license: "work login", startedAt: START - 600, lastEventAt: START,
-  turns: { last: 4, median: 6 }, tokens: { input: 18_000, output: 6_400, cacheRead: 410_000, cacheCreate: 52_000 },
-  commands: { total: 14, failed: 2 }, costUsd: 0.42, sessionCostUsd: 3.18, compactions: 1,
-  context: { used: 118_000, max: 200_000 }, quota: { label: "work login", remaining: 61, total: 100, resetsAt: START + 5400 },
-});
-
-function Cubes() {
-  const kb = useRef<HTMLDivElement>(null);
+/** The right-hand side for one ticket: Work (what are we doing) first, Execution (what is the agent doing) second. */
+function TicketView({ card, tab, onTab }: { card: RunCard; tab: string; onTab: (t: string) => void }) {
+  const work = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const tr = useRef<HTMLDivElement>(null);
   const t = useRef<Transcript | null>(null);
-  const b = useRef<Board | null>(null);
-  const [selected, setSelected] = useState<RunCard | null>(null);
   const [paused, setPaused] = useState(false);
-  const [mode, setMode] = useState("slots");
   const silent = useRef(false);
+  const view = useRef<{ update(t: Ticket): void } | null>(null);
 
   useEffect(() => {
-    b.current = board(kb.current!, {
-      lanes: [...LANES],
-      cards: cards.map((c, i) => ({ ...c, swim: mode === "slots" ? (c.slot ?? (i % 3 === 0 ? "slot-3" : undefined)) : "sandboxes" })),
-      swimlanes: SWIM[mode],
-      onMove: (c, from, to) => t.current?.push({ type: "system", text: `${c.id}: ${from} -> ${to}` }),
-      onSelect: setSelected,
-    });
-  }, [mode]);
+    view.current = ticket(work.current!, ticketFor(card));
+  }, [card]);
 
   useEffect(() => {
     const tx = transcript(tr.current!, { focus: true });
     t.current = tx;
-    let st = baseStatus();
+    const start = Date.now() / 1000;
+    let st = baseStatus(start);
     // demo thresholds are short so "quiet" and "maybe stuck" can be seen in seconds
     const sb = status(bar.current!, st, { quietAfter: 6, stuckAfter: 15 });
     const events = [...project(journal), ...demoEvents];
@@ -74,14 +61,52 @@ function Cubes() {
       tx.push(e);
       const now = Date.now() / 1000;
       st = { ...st, lastEventAt: now };
-      if (e.type === "tool") st = { ...st, running: { text: e.text, startedAt: now }, commands: { ...st.commands, total: st.commands.total + 1 } };
+      if (e.type === "tool" && e.ok === undefined) st = { ...st, running: { text: e.text, startedAt: now }, commands: { ...st.commands, total: st.commands.total + 1 } };
+      if (e.type === "tool" && e.ok !== undefined) st = { ...st, running: undefined };
       if (e.type === "error") st = { ...st, commands: { ...st.commands, failed: st.commands.failed + 1 } };
       st = { ...st, tokens: { ...st.tokens, output: (st.tokens.output ?? 0) + 120, cacheRead: (st.tokens.cacheRead ?? 0) + 4000 }, context: { ...st.context, used: (st.context.used ?? 0) + 900 } };
       sb.update(st);
-    }, 700);
+    }, 900);
     const tick = setInterval(() => sb.tick(Date.now() / 1000), 1000);
     return () => { clearInterval(feed); clearInterval(tick); tx.clear(); };
   }, []);
+
+  return (
+    <Tabs.Root className="tabs inner" value={tab} onValueChange={(v) => onTab(String(v))}>
+      <Tabs.List className="tablist">
+        <Tabs.Tab className="tab" value="work">Work</Tabs.Tab>
+        <Tabs.Tab className="tab" value="exec">Execution</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel className="panel" value="work" keepMounted><div ref={work} /></Tabs.Panel>
+      <Tabs.Panel className="panel" value="exec" keepMounted>
+        <div ref={bar} />
+        <div ref={tr} />
+        <div className="bar">
+          <button className="btn" onClick={() => { const p = !paused; t.current?.pause(p); setPaused(p); }}>{paused ? "resume" : "pause"}</button>
+          <button className="btn" onClick={() => t.current?.filter("no-res")}>hide output</button>
+          <button className="btn" onClick={() => t.current?.filter("all")}>show output</button>
+          <button className="btn" onClick={() => { silent.current = !silent.current; }}>simulate silence</button>
+        </div>
+      </Tabs.Panel>
+    </Tabs.Root>
+  );
+}
+
+function Cubes() {
+  const kb = useRef<HTMLDivElement>(null);
+  const b = useRef<Board | null>(null);
+  const [selected, setSelected] = useState<RunCard>(cards[0]);
+  const [tab, setTab] = useState("work");
+  const [mode, setMode] = useState("slots");
+
+  useEffect(() => {
+    b.current = board(kb.current!, {
+      lanes: [...LANES],
+      cards: cards.map((c, i) => ({ ...c, swim: mode === "slots" ? (c.slot ?? (i % 3 === 0 ? "slot-3" : undefined)) : "sandboxes" })),
+      swimlanes: SWIM[mode],
+      onSelect: (c) => { setSelected(c); setTab("work"); },
+    });
+  }, [mode]);
 
   return (
     <div className="split">
@@ -96,29 +121,9 @@ function Cubes() {
         <div ref={kb} />
       </section>
       <section className="box">
-        <h2>Agent · T-101</h2>
-        <div ref={bar} />
-        <div ref={tr} />
-        <div className="bar">
-          <button className="btn" onClick={() => { const p = !paused; t.current?.pause(p); setPaused(p); }}>{paused ? "resume" : "pause"}</button>
-          <button className="btn" onClick={() => t.current?.filter("no-res")}>hide output</button>
-          <button className="btn" onClick={() => t.current?.filter("all")}>show output</button>
-          <button className="btn" onClick={() => { silent.current = !silent.current; }}>simulate silence</button>
-        </div>
+        <h2>{selected.id} · {selected.title}</h2>
+        <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} />
       </section>
-      <Dialog.Root open={selected !== null} onOpenChange={(o) => !o && setSelected(null)}>
-        <Dialog.Portal>
-          <Dialog.Backdrop className="backdrop" />
-          <Dialog.Popup className="dialog">
-            <Dialog.Title>{selected?.title}</Dialog.Title>
-            <p>
-              {selected?.id} · lane {selected?.lane} ·{" "}
-              {selected?.cost == null ? "cost unknown" : `$${selected.cost.toFixed(2)}`}
-            </p>
-            <Dialog.Close className="btn">Close</Dialog.Close>
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
     </div>
   );
 }

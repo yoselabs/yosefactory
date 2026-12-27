@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import type { RunStatus } from "@yose/contract";
 import { expect, test } from "vitest";
-import { fmtCount, fmtDuration, status } from "./index";
+import { doing, fmtCount, fmtDuration, status } from "./index";
 
 const s: RunStatus = {
   harness: "claude-code", model: "opus", license: "work", startedAt: 0, lastEventAt: 100,
   running: { text: "pytest", startedAt: 90 },
   turns: { last: 4, median: 6 }, tokens: { input: 1000, output: 500, cacheRead: 8000, cacheCreate: 1000 },
-  commands: { total: 10, failed: 4 }, costUsd: 1.234, compactions: 3, context: { used: 180_000, max: 200_000 },
+  commands: { total: 10, failed: 4, failures: [{ text: "pytest -x", at: 50, exit: 1 }, { text: "just check", at: 80, exit: 2, note: "arch skipped" }] },
+  costUsd: 1.234, compactions: 3, context: { used: 180_000, max: 200_000 },
   quota: { label: "work", remaining: 5, total: 100 },
 };
 
@@ -18,37 +19,49 @@ test("formats", () => {
   expect(fmtCount(null)).toBe("?");
 });
 
-test("shows health, running command, failures, cache ratio, context share and quota with exact numbers in tooltips", () => {
-  const el = document.createElement("div");
-  const bar = status(el, s, { compact: false });
-  bar.tick(110);
-  expect(el.dataset.health).toBe("working");
-  expect(el.textContent).toContain("running pytest · 20s");
-  expect(el.textContent).toContain("❌ 4/10");
-  expect(el.querySelector('[data-tone="bad"]')).not.toBeNull();
-  expect(el.textContent).toContain("cached 80%");
-  expect(el.querySelector<HTMLElement>(".ys-meter")!.title).toBe("context window: 180000 of 200000 tokens");
-  expect(el.textContent).toContain("work 5%");
-  bar.tick(500);
-  expect(el.dataset.health).toBe("stuck");
-  expect(el.textContent).toContain("maybe stuck");
+test("one sentence says what it is doing now", () => {
+  expect(doing(s, 110, "working")).toBe("Running pytest for 20s");
+  expect(doing({ ...s, running: undefined }, 110, "working")).toBe("Waiting for the model for 10s");
+  expect(doing(s, 110, "blocked")).toBe("Waiting for your answer");
 });
 
-test("unknown numbers show ? and never 0", () => {
-  const el = document.createElement("div");
-  status(el, { ...s, costUsd: null,  tokens: { input: null, output: null, cacheRead: null, cacheCreate: null }, context: { used: null, max: null }, quota: undefined }, { compact: false }).tick(110);
-  expect(el.textContent).toContain("$?");
-  expect(el.textContent).toContain("? in · ? out · cached ?");
-  expect(el.textContent).toContain("ctx ?");
-});
-
-test("compact by default: essentials only, details on click", () => {
+test("health, sentence and context are visible; the rest is behind the problems button and 'all numbers'", () => {
   const el = document.createElement("div");
   const bar = status(el, s);
   bar.tick(110);
-  expect(el.textContent).toContain("❌ 4/10");
-  expect(el.textContent).toContain("ctx 90%");
-  expect(el.textContent).not.toContain("cached");
+  expect(el.dataset.health).toBe("working");
+  expect(el.querySelector(".ys-now")!.textContent).toBe("Running pytest for 20s");
+  expect(el.textContent).toContain("Context");
+  expect(el.querySelector<HTMLElement>(".ys-meter")!.title).toBe("context window: 180000 of 200000 tokens");
+  expect(el.textContent).not.toContain("cache"); // numbers wait for 'all numbers'
+  expect(el.querySelector(".ys-problems")).toBeNull();
+  const warn = el.querySelector<HTMLButtonElement>(".ys-warn")!;
+  expect(warn.textContent).toBe("⚠ 4 problems"); // failed commands, context, compactions, quota
+  warn.click();
+  expect(el.querySelector(".ys-problems")!.textContent).toContain("4 of 10 commands failed");
+  expect(el.querySelector(".ys-problems")!.textContent).toContain("just check (exit 2) · arch skipped");
   el.querySelector<HTMLButtonElement>(".ys-more")!.click();
-  expect(el.textContent).toContain("cached 80%");
+  expect(el.textContent).toContain("80% of input");
+  expect(el.textContent).toContain("Left on work");
+});
+
+test("silence turns it quiet, then maybe stuck, and says so as a problem", () => {
+  const el = document.createElement("div");
+  const bar = status(el, { ...s, running: undefined });
+  bar.tick(140);
+  expect(el.dataset.health).toBe("quiet");
+  bar.tick(300);
+  expect(el.dataset.health).toBe("stuck");
+  expect(el.textContent).toContain("Maybe stuck");
+  el.querySelector<HTMLButtonElement>(".ys-warn")!.click();
+  expect(el.querySelector(".ys-problems")!.textContent).toContain("No activity for a long time");
+});
+
+test("a calm run shows no problems; unknown numbers read ? and never 0", () => {
+  const el = document.createElement("div");
+  status(el, { ...s, commands: { total: 10, failed: 0 }, compactions: 0, quota: undefined, costUsd: null, tokens: { input: null, output: null, cacheRead: null, cacheCreate: null }, context: { used: null, max: null } }).tick(105);
+  expect(el.querySelector<HTMLButtonElement>(".ys-warn")!.disabled).toBe(true);
+  expect(el.textContent).toContain("$? spent");
+  expect(el.textContent).toContain("Context");
+  expect(el.textContent).toContain("?");
 });

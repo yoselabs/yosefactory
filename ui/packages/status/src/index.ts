@@ -1,11 +1,11 @@
-import { cacheRatio, contextShare, failureRate, health, type Health, type RunStatus } from "@yose/contract";
+import { cacheRatio, contextShare, health, problems, type Health, type Problem, type RunStatus } from "@yose/contract";
 
 export interface StatusBar {
   update(s: RunStatus): void;
   /** Re-render time-dependent parts (silence, elapsed, running time). Call once a second. */
   tick(now: number): void;
 }
-export interface StatusOptions { done?: () => boolean; blocked?: () => boolean; quietAfter?: number; stuckAfter?: number; /** start with only the essentials (default true); a ▾ button opens every chip */ compact?: boolean }
+export interface StatusOptions { done?: () => boolean; blocked?: () => boolean; quietAfter?: number; stuckAfter?: number }
 
 export function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -22,104 +22,133 @@ export function fmtCount(n: number | null): string {
 const pct = (x: number | null) => (x === null ? "?" : `${Math.round(x * 100)}%`);
 const usd = (x: number | null | undefined) => (x === null || x === undefined ? "$?" : `$${x.toFixed(2)}`);
 
-const LABEL: Record<Health, string> = { working: "working", quiet: "quiet", stuck: "maybe stuck", blocked: "waiting for you", done: "done" };
+const LABEL: Record<Health, string> = { working: "Working", quiet: "Quiet", stuck: "Maybe stuck", blocked: "Waiting for you", done: "Done" };
+
+/** One plain sentence for what the agent is doing right now. */
+export function doing(s: RunStatus, now: number, h: Health): string {
+  if (h === "done") return `Finished after ${fmtDuration(s.lastEventAt - s.startedAt)}`;
+  if (h === "blocked") return "Waiting for your answer";
+  if (s.running) return `Running ${s.running.text} for ${fmtDuration(now - s.running.startedAt)}`;
+  return `Waiting for the model for ${fmtDuration(now - s.lastEventAt)}`;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
 
 /**
- * The header of one agent: is it alive, what is it doing right now, how long has it run, what has it cost, how full is
- * its context, how much is left of THIS license. Numbers sit in chips with the exact figures in their tooltip.
+ * The header of one agent, in three layers so nothing shouts until it matters:
+ *   1. a sentence: how it is (a heartbeat dot and a word) and what it is doing right now, plus a problems button;
+ *   2. a quiet line: who runs it, how full its context is, what it cost;
+ *   3. on request, a plain two-column list of every number (tokens, cache, speed, compactions, quota).
+ * The problems button shows only a count; clicking it lists each problem in a sentence with the commands behind it.
+ * Exact figures sit in tooltips. Unknown numbers read `?`, never 0.
  */
-export function status(el: HTMLElement, initial: RunStatus, opts: StatusOptions = {}): StatusBar {
+export function status(root: HTMLElement, initial: RunStatus, opts: StatusOptions = {}): StatusBar {
   let s = initial;
   let now = Date.now() / 1000;
-  let compact = opts.compact ?? true;
-  el.classList.add("ys");
+  let details = false;
+  let showProblems = false;
+  root.classList.add("ys");
 
-  function chip(text: string, title?: string, tone?: "warn" | "bad"): HTMLElement {
-    const c = document.createElement("span");
-    c.className = "ys-chip";
-    c.textContent = text;
-    if (title) c.title = title;
-    if (tone) c.dataset.tone = tone;
-    return c;
-  }
   function meter(label: string, value: number | null, title: string, invert = false): HTMLElement {
-    const m = document.createElement("span");
-    m.className = "ys-meter";
+    const m = el("span", "ys-meter");
     m.title = title;
-    const l = document.createElement("span");
-    l.textContent = `${label} ${pct(value)}`;
-    const bar = document.createElement("i");
-    const fill = document.createElement("b");
+    const bar = el("i");
+    const fill = el("b");
     fill.style.width = `${Math.min(100, Math.round((value ?? 0) * 100))}%`;
     bar.append(fill);
-    // context: filling up is bad; quota: running out is bad
     const bad = value !== null && (invert ? value < 0.1 : value > 0.9);
     const warn = value !== null && (invert ? value < 0.25 : value > 0.75);
     if (bad) m.dataset.tone = "bad";
     else if (warn) m.dataset.tone = "warn";
-    m.append(l, bar);
+    m.append(`${label} `, bar, ` ${pct(value)}`);
     return m;
+  }
+
+  function problemPanel(ps: Problem[]): HTMLElement {
+    const panel = el("div", "ys-problems");
+    for (const p of ps) {
+      const item = el("div", "ys-problem");
+      item.dataset.severity = p.severity;
+      item.append(el("strong", undefined, p.title), el("div", "ys-mut", p.detail));
+      if (p.items?.length) {
+        const ul = el("ul");
+        for (const t of p.items) ul.append(el("li", undefined, t));
+        item.append(ul);
+      }
+      panel.append(item);
+    }
+    return panel;
   }
 
   function render(): void {
     const h = health(s, now, { done: opts.done?.(), blocked: opts.blocked?.(), quietAfter: opts.quietAfter, stuckAfter: opts.stuckAfter });
-    el.dataset.health = h;
-    const top = document.createElement("div");
-    top.className = "ys-top";
-    const dot = document.createElement("span");
-    dot.className = "ys-dot";
-    dot.setAttribute("aria-hidden", "true");
-    const word = document.createElement("strong");
-    word.textContent = LABEL[h];
-    const since = document.createElement("span");
-    since.className = "ys-mut";
-    since.textContent = h === "done" ? `ran ${fmtDuration(s.lastEventAt - s.startedAt)}` : `last activity ${fmtDuration(now - s.lastEventAt)} ago`;
-    top.append(dot, word, since);
-    if (s.running) {
-      const r = document.createElement("span");
-      r.className = "ys-run";
-      r.textContent = `running ${s.running.text} · ${fmtDuration(now - s.running.startedAt)}`;
-      top.append(r);
-    }
-    if (compact) {
-      // the essentials stay visible: failures (only when there are some), context fill, cost
-      const f = failureRate(s.commands);
-      if (s.commands.failed > 0) top.append(chip(`❌ ${s.commands.failed}/${s.commands.total}`, `failed commands: ${s.commands.failed} of ${s.commands.total} (${pct(f)})`, f !== null && f > 0.3 ? "bad" : f !== null && f > 0.15 ? "warn" : undefined));
-      top.append(meter("ctx", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`), chip(`💲 ${usd(s.costUsd)}`, "this run"));
-    }
-    const who = chip(`${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`, "harness, model, license");
-    who.classList.add("ys-who");
-    top.append(who);
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "ys-more";
-    more.textContent = compact ? "details ▾" : "details ▴";
-    more.setAttribute("aria-expanded", String(!compact));
-    more.onclick = () => { compact = !compact; render(); };
-    top.append(more);
-    if (compact) { el.replaceChildren(top); return; }
+    root.dataset.health = h;
+    const ps = problems(s, now, h);
 
-    const row = document.createElement("div");
-    row.className = "ys-row";
-    const fr = failureRate(s.commands);
-    const cr = cacheRatio(s.tokens);
-    const t = s.tokens;
-    row.append(
-      chip(`⏱ ${fmtDuration(now - s.startedAt)}`, "time since the run started"),
-      chip(`🧠 ${s.turns.last === null ? "?" : fmtDuration(s.turns.last)} / median ${s.turns.median === null ? "?" : fmtDuration(s.turns.median)}`, "model response time: last and median"),
-      chip(`❌ ${s.commands.failed}/${s.commands.total}`, `failed commands: ${s.commands.failed} of ${s.commands.total} (${pct(fr)})`, fr !== null && fr > 0.3 ? "bad" : fr !== null && fr > 0.15 ? "warn" : undefined),
-      chip(`🔤 ${fmtCount(t.input)} in · ${fmtCount(t.output)} out · cached ${pct(cr)}`, `input ${t.input ?? "?"}, output ${t.output ?? "?"}, cache read ${t.cacheRead ?? "?"}, cache write ${t.cacheCreate ?? "?"}`),
-      chip(`💲 ${usd(s.costUsd)}${s.sessionCostUsd !== undefined ? ` · session ${usd(s.sessionCostUsd)}` : ""}`, "this run · whole session"),
-      chip(`🗜 ${s.compactions}`, "context compactions so far", s.compactions >= 3 ? "warn" : undefined),
-      meter("ctx", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`),
-    );
-    if (s.quota) {
-      const q = s.quota;
-      const left = q.remaining !== null && q.total ? q.remaining / q.total : null;
-      const reset = q.resetsAt ? `, resets in ${fmtDuration(q.resetsAt - now)}` : "";
-      row.append(meter(q.label, left, `${q.remaining ?? "?"} of ${q.total ?? "?"} left${reset}`, true));
+    // 1. the sentence
+    const top = el("div", "ys-top");
+    top.append(el("span", "ys-dot"), el("strong", undefined, LABEL[h]), el("span", "ys-now", doing(s, now, h)));
+    const warn = el("button", "ys-warn");
+    warn.type = "button";
+    if (ps.length) {
+      warn.dataset.severity = ps.some((p) => p.severity === "bad") ? "bad" : "warn";
+      warn.textContent = `⚠ ${ps.length} ${ps.length === 1 ? "problem" : "problems"}`;
+      warn.setAttribute("aria-expanded", String(showProblems));
+      warn.onclick = () => { showProblems = !showProblems; render(); };
+    } else {
+      warn.textContent = "✓ no problems";
+      warn.disabled = true;
     }
-    el.replaceChildren(top, row);
+    top.append(warn);
+
+    // 2. the quiet line
+    const meta = el("div", "ys-meta");
+    meta.append(
+      el("span", undefined, `${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`),
+      meter("Context", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`),
+      el("span", undefined, `${usd(s.costUsd)} spent`),
+      el("span", undefined, `running ${fmtDuration(now - s.startedAt)}`),
+    );
+    const more = el("button", "ys-more", details ? "less ▴" : "all numbers ▾");
+    more.type = "button";
+    more.setAttribute("aria-expanded", String(details));
+    more.onclick = () => { details = !details; render(); };
+    meta.append(more);
+
+    const parts: HTMLElement[] = [top, meta];
+    if (showProblems && ps.length) parts.push(problemPanel(ps));
+
+    // 3. every number, plain
+    if (details) {
+      const t = s.tokens;
+      const rows: [string, string, string?][] = [
+        ["Model speed", `${s.turns.last === null ? "?" : fmtDuration(s.turns.last)} last, ${s.turns.median === null ? "?" : fmtDuration(s.turns.median)} typical`, "how long the model takes to answer"],
+        ["Tokens", `${fmtCount(t.input)} in, ${fmtCount(t.output)} out`, `input ${t.input ?? "?"}, output ${t.output ?? "?"}`],
+        ["Cached", `${pct(cacheRatio(t))} of input`, `cache read ${t.cacheRead ?? "?"}, cache write ${t.cacheCreate ?? "?"}`],
+        ["Commands", `${s.commands.total} run, ${s.commands.failed} failed`],
+        ["Compactions", String(s.compactions)],
+        ["Cost", `${usd(s.costUsd)} this run${s.sessionCostUsd !== undefined ? `, ${usd(s.sessionCostUsd)} whole session` : ""}`],
+      ];
+      if (s.quota) {
+        const q = s.quota;
+        const left = q.remaining !== null && q.total ? q.remaining / q.total : null;
+        rows.push([`Left on ${q.label}`, pct(left), `${q.remaining ?? "?"} of ${q.total ?? "?"}${q.resetsAt ? `, resets in ${fmtDuration(q.resetsAt - now)}` : ""}`]);
+      }
+      const dl = el("dl", "ys-grid");
+      for (const [k, v, title] of rows) {
+        const dt = el("dt", undefined, k);
+        const dd = el("dd", undefined, v);
+        if (title) dd.title = title;
+        dl.append(dt, dd);
+      }
+      parts.push(dl);
+    }
+    root.replaceChildren(...parts);
   }
 
   render();

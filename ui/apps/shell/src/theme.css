@@ -20,3 +20,8 @@ header{padding:10px 14px;border-bottom:1px solid var(--yose-line);font-weight:60
 .single{margin:12px;flex:1}
 .box>h2{display:flex;justify-content:space-between;align-items:center}
 .box>.ys{border-bottom:1px solid var(--yose-line)}
+.tabs.inner{height:auto;flex:1;min-height:0}
+.tabs.inner .tablist{padding-top:2px}
+.panel[hidden]{display:none}
+.panel{overflow:auto}
+.panel>.yt{flex:1 0 220px}

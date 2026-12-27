@@ -43,6 +43,9 @@ export interface TranscriptEvent {
   /** On a `tool` event: how it ended and how long it took. Absent while it is still running. */
   ok?: boolean;
   ms?: number;
+  /** On a finished `tool`: tokens the model spent on it, so a heavy call can explain itself. */
+  tokens?: number;
+  exit?: number;
 }
 
 /** The runner's journal Entry as any-pipeline stores it: stage is the node id (SLOT_NODE for the lease), at is a unix time. */
@@ -85,6 +88,59 @@ export function totalSpent(rows: CostRow[]): { known: number; unknown: number } 
   return { known, unknown };
 }
 
+export interface Problem { id: string; severity: "warn" | "bad"; title: string; detail: string; items?: string[] }
+
+/**
+ * Everything worth a human look, as plain sentences, worst first. The header shows only a count; the list opens on
+ * click. One failed command among many is not a problem: it needs a rate above 15% or three failures.
+ */
+export function problems(s: RunStatus, now: number, h: Health): Problem[] {
+  const out: Problem[] = [];
+  const f = s.commands.failed;
+  const rate = failureRate(s.commands);
+  if (f > 0 && rate !== null && (rate > 0.15 || f >= 3)) {
+    out.push({
+      id: "failed-commands",
+      severity: rate > 0.3 ? "bad" : "warn",
+      title: `${f} of ${s.commands.total} commands failed`,
+      detail: "A command that exits with an error. Some failures are normal while testing; many in a row mean the agent is guessing.",
+      items: s.commands.failures?.map((c) => `${c.text}${c.exit !== undefined ? ` (exit ${c.exit})` : ""}${c.note ? ` · ${c.note}` : ""}`),
+    });
+  }
+  if (h === "stuck") {
+    out.push({ id: "stuck", severity: "bad", title: "No activity for a long time", detail: `Nothing for ${Math.round(now - s.lastEventAt)} s${s.running ? ` while running ${s.running.text}` : ""}. It may be waiting on something that never finishes.` });
+  }
+  const ctx = contextShare(s.context);
+  if (ctx !== null && ctx > 0.75) {
+    out.push({ id: "context", severity: ctx > 0.9 ? "bad" : "warn", title: `Context ${Math.round(ctx * 100)}% full`, detail: `${s.context.used} of ${s.context.max} tokens. Near the limit the harness compacts the conversation and the agent forgets detail.` });
+  }
+  if (s.compactions >= 3) out.push({ id: "compactions", severity: "warn", title: `${s.compactions} compactions`, detail: "Many compactions mean a long session; consider a fresh start with a handoff." });
+  if (s.quota && s.quota.remaining !== null && s.quota.total) {
+    const left = s.quota.remaining / s.quota.total;
+    if (left < 0.25) out.push({ id: "quota", severity: left < 0.1 ? "bad" : "warn", title: `${s.quota.label}: ${Math.round(left * 100)}% left`, detail: "Capacity left on the license this agent runs under." });
+  }
+  if (s.budgetUsd !== undefined && s.costUsd !== null && s.costUsd >= s.budgetUsd * 0.8) {
+    out.push({ id: "budget", severity: s.costUsd >= s.budgetUsd ? "bad" : "warn", title: `Spent $${s.costUsd.toFixed(2)} of $${s.budgetUsd.toFixed(2)}`, detail: "Run budget." });
+  }
+  return out.sort((a, b) => Number(b.severity === "bad") - Number(a.severity === "bad"));
+}
+
+/** What a ticket shows first: what we are doing and how far along. Comes from the task tracker (beads, Jira, ...). */
+export interface Ticket {
+  id: string;
+  title: string;
+  status: string; // the tracker's own word
+  description: string;
+  acceptance: { text: string; done: boolean }[];
+  labels?: string[];
+  blockedBy?: string[];
+  links?: { title: string; url: string }[];
+}
+
+export function ticketProgress(t: Ticket): { done: number; total: number } {
+  return { done: t.acceptance.filter((a) => a.done).length, total: t.acceptance.length };
+}
+
 /** Lane from run state: failed/stuck go to hold (needs the owner), done to done. */
 export function laneOf(state: RunState, hasGateNode = false): Lane {
   return state === "done" ? "done" : state === "failed" || state === "stuck" || state === "hold" ? "hold" : hasGateNode ? "gate" : "run";
@@ -104,13 +160,16 @@ export interface RunStatus {
   running?: { text: string; startedAt: number };
   turns: { last: number | null; median: number | null }; // seconds the model took to answer
   tokens: { input: number | null; output: number | null; cacheRead: number | null; cacheCreate: number | null };
-  commands: { total: number; failed: number };
+  commands: { total: number; failed: number; failures?: FailedCommand[] };
+  budgetUsd?: number;
   costUsd: number | null; // this run
   sessionCostUsd?: number | null; // everything in the session so far
   compactions: number;
   context: { used: number | null; max: number | null };
   quota?: { label: string; remaining: number | null; total: number | null; resetsAt?: number };
 }
+
+export interface FailedCommand { text: string; at: number; exit?: number; note?: string }
 
 export type Health = "working" | "quiet" | "stuck" | "blocked" | "done";
 

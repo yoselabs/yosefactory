@@ -70,31 +70,36 @@ test("subagent group is collapsed, nests its events and shows status and cost", 
 
 test("output past the cap collapses to a '… +N lines' marker that expands and folds back", () => {
   const el = document.createElement("div");
-  const t = transcript(el, { outputLines: 2 });
+  const t = transcript(el, { head: 1, tail: 2 });
   t.push({ type: "tool", text: "ls" });
-  for (let i = 0; i < 5; i++) t.push({ type: "result", text: `r${i}` });
+  for (let i = 0; i < 6; i++) t.push({ type: "result", text: `r${i}` });
   const marker = el.querySelector<HTMLElement>(".yt-moreln")!;
   expect(marker.textContent).toBe("… +3 lines");
   const visible = () => [...el.querySelectorAll<HTMLElement>(".yt-res")].filter((n) => !n.hidden).map((n) => n.textContent);
-  expect(visible()).toEqual(["r0", "r1"]);
+  expect(visible()).toEqual(["r0", "r4", "r5"]); // first line and the tail
+  expect(marker.previousElementSibling!.textContent).toBe("r0"); // marker sits between them
+  t.push({ type: "result", text: "r6" });
+  expect(visible()).toEqual(["r0", "r5", "r6"]); // the tail follows the live output
+  expect(marker.textContent).toBe("… +4 lines");
   marker.click();
-  expect(visible()).toEqual(["r0", "r1", "r2", "r3", "r4"]);
+  expect(visible()).toHaveLength(7);
   marker.click();
-  expect(visible()).toEqual(["r0", "r1"]);
+  expect(visible()).toEqual(["r0", "r5", "r6"]);
   t.push({ type: "tool", text: "ls" });
   t.push({ type: "result", text: "again" });
   expect(el.querySelectorAll(".yt-moreln")).toHaveLength(1);
 });
 test("hide output also hides the marker and extras", () => {
   const el = document.createElement("div");
-  const t = transcript(el, { outputLines: 1 });
+  const t = transcript(el, { head: 1, tail: 1 });
   t.push({ type: "tool", text: "ls" });
-  for (let i = 0; i < 3; i++) t.push({ type: "result", text: `r${i}` });
+  for (let i = 0; i < 4; i++) t.push({ type: "result", text: `r${i}` });
   t.filter("no-res");
   expect(el.querySelector<HTMLElement>(".yt-moreln")!.hidden).toBe(true);
+  expect([...el.querySelectorAll<HTMLElement>(".yt-res")].every((n) => n.hidden)).toBe(true);
   t.filter("all");
   expect(el.querySelector<HTMLElement>(".yt-moreln")!.hidden).toBe(false);
-  expect([...el.querySelectorAll<HTMLElement>(".yt-extra")].every((n) => n.hidden)).toBe(true);
+  expect([...el.querySelectorAll<HTMLElement>(".yt-res")].filter((n) => !n.hidden)).toHaveLength(2);
 });
 
 test("focus mode folds the previous call to a one-line summary when the next one starts", () => {
@@ -106,11 +111,31 @@ test("focus mode folds the previous call to a one-line summary when the next one
   t.push({ type: "tool", text: "pytest", ok: false, ms: 12000 });
   t.push({ type: "result", text: "FAILED" });
   const lines = [...el.querySelectorAll<HTMLElement>(".yt-ln")];
-  expect(lines[0].textContent).toBe("📖 ls ✓ 300ms · 2 lines");
+  expect(lines[0].querySelector(".yt-end")!.textContent).toBe(" ✓ 300ms");
+  expect(lines[0].querySelector(".yt-sum")!.textContent).toBe(" · 2 lines");
   expect(lines[1].hidden && lines[2].hidden).toBe(true);
-  expect(lines[3].textContent).toContain("✗ 12s");
+  expect(lines[3].querySelector(".yt-end")!.textContent).toBe(" ✗ 12s");
   expect(lines[4].hidden).toBe(false); // the live call keeps its output
   lines[0].click();
   expect(lines[1].hidden).toBe(false);
   expect(lines[0].querySelector(".yt-sum")).toBeNull();
+});
+
+test("a running call gets its end time later, by id; heavy calls are flagged and explain themselves on click", () => {
+  const el = document.createElement("div");
+  const t = transcript(el, { heavyMs: 30_000 });
+  t.push({ type: "tool", text: "just test", id: "c1" });
+  expect(el.querySelector(".yt-end")).toBeNull();
+  t.push({ type: "result", text: "x" });
+  t.push({ type: "tool", text: "just test", id: "c1", ok: true, ms: 95_000, tokens: 4200, exit: 0 });
+  expect(el.querySelectorAll(".yt-tool")).toHaveLength(1);
+  const line = el.querySelector<HTMLElement>(".yt-tool")!;
+  expect(line.classList.contains("yt-heavy")).toBe(true);
+  expect(line.querySelector(".yt-end")!.textContent).toBe(" ✓ 1m 35s");
+  const d = line.querySelector<HTMLElement>(".yt-detail")!;
+  expect(d.hidden).toBe(true);
+  line.querySelector<HTMLElement>(".yt-end")!.click();
+  expect(d.hidden).toBe(false);
+  expect(d.textContent).toBe("took 1m 35s · 4,200 tokens · exit 0\njust test");
+  expect(el.querySelector<HTMLElement>(".yt-res")!.hidden).toBe(false); // opening details does not fold the output
 });

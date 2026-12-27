@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { cacheRatio, contextShare, failureRate, health, laneOf, type RunStatus, project, SLOT_NODE, totalSpent } from "./index";
+import { problems, ticketProgress, cacheRatio, contextShare, failureRate, health, laneOf, type RunStatus, project, SLOT_NODE, totalSpent } from "./index";
 
 test("totalSpent keeps unknown usage apart from zero", () => {
   expect(totalSpent([{ run: "a", spent: 1.5 }, { run: "b", spent: null }, { run: "c", spent: 0 }])).toEqual({ known: 1.5, unknown: 1 });
@@ -26,6 +26,17 @@ const base: RunStatus = {
   turns: { last: null, median: null }, tokens: { input: 100, output: 50, cacheRead: 700, cacheCreate: 200 },
   commands: { total: 20, failed: 3 }, costUsd: null, compactions: 1, context: { used: 50_000, max: 200_000 },
 };
+test("problems: plain sentences, worst first, only what deserves a look", () => {
+  const calm = { ...base, commands: { total: 20, failed: 1 }, context: { used: 10, max: 100 } };
+  expect(problems(calm, 110, "working")).toEqual([]);
+  const bad = { ...base, commands: { total: 10, failed: 4, failures: [{ text: "pytest", at: 1, exit: 1 }] }, quota: { label: "work", remaining: 5, total: 100 }, context: { used: 80, max: 100 } };
+  const ps = problems(bad, 400, "stuck");
+  expect(ps.map((p) => p.id)).toEqual(["failed-commands", "stuck", "quota", "context"]);
+  expect(ps[0].items).toEqual(["pytest (exit 1)"]);
+});
+test("ticket progress", () => {
+  expect(ticketProgress({ id: "T", title: "t", status: "open", description: "", acceptance: [{ text: "a", done: true }, { text: "b", done: false }] })).toEqual({ done: 1, total: 2 });
+});
 test("derived ratios", () => {
   expect(cacheRatio(base.tokens)).toBeCloseTo(0.7);
   expect(cacheRatio({ ...base.tokens, cacheRead: null })).toBeNull();
