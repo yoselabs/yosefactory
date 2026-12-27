@@ -16,12 +16,18 @@ importers:
       '@yose/board':
         specifier: workspace:*
         version: link:../../packages/board
+      '@yose/capacity':
+        specifier: workspace:*
+        version: link:../../packages/capacity
       '@yose/contract':
         specifier: workspace:*
         version: link:../../packages/contract
       '@yose/cost':
         specifier: workspace:*
         version: link:../../packages/cost
+      '@yose/floor':
+        specifier: workspace:*
+        version: link:../../packages/floor
       '@yose/hold':
         specifier: workspace:*
         version: link:../../packages/hold
@@ -73,6 +79,22 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(jsdom@26.1.0)
 
+  packages/capacity:
+    dependencies:
+      '@yose/contract':
+        specifier: workspace:*
+        version: link:../contract
+    devDependencies:
+      jsdom:
+        specifier: ^26.0.0
+        version: 26.1.0
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(jsdom@26.1.0)
+
   packages/contract:
     devDependencies:
       typescript:
@@ -83,6 +105,22 @@ importers:
         version: 3.2.7(jsdom@26.1.0)
 
   packages/cost:
+    dependencies:
+      '@yose/contract':
+        specifier: workspace:*
+        version: link:../contract
+    devDependencies:
+      jsdom:
+        specifier: ^26.0.0
+        version: 26.1.0
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(jsdom@26.1.0)
+
+  packages/floor:
     dependencies:
       '@yose/contract':
         specifier: workspace:*

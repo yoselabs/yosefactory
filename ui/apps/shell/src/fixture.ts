@@ -1,4 +1,4 @@
-import { SLOT_NODE, type CostRow, type HoldQuestion, type JournalEntry, type RunCard, type RunStatus, type Ticket, type TranscriptEvent } from "@yose/contract";
+import { SLOT_NODE, type CapacityLane, type CostRow, type FloorSlot, type RunNeed, type HoldQuestion, type JournalEntry, type RunCard, type RunStatus, type Ticket, type TranscriptEvent } from "@yose/contract";
 
 /** A recorded run in the runner's journal shape (PR 40). Replaced by a live feed once the runner serves events. */
 const fp = (stage: string) => ({ stage, version: "v1", input: "d" });
@@ -77,8 +77,7 @@ export const ticketFor = (c: RunCard): Ticket =>
   tickets[c.id] ?? { id: c.id, title: c.title, status: c.lane, description: "No description in the tracker yet.", acceptance: [] };
 
 export const questions: HoldQuestion[] = [
-  { id: "Q-1", run: "T-104", prompt: "Which sandbox profile should the worker run under?", options: ["strict", "network-off", "loose"] },
-  { id: "Q-2", run: "T-102", prompt: "Gate failed twice with the same error. Retry or stop?", options: ["retry", "stop"] },
+  { id: "Q-1", run: "T-104", prompt: "Which sandbox profile should the worker run under?", options: ["strict", "network-off", "loose"], since: Date.now() / 1000 - 900 },
 ];
 
 export const costs: CostRow[] = [
@@ -94,5 +93,28 @@ export const cards: RunCard[] = [
   { id: "T-102", title: "Fix gate summary parser", lane: "gate", slot: "slot-2", cost: 1.1, budgetUsd: 1 },
   { id: "T-103", title: "Journal ordinal in fingerprint", lane: "ready", cost: null },
   { id: "T-104", title: "Which sandbox profile?", lane: "hold", cost: 0.31 },
+  { id: "T-105", title: "Lease generation check", lane: "run", slot: "slot-3", cost: 0.2, budgetUsd: 2 },
   { id: "T-099", title: "Budget reserve/settle", lane: "done", cost: 2.76 },
+];
+
+const T0 = Date.now() / 1000;
+
+export const slots: FloorSlot[] = [
+  { id: "s1", name: "slot-1", lane: "claude", state: "running", ticket: { id: "T-101", title: "Add retry cap to outbox" }, doing: "gate · attempt 2", since: T0 - 130 },
+  { id: "s2", name: "slot-2", lane: "claude", state: "running", ticket: { id: "T-102", title: "Fix gate summary parser" }, doing: "implement", since: T0 - 45, problems: 1 },
+  { id: "s3", name: "slot-3", lane: "codex", state: "stuck", ticket: { id: "T-105", title: "Lease generation check" }, doing: "pytest", since: T0 - 250, problems: 1 },
+  { id: "s4", name: "slot-4", lane: "codex", state: "held", ticket: { id: "T-104", title: "Which sandbox profile?" }, idleWhy: "waits on your answer" },
+  { id: "s5", name: "slot-5", lane: "codex", state: "free", idleWhy: "no ready work" },
+];
+export const queue = [{ id: "T-103", title: "Journal ordinal in fingerprint" }];
+
+export const lanes: CapacityLane[] = [
+  { id: "codex", name: "codex", plan: "Pro", model: "gpt-5", state: "watch", windowPct: 91, forecastPct: 100, windowLabel: "5-hour", resetsAt: T0 + 2400, weekPct: 63, forecast: "runs out in about 40 min at this burn", slots: ["slot-3", "slot-4", "slot-5"], running: ["T-105"], waiting: ["T-104"], statusAt: T0 - 120 },
+  { id: "claude", name: "claude", plan: "Max", model: "sonnet-5.5", state: "ok", windowPct: 39, forecastPct: 55, windowLabel: "5-hour", resetsAt: T0 + 5400, weekPct: 28, forecast: "lasts the window at this burn", slots: ["slot-1", "slot-2"], running: ["T-101", "T-102"], waiting: [], statusAt: T0 - 90 },
+  { id: "work", name: "work login", plan: "Team", state: "ok", windowPct: 12, windowLabel: "5-hour", weekPct: 20, slots: [], running: [], waiting: [], statusAt: T0 - 3 * 3600 },
+];
+
+export const needRuns: RunNeed[] = [
+  { id: "T-105", title: "Lease generation check", health: "stuck", silentSince: T0 - 250 },
+  { id: "T-102", title: "Fix gate summary parser", health: "working", silentSince: T0 - 5, failedGate: "arch skipped", gateAt: T0 - 600 },
 ];

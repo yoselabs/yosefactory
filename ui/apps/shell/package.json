@@ -7,7 +7,9 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@yose/board": "workspace:*",
+    "@yose/capacity": "workspace:*",
     "@yose/contract": "workspace:*",
+    "@yose/floor": "workspace:*",
     "@yose/cost": "workspace:*",
     "@yose/hold": "workspace:*",
     "@yose/status": "workspace:*",

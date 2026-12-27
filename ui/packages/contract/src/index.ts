@@ -79,7 +79,40 @@ export function project(entries: JournalEntry[]): TranscriptEvent[] {
 }
 
 /** One durable owner question (block 10). Answering emits an intent back to the runner; the UI never resolves it alone. */
-export interface HoldQuestion { id: string; run: string; prompt: string; options: string[]; answer?: string }
+export type NeedKind = "question" | "stuck" | "gate";
+export interface HoldQuestion {
+  id: string;
+  run: string;
+  prompt: string;
+  options: string[];
+  answer?: string;
+  /** What needs the owner: a question from the agent (default), an agent that may be stuck, or a failed gate. */
+  kind?: NeedKind;
+  /** Unix seconds since it started waiting; the inbox shows how long. */
+  since?: number;
+}
+
+export interface RunNeed { id: string; title: string; health: Health; silentSince: number; failedGate?: string; gateAt?: number }
+
+/**
+ * One list of everything that needs the owner, oldest wait first within each kind: stuck agents, failed gates, then
+ * open questions. Derived from run health and gates plus the agent's own questions, so there is one place to look.
+ * Answered questions drop out.
+ */
+export function needsYou(questions: HoldQuestion[], runs: RunNeed[], now: number): HoldQuestion[] {
+  const out: HoldQuestion[] = [];
+  for (const r of runs) {
+    if (r.health === "stuck") {
+      out.push({ id: `stuck-${r.id}`, run: r.id, kind: "stuck", since: r.silentSince, options: ["Open", "Retry", "Stop"], prompt: `${r.title} may be stuck: no activity for ${Math.round(now - r.silentSince)} s.` });
+    }
+    if (r.failedGate) {
+      out.push({ id: `gate-${r.id}`, run: r.id, kind: "gate", since: r.gateAt, options: ["Open", "Retry"], prompt: `${r.title}: gate failed (${r.failedGate}).` });
+    }
+  }
+  const order = { stuck: 0, gate: 1, question: 2 } as const;
+  const qs = questions.filter((q) => q.answer === undefined).map((q) => ({ ...q, kind: q.kind ?? ("question" as const) }));
+  return [...out, ...qs].sort((a, b) => order[a.kind!] - order[b.kind!] || (a.since ?? now) - (b.since ?? now));
+}
 
 /** Spend of one run against its ceiling. spent is null when usage is unknown: shown as unknown, never as 0. */
 export interface CostRow { run: string; spent: number | null; budgetUsd?: number }
@@ -151,6 +184,66 @@ export interface Ticket {
 
 export function ticketProgress(t: Ticket): { done: number; total: number } {
   return { done: t.acceptance.filter((a) => a.done).length, total: t.acceptance.length };
+}
+
+export type SlotState = "starting" | "running" | "stuck" | "look" | "free" | "idle" | "held";
+
+/** One row of the floor: a slot and what it holds. Modelled on the task-loop dashboard's slot card (settled by the owner). */
+export interface FloorSlot {
+  id: string;
+  name: string;
+  /** The license or lane this slot draws on. */
+  lane: string;
+  state: SlotState;
+  ticket?: { id: string; title: string };
+  /** What it is doing right now, e.g. "gate · attempt 2". */
+  doing?: string;
+  /** Unix seconds when the current state began. */
+  since?: number;
+  /** Why a free or idle slot is not working ("no ready work", "waits on your answer"). */
+  idleWhy?: string;
+  /** While starting: what setup is doing ("claimed · setup · rebase"). */
+  startup?: string;
+  problems?: number;
+}
+
+/**
+ * One license/lane with its capacity windows. Percentages are USED, as the task-loop usage feed reports them.
+ * `forecastPct` is where the window ends at this burn rate; `statusAt` is when the numbers were fetched.
+ */
+export interface CapacityLane {
+  id: string;
+  name: string;
+  plan?: string;
+  model?: string;
+  state: "ok" | "watch" | "locked";
+  windowPct: number | null;
+  forecastPct?: number | null;
+  windowLabel?: string; // "5-hour"
+  resetsAt?: number;
+  weekPct?: number | null;
+  lockedUntil?: number;
+  forecast?: string; // plain words, shown as written
+  slots: string[];
+  running: string[];
+  waiting: string[];
+  statusAt?: number;
+}
+
+export const STALE_LANE_S = 3600;
+/** Numbers older than an hour are not to be trusted: the card greys out and shows its age. */
+export function laneStale(l: CapacityLane, now: number): boolean {
+  return l.statusAt !== undefined && now - l.statusAt > STALE_LANE_S;
+}
+/** Worst first: locked, then running out, then fine; ties by highest use. */
+export function lanesSorted(ls: CapacityLane[]): CapacityLane[] {
+  const rank = { locked: 0, watch: 1, ok: 2 } as const;
+  return [...ls].sort((a, b) => rank[a.state] - rank[b.state] || (b.windowPct ?? 0) - (a.windowPct ?? 0));
+}
+/** The floor's counts line: how many slots running, stuck, waiting for the owner, free. */
+export function floorCounts(slots: FloorSlot[]): { running: number; stuck: number; look: number; free: number } {
+  const n = (...k: SlotState[]) => slots.filter((s) => k.includes(s.state)).length;
+  return { running: n("starting", "running"), stuck: n("stuck"), look: n("look"), free: n("free", "idle", "held") };
 }
 
 /** Lane from run state: failed/stuck go to hold (needs the owner), done to done. */

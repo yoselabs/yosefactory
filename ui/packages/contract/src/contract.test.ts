@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { problems, ticketProgress, cacheRatio, contextShare, failureRate, health, laneOf, type RunStatus, project, SLOT_NODE, totalSpent } from "./index";
+import { needsYou, problems, ticketProgress, cacheRatio, contextShare, failureRate, health, laneOf, type RunStatus, project, SLOT_NODE, totalSpent } from "./index";
 
 test("totalSpent keeps unknown usage apart from zero", () => {
   expect(totalSpent([{ run: "a", spent: 1.5 }, { run: "b", spent: null }, { run: "c", spent: 0 }])).toEqual({ known: 1.5, unknown: 1 });
@@ -73,4 +73,16 @@ test("the same command failing twice is flagged and grouped into one line", () =
   expect(ps[0].items).toEqual(["just check ×2 (exit 2) · arch skipped"]);
   expect(problems({ ...base, context: { used: 95, max: 100 } }, 110, "working").map((p) => p.id)).toEqual(["context"]);
   expect(problems({ ...base, context: { used: 80, max: 100 } }, 110, "working")).toEqual([]);
+});
+
+test("needsYou: one list, stuck first, then failed gates, then questions; answered drop out", () => {
+  const qs = [{ id: "q1", run: "T-4", prompt: "p", options: ["a"], since: 50 }, { id: "q2", run: "T-5", prompt: "p", options: ["a"], answer: "a" }];
+  const runs = [
+    { id: "T-1", title: "One", health: "stuck" as const, silentSince: 10 },
+    { id: "T-2", title: "Two", health: "working" as const, silentSince: 90, failedGate: "arch", gateAt: 80 },
+    { id: "T-3", title: "Three", health: "working" as const, silentSince: 95 },
+  ];
+  const out = needsYou(qs, runs, 100);
+  expect(out.map((n) => n.id)).toEqual(["stuck-T-1", "gate-T-2", "q1"]);
+  expect(out[0].prompt).toBe("One may be stuck: no activity for 90 s.");
 });

@@ -4,3 +4,4 @@
 .yh-answer{color:var(--yose-ok,#9ece6a)}
 .yh-row{display:flex;gap:6px;flex-wrap:wrap}
 .yh-row button,.yh-row input{background:var(--yose-bg,#0f1115);color:inherit;border:1px solid var(--yose-line,#262b38);border-radius:4px;padding:2px 8px;font:inherit}
+.yh-item[data-kind=stuck]{border-left-color:var(--yose-err,#f7768e)}.yh-item[data-kind=gate]{border-left-color:var(--yose-warn,#e0af68)}.yh-item[data-kind=question]{border-left-color:var(--yose-acc,#7aa2f7)}

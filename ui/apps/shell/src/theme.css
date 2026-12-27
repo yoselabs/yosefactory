@@ -2,7 +2,7 @@
 @media(prefers-color-scheme:light){:root{--yose-bg:#f6f7f9;--yose-panel:#fff;--yose-line:#dfe2e8;--yose-fg:#1d2230;--yose-mut:#69708a;--yose-acc:#2f5bd8;--yose-ok:#2e7d32;--yose-warn:#b26a00;--yose-err:#c62828}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--yose-bg);color:var(--yose-fg);font:13px/1.4 system-ui,sans-serif}
-header{padding:10px 14px;border-bottom:1px solid var(--yose-line);font-weight:600}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--yose-line);font-weight:600}
 .tabs{display:flex;flex-direction:column;height:calc(100vh - 41px)}
 .tablist{display:flex;gap:2px;padding:6px 10px 0;border-bottom:1px solid var(--yose-line)}
 .tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--yose-mut);padding:6px 10px;font:inherit;cursor:pointer}
@@ -27,3 +27,4 @@ header{padding:10px 14px;border-bottom:1px solid var(--yose-line);font-weight:60
 .panel>.yt{flex:1 0 220px}
 .bar.demo{color:var(--yose-mut);font-size:11px}
 .box>.ys{border-bottom:1px solid var(--yose-line)}
+.need{color:var(--yose-warn)}

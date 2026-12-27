@@ -1,7 +1,11 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { board, type Board } from "@yose/board";
 import "@yose/board/src/board.css";
-import { project, type RunCard, type Ticket } from "@yose/contract";
+import { capacity } from "@yose/capacity";
+import "@yose/capacity/src/capacity.css";
+import { floor } from "@yose/floor";
+import "@yose/floor/src/floor.css";
+import { needsYou, project, type RunCard, type Ticket } from "@yose/contract";
 import { cost } from "@yose/cost";
 import "@yose/cost/src/cost.css";
 import { hold } from "@yose/hold";
@@ -13,7 +17,7 @@ import "@yose/ticket/src/ticket.css";
 import { transcript, type Transcript } from "@yose/transcript";
 import "@yose/transcript/src/transcript.css";
 import { useEffect, useRef, useState } from "react";
-import { baseStatus, cards, costs, demoEvents, journal, questions, ticketFor } from "./fixture";
+import { baseStatus, cards, costs, demoEvents, journal, lanes, needRuns, questions, queue, slots, ticketFor } from "./fixture";
 
 const LANES = [
   { id: "ready", title: "Ready", color: "#7f8799" },
@@ -93,12 +97,17 @@ function TicketView({ card, tab, onTab }: { card: RunCard; tab: string; onTab: (
   );
 }
 
-function Cubes() {
+function Cubes({ pick }: { pick?: string }) {
   const kb = useRef<HTMLDivElement>(null);
   const b = useRef<Board | null>(null);
   const [selected, setSelected] = useState<RunCard>(cards[0]);
   const [tab, setTab] = useState("work");
   const [mode, setMode] = useState("slots");
+
+  useEffect(() => {
+    const c = cards.find((x) => x.id === pick);
+    if (c) { setSelected(c); setTab("work"); }
+  }, [pick]);
 
   useEffect(() => {
     b.current = board(kb.current!, {
@@ -129,10 +138,12 @@ function Cubes() {
   );
 }
 
+const NEEDS = needsYou(questions, needRuns, Date.now() / 1000);
+
 function Hold() {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let state = questions;
+    let state = NEEDS;
     const h = hold(el.current!, {
       questions: state,
       // The inbox sends an intent; this demo plays the runner by confirming it straight away.
@@ -142,7 +153,23 @@ function Hold() {
       },
     });
   }, []);
-  return <section className="box single"><h2>Owner hold</h2><div ref={el} /></section>;
+  return <section className="box single"><h2>Needs you</h2><div ref={el} /></section>;
+}
+
+function Floor({ onOpen }: { onOpen: (id: string) => void }) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const f = floor(el.current!, { slots, queue, onSelect: onOpen });
+    const t = setInterval(() => f.tick(), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <section className="box single"><h2>Floor</h2><div ref={el} /></section>;
+}
+
+function Capacity({ onOpen }: { onOpen: (id: string) => void }) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => { capacity(el.current!, lanes, { onTicket: onOpen }); }, []);
+  return <section className="box single"><h2>Capacity</h2><div ref={el} /></section>;
 }
 
 function Cost() {
@@ -152,19 +179,27 @@ function Cost() {
 }
 
 export function App() {
+  const [top, setTop] = useState("board");
+  const [pick, setPick] = useState<string>();
+  const open = (id: string) => { setPick(id); setTop("board"); };
   return (
     <>
-      <header>Yose factory</header>
-      <Tabs.Root className="tabs" defaultValue="board">
+      <header>
+        Yose factory
+        <button className="btn need" onClick={() => setTop("hold")} title="Things waiting for you">🙋 {NEEDS.length} need you</button>
+      </header>
+      <Tabs.Root className="tabs" value={top} onValueChange={(v) => setTop(String(v))}>
         <Tabs.List className="tablist">
           <Tabs.Tab className="tab" value="board">Board</Tabs.Tab>
-          <Tabs.Tab className="tab" value="hold">Owner hold</Tabs.Tab>
+          <Tabs.Tab className="tab" value="floor">Floor</Tabs.Tab>
+          <Tabs.Tab className="tab" value="hold">Needs you ({NEEDS.length})</Tabs.Tab>
+          <Tabs.Tab className="tab" value="capacity">Capacity</Tabs.Tab>
           <Tabs.Tab className="tab" value="cost">Cost</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel className="panel" value="board">
-          <Cubes />
-        </Tabs.Panel>
+        <Tabs.Panel className="panel" value="board"><Cubes pick={pick} /></Tabs.Panel>
+        <Tabs.Panel className="panel" value="floor"><Floor onOpen={open} /></Tabs.Panel>
         <Tabs.Panel className="panel" value="hold"><Hold /></Tabs.Panel>
+        <Tabs.Panel className="panel" value="capacity"><Capacity onOpen={open} /></Tabs.Panel>
         <Tabs.Panel className="panel" value="cost"><Cost /></Tabs.Panel>
       </Tabs.Root>
     </>

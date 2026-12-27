@@ -22,3 +22,9 @@ cd ui && pnpm install && pnpm typecheck && pnpm test && pnpm dev
 The repo's `just check` gate is Python-only today. Wiring `pnpm typecheck && pnpm test` in via `check-extra` needs node and pnpm pinned in `.config/mise.toml` and `mise.lock`, so it is a follow-up rather than a change that could break the gate on a machine without them.
 
 Known gap: the journal does not record the attempt number (it is inside the input digest), so `project()` counts attempts per stage in journal order. Exposing it from the runner would make that exact.
+
+## Floor, capacity and the needs-you queue
+
+- `@yose/floor`: one row per slot (state pill, ticket, what it is doing and for how long, why it is free or waiting), a counts line, and a strip of tickets waiting for a slot. From the task-loop dashboard's slot card; its "rooms", per-slot widgets and a pause sign for stuck are left out.
+- `@yose/capacity`: one row per license, worst first. Ring with the amount left, 5-hour bar with a hatched forecast to the reset, week bar, forecast in words, slots and tickets on the lane. Numbers older than an hour are greyed and say how old. From the task-loop lane view.
+- Needs you: the hold inbox, now fed by `needsYou()` in the contract (stuck runs, failed gates, then open questions). One place to look; the shell shows a count on every tab.

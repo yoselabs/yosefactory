@@ -5,6 +5,11 @@ export interface HoldOptions {
   /** An intent, not a state change: the inbox marks a question answered only when update() brings it back answered. */
   onAnswer: (q: HoldQuestion, answer: string) => void;
 }
+export function fmtWait(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
+}
+
 export interface Hold { update(questions: HoldQuestion[]): void }
 
 /** Owner-hold inbox: one durable question per item, option buttons plus free text, keyboard friendly. */
@@ -20,7 +25,10 @@ export function hold(el: HTMLElement, { questions, onAnswer }: HoldOptions): Hol
     p.textContent = q.prompt;
     const m = document.createElement("div");
     m.className = "yh-meta";
-    m.textContent = `${q.id} · ${q.run}`;
+    const icon = q.kind === "stuck" ? "⚠️ stuck" : q.kind === "gate" ? "🚧 gate" : "❓ question";
+    const wait = q.since !== undefined ? ` · waiting ${fmtWait(Date.now() / 1000 - q.since)}` : "";
+    m.textContent = `${icon} · ${q.run}${wait}`;
+    d.dataset.kind = q.kind ?? "question";
     d.append(p, m);
     if (q.answer !== undefined) {
       const a = document.createElement("div");
