@@ -151,6 +151,7 @@ async def run_plan(
     except ValueError as err:
         raise UnsupportedError(str(err)) from err
     with await _lease(pool, base, run_id, journal, guard) as lease:
+        writers.lift(lease.path)
         await _same_start(journal, guard, run_id, plan.digest, task)
         shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
         result = await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
@@ -292,7 +293,7 @@ async def _execute(executor: Executor, node: Node, ctx: Context) -> Outcome:
         outcome = await asyncio.to_thread(executor, node, ctx)
     except asyncio.CancelledError:
         # The thread cannot be cancelled; what it launched can be stopped, and then the thread returns by itself.
-        writers.stop(ctx.slot)
+        writers.halt(ctx.slot)
         if events:
             events.write("node", node=node.id, attempt=ctx.attempt, state="end", ok=False, cancelled=True)
         raise

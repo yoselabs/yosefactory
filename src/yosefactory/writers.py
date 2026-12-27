@@ -103,8 +103,29 @@ def stop(slot: Path) -> tuple[int, ...]:
     return killed
 
 
+_halted: set[Path] = set()
+_all_halted: list[bool] = [False]
+
+
+def halt(slot: Path) -> tuple[int, ...]:
+    """``stop`` for a run that was cancelled: the node's thread lives on, and ``halted`` tells it not to launch again."""
+    _halted.add(slot)
+    return stop(slot)
+
+
+def halted(slot: Path) -> bool:
+    """True when the run in ``slot``, or this whole process, was told to stop: nothing more may be launched there."""
+    return _all_halted[0] or slot in _halted
+
+
+def lift(slot: Path) -> None:
+    """A new run has the slot: an earlier cancel in this process no longer holds."""
+    _halted.discard(slot)
+
+
 def stop_mine() -> None:
     """Kill the groups this process started and has not seen end: what a runner told to stop does before it goes."""
+    _all_halted[0] = True
     for pgid in tuple(_mine):
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pgid, signal.SIGKILL)

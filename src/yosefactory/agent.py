@@ -71,7 +71,8 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
         except (OSError, ValueError) as exc:  # a prompt that cannot be read fails the node before anything is launched
             return Outcome(ok=False, output=f"no launch: {exc}")
         tier, pinned = tier_of(node, routes, ctx.attempt)
-        for _ in range(sum(len(choices) for lic in routes.licenses for choices in lic.models.values())):
+        crashed = False
+        for _ in range(1 + sum(len(choices) for lic in routes.licenses for choices in lic.models.values())):
             now = clock()
             rows = usage.read(ledger) if ledger is not None else memory
             if pinned is not None:
@@ -85,14 +86,35 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
             except ValueError as refusal:  # an agent the factory does not know, or a place this agent cannot run in
                 return Outcome(ok=False, output=f"no launch: {refusal}")
             row = _row(node, ctx, choice, report, at=now, seconds=clock() - now)
-            memory.append(row)
-            if ledger is not None:
-                usage.append(ledger, row)
+            _record(memory, ledger, row)
+            early = _early(report, row, ctx, now, routes.retry_unknown_s)
+            if early is not None:
+                return early
+            if report.verdict == "failed" and not crashed:
+                crashed = True  # the CLI died or the API failed: one more launch of the same agent before the node fails
+                continue
             if row["exhaustion"] == "none" or pinned is not None or report.state == "done":
                 return _outcome(report)  # work that finished is kept, even when its last request was the one that closed the license
         return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
     return _advisory(execute)
+
+
+def _record(memory: list[usage.Row], ledger: Path | None, row: usage.Row) -> None:
+    memory.append(row)
+    if ledger is not None:
+        usage.append(ledger, row)
+
+
+def _early(report: AgentReport, row: usage.Row, ctx: Context, now: float, retry_s: int) -> Outcome | None:
+    """What ends the node before retry and the next license are considered: a throttle to wait out, or a run told to stop."""
+    if report.verdict == "limit" and row["exhaustion"] == "none":
+        # Throttled with no window event (a 429, "usage limit reached"): a quota wait, not a failure that spends a try.
+        until = report.resets_at if report.resets_at and report.resets_at > now else now + retry_s
+        return Outcome(ok=False, output=f"waiting for quota: {report.reason}", wait_until=until)
+    if writers.halted(ctx.slot):
+        return _outcome(report)  # the run was told to stop: what died was killed by us, and nothing is launched again
+    return None
 
 
 def _advisory(run: Executor) -> Executor:

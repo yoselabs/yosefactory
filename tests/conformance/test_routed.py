@@ -96,7 +96,7 @@ def test_a_failure_leads_with_its_verdict_on_any_agent(play: Executor, node: Nod
     _scenario(ctx, "login")
     outcome = play(node, ctx)
     assert not outcome.ok
-    (row,) = usage.read(ledger)
+    row = usage.read(ledger)[-1]  # a launch that died is tried once more: the last row is the one the outcome reports
     assert outcome.output.startswith(f"{row['verdict']}:")
     assert row["verdict"] != "ok"
 

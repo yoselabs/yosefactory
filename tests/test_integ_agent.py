@@ -157,7 +157,6 @@ def test_a_refusal_whose_reset_time_is_already_past_is_not_relaunched_at_once_wi
 
 
 @pytest.mark.parametrize("words", ["Claude AI usage limit reached|1790000000", "API Error: 429 rate_limit_error"])
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_rate_limit_without_a_rejected_window_event_is_waited_for_not_a_failed_node(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str
 ) -> None:

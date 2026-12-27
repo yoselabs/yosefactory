@@ -305,7 +305,7 @@ def test_the_same_run_id_started_twice_at_once_launches_one_agent(tmp_path: Path
 
 def test_a_failed_run_does_not_exit_zero(world: World) -> None:
     """A supervisor (cron, a shell ``&&``, an agent reading the exit status) takes exit 0 as success: no PR was opened."""
-    world.knob("claude_fail", 1)
+    world.knob("claude_fail", 2)
     done = world.run("f1")
     assert json.loads(done.stdout)["state"] == "failed"
     assert done.returncode != 0
@@ -318,7 +318,6 @@ def test_a_failed_run_says_on_stdout_why_its_node_failed(world: World) -> None:
     assert "worker_failed" in world.run("f1").stdout
 
 
-@OPEN
 def test_an_agent_that_crashed_once_is_tried_again(world: World) -> None:
     """One transient crash of the CLI (a dropped connection, a 529) ends the whole run: agent nodes have no retry of their own."""
     world.knob("claude_fail", 1)

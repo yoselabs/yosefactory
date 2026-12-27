@@ -357,7 +357,7 @@ def test_a_loop_killed_while_parking_parks_once_more_and_does_not_run_the_ticket
     code, _, err = rig.run()
     assert code == 0, err
     assert rig.states() == {"t-1": "parked"}
-    assert rig.effects().count("fail-one implement-start") == 1
+    assert rig.effects().count("fail-one implement-start") == 2  # one run: an agent that dies gets one more launch inside its node
 
 
 def test_an_agent_that_hangs_is_stopped_and_after_two_tries_the_ticket_is_parked(tmp_path: Path) -> None:
