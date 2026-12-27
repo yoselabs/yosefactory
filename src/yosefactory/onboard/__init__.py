@@ -10,12 +10,12 @@ from yosefactory.onboard.verbs import ALIASES, OnboardVerbs
 
 __all__ = [
     "ALIASES",
-    "OnboardVerbs",
     "HEADLINES",
     "CheckResult",
     "Detection",
     "Finding",
     "Measurement",
+    "OnboardVerbs",
     "Onboarding",
     "Options",
     "Verdict",

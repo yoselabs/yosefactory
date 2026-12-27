@@ -28,6 +28,8 @@ from yosefactory.events import EventLog
 from yosefactory.executors import shell
 from yosefactory.github import GhCli
 from yosefactory.land import GateRun, Lander, Landing
+from yosefactory.onboard import ALIASES as ONBOARD_ALIASES
+from yosefactory.onboard import OnboardVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes
@@ -54,6 +56,7 @@ ALIASES = {
     "gate_verify": ("gate", "verify"),
     "land_pr": ("land", "pr"),
     "land_undo": ("land", "undo"),
+    **ONBOARD_ALIASES,
 }
 
 type Plain = dict[str, object]
@@ -271,3 +274,4 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")
 app.include(Verbs(), group=None)
+app.include(OnboardVerbs(), group=None)
