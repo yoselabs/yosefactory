@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import shlex
 import subprocess
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,6 +35,8 @@ from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes, routes_path
 from yosefactory.runner import check_run_id, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StoppedError, asking, stoppable
+from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
+from yosefactory.shape import load as load_record
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import VerifyError, failure_report, verify
 
@@ -43,6 +47,7 @@ if TYPE_CHECKING:
     from any_workflow import Node, Plan
 
     from yosefactory.runner import Context, Executor, Outcome, Slots
+    from yosefactory.shape import Review
 
 __all__ = ["ALIASES", "RunLiveError", "app"]
 
@@ -52,6 +57,7 @@ ALIASES = {
     "slot_status": ("slot", "status"),
     "workflow_plan": ("workflow", "plan"),
     "gate_verify": ("gate", "verify"),
+    "shape_gate": ("shape", "gate"),
     "land_pr": ("land", "pr"),
     "land_undo": ("land", "undo"),
     "lesson_accept": ("lesson", "accept"),
@@ -89,6 +95,39 @@ class Verbs:
         """Run ``just check`` in ``repo`` and return the result blueprint recorded, with the failed steps' log tails."""
         result = verify(Path(repo).resolve())
         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
+
+    @verbs.read(open_world=False, title="Shape gate: judge a shaped record")
+    def shape_gate(self, intake: str, answers: str = "") -> Plain:
+        """Judge ``<intake>/record.json`` against ``<intake>/source.txt`` and return the findings, ticket states and digests.
+
+        ``answers`` is a JSON file mapping a decision id to the option id the owner picked. ``<intake>/review.json``,
+        when present, is the second reader's review; its objections are findings.
+        """
+        folder = Path(intake)
+        source = (folder / "source.txt").read_bytes().decode("utf-8")  # bytes: newline translation would change the digest
+        raw = (folder / "record.json").read_bytes()
+        try:
+            record = load_record(raw.decode("utf-8"))
+        except RecordError as exc:
+            shape = asdict(Finding("shape", "record.json", str(exc)))
+            text = f"NOT READY: shape: {exc}\n"
+            none: Plain = {"tickets": [], "asked": [], "parked": []}
+            return {"ok": False, "reviewed": False, "findings": [shape], **none, "digest": text, "full_digest": text}
+        review, broken = _review(folder / "review.json")
+        verdict = judge(
+            record, source, _answers(Path(answers)) if answers else None, review=review, record_sha256=hashlib.sha256(raw).hexdigest()
+        )
+        verdict = replace(verdict, findings=(*verdict.findings, *broken))
+        return {
+            "ok": verdict.ok,
+            "reviewed": verdict.reviewed,
+            "findings": [asdict(f) for f in verdict.findings],
+            "tickets": [{"key": t.key, "state": t.state, "waits_on": list(t.waits_on)} for t in verdict.tickets],
+            "asked": list(verdict.asked),
+            "parked": list(verdict.parked),
+            "digest": digest(record, verdict),
+            "full_digest": full_digest(record, verdict),
+        }
 
     @verbs.read(open_world=False, title="Usage per license and model")
     def usage(self, repo: str = ".") -> list[Plain]:
@@ -156,6 +195,24 @@ class Verbs:
     async def land_undo(self, sha: str, repo: str = ".") -> Plain:
         """Revert the commit ``sha`` (full id) that this factory landed: the revert must pass the gate and is a fast-forward."""
         return _plain(await asyncio.to_thread(_lander(repo).undo, sha))
+
+
+def _review(file: Path) -> tuple[Review | None, tuple[Finding, ...]]:
+    """The review beside the record, if any; one that does not load is a finding, not a review."""
+    if not file.is_file():
+        return None, ()
+    try:
+        return load_review(file.read_text(encoding="utf-8")), ()
+    except RecordError as exc:
+        return None, (Finding("intent", "review.json", str(exc)),)
+
+
+def _answers(file: Path) -> dict[str, str]:
+    raw: object = json.loads(file.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        message = f"{file}: answers must be a JSON object of decision id to option id"
+        raise TypeError(message)
+    return {str(key): str(value) for key, value in raw.items()}
 
 
 def _gate(checkout: Path) -> GateRun:
