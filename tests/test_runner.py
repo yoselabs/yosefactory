@@ -140,6 +140,19 @@ async def test_the_same_failure_twice_in_a_row_stops_the_run_as_stuck(tmp_path: 
     assert result.state == "stuck"
 
 
+async def test_a_launch_that_reached_its_money_cap_is_not_tried_again(tmp_path: Path) -> None:
+    fakes = Fakes()
+
+    def capped(node: Node, ctx: Context) -> Outcome:
+        fakes.calls.append((node.id, ctx.attempt, ctx.feedback))
+        return Outcome(ok=False, output=f"budget: the cap of this launch was reached, try {ctx.attempt}")
+
+    fakes.shell = capped  # type: ignore[method-assign]
+    result = await _run(tmp_path, fakes)
+    assert (result.state, result.failed_node) == ("failed", "checks")
+    assert [c[0] for c in fakes.calls].count("checks") == 1
+
+
 async def test_a_killed_run_resumes_without_redoing_finished_nodes(tmp_path: Path) -> None:
     journal = SqliteJournal(tmp_path / "j.sqlite")
     pool = _pool(tmp_path)

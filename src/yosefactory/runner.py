@@ -243,14 +243,15 @@ async def _loop(
             continue
         failures[node.id] = failures.get(node.id, 0) + 1  # a retry is spent by a failure, not by a visit another node's retry caused
         same = last_failure.get(node.id) == outcome.output and node.retry is not None and node.retry.stop_if_same
-        if step.back_to and failures[node.id] < step.max_tries and not same:
+        capped = outcome.output.startswith("budget:")  # the launch's money cap was reached: a retry spends again, the owner decides
+        if step.back_to and failures[node.id] < step.max_tries and not same and not capped:
             last_failure[node.id] = outcome.output
             feedback = _feedback(node, outcome.output)
             i = index_of[step.back_to]
             outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
             skipped = [name for name in skipped if index_of[name] < i]
             continue
-        retriable = bool(step.back_to) and failures[node.id] < step.max_tries
+        retriable = bool(step.back_to) and failures[node.id] < step.max_tries and not capped
         failure_state, failed_node = failure_state or ("stuck" if retriable else "failed"), failed_node or node.id
         i += 1
     return RunResult(failure_state or "done", tuple(ran), outputs, failed_node, skipped=tuple(skipped))
