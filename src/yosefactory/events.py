@@ -19,6 +19,21 @@ import json
 import time
 from typing import TYPE_CHECKING
 
+from any_agent.events import (
+    Cmd,
+    CmdEnd,
+    HarnessError,
+    Msg,
+    RateLimit,
+    Reconnecting,
+    Stall,
+    Tokens,
+    Tool,
+    ToolEnd,
+    TurnDone,
+    WaitingForNetwork,
+)
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -30,16 +45,23 @@ _OUT = 4000
 
 
 class EventLog:
-    """Appends one JSON object per line; every line is flushed, so a reader sees events as they happen."""
+    """Appends one JSON object per line; every line is flushed, so a reader sees events as they happen.
+
+    A line that cannot be written is dropped: the file is a view of the run, and a full disk or a bad path must never stop
+    a run between a node's effect and its journal entry.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
 
     def write(self, type_: str, **fields: object) -> None:
         line = json.dumps({"at": time.time(), "type": type_, **fields}, ensure_ascii=False, default=str)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            return
 
     def sink(self, node: str, attempt: int, model: str = "") -> NodeSink:
         """A live sink for any-agent's ``run``: its events go in this file, tagged with the node and the attempt."""
@@ -62,10 +84,7 @@ class NodeSink:
         pass
 
     def end(self, status: str, cost_usd: float | None = None) -> None:
-        try:
-            self._w("end", status=status, cost_usd=cost_usd)
-        except OSError:
-            return
+        self._w("end", status=status, cost_usd=cost_usd)
 
     def feed(self, e: HarnessEvent) -> None:
         try:
@@ -74,38 +93,43 @@ class NodeSink:
             return
 
     def _feed(self, e: HarnessEvent) -> None:
-        name = type(e).__name__
-        if name in ("Cmd", "Tool"):
-            self._w("tool", id=e.id, text=_text(e), done=False)
-        elif name in ("CmdEnd", "ToolEnd"):
-            exit_ = getattr(e, "exit", None)
-            ms = None if e.secs is None else round(e.secs * 1000)
-            self._w("tool", id=e.id, text=_text(e), done=True, ok=exit_ in (None, 0), exit=exit_, ms=ms, out=(e.out or "")[-_OUT:])
-        elif name == "Msg":
+        if isinstance(e, (Cmd, Tool, CmdEnd, ToolEnd)):
+            self._call(e)
+        elif isinstance(e, Msg):
             self._w("assistant", text=e.text, final=e.final)
-        elif name in ("Tokens", "TurnDone"):
-            t = e.usage if name == "TurnDone" else e
-            if t is not None:
-                c = getattr(t, "context", None)  # the pinned any-agent may not report the window yet
-                self._w(
-                    "tokens",
-                    input=t.in_,
-                    cached=t.cached,
-                    output=t.out,
-                    cache_write=t.cache_write,
-                    context=c.tokens if c else None,
-                    window=c.window_tokens if c else None,
-                    compactions=c.compactions if c else None,
-                )
-        elif name == "HarnessError":
+        elif isinstance(e, Tokens):
+            self._tokens(e)
+        elif isinstance(e, TurnDone):
+            if e.usage is not None:
+                self._tokens(e.usage)
+        elif isinstance(e, HarnessError):
             self._w("error", text=e.text)
-        elif name == "Stall":
+        elif isinstance(e, Stall):
             self._w("system", text=f"no output for {e.secs:.0f}s")
-        elif name in ("Reconnecting", "WaitingForNetwork", "RateLimit"):
-            self._w("system", text=name, detail=getattr(e, "text", ""))
+        elif isinstance(e, (Reconnecting, WaitingForNetwork, RateLimit)):
+            self._w("system", text=type(e).__name__, detail=getattr(e, "text", ""))
 
+    def _call(self, e: Cmd | Tool | CmdEnd | ToolEnd) -> None:
+        """A command's text is itself; a tool call reads ``Name arg`` (``Read src/a.py``)."""
+        text = e.text if isinstance(e, (Cmd, CmdEnd)) else f"{e.name} {e.arg}".strip()
+        if isinstance(e, (Cmd, Tool)):
+            self._w("tool", id=e.id, text=text, done=False)
+        else:
+            self._end(e.id, text, e.exit if isinstance(e, CmdEnd) else None, e.secs, e.out)
 
-def _text(e: object) -> str:
-    """A command's text; a tool call reads ``Name arg`` (``Read src/a.py``)."""
-    name = getattr(e, "name", None)
-    return f"{name} {e.arg}".strip() if name else e.text  # type: ignore[attr-defined]
+    def _end(self, id_: str | None, text: str, exit_: int | None, secs: float | None, out: str | None) -> None:
+        ms = None if secs is None else round(secs * 1000)
+        self._w("tool", id=id_, text=text, done=True, ok=exit_ in (None, 0), exit=exit_, ms=ms, out=(out or "")[-_OUT:])
+
+    def _tokens(self, t: Tokens) -> None:
+        c = getattr(t, "context", None)  # the pinned any-agent may not report the window yet
+        self._w(
+            "tokens",
+            input=t.in_,
+            cached=t.cached,
+            output=t.out,
+            cache_write=t.cache_write,
+            context=c.tokens if c else None,
+            window=c.window_tokens if c else None,
+            compactions=c.compactions if c else None,
+        )

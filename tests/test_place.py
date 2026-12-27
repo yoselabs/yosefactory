@@ -9,12 +9,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from yosefactory import verify as verify_module
 from yosefactory.place import Place, PlaceError, claude_settings, env_for, load, parse
 from yosefactory.verify import verify
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from pathlib import Path
 
 AMBIENT = {

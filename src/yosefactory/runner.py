@@ -186,7 +186,7 @@ async def _loop(
     plan: Plan, shared: Context, *, journal: Journal, guard: Callable[[], None], executors: Mapping[str, Executor]
 ) -> RunResult:
     """``shared`` carries what every node of the run gets; outputs, feedback and attempt are set per node."""
-    task, run_id, events = shared.task, shared.run, shared.events
+    task, run_id = shared.task, shared.run
     kept = {e.fingerprint: e for e in await journal.read(run_id)}
     steps = plan.steps
     index_of = {s.node.id: i for i, s in enumerate(steps)}
@@ -210,16 +210,9 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            if events:
-                events.write("node", node=node.id, attempt=attempt, state="start")
-            ctx = replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt)
-            outcome = await asyncio.to_thread(executors[node.exec], node, ctx)  # a node takes minutes: the event loop stays free
+            outcome = await _execute(executors[node.exec], node, replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt))
             if outcome.wait_until is not None:
-                if events:
-                    events.write("node", node=node.id, attempt=attempt, state="waiting", until=outcome.wait_until)
                 return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until)
-            if events:
-                events.write("node", node=node.id, attempt=attempt, state="end", ok=outcome.ok)
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
@@ -229,19 +222,30 @@ async def _loop(
             i += 1
             continue
         failures[node.id] = failures.get(node.id, 0) + 1  # a retry is spent by a failure, not by a visit another node's retry caused
-        if step.back_to and failures[node.id] < step.max_tries:
-            if last_failure.get(node.id) == outcome.output and node.retry and node.retry.stop_if_same:
-                failure_state, failed_node = failure_state or "stuck", failed_node or node.id
-            else:
-                last_failure[node.id] = outcome.output
-                feedback = _feedback(node, outcome.output)
-                i = index_of[step.back_to]
-                outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
-                continue
-        else:
-            failure_state, failed_node = failure_state or "failed", failed_node or node.id
+        same = last_failure.get(node.id) == outcome.output and node.retry is not None and node.retry.stop_if_same
+        if step.back_to and failures[node.id] < step.max_tries and not same:
+            last_failure[node.id] = outcome.output
+            feedback = _feedback(node, outcome.output)
+            i = index_of[step.back_to]
+            outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
+            continue
+        retriable = bool(step.back_to) and failures[node.id] < step.max_tries
+        failure_state, failed_node = failure_state or ("stuck" if retriable else "failed"), failed_node or node.id
         i += 1
     return RunResult(failure_state or "done", tuple(ran), outputs, failed_node)
+
+
+async def _execute(executor: Executor, node: Node, ctx: Context) -> Outcome:
+    """One attempt of one node, in a worker thread (a node takes minutes: the event loop stays free), with its events."""
+    events = ctx.events
+    if events:
+        events.write("node", node=node.id, attempt=ctx.attempt, state="start")
+    outcome = await asyncio.to_thread(executor, node, ctx)
+    if events and outcome.wait_until is not None:
+        events.write("node", node=node.id, attempt=ctx.attempt, state="waiting", until=outcome.wait_until)
+    elif events:
+        events.write("node", node=node.id, attempt=ctx.attempt, state="end", ok=outcome.ok)
+    return outcome
 
 
 def _feedback(node: Node, output: str) -> str:

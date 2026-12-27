@@ -27,9 +27,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from any_agent import Harness
+    from any_workflow import Node
 
     from yosefactory.events import NodeSink
-    from any_workflow import Node
 
 __all__ = ["agent", "compose", "routed"]
 

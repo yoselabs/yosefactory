@@ -18,12 +18,15 @@ from sqlite_journal import SqliteJournal
 from yosefactory import usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
-from yosefactory.case import CasePool, capture, load as load_case, next_number, run_id as case_run_id, save_result
+from yosefactory.case import Case, CasePool, capture, next_number, save_result
+from yosefactory.case import load as load_case
+from yosefactory.case import run_id as case_run_id
 from yosefactory.events import EventLog
 from yosefactory.executors import shell
 from yosefactory.github import GhCli
 from yosefactory.land import GateRun, Lander, Landing
-from yosefactory.place import Place, load as load_place
+from yosefactory.place import Place
+from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes
 from yosefactory.runner import recorded_slot, run_plan
 from yosefactory.slots import Blocked, Pool
@@ -91,7 +94,7 @@ class Verbs:
         ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
-        setup = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+        setup = await asyncio.to_thread(_setup, workflow, repo, base)
         slot = await recorded_slot(setup.journal, run_id)
         if slot is not None and any(s.name == slot and s.state == "leased" for s in setup.pool.status()):
             raise RunLiveError(run_id, slot)
@@ -112,11 +115,9 @@ class Verbs:
         to the trial record under ``.yose/cases/<case>/trials``. A trial is a run like any other: same place, routes, usage ledger
         and event file (named by its run id).
         """
-        cases = Path(repo).resolve() / ".yose" / "cases"
-        frozen = await asyncio.to_thread(load_case, case, root=cases)
-        number = trial or next_number(cases, frozen)
+        cases, frozen, number = await asyncio.to_thread(_open_case, repo, case, trial)
         rid = case_run_id(frozen, number)
-        setup = await asyncio.to_thread(_setup, workflow, repo, rid, frozen.base, fetch=False)
+        setup = await asyncio.to_thread(_setup, workflow, repo, frozen.base, fetch=False)
         pool = CasePool(setup.root, frozen, root=cases, number=number)
         result = await _run(setup, pool, task=frozen.task, run_id=rid, base=frozen.base, budget_usd=budget_usd)
         out: Plain = {"case": frozen.id, "trial": number, "run_id": rid, **result}
@@ -156,6 +157,12 @@ def _plain(done: Landing) -> Plain:
     return {**asdict(done), "reasons": list(done.reasons)}
 
 
+def _open_case(repo: str, case: str, trial: int) -> tuple[Path, Case, int]:
+    cases = Path(repo).resolve() / ".yose" / "cases"
+    frozen = load_case(case, root=cases)
+    return cases, frozen, trial or next_number(cases, frozen)
+
+
 class RunLiveError(Exception):
     """A run with this id holds its slot right now; starting it again would do nothing but stop it."""
 
@@ -175,12 +182,12 @@ class _Setup:
     journal: SqliteJournal
     fence: Fence
     prompt: Executor
-    events: EventLog
+    state: Path
     place: Place
     home: Path
 
 
-def _setup(workflow: str, repo: str, run_id: str, base: str, *, fetch: bool = True) -> _Setup:
+def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:
     root = Path(repo).resolve()
     state = root / ".yose"
     plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
@@ -197,7 +204,7 @@ def _setup(workflow: str, repo: str, run_id: str, base: str, *, fetch: bool = Tr
         journal=SqliteJournal(state / "journal.sqlite"),
         fence=any_fence.connect(str(state / "fence.sqlite")),
         prompt=routed(routes, state / usage.LEDGER),
-        events=EventLog(state / "events" / f"{run_id}.jsonl"),
+        state=state,
         place=place,
         home=Path(workflow).resolve().parent,
     )
@@ -215,7 +222,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         guard=lambda: setup.fence.check(claim),
         executors={"shell": shell, "prompt": setup.prompt},
         budget_usd=budget_usd,
-        events=setup.events,
+        events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
         place=setup.place,
         home=setup.home,
     )

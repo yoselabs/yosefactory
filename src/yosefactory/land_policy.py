@@ -22,7 +22,8 @@ __all__ = ["ALWAYS_ASK", "OFF", "POLICY_PATH", "Policy", "PolicyError", "parse"]
 POLICY_PATH = "yose.toml"
 _TABLE = "land"
 
-#: What decides a landing: the project's settings (the policy, and where its agents run) and the definition of the gate. No policy file can take these off the list.
+#: What decides a landing: the project's settings (the policy, and where its agents run) and the definition of the gate.
+#: No policy file can take these off the list.
 ALWAYS_ASK = (POLICY_PATH, "justfile", ".config/*", ".github/*")
 
 _ASK = ("pyproject.toml", "uv.lock", "AGENTS.md", "CLAUDE.md", ".claude/*", ".mcp.json")
