@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 import time
 import tomllib
 from typing import TYPE_CHECKING
@@ -51,7 +52,10 @@ def landing(repo: Path, log: Sequence[Row], pulls: Pulls | None) -> Row:
         change, state = text(line, "change"), text(line, "state")
         if change.startswith("undo ") and state == "landed":
             undone.add(change[5:])
-        elif (number := _number(change)) is not None and state not in ("off", "busy"):
+            continue
+        number = _number(change)
+        again = state == "rejected" and number in newest and text(newest[number], "state") == "landed"  # asked again after it landed
+        if number is not None and state not in ("off", "busy") and not again:
             newest[number] = line
     items = [item for number, line in newest.items() if (item := _item(number, line, undone, pulls)) is not None]
     enabled, target = _policy(repo)
@@ -105,13 +109,15 @@ def _list(value: object) -> list[object]:
 
 
 def gh_pulls(repo: Path, *, every: float = 60.0, clock: Callable[[], float] = time.monotonic) -> Pulls:
-    """GitHub through the ``gh`` command in ``repo``, each pull request asked at most once per ``every`` seconds."""
-    kept: dict[int, tuple[float, Row | None]] = {}
+    """GitHub through the ``gh`` command in ``repo``, asked in the background, each pull request at most once per ``every`` seconds.
 
-    def ask(number: int) -> Row | None:
-        now = clock()
-        if number in kept and now - kept[number][0] < every:
-            return kept[number][1]
+    The answer is always the last one known (``None`` before the first arrives): the read model never waits for GitHub.
+    """
+    kept: dict[int, Row | None] = {}
+    asked: dict[int, float] = {}
+    lock = threading.Lock()
+
+    def fetch(number: int) -> None:
         try:
             done = subprocess.run(
                 ("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{number}"), cwd=repo, check=False, capture_output=True, text=True, timeout=20
@@ -119,15 +125,22 @@ def gh_pulls(repo: Path, *, every: float = 60.0, clock: Callable[[], float] = ti
             found = json.loads(done.stdout) if done.returncode == 0 else None
         except (OSError, ValueError, subprocess.TimeoutExpired):
             found = None
-        row: Row | None = None
         if isinstance(found, dict):
-            row = {
+            kept[number] = {
                 "state": str(found.get("state", "")),
                 "merged": found.get("merged") is True,
                 "title": str(found.get("title", "")),
                 "url": str(found.get("html_url", "")),
             }
-        kept[number] = (now, row)
-        return row
+
+    def ask(number: int) -> Row | None:
+        now = clock()
+        with lock:
+            due = number not in asked or now - asked[number] >= every
+            if due:
+                asked[number] = now
+        if due:
+            threading.Thread(target=fetch, args=(number,), daemon=True).start()
+        return kept.get(number)
 
     return ask

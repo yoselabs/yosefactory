@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 
 from yosefactory.unity import repo
 from yosefactory.unity.editor import find_project
+from yosefactory.unity.fakes import make_project
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
 ENV = {
@@ -32,7 +32,7 @@ def meta(path: Path, guid: str) -> None:
     path.write_text(f"fileFormatVersion: 2\nguid: {guid}\n", encoding="utf-8")
 
 
-def test_settings_must_be_force_text_with_visible_meta_files(tmp_path: Path, make_project: Callable[..., Path]) -> None:
+def test_settings_must_be_force_text_with_visible_meta_files(tmp_path: Path) -> None:
     root = make_project(tmp_path / "p")
     project = find_project(root)
     assert len(repo.settings_problems(project)) == 2
@@ -41,7 +41,7 @@ def test_settings_must_be_force_text_with_visible_meta_files(tmp_path: Path, mak
     assert repo.settings_problems(project) == ()
 
 
-def test_meta_guard_names_missing_orphan_and_duplicate(tmp_path: Path, make_project: Callable[..., Path]) -> None:
+def test_meta_guard_names_missing_orphan_and_duplicate(tmp_path: Path) -> None:
     root = make_project(tmp_path / "p")
     assets = root / "Assets"
     meta(assets / "A.cs.meta", GUID)
@@ -62,7 +62,7 @@ def test_meta_guard_names_missing_orphan_and_duplicate(tmp_path: Path, make_proj
     assert "Hidden" not in problems
 
 
-def test_lfs_pointers_and_oversized_files_are_found_in_a_real_repo(tmp_path: Path, make_project: Callable[..., Path]) -> None:
+def test_lfs_pointers_and_oversized_files_are_found_in_a_real_repo(tmp_path: Path) -> None:
     root = make_project(tmp_path / "p")
     git(root, "init", "-q", "-b", "main")
     (root / ".gitattributes").write_text("*.psd filter=lfs diff=lfs merge=lfs -text\n", encoding="utf-8")

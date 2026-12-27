@@ -12,12 +12,11 @@ import pytest
 from yosefactory.unity import slot
 from yosefactory.unity.__main__ import main
 from yosefactory.unity.editor import EDITOR_ENV, ERROR, UnityError, find_project
+from yosefactory.unity.fakes import make_editor, make_project
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
-    from yosefactory.unity.editor import Editor
 
 TARGET = "osxuniversal"
 
@@ -26,9 +25,7 @@ def nobody() -> str:
     return "  1 /sbin/launchd\n"
 
 
-def test_prepare_warms_a_cold_slot_once_and_again_when_packages_change(
-    tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_prepare_warms_a_cold_slot_once_and_again_when_packages_change(tmp_path: Path) -> None:
     root = make_project(tmp_path / "p")
     editor = make_editor(root)
     where = slot.state_dir(editor.project)
@@ -45,9 +42,7 @@ def test_prepare_warms_a_cold_slot_once_and_again_when_packages_change(
     assert slot.state(editor.project, where, TARGET, ps=nobody) == "ready"
 
 
-def test_a_killed_launch_leaves_the_slot_suspect_and_twice_sets_the_library_aside(
-    tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_a_killed_launch_leaves_the_slot_suspect_and_twice_sets_the_library_aside(tmp_path: Path) -> None:
     root = make_project(tmp_path / "p")
     where = slot.state_dir(find_project(root))
     for _ in range(2):
@@ -62,9 +57,7 @@ def test_a_killed_launch_leaves_the_slot_suspect_and_twice_sets_the_library_asid
     assert slot.state(find_project(root), where, TARGET, ps=nobody) == "ready"
 
 
-def test_a_base_that_does_not_compile_stamps_nothing_and_is_not_suspect(
-    tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_a_base_that_does_not_compile_stamps_nothing_and_is_not_suspect(tmp_path: Path) -> None:
     root = make_project(tmp_path / "p")
     where = slot.state_dir(find_project(root))
     broken = slot.prepare(make_editor(root, "compile_error"), where, 30, ps=nobody)
@@ -72,9 +65,7 @@ def test_a_base_that_does_not_compile_stamps_nothing_and_is_not_suspect(
     assert slot.state(find_project(root), where, TARGET, ps=nobody) == "stale"
 
 
-def test_seed_copies_a_warm_library_and_refuses_one_that_is_open(
-    tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_seed_copies_a_warm_library_and_refuses_one_that_is_open(tmp_path: Path) -> None:
     warm = make_project(tmp_path / "warm")
     slot.prepare(make_editor(warm), slot.state_dir(find_project(warm)), 30, ps=nobody)
     root = make_project(tmp_path / "p")
@@ -93,9 +84,7 @@ def test_seed_copies_a_warm_library_and_refuses_one_that_is_open(
         slot.seed(editor.project, warm / "Library")
 
 
-def test_an_open_editor_makes_the_slot_busy_and_nothing_is_started(
-    tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_an_open_editor_makes_the_slot_busy_and_nothing_is_started(tmp_path: Path) -> None:
     root = make_project(tmp_path / "slot-1")
     editor = make_editor(root)
     where = slot.state_dir(editor.project)
@@ -117,8 +106,6 @@ def test_command_line_refuses_checks_until_prepared_then_reports(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    make_project: Callable[..., Path],
-    make_editor: Callable[..., Editor],
 ) -> None:
     root = make_project(tmp_path / "p", probe=True)
     monkeypatch.setenv(EDITOR_ENV, str(make_editor(root).binary))

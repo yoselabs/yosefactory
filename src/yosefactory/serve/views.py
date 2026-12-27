@@ -24,7 +24,7 @@ def _label(node: str) -> str:
     return node.replace("_", " ").replace("-", " ").capitalize()
 
 
-def stages(fold: RunFold, state: str, now: float) -> list[Row]:
+def stages(fold: RunFold, state: str, now: float, *, asks: bool = False) -> list[Row]:
     """The contract's ``Stage[]``: the plan's nodes in order, then any node that ran without being in the recorded plan."""
     order = [*fold.steps, *(name for name in fold.stages if name not in fold.steps)]
     out: list[Row] = []
@@ -46,14 +46,14 @@ def stages(fold: RunFold, state: str, now: float) -> list[Row]:
             if seen.fails:
                 row["fails"] = seen.fails
         if fold.wait and fold.wait[0] == name:
-            row["note"] = "waiting for your answer" if fold.questions else "waiting for quota"
+            row["note"] = "waiting for your answer" if asks else "waiting for quota"
         out.append(row)
     return out
 
 
 def wait(fold: RunFold, state: str, plan: str) -> Row | None:
-    """The contract's ``QuotaWait`` for a run its runner ended as waiting for quota (not for the owner); else ``None``."""
-    if fold.result != "waiting" or fold.wait is None or state != "hold" or fold.questions:
+    """The contract's ``QuotaWait`` for a run its runner ended as waiting; the caller leaves out runs that wait for the owner."""
+    if fold.result != "waiting" or fold.wait is None or state != "hold":
         return None
     return {"run": fold.run, "wakeAt": fold.wait[1], "plan": plan or "?", "node": fold.wait[0]}
 

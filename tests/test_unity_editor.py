@@ -7,15 +7,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from yosefactory.unity.editor import ERROR, FAIL, PASS, UnityError, editor_for, find_project, render, scan
+from yosefactory.unity.fakes import make_editor, make_project
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
-    from yosefactory.unity.editor import Editor
 
-
-def test_project_and_editor_are_found_or_refused_with_a_reason(tmp_path: Path, make_project: Callable[..., Path]) -> None:
+def test_project_and_editor_are_found_or_refused_with_a_reason(tmp_path: Path) -> None:
     project = find_project(make_project(tmp_path / "p"))
     assert project.version == "6000.7.1f1"
     with pytest.raises(UnityError, match="not a Unity project"):
@@ -24,9 +22,7 @@ def test_project_and_editor_are_found_or_refused_with_a_reason(tmp_path: Path, m
         editor_for(project, {})
 
 
-def test_compile_passes_on_exit_alone_without_the_probe_and_on_its_proof_with_it(
-    tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_compile_passes_on_exit_alone_without_the_probe_and_on_its_proof_with_it(tmp_path: Path) -> None:
     plain = make_editor(make_project(tmp_path / "plain")).compile(30)
     assert (plain.verdict, plain.proof) == (PASS, "exit")
     proved = make_editor(make_project(tmp_path / "probe", probe=True)).compile(30)
@@ -34,26 +30,20 @@ def test_compile_passes_on_exit_alone_without_the_probe_and_on_its_proof_with_it
 
 
 @pytest.mark.parametrize("scenario", ["no_proof", "stale_proof"])
-def test_compile_with_the_probe_is_an_error_when_this_launch_left_no_proof(
-    tmp_path: Path, scenario: str, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_compile_with_the_probe_is_an_error_when_this_launch_left_no_proof(tmp_path: Path, scenario: str) -> None:
     outcome = make_editor(make_project(tmp_path / "p", probe=True), scenario).compile(30)
     assert (outcome.verdict, outcome.kind) == (ERROR, "no-proof")
 
 
 @pytest.mark.parametrize("scenario", ["compile_error", "compile_error_exit0"])
-def test_compiler_errors_fail_whatever_the_exit_code_and_are_listed_once(
-    tmp_path: Path, scenario: str, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_compiler_errors_fail_whatever_the_exit_code_and_are_listed_once(tmp_path: Path, scenario: str) -> None:
     outcome = make_editor(make_project(tmp_path / "p"), scenario).compile(30)
     assert (outcome.verdict, outcome.kind) == (FAIL, "compile")
     assert outcome.errors == ("Assets/Broken.cs(1,1): error CS1002: ; expected",)
     assert "error CS1002" in render(outcome)
 
 
-def test_licence_lock_and_timeout_are_errors_not_failures(
-    tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_licence_lock_and_timeout_are_errors_not_failures(tmp_path: Path) -> None:
     root = make_project(tmp_path / "p")
     assert make_editor(root, "licence").compile(30).kind == "licence"
     (root / "Temp").mkdir()
@@ -66,9 +56,7 @@ def test_licence_lock_and_timeout_are_errors_not_failures(
     assert "says nothing about the change" in render(hung)
 
 
-def test_tests_pass_and_fail_from_the_result_file(
-    tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_tests_pass_and_fail_from_the_result_file(tmp_path: Path) -> None:
     root = make_project(tmp_path / "p")
     passed = make_editor(root).tests("EditMode", 30)
     assert (passed.verdict, passed.total, passed.passed) == (PASS, 3, 3)
@@ -83,14 +71,12 @@ def test_tests_pass_and_fail_from_the_result_file(
 
 
 @pytest.mark.parametrize(("scenario", "kind"), [("no_results", "no-results"), ("tests_none", "no-tests"), ("tests_exit1", "abort")])
-def test_a_test_run_that_proves_nothing_is_an_error(
-    tmp_path: Path, scenario: str, kind: str, make_project: Callable[..., Path], make_editor: Callable[..., Editor]
-) -> None:
+def test_a_test_run_that_proves_nothing_is_an_error(tmp_path: Path, scenario: str, kind: str) -> None:
     outcome = make_editor(make_project(tmp_path / "p"), scenario).tests("EditMode", 30)
     assert (outcome.verdict, outcome.kind) == (ERROR, kind)
 
 
-def test_shot_needs_the_probe_and_a_real_png(tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]) -> None:
+def test_shot_needs_the_probe_and_a_real_png(tmp_path: Path) -> None:
     with pytest.raises(UnityError, match="probe"):
         make_editor(make_project(tmp_path / "plain")).shot(tmp_path / "a.png", 30)
     root = make_project(tmp_path / "p", probe=True)

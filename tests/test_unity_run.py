@@ -14,12 +14,11 @@ from yosefactory.executors import shell
 from yosefactory.runner import Context
 from yosefactory.unity import run, slot
 from yosefactory.unity.editor import EDITOR_ENV, PROBE, UnityError, find_project
+from yosefactory.unity.fakes import make_editor, make_project
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
-    from yosefactory.unity.editor import Editor
 
 GIT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
 TOML = '[run]\nwhere = "direct"\n\n[unity]\nproject = "client"\ntarget = "osxuniversal"\n'
@@ -42,7 +41,7 @@ def git(root: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def game(tmp_path: Path, make_project: Callable[..., Path], make_editor: Callable[..., Editor]) -> tuple[Path, Path, dict[str, str]]:
+def game(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     """A repository with a Unity project in ``client/``, its settings on origin/main, a worktree slot, and the ambient environment."""
     repo = tmp_path / "repo"
     make_project(repo / "client")
