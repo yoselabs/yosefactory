@@ -21,11 +21,17 @@ from yosefactory.serve.model import ReadModel, Thresholds
 from yosefactory.serve.web import Config, serve
 
 
+def _built_ui() -> Path | None:
+    """The UI build that ships in this repo (ui/built, made by ``ui/tools/build_single.py``), when running from a checkout."""
+    built = Path(__file__).resolve().parents[3] / "ui" / "built"
+    return built if (built / "index.html").exists() else None
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m yosefactory.serve", description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("repo")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--ui", help="folder of the built UI to serve at /")
+    ap.add_argument("--ui", help="folder of the built UI to serve at / (default: ui/built in this repo)")
     ap.add_argument("--quiet", type=float, default=60)
     ap.add_argument("--stuck", type=float, default=180)
     ap.add_argument("--allow-launch", action="store_true")
@@ -40,7 +46,7 @@ def main(argv: list[str]) -> int:
         warnings=watch_warnings(repo),
         thresholds=Thresholds(args.quiet, args.stuck),
     )
-    config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else None, port=args.port)
+    config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else _built_ui(), port=args.port)
     if args.allow_launch:
         config.launch = relaunch(repo, model)
     server = serve(config)
