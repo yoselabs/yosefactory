@@ -29,7 +29,7 @@ def server(tmp_path: Path) -> Iterator[Server]:
     launched: list[str] = []
     config = Config(model, Inbox(tmp_path), ui=ui, port=0, interval=0.05, launch=lambda intent: launched.append(intent.run) is None)
     srv = serve(config)
-    srv.launched = launched  # type: ignore[attr-defined]
+    srv.started = launched  # type: ignore[attr-defined]
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield srv
@@ -150,7 +150,7 @@ def test_an_intent_is_recorded_once_checked_against_the_run_and_never_applied_by
     fake.finish("failed", "implement")
     assert _post(server, {"run": "r", "kind": "stop"})[0] == 409  # it has ended: there is nothing to stop
     status, retry = _post(server, {"run": "r", "kind": "retry"})
-    assert (status, retry["launched"], server.launched) == (202, True, ["r"])  # type: ignore[attr-defined]
+    assert (status, retry["launched"], server.started) == (202, True, ["r"])  # type: ignore[attr-defined]
 
 
 def test_the_stream_sends_the_snapshot_and_then_each_change(server: Server) -> None:
@@ -183,3 +183,14 @@ def test_without_a_ui_build_the_root_says_where_the_api_is(tmp_path: Path) -> No
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_an_answer_to_a_run_that_stopped_to_wait_starts_it_again_once(server: Server) -> None:
+    fake = _running(server)
+    fake.record.ask("q1", "Which?", ["a", "b"], node="implement")
+    fake.finish("waiting", "implement")  # the runner ended the run to wait for the owner; nobody holds its lease
+    assert _post(server, {"run": "r", "kind": "stop"})[0] == 409
+    status, answer = _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "a"})
+    assert (status, answer["launched"], server.started) == (202, True, ["r"])  # type: ignore[attr-defined]
+    assert _post(server, {"run": "r", "kind": "retry"})[1]["launched"] is False  # one start, not two runners for one run
+    assert server.started == ["r"]  # type: ignore[attr-defined]

@@ -32,7 +32,7 @@ from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes
 from yosefactory.runner import check_run_id, recorded_slot, run_plan
-from yosefactory.serve.hooks import RunRecord, StoppedError, stoppable
+from yosefactory.serve.hooks import RunRecord, StoppedError, asking, stoppable
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import VerifyError, failure_report, verify
 
@@ -237,7 +237,8 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
 async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str, budget_usd: float | None) -> Plain:
     claim = setup.fence.take(run_id, "yose")  # only after the live check: sooner would cut a live run of this id off from its journal
     record = RunRecord(setup.root, run_id)  # the run's own account of itself in its event file, which the UI server reads
-    await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd))
+    steps = [step.node.id for step in setup.plan.steps]
+    await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd, steps=steps))
     try:
         result = await run_plan(
             setup.plan,
@@ -247,7 +248,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
             base=base,
             journal=setup.journal,
             guard=lambda: setup.fence.check(claim),
-            executors=stoppable({"shell": shell, "prompt": setup.prompt}, record),
+            executors=stoppable({"shell": shell, **asking({"prompt": setup.prompt}, record)}, record),
             budget_usd=budget_usd,
             events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
             place=setup.place,
@@ -259,11 +260,16 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         await asyncio.to_thread(record.end, "failed")  # no verdict from the plan: say so, so no view shows it as running
         raise
     await asyncio.to_thread(record.end, result.state, result.failed_node)
+    waiting_on = None
+    if result.state == "waiting":  # for whoever starts runs: an owner wait ends with an answer, a quota wait at wake_at
+        asked = await asyncio.to_thread(record.asked, result.failed_node)
+        waiting_on = "owner" if any(answer is None for _, answer in asked.values()) else "quota"
     return {
         "state": result.state,
         "ran": [list(r) for r in result.ran],
         "failed_node": result.failed_node,
         "wake_at": result.wake_at,
+        "waiting_on": waiting_on,
         "parked": result.parked,
         "outputs": dict(result.outputs),
     }
