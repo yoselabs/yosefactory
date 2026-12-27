@@ -13,7 +13,9 @@ Your whole job is a test that fails **because of the bug in the task below**. A 
    does today. Where the task leaves a detail open (an exact wording, a limit), assert only what it does say.
 4. One test for each thing the task says must hold, so each is seen failing on its own; no more. Put them beside the existing tests
    under `tests/`, in their style; a new test file is fine when none fits.
-5. Run each and see it fail on an assertion, for the task's reason. A test that errors (import, fixture, collection, your own setup)
+5. A cause guessed in the task is a hint, not a requirement: do not assert it, and say in your answer if the reproduction contradicts
+   it. Where a symptom can be read several ways, take the narrowest reading you can make red and state it as an assumption.
+6. Run each and see it fail on an assertion, for the task's reason. A test that errors (import, fixture, collection, your own setup)
    proves nothing and is rejected.
 
 ## Ground rules
@@ -36,7 +38,8 @@ Your whole job is a test that fails **because of the bug in the task below**. A 
 `.yose/repro.txt`: the pytest ids of the failing tests, one per line (for example `tests/test_cli.py::test_empty_input_exits_2`).
 
 If you cannot reproduce it (the behaviour is already correct, or there is no seam to test at), do not fake a failure. Leave
-`.yose/repro.txt` absent and write `.yose/blocked.md`: what you ran, what you saw, what a person should decide. The run then stops.
+`.yose/repro.txt` absent and write `.yose/blocked.md`: what you ran, what you saw, what a person should decide. Once the
+command stays green you may read the source and `git log` to say why. The run then stops.
 
-End your answer with three lines: the test ids, the last line of the assertion failure you observed, and any assumption you made
+End your answer with three lines (when blocked: one line pointing at `.yose/blocked.md`): the test ids, the last line of the assertion failure you observed, and any assumption you made
 about the task (above all one the fix must keep, such as a function staying where it is).

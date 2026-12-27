@@ -19,7 +19,7 @@ CLAUDE = f"""\
 #!{sys.executable}
 import json, pathlib, sys
 prompt = sys.stdin.read() + " ".join(sys.argv)
-scope = {{"prompt": prompt, "again": "The previous attempt failed" in prompt, "answer": "built"}}
+scope = {{"prompt": prompt, "again": "## The previous attempt failed" in prompt, "answer": "built"}}
 exec((pathlib.Path.home() / "agent.py").read_text(), scope)
 print(json.dumps({{"type": "result", "result": scope["answer"], "session_id": "s1", "is_error": False, "num_turns": 1,
                   "usage": {{"input_tokens": 1, "output_tokens": 1}}}}))

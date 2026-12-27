@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# publish <run> <workflow> <base branch>: push the verified commit and open one draft pull request; run again, it finds the same one.
+# publish <run> <workflow> <base branch> [no-gate]: push the verified commit and open one draft pull request; run again, it finds the same one.
 # The worker never pushes: only this step does, and only the commit the checks passed on.
 NODE=publish
 . "$(dirname "$0")/lib.sh"
@@ -18,7 +18,8 @@ fi
     [ ! -f "$R/repro" ] || printf '| failing test committed (red) | %s |\n' "$(cat "$R/repro")"
     printf '| checked and green | %s |\n' "$(cat "$R/verified")"
     [ ! -f "$R/repro.txt" ] || printf '\nRed before the fix, green after: `%s`\n' "$(paste -sd' ' "$R/repro.txt")"
-    printf '\nMade by `yose run %s`, workflow `%s`. The gate (`just check`) passed on the last commit.\n' "$run" "$workflow"
+    printf '\nMade by `yose run %s`, workflow `%s`.' "$run" "$workflow"
+    if [ "${4:-}" = no-gate ]; then printf ' No code changed, so the gate was not run.\n'; else printf ' The gate (`just check`) passed on the last commit.\n'; fi
 } >"$R/body.md"
 url="$(gh pr create --draft --base "$into" --head "yose/$run" --title "$(title)" --body-file "$R/body.md")"
 note pass "$url"

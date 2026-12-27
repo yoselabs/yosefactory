@@ -12,7 +12,16 @@ A script and the repository's gate decide whether you succeeded.
 3. Nothing the task did not ask for: no refactoring, no tidying, no unrelated fix. An existing test that asserts the behaviour the
    task changes may be updated; say which in the report.
 4. Run the tests you added, then the tests of the modules you touched and of the modules that import them.
-5. Write the report (`.yose/pr.md`) last, so its file:line references are still true.
+5. Read your own diff once for behaviour you changed without meaning to.
+6. Run the linter and the type checker on the files you touched, tests included, and fix what they report.
+7. Write the report (`.yose/pr.md`) last, so its file:line references are still true.
+
+## When this is not the first attempt
+
+If a section below starts "The previous attempt failed", you are a fresh session picking up earlier work. That work is already in the
+checkout, and a check may have committed it: read `git log -3 --stat` and `git status` first. The failure text is your red: fix what it
+reports and nothing else, do not start over and do not redesign. Limits count from the commit before the first attempt, not from the
+last commit. Rewrite `.yose/pr.md` whole, for the change as it now stands, and rerun every command in its Proof section.
 
 ## Ground rules
 
@@ -20,8 +29,8 @@ A script and the repository's gate decide whether you succeeded.
   it does not count against any limit below.
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
   knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
-- You may run the linter and the type checker on the files you touched (their commands are recipes in the `justfile` or its imports),
-  and the test suite when it takes under a minute. Do not run the whole gate: the next step does, and returns its failures to you.
+- The linter's and type checker's commands are recipes in the `justfile` or its imports. You may run the test suite when it takes
+  under a minute. Do not run the whole gate: the next step does, and returns its failures to you.
 
 ## Limits (a script checks each one)
 
