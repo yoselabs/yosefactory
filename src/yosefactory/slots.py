@@ -11,6 +11,7 @@ import contextlib
 import os
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
@@ -21,12 +22,14 @@ from any_lease import Held, Leases
 from yosefactory import writers
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Generator, Mapping
 
 __all__ = ["Blocked", "Lease", "NoFreeSlotError", "Pool", "SlotReusedError", "SlotStatus"]
 
 SLOTS = Path(".yose") / "slots"
 _LEASES = Path(".yose") / "leases"
+_SETUP = "pool/setup"
+_SETUP_WAIT_S = 300.0
 
 
 class NoFreeSlotError(Exception):
@@ -94,11 +97,13 @@ class Pool:
     """
 
     def __init__(self, repo: Path, ambient: Mapping[str, str], *, root: Path | None = None) -> None:
+        repo = repo.resolve()  # git records real paths (macOS: /tmp is /private/tmp); a slot is named the way git names it
         self._repo_path = repo
         self._ambient = {**ambient, **git_porcelain.hardened_env(ambient)}
         self._repo = git_porcelain.RealRepo(repo, ambient=self._ambient)
         self._root = root if root is not None else repo / SLOTS
         self._leases = Leases(repo / _LEASES)
+        self._setting_up = False
 
     def ensure(self, count: int, base: str) -> tuple[str, ...]:
         """Make slots ``slot-1`` .. ``slot-<count>`` at ``base`` where they do not exist; returns every slot name.
@@ -106,19 +111,55 @@ class Pool:
         A slot git lost track of is healed: a folder that is gone is added again, and a folder whose checkout record is
         gone is attached to a new one with its files untouched, so what differs from ``base`` blocks it like any leftover.
         """
-        self._repo.exclude_locally([".yose/"])
         names = tuple(f"slot-{n}" for n in range(1, count + 1))
-        for name in names:
-            path = self._root / name
-            if self._is_checkout(path):
-                continue
-            self._root.mkdir(parents=True, exist_ok=True)
-            self._repo.prune_worktrees()  # a registration whose folder is gone refuses the add
-            if path.is_dir() and any(path.iterdir()):
-                self._reattach(path, base)
-            else:
-                self._repo.add_worktree(path, base)
+        with self.setting_up():  # two starts at once would both add the same checkout, and git would refuse one or both
+            self._repo.exclude_locally([".yose/"])
+            for name in names:
+                path = self._root / name
+                if self._is_checkout(path):
+                    continue
+                self._root.mkdir(parents=True, exist_ok=True)
+                if path.is_dir() and any(path.iterdir()):
+                    self._reattach(path, base)
+                else:
+                    self._forget(path)  # a registration whose folder is gone (``.yose`` was deleted) refuses the add
+                    self._repo.add_worktree(path, base)
         return names
+
+    @contextlib.contextmanager
+    def setting_up(self, wait_s: float = _SETUP_WAIT_S) -> Generator[None]:
+        """Hold the pool's one setup lock: whoever fetches or makes slots in this repository does it alone.
+
+        Taken again by the holder itself it is a no-op. A start that cannot get it within ``wait_s`` raises
+        :class:`NoFreeSlotError`: another start has been setting up for that long.
+        """
+        if self._setting_up:
+            yield
+            return
+        deadline = time.monotonic() + wait_s
+        held = self._leases.try_claim(_SETUP, label=str(os.getpid()))
+        while held is None:
+            if time.monotonic() >= deadline:
+                raise NoFreeSlotError(())
+            time.sleep(0.05)
+            held = self._leases.try_claim(_SETUP, label=str(os.getpid()))
+        self._setting_up = True
+        try:
+            yield
+        finally:
+            self._setting_up = False
+            held.release()
+
+    def claim_run(self, run_id: str) -> Held | None:
+        """The run's own lock, held by the one process that runs it; ``None`` when another process holds it (the run is going)."""
+        return self._leases.try_claim(f"run/{run_id}", label=str(os.getpid()))
+
+    def _forget(self, path: Path) -> None:
+        """Drop git's record of the slot at ``path`` when its folder is gone. Only this one path: a missing checkout that is
+        not the factory's slot is somebody else's to clear, and a locked one stays (git refuses, and so does the add)."""
+        if not path.exists():
+            self._probe(self._repo_path, "worktree", "remove", "--force", "--", str(path))
+            self._repo.invalidate()
 
     def _is_checkout(self, path: Path) -> bool:
         """Whether ``path`` is its own checkout. Without a valid ``.git`` git answers for the repository around the slot."""

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from yosefactory.slots import Pool
 from yosefactory.usage import ledger_path
 
 if TYPE_CHECKING:
@@ -150,8 +151,10 @@ class World:
             self.argv(run_id, workflow), cwd=ROOT, env={**self.env, **env}, capture_output=True, text=True, timeout=120, check=False
         )
 
-    def start(self, run_id: str) -> subprocess.Popen[str]:
-        child = subprocess.Popen(self.argv(run_id), cwd=ROOT, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+    def start(self, run_id: str, *, keep: bool = False) -> subprocess.Popen[str]:
+        """Start a run and go on; with ``keep`` what it prints is kept for ``communicate``, so a failure shows both sides."""
+        out = subprocess.PIPE if keep else subprocess.DEVNULL
+        child = subprocess.Popen(self.argv(run_id), cwd=ROOT, env=self.env, stdout=out, stderr=out, text=True)
         self._started.append(child)
         return child
 
@@ -291,11 +294,50 @@ def test_the_same_run_id_started_twice_at_once_launches_one_agent(tmp_path: Path
     world = World(tmp_path / "w", slots=2)
     try:
         world.knob("claude_sleep", 2)
-        both = [world.start("dup"), world.start("dup")]
-        codes = sorted(p.wait(timeout=120) for p in both)
-        assert codes[0] == 0  # one ran to the end
-        assert codes[1] in {1, 2}  # the other was refused, or lost the fence before it launched anything
+        both = [world.start("dup", keep=True), world.start("dup", keep=True)]
+        said = [p.communicate(timeout=120) for p in both]
+        codes = sorted(p.returncode for p in both)
+        assert codes == [0, 2], said  # one ran to the end, the other was told the run is going
+        refused = next(json.loads(out) for p, (out, _) in zip(both, said, strict=True) if p.returncode == 2)
+        assert (refused["state"], refused["kind"]) == ("refused", "RunLiveError"), said
+        assert len(list((world.ctl / "prompts").glob("*.stdin"))) == 1, said
+    finally:
+        world.close()
+
+
+def _held_setup(world: World) -> contextlib.AbstractContextManager[None]:
+    """The pool's setup lock, held by the test: every start of a run in this world stops just before it touches git."""
+    return Pool(world.repo, world.env).setting_up()
+
+
+def test_two_starts_of_one_run_id_that_overlap_before_git_leave_one_going_and_one_told_so(tmp_path: Path) -> None:
+    """Forced, not timed: the first start holds the run and waits to set up; the second arrives while it waits."""
+    world = World(tmp_path / "w", slots=2)
+    try:
+        with _held_setup(world):
+            first = world.start("dup", keep=True)
+            time.sleep(1.5)  # the first has the run's lock and waits for the setup lock the test holds
+            second = world.run("dup")
+            assert first.poll() is None
+        out, err = first.communicate(timeout=120)
+        assert (second.returncode, json.loads(second.stdout)["kind"]) == (2, "RunLiveError"), (second.stdout, second.stderr)
+        assert (first.returncode, json.loads(out)["state"]) == (0, "done"), (out, err)
         assert len(list((world.ctl / "prompts").glob("*.stdin"))) == 1
+    finally:
+        world.close()
+
+
+def test_two_different_runs_that_reach_git_at_the_same_moment_both_run(tmp_path: Path) -> None:
+    """Both starts wait at the setup lock and are let go together: neither meets the other's git lock, each gets a slot."""
+    world = World(tmp_path / "w", slots=2)
+    try:
+        with _held_setup(world):
+            both = [world.start("one", keep=True), world.start("two", keep=True)]
+            time.sleep(1.5)
+            assert [p.poll() for p in both] == [None, None]
+        said = [p.communicate(timeout=180) for p in both]
+        assert [p.returncode for p in both] == [0, 0], said
+        assert sorted(json.loads(out)["state"] for out, _ in said) == ["done", "done"], said
     finally:
         world.close()
 
