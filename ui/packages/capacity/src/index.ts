@@ -1,7 +1,7 @@
-import { laneStale, lanesSorted, type CapacityLane } from "@yose/contract";
+import { capacitySummary, fmtClock, laneStale, lanesSorted, type QuotaWait, type CapacityLane } from "@yose/contract";
 
 export interface Capacity { update(lanes: CapacityLane[]): void; tick(): void }
-export interface CapacityOptions { now?: () => number; onTicket?: (id: string) => void }
+export interface CapacityOptions { now?: () => number; onTicket?: (id: string) => void; /** Runs waiting for quota, for the summary sentence. */ waitingRuns?: QuotaWait[] }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -24,6 +24,9 @@ function age(sec: number): string {
   const s = Math.max(0, sec);
   return s >= 3600 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 60)}m`;
 }
+
+const ROLE: Record<string, string> = { "in-use": "● IN USE", next: "NEXT", standby: "STANDBY" };
+const fmtTokens = (n: number | null | undefined) => (n === null || n === undefined ? "?" : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(n));
 
 function ring(l: CapacityLane, now: number): SVGElement {
   const NS = "http://www.w3.org/2000/svg";
@@ -77,13 +80,22 @@ export function capacity(root: HTMLElement, initial: CapacityLane[], opts: Capac
 
   function render(): void {
     const t = now();
+    const ordered = lanes.some((l) => l.order !== undefined);
     const rows = lanesSorted(lanes).map((l) => {
       const stale = laneStale(l, t);
       const r = el("div", "yc2-lane");
       r.dataset.state = l.state;
+      if (l.role) r.dataset.role = l.role;
       if (stale) r.dataset.stale = "true";
       const who = el("div", "yc2-who");
-      who.append(el("b", undefined, l.name), el("small", undefined, [l.plan, l.model].filter(Boolean).join(" · ")));
+      const title = el("b", undefined, l.name);
+      if (l.order !== undefined) title.prepend(el("span", "yc2-order", `${l.order} `));
+      who.append(title, el("small", undefined, [l.plan, l.model].filter(Boolean).join(" · ")));
+      if (l.role) {
+        const badge = el("span", "yc2-role", l.role === "exhausted" ? `✕ USED UP${l.exhaustedUntil ? ` · back at ${fmtClock(l.exhaustedUntil, t)}` : ""}` : ROLE[l.role]);
+        badge.dataset.role = l.role;
+        who.append(badge);
+      }
       const mid = el("div", "yc2-mid");
       const resets = l.state === "locked" ? (l.lockedUntil ? `unlocks in ${inUnit(l.lockedUntil - t)}` : "locked") : l.resetsAt ? `resets in ${inUnit(l.resetsAt - t)}` : "";
       const tone = l.state === "locked" ? "bad" : l.state === "watch" ? "warn" : "";
@@ -91,7 +103,13 @@ export function capacity(root: HTMLElement, initial: CapacityLane[], opts: Capac
       w.append(el("span", undefined, `${l.windowLabel ?? "5-hour"} ${pct(l.windowPct)} used`), bar(l.windowPct, l.forecastPct, tone), el("span", "yc2-mut", resets));
       const wk = el("div", "yc2-win");
       wk.append(el("span", undefined, `week ${pct(l.weekPct)} used`), bar(l.weekPct, l.weekPct, (l.weekPct ?? 0) >= 100 ? "bad" : ""));
-      mid.append(w, wk);
+      if (l.usageKnown === false) {
+        mid.append(el("div", "yc2-mut yc2-nousage", `usage not reported · ${l.launches ?? 0} launches · ${fmtTokens(l.tokens)}`));
+      } else if (l.role === "exhausted") {
+        const full = bar(100, null, "");
+        full.classList.add("yc2-hatched");
+        mid.append(full);
+      } else mid.append(w, wk);
       if (l.forecast) mid.append(el("div", `yc2-fx`, l.forecast));
       if (stale) mid.append(el("div", "yc2-mut", `numbers are ${age(t - l.statusAt!)} old · refresh the usage feed`));
       const use = el("div", "yc2-use yc2-mut");
@@ -108,7 +126,9 @@ export function capacity(root: HTMLElement, initial: CapacityLane[], opts: Capac
       r.append(ring(l, t), who, mid);
       return r;
     });
-    root.replaceChildren(...rows, el("p", "yc2-note yc2-mut", "Hatched = forecast to the reset at this burn rate. Worst lane first."));
+    const kids: HTMLElement[] = [];
+    if (ordered) kids.push(el("p", "yc2-summary", capacitySummary(lanes, t, opts.waitingRuns ?? [])));
+    root.replaceChildren(...kids, ...rows, el("p", "yc2-note yc2-mut", ordered ? "Plans in the order they are tried. Hatched = forecast to the reset at this burn rate." : "Hatched = forecast to the reset at this burn rate. Worst lane first."));
   }
 
   render();

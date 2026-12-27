@@ -18,3 +18,11 @@
 .yc2-use{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .yc2-chip{background:none;border:1px solid var(--yose-line,#262b38);color:inherit;border-radius:10px;padding:0 8px;font:inherit;font-size:12px;cursor:pointer}
 .yc2-note{margin:0}
+.yc2-summary{margin:0;font-weight:600}
+.yc2-order{color:var(--yose-mut,#7f8799)}
+.yc2-role{font-size:11px;font-weight:700;letter-spacing:.03em;color:var(--yose-mut,#7f8799)}
+.yc2-role[data-role=in-use]{color:var(--yose-acc,#7aa2f7)}
+.yc2-lane[data-role=exhausted]{background:rgba(127,135,153,.12)}
+.yc2-lane[data-role=exhausted] .yc2-arc{stroke:#555b6b}
+.yc2-lane[data-role=exhausted] .yc2-role{color:#9aa1b2}
+.yc2-hatched i{background:repeating-linear-gradient(45deg,#555b6b 0 3px,transparent 3px 6px)}

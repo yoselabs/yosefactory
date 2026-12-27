@@ -47,3 +47,24 @@ test("numbers older than an hour grey the lane and say how old; tickets on the l
   el.querySelector<HTMLElement>(".yc2-chip")!.click();
   expect(onTicket).toHaveBeenCalledWith("T-104");
 });
+
+test("ordered plans: sorted by order, role badges in words, summary, used-up is hatched not red", () => {
+  const base = { state: "ok" as const, windowPct: 20, slots: [], running: [], waiting: [] };
+  const ls: CapacityLane[] = [
+    { ...base, id: "b", name: "codex", order: 2, role: "next", usageKnown: false, launches: 7, tokens: 12400 },
+    { ...base, id: "a", name: "claude-max", order: 1, role: "exhausted", exhaustedUntil: NOW + 600, state: "locked", windowPct: 100 },
+    { ...base, id: "c", name: "api", order: 3, role: "standby" },
+  ];
+  const el = document.createElement("div");
+  capacity(el, ls, { now: () => NOW });
+  const rows = [...el.querySelectorAll<HTMLElement>(".yc2-lane")];
+  expect(rows.map((r) => r.querySelector(".yc2-order")!.textContent!.trim())).toEqual(["1", "2", "3"]);
+  expect(rows[0].querySelector(".yc2-role")!.textContent).toMatch(/^✕ USED UP · back at \d\d:\d\d$/);
+  expect(rows[0].querySelector(".yc2-hatched")).not.toBeNull();
+  expect(rows[1].querySelector(".yc2-role")!.textContent).toBe("NEXT");
+  expect(rows[1].textContent).toContain("usage not reported · 7 launches · 12.4k");
+  expect(rows[1].querySelector(".yc2-bar")).toBeNull();
+  expect(rows[2].querySelector(".yc2-role")!.textContent).toBe("STANDBY");
+  expect(el.querySelector(".yc2-summary")!.textContent).toMatch(/^Now: codex \(claude-max used up, back at \d\d:\d\d\)\.$/);
+  expect(el.querySelector(".yc2-note")!.textContent).toContain("Plans in the order they are tried.");
+});

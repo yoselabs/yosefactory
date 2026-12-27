@@ -7,7 +7,7 @@
 /** One capacity window of this agent's license, e.g. the 5-hour and the weekly window each get an entry. */
 export interface Quota { label: string; remaining: number | null; total: number | null; resetsAt?: number }
 
-export type RunState = "running" | "done" | "failed" | "stuck" | "hold";
+export type RunState = "running" | "done" | "failed" | "stuck" | "hold" | "waiting";
 
 /** A ticket on the board: one run in one slot. cost is null when usage is unknown (never shown as 0). */
 export interface RunCard {
@@ -188,7 +188,7 @@ export function ticketProgress(t: Ticket): { done: number; total: number } {
   return { done: t.acceptance.filter((a) => a.done).length, total: t.acceptance.length };
 }
 
-export type SlotState = "starting" | "running" | "stuck" | "look" | "free" | "idle" | "held";
+export type SlotState = "starting" | "running" | "stuck" | "look" | "free" | "idle" | "held" | "waiting";
 
 /** One row of the floor: a slot and what it holds. Modelled on the task-loop dashboard's slot card (settled by the owner). */
 export interface FloorSlot {
@@ -207,6 +207,8 @@ export interface FloorSlot {
   /** While starting: what setup is doing ("claimed · setup · rebase"). */
   startup?: string;
   problems?: number;
+  /** While waiting for quota: when it wakes. Waiting is calm, not a problem. */
+  wait?: import("./waiting").QuotaWait;
 }
 
 /**
@@ -230,6 +232,14 @@ export interface CapacityLane {
   running: string[];
   waiting: string[];
   statusAt?: number;
+  /** 1-based plan order (the order plans are tried). When any lane has it, lanes sort by it. */
+  order?: number;
+  role?: "in-use" | "next" | "standby" | "exhausted";
+  exhaustedUntil?: number | null;
+  launches?: number;
+  tokens?: number | null;
+  /** false: the usage feed has no percentages for this plan. */
+  usageKnown?: boolean;
 }
 
 export const STALE_LANE_S = 3600;
@@ -239,13 +249,14 @@ export function laneStale(l: CapacityLane, now: number): boolean {
 }
 /** Worst first: locked, then running out, then fine; ties by highest use. */
 export function lanesSorted(ls: CapacityLane[]): CapacityLane[] {
+  if (ls.some((l) => l.order !== undefined)) return [...ls].sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9));
   const rank = { locked: 0, watch: 1, ok: 2 } as const;
   return [...ls].sort((a, b) => rank[a.state] - rank[b.state] || (b.windowPct ?? 0) - (a.windowPct ?? 0));
 }
 /** The floor's counts line: how many slots running, stuck, waiting for the owner, free. */
-export function floorCounts(slots: FloorSlot[]): { running: number; stuck: number; look: number; free: number } {
+export function floorCounts(slots: FloorSlot[]): { running: number; waiting: number; stuck: number; look: number; free: number } {
   const n = (...k: SlotState[]) => slots.filter((s) => k.includes(s.state)).length;
-  return { running: n("starting", "running"), stuck: n("stuck"), look: n("look"), free: n("free", "idle", "held") };
+  return { running: n("starting", "running"), waiting: n("waiting"), stuck: n("stuck"), look: n("look"), free: n("free", "idle", "held") };
 }
 
 /** Lane from run state: failed/stuck go to hold (needs the owner), done to done. */
@@ -315,3 +326,4 @@ export function health(s: RunStatus, now: number, opts: { quietAfter?: number; s
 }
 
 export * from "./follow";
+export * from "./waiting";

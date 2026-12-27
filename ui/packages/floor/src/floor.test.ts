@@ -46,3 +46,22 @@ test("waiting tickets show as a strip that is not bound to any slot", () => {
   f.update([]);
   expect(el.querySelector(".yf-queue")).not.toBeNull(); // update without a queue keeps the old one
 });
+
+test("a waiting slot is calm: dashed row, wait text, counted apart, not free or stuck", () => {
+  const NOW = Math.floor(new Date(2026, 5, 1, 13, 47, 0).getTime() / 1000);
+  const w: FloorSlot[] = [
+    { id: "a", name: "slot-1", lane: "claude", state: "running", ticket: { id: "T-1", title: "x" }, doing: "gate" , since: NOW },
+    { id: "b", name: "slot-2", lane: "claude", state: "waiting", ticket: { id: "T-2", title: "y" }, wait: { wakeAt: NOW + 23 * 60, plan: "claude-max" } },
+    { id: "c", name: "slot-3", lane: "claude", state: "waiting", ticket: { id: "T-3", title: "z" }, wait: { wakeAt: NOW - 720, plan: "claude-max" } },
+    { id: "d", name: "slot-4", lane: "codex", state: "free" },
+  ];
+  const el = document.createElement("div");
+  floor(el, { slots: w, now: () => NOW });
+  expect(el.querySelector(".yf-counts")!.textContent).toBe("1 running2 waiting1 free");
+  const rows = [...el.querySelectorAll<HTMLElement>(".yf-slot")];
+  expect(rows[1].textContent).toContain("waiting");
+  expect(rows[1].textContent).toContain("Waiting until 14:10 · claude-max resets (in 23m)");
+  expect(rows[1].dataset.tone).toBe("calm");
+  expect(rows[2].textContent).toContain("Wake time passed 12m ago · rerun to continue");
+  expect(rows[2].dataset.tone).toBe("amber");
+});

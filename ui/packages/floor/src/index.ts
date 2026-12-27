@@ -1,4 +1,4 @@
-import { floorCounts, type FloorSlot, type SlotState } from "@yose/contract";
+import { floorCounts, waitText, waitTone, type FloorSlot, type SlotState } from "@yose/contract";
 
 export interface FloorOptions {
   slots: FloorSlot[];
@@ -10,7 +10,7 @@ export interface FloorOptions {
 }
 export interface Floor { update(slots: FloorSlot[], queue?: { id: string; title: string }[]): void; tick(): void }
 
-const PILL: Record<SlotState, string> = { starting: "starting", running: "running", stuck: "stuck", look: "your look", free: "free", idle: "idle", held: "waiting on you" };
+const PILL: Record<SlotState, string> = { starting: "starting", running: "running", stuck: "stuck", look: "your look", free: "free", idle: "idle", held: "waiting on you", waiting: "waiting" };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -46,6 +46,7 @@ export function floor(root: HTMLElement, opts: FloorOptions): Floor {
   function row(s: FloorSlot): HTMLElement {
     const art = el("article", "yf-slot");
     art.dataset.state = s.state;
+    if (s.state === "waiting" && s.wait) art.dataset.tone = waitTone(s.wait, now());
     const head = el("div", "yf-head");
     head.append(el("b", undefined, s.name), el("span", "yf-lane", s.lane), el("span", "yf-pill", pill(s)));
     if (s.problems) head.append(el("span", "yf-warn", `⚠ ${s.problems}`));
@@ -54,6 +55,7 @@ export function floor(root: HTMLElement, opts: FloorOptions): Floor {
       const t = el("div", "yf-title", s.ticket.title);
       const bits = [s.ticket.id];
       if (s.state === "starting") bits.push(`starting${s.since !== undefined ? ` ${fmtAge(now() - s.since)}` : ""}${s.startup ? ` · ${s.startup}` : ""}`);
+      else if (s.state === "waiting") bits.push(s.wait ? waitText(s.wait, now()) : (s.doing ?? "Waiting"));
       else if (s.doing) bits.push(`${s.doing}${s.since !== undefined && s.state !== "held" ? ` · ${fmtAge(now() - s.since)}` : ""}`);
       if (s.state === "held" && s.idleWhy) bits.push(s.idleWhy);
       art.append(t, el("div", "yf-sub", bits.join(" · ")));
@@ -74,6 +76,7 @@ export function floor(root: HTMLElement, opts: FloorOptions): Floor {
       if (n > 0 || always) { const sp = el("span", undefined, `${n} ${label}`); sp.dataset.tone = cls; counts.append(sp); }
     };
     add("run", c.running, "running", true);
+    add("wait", c.waiting, "waiting");
     add("bad", c.stuck, "stuck");
     add("you", c.look, "your look");
     add("mut", c.free, "free", true);
