@@ -7,6 +7,7 @@ slot, and a holder that dies frees it. A slot with leftovers is blocked, never c
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -125,7 +126,11 @@ class Pool:
         return self._leases.probe_claim(f"slot/{name}").held
 
     def acquire(self, base: str, *, label: str) -> Lease:
-        """Lease the first free clean slot and move it to ``base``; blocked ones are skipped, never cleaned."""
+        """Lease the first free clean slot and move it to ``base``; blocked ones are skipped, never cleaned.
+
+        A slot git cannot move to the base, or that is not clean once it is there, is given back and counted as blocked:
+        the next free slot is tried. A ``base`` that names no commit raises git's error.
+        """
         blocked: list[Blocked] = []
         for slot in self.status():
             if slot.state == "blocked":
@@ -134,20 +139,32 @@ class Pool:
                 held = self._leases.try_claim(f"slot/{slot.name}", label=label)
                 if held is None:
                     continue  # another run took it between the status read and now
-                files = self._leftovers(slot.path)
-                if files:  # became dirty before we got the lock
-                    held.release()
-                    blocked.append(Blocked(slot.name, slot.path, files))
-                    continue
                 try:
-                    # Detached at the base: a reset would move the branch the last run left checked out, and drop its commits.
-                    self._repo.worktree(slot.path).checkout(str(self._repo.commit(base)))
-                    self._owner(slot.name).write_text(label, encoding="utf-8")
+                    files = self._leftovers(slot.path)  # may have become dirty before we got the lock
+                    if not files:
+                        files = self._move(slot.path, str(self._repo.commit(base)))
+                    if not files:
+                        self._owner(slot.name).write_text(label, encoding="utf-8")
                 except BaseException:
                     held.release()
                     raise
+                if files:
+                    held.release()
+                    blocked.append(Blocked(slot.name, slot.path, files))
+                    continue
                 return Lease(slot.name, slot.path, held)
         raise NoFreeSlotError(tuple(blocked))
+
+    def _move(self, path: Path, commit: str) -> tuple[str, ...]:
+        """Detach the slot at ``commit``; returns why it cannot be leased: git's refusal, or what is left over there. Empty when clean.
+
+        Detached: a reset would move the branch the last run left checked out, and drop its commits.
+        """
+        try:
+            self._repo.worktree(path).checkout(commit)
+        except git_porcelain.GitError as exc:  # e.g. the ``index.lock`` of a git that was killed in this slot
+            return (f"git cannot check it out: {' '.join(str(exc).split())[:200]}",)
+        return self._leftovers(path)  # e.g. the folder of a nested repository, which the checkout leaves behind
 
     def reacquire(self, name: str, *, label: str) -> Lease:
         """Take back the slot ``name`` as it was left, for a resumed run: no reset, and its own leftovers do not block it.
@@ -176,21 +193,30 @@ class Pool:
 
         A run that ended (done, failed or stuck) will not come back for its leftovers, and a slot with leftovers is blocked
         for every later run. Nothing is thrown away: tracked edits and untracked files are all in the commit, on a branch
-        of their own, and the next lease starts detached at its base. Hooks do not run. When the commit cannot be made
-        the slot is left as it is, blocked, for a person to look at.
+        of their own, and the next lease starts detached at its base. A nested repository (a folder with its own ``.git``) is
+        parked as its files, not as a link to a commit only that folder has; its ``.git`` stays in the slot. Hooks do not run.
+        When the commit cannot be made the slot is left as it is, blocked, for a person to look at.
         """
         if not self._leftovers(lease.path):
             return ""
         branch = f"yose/parked/{label}"
         git = ("git", "-c", "user.name=yose", "-c", "user.email=yose@localhost", "-c", "core.hooksPath=/dev/null")
-        steps = (
-            ("checkout", "-q", "-B", branch),
-            ("add", "-A"),
-            ("commit", "-q", "--no-verify", "-m", f"Parked: left by run {label} ({why})"),
-        )
+        env = dict(self._ambient)
+
+        def run(*args: str, cwd: Path = lease.path, stdin: bytes | None = None) -> bytes:
+            return subprocess.run((*git, *args), cwd=cwd, check=True, capture_output=True, env=env, input=stdin).stdout
+
         try:
-            for args in steps:
-                subprocess.run((*git, *args), cwd=lease.path, check=True, capture_output=True, env=dict(self._ambient))
+            run("checkout", "-q", "-B", branch)
+            run("add", "-A")
+            added = run("diff", "--cached", "--raw", "-z", "--no-renames", "--diff-filter=A", "HEAD").split(b"\0")
+            for meta, name in zip(added[::2], added[1::2], strict=False):
+                if meta.split()[1] == b"160000":  # a nested repository: ``add -A`` recorded a link to it, not its files
+                    files = run("ls-files", "-co", "-z", cwd=lease.path / os.fsdecode(name))
+                    run("rm", "-q", "-f", "--cached", "--", os.fsdecode(name))
+                    paths = b"".join(name + b"/" + f + b"\0" for f in files.split(b"\0") if f)
+                    run("update-index", "--add", "-z", "--stdin", stdin=paths)
+            run("commit", "-q", "--no-verify", "-m", f"Parked: left by run {label} ({why})")
         except (subprocess.CalledProcessError, OSError):
             return ""
         return branch

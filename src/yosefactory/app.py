@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
     from yosefactory.runner import Executor, Slots
 
-__all__ = ["ALIASES", "RunLiveError", "app"]
+__all__ = ["ALIASES", "RunLiveError", "app", "exit_for"]
 
 ALIASES = {
     "case_capture": ("case", "capture"),
@@ -57,6 +57,8 @@ ALIASES = {
 }
 
 type Plain = dict[str, object]
+
+_EX_TEMPFAIL = 75  # as sysexits.h: not done, and running the same command again later is the way on
 
 
 class Verbs:
@@ -183,6 +185,14 @@ def _open_case(repo: str, case: str, trial: int) -> tuple[Path, Case, int]:
     cases = Path(repo).resolve() / ".yose" / "cases"
     frozen = load_case(case, root=cases)
     return cases, frozen, trial or next_number(cases, frozen)
+
+
+def exit_for(name: str, value: object) -> int:
+    """The command line's exit code for a verb's value: a run that did not end ``done`` is 1, or 75 (try again later) when waiting."""
+    if name not in ("run", "case_run") or not isinstance(value, dict):
+        return 0
+    state = value.get("state")
+    return 0 if state == "done" else _EX_TEMPFAIL if state == "waiting" else 1
 
 
 class RunLiveError(Exception):

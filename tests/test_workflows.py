@@ -108,7 +108,7 @@ def _yose(world: tuple[Path, dict[str, str]], workflow: str, part: str) -> dict[
     done = subprocess.run(
         (*argv, "--task", "add(2, 3) returns -1", "--run-id", "run-1"), env=env, check=False, capture_output=True, text=True
     )
-    assert done.returncode == 0, done.stderr
+    assert done.returncode in {0, 1}, done.stderr  # 1 is a run that ended failed or stuck: its result is still on stdout
     result: dict[str, object] = json.loads(done.stdout)
     return result
 
