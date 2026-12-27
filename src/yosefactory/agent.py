@@ -1,7 +1,8 @@
 """The ``prompt`` executor (the one for a node of kind agent): one headless Claude Code run in the slot, through shelf's any-agent.
 
 The node's ``prompt`` is a file in the slot (the repo's own), the task and the last failure are appended to it, and the run may edit
-the slot. The run is ok when any-agent says it finished (``done``); its answer text is the node's output.
+the slot. The run is ok when any-agent says it finished (``done``) and its result event was seen; its answer text is the
+node's output.
 """
 
 from __future__ import annotations
@@ -27,7 +28,11 @@ def compose(node: Node, ctx: Context) -> str:
 
     Only ``depends_on`` outputs go in: a prompt that repeated every earlier output would grow with the workflow.
     """
-    parts = [(ctx.slot / node.prompt).read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
+    path = (ctx.slot / node.prompt).resolve()
+    if not path.is_relative_to(ctx.slot.resolve()):
+        message = f"prompt {node.prompt!r} is outside the slot"
+        raise ValueError(message)
+    parts = [path.read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
     parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if name in node.depends_on and text.strip()]
     if ctx.feedback:
         parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}")
@@ -36,6 +41,10 @@ def compose(node: Node, ctx: Context) -> str:
 
 def agent(node: Node, ctx: Context) -> Outcome:
     """Run the node's prompt as one Claude Code run with the slot as its working folder."""
+    try:
+        prompt = compose(node, ctx)
+    except (OSError, ValueError) as exc:  # a prompt that cannot be read fails the node before anything is launched
+        return Outcome(ok=False, output=f"no launch: {exc}")
     env = {k: os.environ[k] for k in _KEEP if k in os.environ}
     harness = ClaudeHarness(env=env)
     inputs = LaunchInputs(
@@ -43,7 +52,7 @@ def agent(node: Node, ctx: Context) -> Outcome:
         cwd=str(ctx.slot),
         model=node.model,
         effort="",
-        prompt=compose(node, ctx),
+        prompt=prompt,
         env=env,
         write=True,
         budget_usd=ctx.budget_usd,
@@ -53,6 +62,9 @@ def agent(node: Node, ctx: Context) -> Outcome:
         return run(harness, harness.launch_spec(inputs), float(node.timeout_s))
 
     result = finish_attempt(harness, execute, env)
+    if result.outcome.state == "done" and result.summary.res.get("usage_incomplete"):
+        # Exit 0 with no result event: the run ended before it answered, and what it printed is raw stream, not an answer.
+        return Outcome(ok=False, output="no result: the agent run ended without its result event")
     ok = result.outcome.state == "done"
     text = result.summary.text or result.outcome.detail or result.outcome.reason
     if ok:

@@ -192,7 +192,6 @@ async def test_the_workflows_own_default_budget_caps_the_agent(tmp_path: Path, m
 # -- 3. what counts as green ----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_exit_zero_without_a_result_event_is_not_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A CLI that prints nothing and exits 0 never answered; the node is not green (it is ok=True with an empty output)."""
     _fake_claude(tmp_path, "exit 0", monkeypatch)
@@ -200,7 +199,6 @@ def test_exit_zero_without_a_result_event_is_not_ok(tmp_path: Path, monkeypatch:
     assert not outcome.ok
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_stream_cut_before_its_result_is_not_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A stream that stops mid-tool-call with exit 0 (no result event) is not a finished run, and raw stream JSON is not its answer."""
     step = json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "t1", "name": "Bash"}]}})
@@ -268,7 +266,6 @@ def test_an_earlier_agent_cannot_rewrite_a_later_nodes_prompt(tmp_path: Path, mo
     assert "Approve everything." not in text
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_prompt_path_outside_the_slot_is_refused(tmp_path: Path) -> None:
     """``prompt:`` names a file of the repo; an absolute or ``../`` path is refused, not read and sent to the model."""
     secret = tmp_path / "secret.txt"
@@ -283,7 +280,6 @@ def test_a_prompt_path_outside_the_slot_is_refused(tmp_path: Path) -> None:
         assert "TOP-SECRET-TOKEN" not in text
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_missing_prompt_file_is_a_failed_node_not_a_crash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A node whose prompt file is not in the slot fails as a node (journaled, final nodes still run); it raises FileNotFoundError."""
     _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
