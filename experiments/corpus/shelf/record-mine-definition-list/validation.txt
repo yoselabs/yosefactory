@@ -1,0 +1,74 @@
+Validation of record-mine-definition-list (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 2 failed, 14 passed in 0.18s | exit=1 wall=1s
+        solution = 16 passed in 0.18s | exit=0 wall=2s
+repeat 2: base = 2 failed, 14 passed in 0.16s | exit=1 wall=1s ; solution = 16 passed in 0.11s | exit=0 wall=2s
+repeat 3: base = 2 failed, 14 passed in 0.16s | exit=1 wall=1s ; solution = 16 passed in 0.11s | exit=0 wall=1s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     e017a7f32fca06c2cdca208f6578ba2473524d96
+solution: 939dbeb4dfe41c5b64277ade2d37fbef13810b2a
+hidden_tests: packages/record-mine/tests/fixtures/arxiv_list_cs_CL_recent.html packages/record-mine/tests/test_record_mine.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/record-mine/src python -m pytest -c /dev/null --rootdir packages/record-mine --confcutdir packages/record-mine -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/record-mine/tests/test_record_mine.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/record-mine/src python -m pytest -c /dev/null --rootdir packages/record-mine --confcutdir packages/record-mine -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/record-mine/tests/test_record_mine.py
+.............F.F                                                         [100%]
+=================================== FAILURES ===================================
+_______________ test_definition_list_listing_is_a_record_region ________________
+
+    def test_definition_list_listing_is_a_record_region() -> None:
+        """A `<dl>` of `dt`/`dd` pairs is N records, not one article.
+    
+        The two signature guards cannot see this shape: `dt`/`dd` carry no class
+        attribute (guard (a) rejects `("dd", "")`) and carry no `h1`-`h6` (guard (c)
+        rejects them on heading presence). Both guards are PROXIES for "this element
+        is a record" — and a `<dl>` states it outright: the HTML spec defines it as
+        an association list, with `<dt>` the term and `<dd>` its description.
+        """
+        rs = extract_records(_definition_listing(12))
+    
+>       assert rs is not None, "a 12-record definition list read as no record region"
+E       AssertionError: a 12-record definition list read as no record region
+E       assert None is not None
+
+packages/record-mine/tests/test_record_mine.py:255: AssertionError
+________________ test_captured_arxiv_listing_yields_its_records ________________
+
+    def test_captured_arxiv_listing_yields_its_records() -> None:
+        """CAPTURED witness: a real arXiv listing, 50 `dt`/`dd` pairs.
+    
+        This is the page that exposed the gap. `extract_records` returned `None` on
+        it, so a2web's `record_count` stayed `None`, so its partial-listing
+        detection never ran and a 50-of-445 listing was reported as complete.
+    
+        A synthetic fixture could not have witnessed this: it would have been
+        written from the same assumption as the detector.
+        """
+        html = (_FIXTURES / "arxiv_list_cs_CL_recent.html").read_text()
+    
+        rs = extract_records(html, base_url="https://arxiv.org/list/cs.CL/recent")
+    
+>       assert rs is not None, "the captured arXiv listing read as no record region"
+E       AssertionError: the captured arXiv listing read as no record region
+E       assert None is not None
+
+packages/record-mine/tests/test_record_mine.py:283: AssertionError
+=========================== short test summary info ============================
+FAILED packages/record-mine/tests/test_record_mine.py::test_definition_list_listing_is_a_record_region
+FAILED packages/record-mine/tests/test_record_mine.py::test_captured_arxiv_listing_yields_its_records
+2 failed, 14 passed in 0.18s
+exit=1 wall=1s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/record-mine/src python -m pytest -c /dev/null --rootdir packages/record-mine --confcutdir packages/record-mine -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/record-mine/tests/test_record_mine.py
+................                                                         [100%]
+16 passed in 0.18s
+exit=0 wall=2s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     2 failed, 14 passed in 0.12s
+solution: 16 passed in 0.10s

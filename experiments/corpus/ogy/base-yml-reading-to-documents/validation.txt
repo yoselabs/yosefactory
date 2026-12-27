@@ -1,0 +1,49 @@
+Case base-yml-reading-to-documents (yoselabs/ogy)
+base     P = 6f94bb5e8a686b539a953d6e9ac4e92c6d6aeb32
+solution C = e9c27a2bd2465de9f4a65dffe7685fb4240783d4
+Method: git worktree at P, `git checkout C -- <hidden files>` (only the files listed in case.json hidden_tests), `uv sync --frozen`,
+then the check command; the same command in a clean worktree at C. uv 0.14.0, CPython 3.15.3, Linux. Output below is the real output;
+the per-test tracebacks of the base run are cut where marked, nothing else is edited.
+
+===== BASE (P + hidden tests): expected FAIL =====
+$ git rev-parse HEAD
+6f94bb5e8a686b539a953d6e9ac4e92c6d6aeb32
+$ git status --short
+M  tests/adapters/test_v3_cli.py
+$ uv run --frozen --no-sync pytest tests/adapters/test_v3_cli.py -q --basetemp="$(mktemp -d)/bt"
+
+==================================== ERRORS ====================================
+________________ ERROR collecting tests/adapters/test_v3_cli.py ________________
+ImportError while importing test module '/tmp/w/val/e9c27a2b/base/tests/adapters/test_v3_cli.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+tests/adapters/test_v3_cli.py:26: in <module>
+    from ogy.storage.documents import read_context
+E   ImportError: cannot import name 'read_context' from 'ogy.storage.documents' (/tmp/w/val/e9c27a2b/base/src/ogy/storage/documents.py)
+=========================== short test summary info ============================
+ERROR tests/adapters/test_v3_cli.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.12s
+ogy-test-time: tests wall 0.171s, cpu user 0.160s sys 0.010s
+
+real	0m1.561s
+user	0m1.202s
+sys	0m0.177s
+exit=2
+
+===== SOLUTION (C): expected PASS =====
+$ git rev-parse HEAD
+e9c27a2bd2465de9f4a65dffe7685fb4240783d4
+$ git status --short
+$ uv run --frozen --no-sync pytest tests/adapters/test_v3_cli.py -q --basetemp="$(mktemp -d)/bt"
+........................................................................ [ 75%]
+.......................                                                  [100%]
+95 passed in 52.47s
+ogy-test-time: tests wall 52.558s, cpu user 44.180s sys 9.570s
+
+real	0m54.199s
+user	0m45.536s
+sys	0m9.741s
+exit=0
+
+RESULT: base exit 2 (1 error); solution exit 0 (95 passed).
