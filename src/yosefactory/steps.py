@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from yosefactory import proc
 from yosefactory.place import env_for
+from yosefactory.review import review
 from yosefactory.runner import Context, Executor, Outcome
 from yosefactory.verify import VerifyError, failure_report, verify
 
@@ -100,7 +101,9 @@ def changed(_node: Node, ctx: Context) -> Outcome:
     return Outcome(ok=True, output="changed" if output.strip() else "unchanged")
 
 
-STEPS: MappingProxyType[str, Executor] = MappingProxyType({"install": install, "gate": gate, "task_type": task_type, "changed": changed})
+STEPS: MappingProxyType[str, Executor] = MappingProxyType(
+    {"install": install, "gate": gate, "task_type": task_type, "changed": changed, "review": review}
+)
 
 
 def named(node: Node, ctx: Context) -> Outcome:

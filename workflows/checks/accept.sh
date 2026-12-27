@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # accept <max changed lines> <frozen path>...: every acceptance criterion names a test that exists, the change has code and tests,
 # and it is small, reported and leaves what judges it alone. Then it is committed. Whether the tests pass is the gate's job, next.
+set -euo pipefail
 NODE=accept
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"

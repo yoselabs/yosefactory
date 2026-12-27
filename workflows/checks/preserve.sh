@@ -2,6 +2,7 @@
 # preserve <max changed lines> <test path>... -- <gate file>...: the change kept what the baseline recorded. Tests and gate files are
 # byte-identical, the same tests are collected and pass (same counts, so nothing newly skipped), the public API dump is the same, and
 # no check was silenced in passing. Then it is committed.
+set -euo pipefail
 NODE=preserve
 . "$(dirname "$0")/lib.sh"
 here="$(dirname "$0")"

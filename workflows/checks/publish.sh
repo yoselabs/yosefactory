@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # publish <run> <workflow> <base branch> [no-gate]: push the verified commit and open one draft pull request; run again, it finds the same one.
 # The worker never pushes: only this step does, and only the commit the checks passed on.
+set -euo pipefail
 NODE=publish
 . "$(dirname "$0")/lib.sh"
 run="$1" workflow="$2" into="$3"

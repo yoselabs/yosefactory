@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # pack: put the verified change in one file for the reviewer and print only its outline: the next prompt is given this output.
+set -euo pipefail
 NODE=pack
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"

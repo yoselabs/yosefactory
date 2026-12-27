@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # red <test path>...: the reproduction fails on the unfixed code, for a failed assertion, and only test files changed. Then it is committed.
+set -euo pipefail
 NODE=red
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"

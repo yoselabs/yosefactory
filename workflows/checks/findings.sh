@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # findings: what the run's own checks saw, as typed rows; no model, no tickets filed. Always exits 0: it reports, it does not judge.
-R="$(git rev-parse --absolute-git-dir 2>/dev/null)/yose"
+set -euo pipefail
+R="$(git rev-parse --absolute-git-dir 2>/dev/null || true)/yose"
 if [ ! -f "$R/ledger.tsv" ]; then
     echo "finding	no-receipts	the run stopped before its first check"
     exit 0
