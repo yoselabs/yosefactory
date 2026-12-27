@@ -160,7 +160,8 @@ class Lander:
                 return at.end(refusal[0], detail=refusal[1])
             checkout = self._checkout(at.target, at.base)
             changes = checkout.diff(self._repo.merge_base(at.base, head) or at.base, head, cap=0).changes
-            reasons = policy.holds(changes)
+            asked = tuple(f"changes requested by {who}" for who in self._github.changes_requested(number))
+            reasons = (*asked, *policy.holds(changes))
             if not changes:
                 return at.end("rejected", detail="the pull request changes nothing")
             if reasons:

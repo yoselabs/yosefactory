@@ -50,6 +50,7 @@ class FakeGitHub:
         self.pulls: dict[int, PullRequest] = {}
         self.comments: list[tuple[int, str]] = []
         self.statuses: list[tuple[str, str]] = []
+        self.asked: dict[int, tuple[str, ...]] = {}
 
     def open(self, branch: str, *, draft: bool = False) -> PullRequest:
         number = len(self.pulls) + 1
@@ -65,6 +66,9 @@ class FakeGitHub:
 
     def comment(self, number: int, body: str) -> None:
         self.comments.append((number, body))
+
+    def changes_requested(self, number: int) -> tuple[str, ...]:
+        return self.asked.get(number, ())
 
     def status(self, sha: str, description: str) -> None:
         self.statuses.append((sha, description))
@@ -378,6 +382,41 @@ def test_a_repository_that_holds_slots_is_refused_whatever_its_policy_says(world
     assert (done.state, "a clone of its own" in done.detail) == ("rejected", True)
     assert world.lander().undo(before).state == "rejected"
     assert world.main() == before
+
+
+def test_a_persons_changes_requested_holds_the_landing_until_it_is_cleared(world: World) -> None:
+    pr = world.branch("b", {"b.n": "1\n"})
+    world.github.asked[pr.number] = ("iorlas",)
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert (done.state, done.reasons, world.gates) == ("held", ("changes requested by iorlas",), [])
+    world.github.asked.clear()  # approved or dismissed
+    assert world.lander().land(pr.number, pr.head_sha).state == "landed"
+
+
+def test_gh_reads_the_latest_verdict_of_each_reviewer(tmp_path: Path) -> None:
+    def review(login: str, state: str) -> dict[str, object]:
+        return {"user": {"login": login}, "state": state}
+
+    history = [review("ann", "CHANGES_REQUESTED"), review("bob", "CHANGES_REQUESTED"), review("cy", "CHANGES_REQUESTED")]
+    history += [review("ann", "COMMENTED"), review("bob", "APPROVED"), review("cy", "DISMISSED"), review("dee", "COMMENTED")]
+    gh = GhCli(tmp_path, run=lambda _argv, _cwd: (0, json.dumps(history)))
+    assert gh.changes_requested(7) == ("ann",)  # a later comment leaves her request standing; approval and dismissal clear one
+    with pytest.raises(GitHubError):
+        GhCli(tmp_path, run=lambda _argv, _cwd: (0, '[{"state": "APPROVED"}]')).changes_requested(7)
+
+
+def test_the_factorys_own_rules_are_held_without_any_policy_entry() -> None:
+    policy = parse(ON.encode())
+    for path in ("workflows/bugfix.yaml", "prompts/implement.md", "skills/yose-run/SKILL.md", "src/yosefactory/land.py"):
+        assert policy.holds([Change(path, "M", 1, 1)]) == (f"{path}: a path the owner decides",)
+    for path in (
+        "src/yosefactory/Land_Policy.py",
+        "src/yosefactory/protected.py",
+        "src/yosefactory/github.py",
+        "src/yosefactory/verify.py",
+    ):
+        assert policy.holds([Change(path, "M", 1, 1)])
+    assert policy.holds([Change("src/yosefactory/runner.py", "M", 1, 1)]) == ()
 
 
 def test_a_pull_request_from_a_fork_is_rejected(world: World) -> None:
