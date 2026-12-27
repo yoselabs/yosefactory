@@ -32,7 +32,9 @@ answer, which can take hours, and a fresh session then gets the answer with the 
   it does not count against any limit below.
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
   knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
-- You may run the linter on the test files you touched. Do not run the whole gate.
+- You may run the linter on the test files you touched. Run only the tests you wrote, in the foreground, under a time limit
+  (`timeout 300 <command>`). Never start a command in the background and never sleep or poll to wait for one. Do not run the
+  whole suite or the whole gate.
 
 ## Limits (a script checks each one)
 

@@ -11,7 +11,7 @@ A script and the repository's gate decide whether you succeeded.
    make the smallest change that passes it. For a bug, that test reproduces the bug at the narrowest public seam that shows it.
 3. Nothing the task did not ask for: no refactoring, no tidying, no unrelated fix. An existing test that asserts the behaviour the
    task changes may be updated; say which in the report.
-4. Run the tests you added, then the tests of the modules you touched and of the modules that import them.
+4. Run the tests you added and the test files next to what you touched (see "Tests" under the ground rules).
 5. Read your own diff once for behaviour you changed without meaning to.
 6. Run the linter and the type checker on the files you touched, tests included, and fix what they report.
 7. Write the report (`.yose/pr.md`) last, so its file:line references are still true.
@@ -37,8 +37,12 @@ last commit. A section that says the owner was asked and answered is not a failu
   it does not count against any limit below.
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
   knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
-- The linter's and type checker's commands are recipes in the `justfile` or its imports. You may run the test suite when it takes
-  under a minute. Do not run the whole gate: the next step does, and returns its failures to you.
+- The linter's and type checker's commands are recipes in the `justfile` or its imports.
+- Tests: run only the tests for what you changed (the ones you added and the test files next to what you touched), in the
+  foreground, each command under a time limit (`timeout 300 <command>`). Never start a test or any command in the background, and
+  never sleep or poll to wait for one: this step has a time limit of its own, and a step stopped while waiting has proved nothing.
+  If a test command does not finish in time, stop, say so under "Not verified" and hand over. Do not run the whole suite or the
+  whole gate: the next step does, and returns its failures to you.
 
 ## Limits (a script checks each one)
 
