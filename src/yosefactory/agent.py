@@ -1,7 +1,8 @@
 """The ``prompt`` executor (the one for a node of kind agent): one headless Claude Code run in the slot, through shelf's any-agent.
 
-The node's ``prompt`` is a file in the slot (the repo's own), the task and the last failure are appended to it, and the run may edit
-the slot. The run is ok when any-agent says it finished (``done``); its answer text is the node's output.
+The node's ``prompt`` is a file in the workflow's folder (in the slot when the run has none). The task and the last failure are
+appended to it, and the run may edit the slot. The run is ok when any-agent says it finished (``done``); its answer text is the
+node's output.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ def compose(node: Node, ctx: Context) -> str:
 
     Only ``depends_on`` outputs go in: a prompt that repeated every earlier output would grow with the workflow.
     """
-    parts = [(ctx.slot / node.prompt).read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
+    parts = [((ctx.home or ctx.slot) / node.prompt).read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
     parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if name in node.depends_on and text.strip()]
     if ctx.feedback:
         parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}")

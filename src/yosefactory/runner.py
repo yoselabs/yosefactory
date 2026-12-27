@@ -39,7 +39,11 @@ class Outcome:
 
 @dataclass(frozen=True, slots=True)
 class Context:
-    """What an executor is given: the task, the slot it works in, earlier outputs and what the last failure said."""
+    """What an executor is given: the task, the slot it works in, earlier outputs and what the last failure said.
+
+    ``home`` is the folder the workflow file is in: its prompts and check scripts are read from there, not from the slot,
+    so the agent working in the slot cannot edit what instructs or judges it. ``None`` means the slot (the repo's own files).
+    """
 
     task: str
     slot: Path
@@ -48,6 +52,7 @@ class Context:
     attempt: int
     run: str
     budget_usd: float | None = None
+    home: Path | None = None
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -75,10 +80,11 @@ async def run_plan(
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
     budget_usd: float | None = None,
+    home: Path | None = None,
 ) -> RunResult:
     """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends.
 
-    ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap.
+    ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap. ``home`` is the workflow's folder.
     """
     for step in plan.steps:
         if step.node.when or step.node.foreach:
@@ -89,7 +95,7 @@ async def run_plan(
             raise UnsupportedError(message)
     with await _lease(pool, base, run_id, journal, guard) as lease:
         return await _loop(
-            plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd
+            plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd, home=home
         )
 
 
@@ -118,6 +124,7 @@ async def _loop(
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
     budget_usd: float | None,
+    home: Path | None,
 ) -> RunResult:
     kept = {e.fingerprint: e for e in await journal.read(run_id)}
     steps = plan.steps
@@ -141,7 +148,7 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd))
+            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd, home))
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
