@@ -140,7 +140,7 @@ fail_under = 65
 show_missing = true
 
 [tool.codespell]
-skip = "uv.lock,.venv,.git,.cache,./experiments/corpus,./ui/built,ui/built/*,./ui/node_modules,./ui/pnpm-lock.yaml"
+skip = "uv.lock,.venv,.git,.cache,./experiments/corpus,./ui/built,ui/built/*,./ui/node_modules,./ui/pnpm-lock.yaml,ui/pnpm-lock.yaml"
 
 [tool.importlinter]
 root_packages = ["yosefactory"]

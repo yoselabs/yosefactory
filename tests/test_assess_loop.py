@@ -207,7 +207,6 @@ async def test_a_final_node_is_told_what_failed(tmp_path: Path) -> None:
     assert "boom 3" in ctx.feedback or any("boom 3" in text for text in ctx.outputs.values())
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_failed_result_carries_the_failure_report(tmp_path: Path) -> None:
     """L10: RunResult (and so ``yose run``'s answer) names the failed node but drops its report: the caller cannot see why."""
     result = await _run(DEFAULT, _pool(tmp_path), Script(checks=["boom 1", "boom 2", "boom 3"]))
