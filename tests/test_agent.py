@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from any_workflow import compile_plan, load
 
 from yosefactory.agent import agent, compose
+from yosefactory.place import Place
 from yosefactory.runner import Context
 
 if TYPE_CHECKING:
@@ -114,3 +115,15 @@ def test_the_budget_cap_reaches_the_cli(tmp_path: Path, monkeypatch: pytest.Monk
     _fake_claude(tmp_path, f"echo \"$@\" > {seen}\necho '{RESULT}'", monkeypatch)
     agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", budget_usd=0.5))
     assert "--max-budget-usd 0.5" in seen.read_text(encoding="utf-8")
+
+
+def test_a_sandbox_place_reaches_the_cli_as_settings_and_the_agent_gets_no_ssh_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = tmp_path / "argv.txt"
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/run/agent.sock")
+    _fake_claude(tmp_path, f'echo "$@" > {seen}\necho "ssh=$SSH_AUTH_SOCK" >> {seen}\necho \'{RESULT}\'', monkeypatch)
+    agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", place=Place("sandbox")))
+    text = seen.read_text(encoding="utf-8")
+    assert '"failIfUnavailable": true' in text
+    assert "ssh=\n" in text

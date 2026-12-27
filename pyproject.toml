@@ -10,6 +10,7 @@ dependencies = [
     "any-lease",
     "any-pipeline",
     "any-workflow",
+    "child-env",
     "git-porcelain",
     "sqlite-journal",
     "verbs",
@@ -36,6 +37,7 @@ dev = [
 
 [tool.uv.sources]
 any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-agent", tag = "any-workflow-v0.1.0" }
+child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/child-env", tag = "any-workflow-v0.1.0" }
 any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-lease", tag = "any-workflow-v0.1.0" }
 any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
 verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }

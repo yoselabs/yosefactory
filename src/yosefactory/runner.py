@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Protocol
 
 from any_pipeline import Entry, Journal, fingerprint
+
+from yosefactory.place import Place
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -20,12 +22,20 @@ if TYPE_CHECKING:
     from any_workflow import Node, Plan
 
     from yosefactory.events import EventLog
-    from yosefactory.slots import Lease, Pool
+    from yosefactory.slots import Lease
 
-__all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
+__all__ = ["Context", "Executor", "Outcome", "RunResult", "Slots", "UnsupportedError", "run_plan"]
 
 _CAPPED = 4000
 SLOT_NODE = "__slot__"
+
+
+class Slots(Protocol):
+    """Where a run gets its working folder: ``Pool`` (shared worktrees) or a case's isolated checkouts."""
+
+    def acquire(self, base: str, *, label: str) -> Lease: ...
+
+    def reacquire(self, name: str, *, label: str) -> Lease: ...
 
 
 class UnsupportedError(Exception):
@@ -34,13 +44,22 @@ class UnsupportedError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
+    """``wait_until`` (epoch seconds) says the node could not start yet (no license has quota): nothing is journaled, no attempt is
+    spent, and the run stops as ``waiting``."""
+
     ok: bool
     output: str
+    wait_until: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Context:
-    """What an executor is given: the task, the slot it works in, earlier outputs and what the last failure said."""
+    """What an executor is given: the task, the slot it works in, earlier outputs and what the last failure said.
+
+    ``events`` is where an executor records what it does as it happens; ``None`` records nothing. ``place`` is where the project's
+    agents and checks run. ``home`` is the folder the workflow file is in: its prompts and check scripts are read from there, not
+    from the slot, so the agent working in the slot cannot edit what instructs or judges it; ``None`` means the slot.
+    """
 
     task: str
     slot: Path
@@ -49,7 +68,9 @@ class Context:
     attempt: int
     run: str
     budget_usd: float | None = None
-    events: EventLog | None = None  # where an executor records what it does as it happens; None records nothing
+    events: EventLog | None = None
+    place: Place = field(default_factory=Place)
+    home: Path | None = None
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -57,13 +78,15 @@ type Executor = Callable[[Node, Context], Outcome]
 
 @dataclass(frozen=True, slots=True)
 class RunResult:
-    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row).
+    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row) | waiting (a node
+    could not start before ``wake_at``; run again with the same run id then).
     ``failed_node`` is the node that stopped the run; it is empty when every failure was retried away."""
 
     state: str
     ran: tuple[tuple[str, int, bool], ...]  # (node id, attempt, ok), in order, journal hits excluded
     outputs: Mapping[str, str] = field(default_factory=dict)
     failed_node: str = ""
+    wake_at: float | None = None
 
 
 async def run_plan(
@@ -71,17 +94,20 @@ async def run_plan(
     *,
     task: str,
     run_id: str,
-    pool: Pool,
+    pool: Slots,
     base: str,
     journal: Journal,
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
     budget_usd: float | None = None,
     events: EventLog | None = None,
+    place: Place | None = None,
+    home: Path | None = None,
 ) -> RunResult:
-    """Run ``plan` for ``task`` in a leased slot and release the slot at the end, however the run ends.
+    """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends.
 
-    ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap.
+    ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap. ``events``, ``place`` and ``home`` reach
+    every executor through its :class:`Context`.
     """
     for step in plan.steps:
         if step.node.when or step.node.foreach:
@@ -91,20 +117,11 @@ async def run_plan(
             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
             raise UnsupportedError(message)
     with await _lease(pool, base, run_id, journal, guard) as lease:
-        return await _loop(
-            plan,
-            task=task,
-            run_id=run_id,
-            lease=lease,
-            journal=journal,
-            guard=guard,
-            executors=executors,
-            budget_usd=budget_usd,
-            events=events,
-        )
+        shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
+        return await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
 
 
-async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
+async def _lease(pool: Slots, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
     """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
     fp = fingerprint(SLOT_NODE, "", run_id)
     for entry in await journal.read(run_id):
@@ -120,17 +137,10 @@ async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Ca
 
 
 async def _loop(
-    plan: Plan,
-    *,
-    task: str,
-    run_id: str,
-    lease: Lease,
-    journal: Journal,
-    guard: Callable[[], None],
-    executors: Mapping[str, Executor],
-    budget_usd: float | None,
-    events: EventLog | None = None,
+    plan: Plan, shared: Context, *, journal: Journal, guard: Callable[[], None], executors: Mapping[str, Executor]
 ) -> RunResult:
+    """``shared`` carries what every node of the run gets; outputs, feedback and attempt are set per node."""
+    task, run_id, events = shared.task, shared.run, shared.events
     kept = {e.fingerprint: e for e in await journal.read(run_id)}
     steps = plan.steps
     index_of = {s.node.id: i for i, s in enumerate(steps)}
@@ -155,7 +165,11 @@ async def _loop(
         else:
             if events:
                 events.write("node", node=node.id, attempt=attempt, state="start")
-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd, events))
+            outcome = executors[node.exec](node, replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt))
+            if outcome.wait_until is not None:
+                if events:
+                    events.write("node", node=node.id, attempt=attempt, state="waiting", until=outcome.wait_until)
+                return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until)
             if events:
                 events.write("node", node=node.id, attempt=attempt, state="end", ok=outcome.ok)
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)

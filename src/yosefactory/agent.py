@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from any_agent import ClaudeHarness, LaunchInputs, RunOutcome, finish_attempt, run
 
+from yosefactory.place import claude_settings, env_for
 from yosefactory.runner import Context, Outcome
 
 if TYPE_CHECKING:
@@ -18,7 +19,6 @@ if TYPE_CHECKING:
 
 __all__ = ["agent", "compose"]
 
-_KEEP = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR")
 _TAIL = 4000
 
 
@@ -35,8 +35,8 @@ def compose(node: Node, ctx: Context) -> str:
 
 
 def agent(node: Node, ctx: Context) -> Outcome:
-    """Run the node's prompt as one Claude Code run with the slot as its working folder."""
-    env = {k: os.environ[k] for k in _KEEP if k in os.environ}
+    """Run the node's prompt as one Claude Code run with the slot as its working folder, in the place the project set."""
+    env = env_for("agent", os.environ)
     harness = ClaudeHarness(env=env)
     inputs = LaunchInputs(
         exe="claude",
@@ -46,6 +46,7 @@ def agent(node: Node, ctx: Context) -> Outcome:
         prompt=compose(node, ctx),
         env=env,
         write=True,
+        settings=claude_settings(ctx.place),
         budget_usd=ctx.budget_usd,
     )
 
