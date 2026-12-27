@@ -48,6 +48,8 @@ export interface TranscriptEvent {
   ms?: number;
   /** On a finished `tool`: tokens the model spent on it, so a heavy call can explain itself. */
   tokens?: number;
+  /** Tokens the model paid for the turn that issued this call: fresh input plus cache writes (in), cache reads (cached), output (out). Null = not reported. */
+  tok?: { in: number | null; cached: number | null; out: number | null };
   exit?: number;
 }
 

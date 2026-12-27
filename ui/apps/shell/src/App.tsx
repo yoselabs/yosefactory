@@ -59,9 +59,16 @@ function TicketView({ card, tab, onTab }: { card: RunCard; tab: string; onTab: (
     const sb = status(bar.current!, st, { quietAfter: 6, stuckAfter: 15 });
     const events = [...project(journal), ...demoEvents];
     let i = 0;
+    let vt = start;
+    let calls = 0;
     const feed = setInterval(() => {
       if (silent.current || i >= events.length) return;
-      const e = events[i++];
+      const e0 = events[i++];
+      // the demo's own clock: a call starts some seconds after the last one ended (the model's wait), and ends after its duration
+      const gap = [0, 2, 12, 4, 3, 7][Math.min(5, ++calls)] ?? 3;
+      if (e0.type === "tool" && e0.id && e0.ok === undefined) vt += gap;
+      else if (e0.type === "tool" && e0.id && e0.ms !== undefined) vt += e0.ms / 1000;
+      const e = e0.type === "tool" && e0.id ? { ...e0, ts: vt } : e0;
       tx.push(e);
       const now = Date.now() / 1000;
       st = { ...st, lastEventAt: now };
@@ -116,6 +123,24 @@ function Cubes({ pick }: { pick?: string }) {
   const [selected, setSelected] = useState<RunCard>(cards[0]);
   const [tab, setTab] = useState("work");
   const [mode, setMode] = useState("slots");
+  const [open, setOpen] = useState(true);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem("yose-drawer")) || 0);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, []);
+  function drag(e: React.PointerEvent) {
+    e.preventDefault();
+    const move = (m: PointerEvent) => {
+      const w = Math.min(720, Math.max(420, window.innerWidth - m.clientX - 12));
+      setWidth(w);
+      localStorage.setItem("yose-drawer", String(w));
+    };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
 
   useEffect(() => {
     const c = cards.find((x) => x.id === pick);
@@ -127,12 +152,12 @@ function Cubes({ pick }: { pick?: string }) {
       lanes: [...LANES],
       cards: cards.map((c, i) => ({ ...c, swim: mode === "slots" ? (c.slot ?? (i % 3 === 0 ? "slot-3" : undefined)) : "sandboxes" })),
       swimlanes: SWIM[mode],
-      onSelect: (c) => { setSelected(c); setTab("work"); },
+      onSelect: (c) => { setSelected(c); setTab("work"); setOpen(true); },
     });
   }, [mode]);
 
   return (
-    <div className="split" data-wide={tab === "exec"}>
+    <div className="split" data-open={open} style={width ? ({ "--drawer": `${width}px` } as React.CSSProperties) : undefined}>
       <section className="box board-box">
         <h2>
           Board
@@ -143,10 +168,14 @@ function Cubes({ pick }: { pick?: string }) {
         </h2>
         <div ref={kb} />
       </section>
-      <section className="box">
-        <h2>{selected.id}{tab === "exec" && <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setTab("work")}>← board</button>}</h2>
+      {open && <div className="scrim" onClick={() => setOpen(false)} />}
+      {open && (
+      <section className="box drawer">
+        <div className="grip" onPointerDown={drag} onDoubleClick={() => { setWidth(0); localStorage.removeItem("yose-drawer"); }} title="drag to resize, double-click to reset" />
+        <h2>{selected.id}<button className="btn" style={{ marginLeft: "auto" }} onClick={() => setOpen(false)} aria-label="close drawer" title="close (Esc)">✕</button></h2>
         <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} />
       </section>
+      )}
     </div>
   );
 }

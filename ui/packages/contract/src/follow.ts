@@ -61,6 +61,7 @@ const add = (a: number | null, b: number | null | undefined): number | null => (
 export class RunFollow {
   status: RunStatus;
   private counted = new Set<string>();
+  private lastCall: { id: string; text: string } | null = null; // the call a following tokens line belongs to
 
   constructor(startedAt = Date.now() / 1000) {
     this.status = emptyStatus(startedAt);
@@ -94,6 +95,7 @@ export class RunFollow {
           s.commands = { ...s.commands, total: s.commands.total + 1 };
           s.running = { text, startedAt: at };
           out.push({ type: "tool", text, id, ts: at, node: l.node, attempt: l.attempt });
+          this.lastCall = id ? { id, text } : null;
         } else {
           if (!this.counted.has(key)) { s.commands = { ...s.commands, total: s.commands.total + 1 }; this.counted.add(key); }
           const ok = l.ok !== false;
@@ -120,6 +122,9 @@ export class RunFollow {
         if (l.context !== null && l.context !== undefined) s.context = { ...s.context, used: l.context };
         if (l.window !== null && l.window !== undefined) s.context = { ...s.context, max: l.window };
         if (l.compactions !== null && l.compactions !== undefined) s.compactions = l.compactions;
+        // the request's tokens belong to the call it issued: the latest one started since the previous tokens line
+        if (this.lastCall) out.push({ type: "tool", text: this.lastCall.text, id: this.lastCall.id, ts: at, tok: { in: fresh === null && written === null ? null : (fresh ?? 0) + (written ?? 0), cached, out: l.output ?? null } });
+        this.lastCall = null;
         break;
       }
       case "error":

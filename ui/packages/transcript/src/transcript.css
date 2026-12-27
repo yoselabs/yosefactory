@@ -1,17 +1,21 @@
 .yt{overflow:auto;background:var(--yose-panel,#fff);color:var(--yose-fg,#1f2430);font:13px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;padding:0;word-break:break-word}
 .yt-ln{display:block;padding:3px 12px}
-.yt-tool{display:grid;grid-template-columns:28px minmax(0,1fr) 76px 52px 34px;gap:0 8px;align-items:baseline;cursor:pointer;border-top:1px solid var(--yose-line,#e6e8ef)}
+.yt-tool{display:grid;grid-template-columns:20px minmax(0,1fr) 38px 48px 72px 34px 20px;gap:0 6px;align-items:baseline;cursor:pointer;border-top:1px solid var(--yose-line,#e6e8ef)}
 .yt-tool:hover{background:rgba(0,0,0,.03)}
 .yt-icon{grid-column:1;text-align:center}
+.yt-hdr{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:20px minmax(0,1fr) 38px 48px 72px 34px 20px;gap:0 6px;padding:2px 12px;background:var(--yose-panel,#fff);border-bottom:1px solid var(--yose-line,#e6e8ef);font-size:11px;color:var(--yose-mut,#6b7385)}
+.yt-hdr span{text-align:right;cursor:help}.yt-hdr span:nth-child(-n+2){text-align:left}
 .yt-cmd{grid-column:2;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
-.yt-ms,.yt-live{grid-column:3;text-align:right;color:var(--yose-mut,#6b7385);padding-right:2px;background:linear-gradient(90deg,rgba(224,175,104,calc(var(--heat,0)*.55)),transparent) no-repeat left/ 3px 100%;border-left:3px solid transparent}
-.yt-usd{grid-column:4;text-align:right;color:var(--yose-mut,#6b7385)}
-.yt-ok,.yt-live{grid-column:5;text-align:center}
-.yt-live{grid-column:5;background:none;border:0}
+.yt-lat{grid-column:3;text-align:right;color:var(--yose-mut,#6b7385)}
+.yt-ms{grid-column:4;text-align:right;color:var(--yose-mut,#6b7385)}
+.yt-tok{grid-column:5;text-align:right;color:var(--yose-mut,#6b7385);font-size:12px;white-space:nowrap;background:linear-gradient(var(--yose-ok,#2f9e44),var(--yose-ok,#2f9e44)) no-repeat left bottom/var(--cache,0%) 2px}
+.yt-usd{grid-column:6;text-align:right;color:var(--yose-mut,#6b7385)}
+.yt-ok{grid-column:7;text-align:center}
+.yt-live{grid-column:7;text-align:center}
 .yt-end{display:contents;background:none;border:0;cursor:pointer;font:inherit;color:inherit;padding:0}
 .yt-more{grid-column:2;justify-self:start;background:none;border:0;color:var(--yose-acc,#3b5bdb);cursor:pointer;padding:0;font:inherit}
-.yt-heavy .yt-ms,.yt-heavy .yt-usd{color:#b25e09;font-weight:700}
-.yt-heavy{background:rgba(224,175,104,.12)}
+.yt-heavy .yt-ms,.yt-heavy .yt-tok{grid-column:5;text-align:right;color:var(--yose-mut,#6b7385);font-size:12px;white-space:nowrap;background:linear-gradient(var(--yose-ok,#2f9e44),var(--yose-ok,#2f9e44)) no-repeat left bottom/var(--cache,0%) 2px}
+.yt-usd{grid-column:6;text-align:right;color:var(--yose-mut,#6b7385)}
 .yt-u,.yt-a{color:var(--yose-fg,#1f2430);padding-left:48px;border-top:1px solid var(--yose-line,#e6e8ef)}
 .yt-a{color:var(--yose-mut,#6b7385);font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .yt-err{color:#c92a2a}
@@ -30,7 +34,17 @@
 .yt-heavy.yt-running{background:var(--yose-panel,#fff)}
 .yt-tool:hover{background:var(--yose-hover,rgba(127,127,127,.1))}
 .yt-res{background:var(--yose-hover,rgba(127,127,127,.06))}
-.yt-heavy{background:rgba(224,175,104,.14)}
-.yt-heavy .yt-ms,.yt-heavy .yt-usd{color:var(--yose-warn,#b25e09)}
+.yt-heavy .yt-ms,.yt-heavy .yt-tok{grid-column:5;text-align:right;color:var(--yose-mut,#6b7385);font-size:12px;white-space:nowrap;background:linear-gradient(var(--yose-ok,#2f9e44),var(--yose-ok,#2f9e44)) no-repeat left bottom/var(--cache,0%) 2px}
+.yt-usd{grid-column:6;text-align:right;color:var(--yose-mut,#6b7385)}
 .yt-err{color:var(--yose-err,#c92a2a)}
 .yt-jump{color:var(--yose-panel,#fff)}
+.yt-top{color:var(--yose-warn,#b25e09) !important;font-weight:700}
+.yt-worst{background-color:rgba(224,175,104,.2);border-radius:3px}
+.yt{container-type:inline-size}
+@container (max-width:480px){.yt-lat,.yt-hdr span:nth-child(3){display:none}.yt-tool,.yt-hdr{grid-template-columns:20px minmax(0,1fr) 0 48px 72px 34px 20px}}
+@container (max-width:430px){.yt-usd,.yt-hdr span:nth-child(6){display:none}.yt-tool,.yt-hdr{grid-template-columns:20px minmax(0,1fr) 0 48px 72px 0 20px}}
+/* one line per call: every cell sits in row 1; the folded-lines note and the details open in row 2 */
+.yt-tool>.yt-icon,.yt-tool>.yt-cmd,.yt-tool>.yt-lat,.yt-tool>.yt-tok,.yt-tool>.yt-end>*,.yt-tool>.yt-live{grid-row:1}
+.yt-cmd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.yt-more{display:none}
+.yt-sum,.yt-detail{grid-row:2;grid-column:2/-1}

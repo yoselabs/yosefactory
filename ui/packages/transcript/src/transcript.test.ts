@@ -8,7 +8,7 @@ test("keeps at most max lines, dropping the oldest", () => {
   const el = document.createElement("div");
   const t = transcript(el, { max: 3 });
   for (let i = 0; i < 5; i++) t.push({ type: "assistant", text: `l${i}` });
-  expect(el.textContent).toBe("l2l3l4");
+  expect([...el.querySelectorAll(".yt-ln")].map((n) => n.textContent).join("")).toBe("l2l3l4");
 });
 test("paused lines wait, then appear on resume", () => {
   const el = document.createElement("div");
@@ -134,7 +134,7 @@ test("a running call gets its end time later, by id; heavy calls are flagged and
   const line = el.querySelector<HTMLElement>(".yt-tool")!;
   expect(line.classList.contains("yt-heavy")).toBe(true);
   expect(line.querySelector(".yt-ms")!.textContent).toBe("1m 35s");
-  expect(line.querySelector(".yt-usd")!.textContent).toBe("0.12");
+  expect(line.querySelector(".yt-usd")!.textContent).toBe(".12");
   const d = line.querySelector<HTMLElement>(".yt-detail")!;
   expect(d.hidden).toBe(true);
   line.querySelector<HTMLElement>(".yt-end")!.click();
@@ -160,4 +160,22 @@ test("scrolling up stops following and shows how many new rows arrived; the pill
   jump.click();
   expect(jump.hidden).toBe(true);
   expect(el.scrollTop).toBe(1000);
+});
+
+test("each call shows the model's wait before it, the tokens of its turn, and the worst few stand out", () => {
+  const el = document.createElement("div");
+  const t = transcript(el);
+  t.push({ type: "tool", text: "ls", id: "a", ts: 100, ok: true, ms: 1000 }); // ran 99..100
+  t.push({ type: "tool", text: "pytest", id: "b", ts: 112 }); // started 12 s after the last ended
+  t.push({ type: "tool", text: "pytest", id: "b", tok: { in: 12_400, cached: 40_000, out: 480 } });
+  t.push({ type: "tool", text: "pytest", id: "b", ts: 140, ok: true, ms: 28_000 });
+  const rows = el.querySelectorAll<HTMLElement>(".yt-tool");
+  expect(rows[0].querySelector(".yt-lat")!.textContent).toBe(""); // nothing before the first call
+  expect(rows[1].querySelector(".yt-lat")!.textContent).toBe("12s");
+  expect(rows[1].querySelector(".yt-tok")!.textContent).toBe("12k↑ 480↓");
+  expect(rows[1].querySelector<HTMLElement>(".yt-tok")!.title).toBe("paid input 12400 · cached 40000 · output 480");
+  expect(rows[1].querySelector(".yt-ms")!.textContent).toBe("28s"); // the end arrived after the tokens and did not erase them
+  expect(rows[1].querySelector(".yt-lat")!.classList.contains("yt-worst")).toBe(true); // 12 s is over the 5 s floor
+  expect(rows[1].querySelector(".yt-ms")!.classList.contains("yt-top")).toBe(true);
+  expect(rows[0].querySelector(".yt-ms")!.classList.contains("yt-top")).toBe(false); // 1 s is under the floor
 });

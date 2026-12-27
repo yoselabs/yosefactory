@@ -57,3 +57,11 @@ test("silence turns a followed run quiet, then stuck, and a late line brings it 
   expect(health({ ...f.status, running: undefined }, 202, { quietAfter: 10, stuckAfter: 30 })).toBe("working");
   expect(problems(f.status, 202, "working")).toEqual([]);
 });
+
+test("the tokens of a request go to the call it issued; a turn with no call adds only to the totals", () => {
+  const f = new RunFollow(0);
+  f.push({ at: 1, type: "tool", id: "t", text: "ls", done: false });
+  const a = f.push({ at: 1, type: "tokens", input: 1000, cached: 800, output: 40, cache_write: 100 });
+  expect(a).toEqual([{ type: "tool", text: "ls", id: "t", ts: 1, tok: { in: 200, cached: 800, out: 40 } }]);
+  expect(f.push({ at: 2, type: "tokens", input: 5, output: 5 })).toEqual([]);
+});

@@ -77,6 +77,14 @@ export function fmtMs(ms: number): string {
   return `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s`;
 }
 
+/** 480 -> "480", 1204 -> "1.2k", 12400 -> "12k", 1.2e6 -> "1.2M". */
+export function fmtTok(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1e4) return `${(n / 1e3).toFixed(1)}k`;
+  if (n < 1e6) return `${Math.round(n / 1e3)}k`;
+  return `${(n / 1e6).toFixed(1)}M`;
+}
+
 const CLS = { user: "u", assistant: "a", tool: "tool", result: "res", error: "err", system: "sys", subagent: "sub" } as const;
 const PRE = { user: "👤 ", assistant: "", tool: "", result: "", error: "❌ ", system: "· ", subagent: "" } as const;
 
@@ -103,7 +111,17 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   const runOfTool = new WeakMap<HTMLElement, Run>();
   const current = new WeakMap<HTMLElement, Run>(); // container -> the run receiving output now
   let lastTool: HTMLElement | null = null;
+  let lastEnd: number | null = null; // seconds: when the latest finished call ended, for the latency of the next one
   el.classList.add("yt");
+  const hdr = document.createElement("div");
+  hdr.className = "yt-hdr";
+  for (const [g, t] of [["", ""], ["", "command"], ["⏳", "latency: the model's wait before this call started"], ["⏱", "time the call took"], ["🧠", "tokens the model spent on the turn: ↑ paid input, ↓ output; the line under the number is the cached share"], ["💲", "cost"], ["", ""]]) {
+    const c = document.createElement("span");
+    c.textContent = g;
+    c.title = t;
+    hdr.append(c);
+  }
+  el.append(hdr);
   // Following: the view sticks to the newest line. Scrolling up stops it and shows "↓ N new" to jump back.
   const jump = document.createElement("button");
   jump.type = "button";
@@ -140,8 +158,8 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   }
 
   function endBadge(s: HTMLElement, ev: TranscriptEvent): void {
-    s.querySelector(".yt-end")?.remove();
     if (ev.ok === undefined && ev.ms === undefined) return;
+    s.querySelector(".yt-end")?.remove();
     s.querySelector(".yt-live")?.remove();
     s.classList.remove("yt-running");
     const r = document.createElement("button");
@@ -152,10 +170,11 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     const ms = document.createElement("span");
     ms.className = "yt-ms";
     ms.textContent = ev.ms !== undefined ? fmtMs(ev.ms) : "";
-    ms.style.setProperty("--heat", String(ev.ms === undefined ? 0 : Math.min(1, ev.ms / heavyMs)));
+    if (ev.ms !== undefined) s.dataset.dur = String(ev.ms);
+    if (ev.ts !== undefined) lastEnd = ev.ts;
     const usd = document.createElement("span");
     usd.className = "yt-usd";
-    usd.textContent = typeof ev.cost === "number" && ev.cost >= 0.01 ? ev.cost.toFixed(2) : ""; // blank below a cent: no "0.00" noise
+    usd.textContent = typeof ev.cost === "number" && ev.cost >= 0.01 ? ev.cost.toFixed(2).replace(/^0/, "") : ""; // blank below a cent: no "0.00" noise
     const ok = document.createElement("span");
     ok.className = "yt-ok";
     ok.textContent = ev.ok === false ? "❌" : "✅";
@@ -181,6 +200,35 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     s.append(d);
   }
 
+  function setTok(s: HTMLElement, t: NonNullable<TranscriptEvent["tok"]>): void {
+    const c = s.querySelector<HTMLElement>(".yt-tok");
+    if (!c) return;
+    const parts = [t.in === null ? "" : `${fmtTok(t.in)}↑`, t.out === null ? "" : `${fmtTok(t.out)}↓`].filter(Boolean);
+    c.textContent = parts.join(" ");
+    const all = (t.in ?? 0) + (t.cached ?? 0);
+    c.title = `paid input ${t.in ?? "?"} · cached ${t.cached ?? "?"} · output ${t.out ?? "?"}`;
+    c.style.setProperty("--cache", all > 0 && t.cached !== null ? `${Math.round((t.cached / all) * 100)}%` : "0%");
+    s.dataset.in = String(t.in ?? 0);
+    rank();
+  }
+
+  /** Heat by rank, not by threshold alone: at most the worst three per column are bold, the single worst is tinted. */
+  function rank(): void {
+    const cols: [string, string, number][] = [["lat", ".yt-lat", 5000], ["dur", ".yt-ms", 10_000], ["in", ".yt-tok", 20_000]];
+    const tools = [...el.querySelectorAll<HTMLElement>(".yt-tool")];
+    for (const [key, sel, floor] of cols) {
+      const withVal = tools.map((t) => ({ t, v: Number(t.dataset[key] ?? NaN) })).filter((x) => Number.isFinite(x.v));
+      for (const t of tools) t.querySelector(sel)?.classList.remove("yt-top", "yt-worst");
+      withVal.sort((a, b) => b.v - a.v);
+      withVal.slice(0, 3).forEach((x, i) => {
+        if (x.v < floor) return;
+        const c = x.t.querySelector(sel);
+        c?.classList.add("yt-top");
+        if (i === 0) c?.classList.add("yt-worst");
+      });
+    }
+  }
+
   function toolLine(ev: TranscriptEvent): HTMLElement {
     const s = document.createElement("span");
     s.className = "yt-ln yt-tool";
@@ -194,6 +242,19 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     label.textContent = short;
     label.title = full;
     s.append(icon, label);
+    const finishedOnly = ev.ok !== undefined && ev.ms !== undefined; // a call that arrives already finished: ts is its end
+    const start = ev.ts === undefined ? undefined : finishedOnly ? ev.ts - (ev.ms ?? 0) / 1000 : ev.ts;
+    const lat = document.createElement("span");
+    lat.className = "yt-lat";
+    if (start !== undefined && lastEnd !== null) {
+      const gap = Math.max(0, start - lastEnd) * 1000;
+      s.dataset.lat = String(gap);
+      lat.textContent = gap >= 100 ? fmtMs(gap) : "";
+    }
+    const tok = document.createElement("span");
+    tok.className = "yt-tok";
+    s.append(lat, tok);
+    if (ev.tok) setTok(s, ev.tok);
     if (ev.id && ev.ok === undefined && ev.ms === undefined) { // only a call that will report its end can be "running"
       const run = document.createElement("span");
       run.className = "yt-live";
@@ -290,7 +351,7 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
       }
       if (e.type === "tool") {
         const known = e.id ? toolsById.get(e.id) : undefined;
-        if (known) { endBadge(known, e); const r = runOfTool.get(known); if (r) apply(r); continue; } // the end of a running call
+        if (known) { if (e.tok) setTok(known, e.tok); endBadge(known, e); rank(); const r = runOfTool.get(known); if (r) apply(r); continue; } // the end of a running call
         if (focus && lastTool && el.contains(lastTool) && lastTool.dataset.folded !== "1") { el.append(top); lastTool.dataset.folded = "1"; const r = runOfTool.get(lastTool); if (r) apply(r); }
         const tl = toolLine(e);
         const run: Run = { tool: tl, lines: [], open: false };
@@ -304,11 +365,12 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
       (target ?? top).append(line(e));
     }
     el.append(top);
-    while (el.childElementCount - (jump.parentElement === el ? 1 : 0) > max) {
-      const first = el.firstElementChild!;
+    while (el.childElementCount - 1 - (jump.parentElement === el ? 1 : 0) > max) {
+      const first = hdr.nextElementSibling!;
       for (const [k, g] of groups) if (g.root === first) groups.delete(k);
       first.remove();
     }
+    rank();
     el.append(jump); // always last, sticky at the bottom edge
     if (pinned) el.scrollTop = el.scrollHeight;
     else if (added > 0) { unseen += added; jump.hidden = false; jump.textContent = `↓ ${unseen} new`; }
@@ -321,6 +383,6 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
       hideRes = f === "no-res";
       el.querySelectorAll<HTMLElement>(".yt-tool").forEach((t) => { const r = runOfTool.get(t); if (r) apply(r); });
     },
-    clear() { el.replaceChildren(); buf.length = 0; groups.clear(); toolsById.clear(); lastTool = null; },
+    clear() { el.replaceChildren(hdr); lastEnd = null; buf.length = 0; groups.clear(); toolsById.clear(); lastTool = null; },
   };
 }
