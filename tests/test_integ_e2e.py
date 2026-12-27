@@ -298,7 +298,6 @@ def test_the_same_run_id_started_twice_at_once_launches_one_agent(tmp_path: Path
 # Open findings.
 
 
-@OPEN
 def test_a_failed_run_does_not_exit_zero(world: World) -> None:
     """A supervisor (cron, a shell ``&&``, an agent reading the exit status) takes exit 0 as success: no PR was opened."""
     world.knob("claude_fail", 1)
@@ -321,7 +320,6 @@ def test_an_agent_that_crashed_once_is_tried_again(world: World) -> None:
     assert json.loads(world.run("f1").stdout)["state"] == "done"
 
 
-@OPEN
 def test_no_free_slot_is_a_typed_refusal(world: World) -> None:
     world.knob("claude_sleep", 3)
     first = world.start("a")
@@ -333,7 +331,6 @@ def test_no_free_slot_is_a_typed_refusal(world: World) -> None:
     assert "no free slot" in second.stdout
 
 
-@OPEN
 def test_starting_a_live_run_id_is_a_typed_refusal(world: World) -> None:
     world.knob("claude_sleep", 3)
     first = world.start("a")
@@ -344,7 +341,6 @@ def test_starting_a_live_run_id_is_a_typed_refusal(world: World) -> None:
     assert "is running in slot-1" in second.stdout
 
 
-@OPEN
 @pytest.mark.parametrize("case", ["missing workflow", "bad run id", "other task", "origin gone"])
 def test_an_operator_mistake_is_a_typed_refusal(world: World, case: str) -> None:
     argv = world.argv("r1")

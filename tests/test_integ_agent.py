@@ -94,7 +94,6 @@ def _ctx(tmp_path: Path, **more: object) -> Context:
 
 
 @pytest.mark.parametrize("node_id", ["reproduce", "fix"])
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_node_of_the_shipped_workflow_waits_when_the_subscription_window_is_exhausted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, node_id: str
 ) -> None:
@@ -106,7 +105,6 @@ def test_a_node_of_the_shipped_workflow_waits_when_the_subscription_window_is_ex
     assert outcome.wait_until == FUTURE, outcome  # so the run should stop as waiting, with a wake time, and spend no retry
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_pinned_node_does_not_launch_into_a_window_the_ledger_says_is_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """After one refusal every later pinned node (and every gate retry that goes back to one) launches the CLI again."""
     count = tmp_path / "launches"
@@ -118,7 +116,6 @@ def test_a_pinned_node_does_not_launch_into_a_window_the_ledger_says_is_closed(t
     assert count.read_text(encoding="utf-8").count("x") == 1
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_model_pinned_for_claude_is_not_handed_to_codex_when_codex_is_the_first_license(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
