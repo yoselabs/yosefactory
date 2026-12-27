@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import any_fence
 import any_workflow
+import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
@@ -24,7 +26,7 @@ from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from any_workflow import Plan
 
@@ -94,32 +96,52 @@ class Verbs:
         }
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf")
-    async def land_pr(self, pr: int, head: str, repo: str = ".", owner_ok: str = "") -> Plain:
+    async def land_pr(self, pr: int, head: str, repo: str = ".") -> Plain:
         """Merge pull request ``pr`` into its target if its head is still ``head`` and the repo's policy allows it.
 
         Off unless ``.config/yose-land.toml`` on the target branch says ``enabled = true``. The merge is built on the target's
-        current tip, must pass the gate, and is pushed as a fast-forward; one landing runs at a time. ``owner_ok`` is the
-        owner's go-ahead (the head they looked at) for a change the policy holds for them.
+        current tip, must pass the gate, and is pushed as a fast-forward; one landing runs at a time. A change the policy
+        holds comes back ``held``: the owner merges that one themselves.
         """
-        return _plain(await asyncio.to_thread(_lander(repo).land, pr, head, owner_ok=owner_ok))
+        return _plain(await asyncio.to_thread(_lander(repo).land, pr, head))
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert")
     async def land_undo(self, sha: str, repo: str = ".") -> Plain:
-        """Revert the landed commit ``sha`` on the target: the revert must pass the gate and is pushed as a fast-forward."""
+        """Revert the commit ``sha`` (full id) that this factory landed: the revert must pass the gate and is a fast-forward."""
         return _plain(await asyncio.to_thread(_lander(repo).undo, sha))
+
+
+_GATE_ENV = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME")
+
+
+def _spawn_clean(argv: tuple[str, ...], cwd: Path) -> int:
+    """The gate with a small environment: it runs code from the change, so no token or agent socket of the lander reaches it."""
+    env = {name: os.environ[name] for name in _GATE_ENV if name in os.environ}
+    return subprocess.run(argv, cwd=cwd, env=env, check=False).returncode
 
 
 def _gate(checkout: Path) -> GateRun:
     try:
-        result = verify(checkout)
+        result = verify(checkout, spawn=_spawn_clean)
     except VerifyError as exc:
         return GateRun(ok=False, report=str(exc))
     return GateRun(ok=result.ok, report="" if result.ok else failure_report(result))
 
 
+def _land_env(ambient: Mapping[str, str]) -> dict[str, str]:
+    """The environment the lander's git runs in. With ``YOSE_LAND_SSH_KEY`` (a private key file, the repo's deploy key), every
+    push to GitHub goes over SSH with that key alone, so the lander can be the one identity allowed to update the target."""
+    env = dict(ambient)
+    key = env.get("YOSE_LAND_SSH_KEY", "")
+    if key:
+        env["GIT_SSH_COMMAND"] = f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o IdentityAgent=none"
+        env |= git_porcelain.appended_config(env, [("url.git@github.com:.pushInsteadOf", "https://github.com/")])
+    return env
+
+
 def _lander(repo: str) -> Lander:
     root = Path(repo).resolve()
-    return Lander(root, github=GhCli(root), gate=_gate, ambient=dict(os.environ))
+    return Lander(root, github=GhCli(root), gate=_gate, ambient=_land_env(os.environ))
 
 
 def _plain(done: Landing) -> Plain:
