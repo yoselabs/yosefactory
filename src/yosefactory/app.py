@@ -17,9 +17,11 @@ from sqlite_journal import SqliteJournal
 from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.executors import shell
+from yosefactory.github import GhCli
+from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.runner import run_plan
 from yosefactory.slots import Blocked, Pool
-from yosefactory.verify import failure_report, verify
+from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,7 +30,13 @@ if TYPE_CHECKING:
 
 __all__ = ["ALIASES", "app"]
 
-ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
+ALIASES = {
+    "slot_status": ("slot", "status"),
+    "workflow_plan": ("workflow", "plan"),
+    "gate_verify": ("gate", "verify"),
+    "land_pr": ("land", "pr"),
+    "land_undo": ("land", "undo"),
+}
 
 type Plain = dict[str, object]
 
@@ -84,6 +92,38 @@ class Verbs:
             "failed_node": result.failed_node,
             "outputs": dict(result.outputs),
         }
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf")
+    async def land_pr(self, pr: int, head: str, repo: str = ".", owner_ok: str = "") -> Plain:
+        """Merge pull request ``pr`` into its target if its head is still ``head`` and the repo's policy allows it.
+
+        Off unless ``.config/yose-land.toml`` on the target branch says ``enabled = true``. The merge is built on the target's
+        current tip, must pass the gate, and is pushed as a fast-forward; one landing runs at a time. ``owner_ok`` is the
+        owner's go-ahead (the head they looked at) for a change the policy holds for them.
+        """
+        return _plain(await asyncio.to_thread(_lander(repo).land, pr, head, owner_ok=owner_ok))
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert")
+    async def land_undo(self, sha: str, repo: str = ".") -> Plain:
+        """Revert the landed commit ``sha`` on the target: the revert must pass the gate and is pushed as a fast-forward."""
+        return _plain(await asyncio.to_thread(_lander(repo).undo, sha))
+
+
+def _gate(checkout: Path) -> GateRun:
+    try:
+        result = verify(checkout)
+    except VerifyError as exc:
+        return GateRun(ok=False, report=str(exc))
+    return GateRun(ok=result.ok, report="" if result.ok else failure_report(result))
+
+
+def _lander(repo: str) -> Lander:
+    root = Path(repo).resolve()
+    return Lander(root, github=GhCli(root), gate=_gate, ambient=dict(os.environ))
+
+
+def _plain(done: Landing) -> Plain:
+    return {**asdict(done), "reasons": list(done.reasons)}
 
 
 def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
