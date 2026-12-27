@@ -266,3 +266,12 @@ def test_a_refusal_whose_reset_is_already_over_is_not_launched_again(tmp_path: P
     )
     assert outcome.wait_until == 1600.0
     assert len(count.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_the_prompt_takes_the_note_of_an_earlier_step_and_ends_by_asking_for_its_own(tmp_path: Path) -> None:
+    said = "read a lot of files\n## Handoff\ngoal: fix the bug\nchange: src/a.py:f return early"
+    text = compose(_review(), Context("fix the bug", _slot(tmp_path), {"implement": said}, "gate red", 2, "run-1"))
+    assert "## Handoff from implement\ngoal: fix the bug" in text
+    assert "read a lot of files" not in text
+    assert text.index("gate red") < text.index("## What to leave for the next step")
+    assert text.rstrip().endswith("(leave out if none)")

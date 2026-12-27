@@ -295,7 +295,6 @@ def test_a_retry_after_a_silent_failure_still_says_the_last_attempt_failed(tmp_p
     assert "previous attempt failed" in text
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_cut_dependency_output_says_it_was_cut(tmp_path: Path) -> None:
     """An earlier output longer than the cap is marked as cut, so the model does not read a tail as the whole (it is cut silently)."""
     long = "HEAD-OF-THE-PLAN " + "x" * 5000
