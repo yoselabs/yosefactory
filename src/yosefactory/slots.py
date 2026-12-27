@@ -152,7 +152,8 @@ class Pool:
 
     def claim_run(self, run_id: str) -> Held | None:
         """The run's own lock, held by the one process that runs it; ``None`` when another process holds it (the run is going)."""
-        return self._leases.try_claim(f"run/{run_id}", label=str(os.getpid()))
+        # Not ``run/<id>``: that key is the loop's, held by the process that starts this one.
+        return self._leases.try_claim(f"runner/{run_id}", label=str(os.getpid()))
 
     def _forget(self, path: Path) -> None:
         """Drop git's record of the slot at ``path`` when its folder is gone. Only this one path: a missing checkout that is
