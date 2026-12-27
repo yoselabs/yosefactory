@@ -79,13 +79,18 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+_DIRECT = Path(__file__).resolve().parents[3] / "workflows" / "direct.yaml"  # beside the factory's own source
+
+
 def _run(repo: Path, args: argparse.Namespace) -> object:
     config = load(
         repo, workflow=args.workflow, label=args.label, base=args.base, max_parallel=args.max_parallel, budget_usd=args.budget_usd
     )
-    if not config.workflow:
-        message = "no workflow: pass --workflow or set workflow in .yose/loop.toml"
-        raise SystemExit(message)
+    if not config.workflow:  # nothing named: the factory's own direct workflow, the default the comparison kept
+        if not _DIRECT.is_file():
+            message = f"no workflow: pass --workflow or set workflow in .yose/loop.toml ({_DIRECT} is not there)"
+            raise SystemExit(message)
+        config = replace(config, workflow=str(_DIRECT))
     ui = None
     try:
         loop = build(repo, config)
