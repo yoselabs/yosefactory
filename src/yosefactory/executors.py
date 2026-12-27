@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 from yosefactory import proc
 from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome
+from yosefactory.unity.run import COMMAND as UNITY
+from yosefactory.unity.run import node as unity_node
 from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
@@ -40,6 +42,9 @@ def shell(node: Node, ctx: Context) -> Outcome:
         except VerifyError as err:  # no verdict is a failed node with the cause, never an exception out of the run
             return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
         return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
+    if argv[:1] == (UNITY,):  # a Unity check in the slot's project, set up by [unity] in yose.toml; never a program on PATH
+        ok, output = unity_node(argv, ctx.slot, timeout=node.timeout_s, ambient=os.environ)
+        return Outcome(ok=ok, output=output[-_TAIL:])
     env = env_for("tool", os.environ)
     started = time.monotonic()
     code, output = proc.run(argv, ctx.slot, env=env, timeout=node.timeout_s, slot=ctx.slot)
