@@ -14,6 +14,7 @@ export interface Snapshot {
   costs: CostRow[];
   tickets: Record<string, Ticket>;
   statuses: Record<string, RunStatus>;
+  runs?: Record<string, { health?: string }>;
   /** Newer server keys; absent on older servers. */
   stages?: Record<string, Stage[]>;
   waitingRuns?: (QuotaWait & { run: string })[];
@@ -31,7 +32,7 @@ export async function fetchSnapshot(): Promise<Snapshot | null> {
     if (!r.ok) return null;
     const j = (await r.json()) as Partial<Snapshot>;
     if (!Array.isArray(j.cards)) return null;
-    return { cards: j.cards, slots: j.slots ?? [], queue: j.queue ?? [], lanes: j.lanes ?? [], questions: j.questions ?? [], needRuns: j.needRuns ?? [], costs: j.costs ?? [], tickets: j.tickets ?? {}, statuses: j.statuses ?? {}, stages: j.stages, waitingRuns: j.waitingRuns, landing: j.landing, cases: j.cases, runLines: j.runLines, warnings: normalizeWarnings(j.warnings) };
+    return { cards: j.cards, slots: j.slots ?? [], queue: j.queue ?? [], lanes: j.lanes ?? [], questions: j.questions ?? [], needRuns: j.needRuns ?? [], costs: j.costs ?? [], tickets: j.tickets ?? {}, statuses: j.statuses ?? {}, stages: j.stages, waitingRuns: j.waitingRuns, landing: j.landing, cases: j.cases, runs: j.runs, runLines: j.runLines, warnings: normalizeWarnings(j.warnings) };
   } catch {
     return null;
   }

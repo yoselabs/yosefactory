@@ -63,7 +63,7 @@ const SWIM: Record<string, { id: string; title: string; note?: string }[]> = {
 };
 
 /** The right-hand side for one ticket: Work (what are we doing) first, Execution (what is the agent doing) second. */
-function TicketView({ card, tab, onTab, newSince, live, ticketData, stageData }: { card: RunCard; tab: string; onTab: (t: string) => void; newSince?: number; live?: boolean; ticketData?: Ticket; stageData?: StageT[] }) {
+function TicketView({ card, tab, onTab, newSince, live, ticketData, stageData, blocked }: { card: RunCard; tab: string; onTab: (t: string) => void; newSince?: number; live?: boolean; ticketData?: Ticket; stageData?: StageT[]; blocked?: boolean }) {
   const work = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const sum = useRef<HTMLDivElement>(null);
@@ -73,6 +73,8 @@ function TicketView({ card, tab, onTab, newSince, live, ticketData, stageData }:
   const t = useRef<Transcript | null>(null);
   const [paused, setPaused] = useState(false);
   const silent = useRef(false);
+  const blockedRef = useRef(!!blocked);
+  blockedRef.current = !!blocked;
   const view = useRef<{ update(t: Ticket): void } | null>(null);
 
   useEffect(() => {
@@ -85,7 +87,7 @@ function TicketView({ card, tab, onTab, newSince, live, ticketData, stageData }:
     if (live) {
       // a real run: follow its event file through the server, exactly as the follow page does
       const run = new RunFollow(Date.now() / 1000);
-      const sb = status(bar.current!, run.status, { quietAfter: 60, stuckAfter: 180 });
+      const sb = status(bar.current!, run.status, { quietAfter: 60, stuckAfter: 180, blocked: () => blockedRef.current });
       sum.current!.parentElement!.hidden = true;
       if (stageData?.length) stages(stg.current!, { stages: stageData, onSelect: (id) => tx.only(id) });
       let offset = 0;
@@ -364,7 +366,7 @@ function Workspace({ view, pick, notify, data, day, needs, landNeeds, onWarning,
         <div className="grip" onPointerDown={drag} onDoubleClick={() => { setWidth(0); localStorage.removeItem("yose-drawer"); }} title="drag to resize, double-click to reset" />
         <h2>{selected.id} <span className="ttl">{selected.title}</span><span className="grow" />{(selected.lane === "run" || selected.lane === "gate" || selected.lane === "hold") && <TicketMenu card={selected} onControl={(c) => (data.live && (c.kind === "stop" || c.kind === "retry") ? void sendIntent({ run: c.ticket, kind: c.kind }).then(notify) : ctl(c))} onCompare={data.live ? undefined : () => { setOpen(false); goto("trials"); }} serverMode={data.live} />}<button className="btn" onClick={() => setOpen(false)} aria-label="close">✕</button></h2>
         {run && <RunHeader run={run} warnings={warnings} now={now} focus={focus} onWarning={onWarning} />}
-        <div className={run && !data.live ? "lean" : undefined}><TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} live={data.live} ticketData={data.tickets[selected.id]} stageData={data.stages?.[selected.id]} /></div>
+        <div className={run && !data.live ? "lean" : undefined}><TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} live={data.live} ticketData={data.tickets[selected.id]} stageData={data.stages?.[selected.id]} blocked={data.runs?.[selected.id]?.health === "blocked"} /></div>
       </section>
       )}
     </div>
