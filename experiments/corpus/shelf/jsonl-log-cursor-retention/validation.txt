@@ -1,0 +1,67 @@
+Validation of jsonl-log-cursor-retention (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 3 errors in 0.23s | exit=2 wall=2s
+        solution = 34 passed in 0.49s | exit=0 wall=1s
+repeat 2: base = 3 errors in 0.19s | exit=2 wall=1s ; solution = 34 passed in 0.48s | exit=0 wall=1s
+repeat 3: base = 3 errors in 0.13s | exit=2 wall=1s ; solution = 34 passed in 0.36s | exit=0 wall=1s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     57720d92b344d4ab9d937412bdb13ee79fbf3d5d
+solution: 629935b1349d4b8f3eccc0c0812b06937cde06b5
+hidden_tests: packages/jsonl-log/tests/features/tail_and_retention.feature packages/jsonl-log/tests/test_cursor.py packages/jsonl-log/tests/test_jsonl_log.py packages/jsonl-log/tests/test_tail_and_retention_features.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/jsonl-log/src python -m pytest -c /dev/null --rootdir packages/jsonl-log --confcutdir packages/jsonl-log -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/jsonl-log/tests/test_cursor.py packages/jsonl-log/tests/test_jsonl_log.py packages/jsonl-log/tests/test_tail_and_retention_features.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/jsonl-log/src python -m pytest -c /dev/null --rootdir packages/jsonl-log --confcutdir packages/jsonl-log -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/jsonl-log/tests/test_cursor.py packages/jsonl-log/tests/test_jsonl_log.py packages/jsonl-log/tests/test_tail_and_retention_features.py
+
+==================================== ERRORS ====================================
+____________________ ERROR collecting tests/test_cursor.py _____________________
+ImportError while importing test module '/tmp/w/wt-base/packages/jsonl-log/tests/test_cursor.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/jsonl-log/tests/test_cursor.py:8: in <module>
+    from jsonl_log import Jsonl
+E   ImportError: cannot import name 'Jsonl' from 'jsonl_log' (/tmp/w/wt-base/packages/jsonl-log/src/jsonl_log/__init__.py). Did you mean: 'json'?
+___________________ ERROR collecting tests/test_jsonl_log.py ___________________
+ImportError while importing test module '/tmp/w/wt-base/packages/jsonl-log/tests/test_jsonl_log.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/jsonl-log/tests/test_jsonl_log.py:13: in <module>
+    from jsonl_log import JsonlLog, LineError, LogClosedError, expire, read, read_lines
+E   ImportError: cannot import name 'expire' from 'jsonl_log' (/tmp/w/wt-base/packages/jsonl-log/src/jsonl_log/__init__.py)
+__________ ERROR collecting tests/test_tail_and_retention_features.py __________
+ImportError while importing test module '/tmp/w/wt-base/packages/jsonl-log/tests/test_tail_and_retention_features.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/jsonl-log/tests/test_tail_and_retention_features.py:14: in <module>
+    from jsonl_log import Jsonl, JsonlLog
+E   ImportError: cannot import name 'Jsonl' from 'jsonl_log' (/tmp/w/wt-base/packages/jsonl-log/src/jsonl_log/__init__.py). Did you mean: 'json'?
+=========================== short test summary info ============================
+ERROR packages/jsonl-log/tests/test_cursor.py
+ERROR packages/jsonl-log/tests/test_jsonl_log.py
+ERROR packages/jsonl-log/tests/test_tail_and_retention_features.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!!
+3 errors in 0.23s
+exit=2 wall=2s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/jsonl-log/src python -m pytest -c /dev/null --rootdir packages/jsonl-log --confcutdir packages/jsonl-log -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/jsonl-log/tests/test_cursor.py packages/jsonl-log/tests/test_jsonl_log.py packages/jsonl-log/tests/test_tail_and_retention_features.py
+..................................                                       [100%]
+34 passed in 0.49s
+exit=0 wall=1s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     3 errors in 0.15s (collection: ImportError)
+solution: 34 passed in 0.24s

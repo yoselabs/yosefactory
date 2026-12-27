@@ -1,0 +1,40 @@
+{
+  "slug": "verb-cli-choice-flags-of",
+  "repo": "yoselabs/shelf",
+  "package": "verb-cli",
+  "base": "7728b4678cad0375ac9c7bf6cc176010b9c1e5f8",
+  "solution": "1e4ee8aa8609f4d01f3f35b62f375285b79714cb",
+  "solution_subject": "verb-cli 0.3.0: choice_flags_of replaces flags_of(choices=) (1 bool-mode row)",
+  "solution_date": "2026-11-20",
+  "task": "`verb_cli.flags_of(fn, *, choices=False)` takes a boolean that switches it between two behaviours, which this repo's rules do not allow (a bool-mode parameter). Split it into two functions: `flags_of(fn)` always keeps a `Literal` or `Enum` parameter as one JSON flag, and a new public `choice_flags_of(fn)` does what `choices=True` did, turning a `Literal` or an `Enum` of one value type into argparse choices. Remove the `choices` parameter, move the internal callers over (a `VerbCli` must keep offering choices), and export the new name.",
+  "interface": "New public function `verb_cli.choice_flags_of(fn) -> list[FlagSpec]`; `flags_of(fn)` loses its `choices` keyword.",
+  "kind": "refactor with tests",
+  "difficulty_guess": "easy",
+  "size": {
+    "files": 8,
+    "lines_added": 29,
+    "lines_removed": 17,
+    "class": "small",
+    "source_only": {
+      "files": 2,
+      "lines_added": 20,
+      "lines_removed": 8
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 3,
+      "lines_removed": 3
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/verb-cli/tests/test_verbs.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/verb-cli/src python -m pytest -c /dev/null --rootdir packages/verb-cli --confcutdir packages/verb-cli -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/verb-cli/tests/test_verbs.py",
+  "expected": {
+    "base": "1 error in 0.27s | exit=2 wall=2s",
+    "solution": "9 passed in 0.27s | exit=0 wall=2s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins (tools.blueprint_fitness, test budget, filterwarnings=error) that need the full `uv sync` toolchain and differ across history. Validated with pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0 on Linux x86_64. Install: `uv pip install pytest pytest-asyncio pydantic`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). The real commit also edited a repo-root arch test (tests/test_arch_bool_modes.py) and a triage doc; those are not part of the hidden check. The hidden test does not assert that `choices=` is gone.",
+  "validated": true
+}

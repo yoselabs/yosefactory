@@ -1,0 +1,58 @@
+Case readonly-record-no-recopy (yoselabs/ogy)
+base     P = f672ac69e3b96b89fc06ac6f49f842d611ce988b
+solution C = ffc51aaabba07e2f35860092a54f12c48703cbee
+Method: git worktree at P, `git checkout C -- <hidden files>` (only the files listed in case.json hidden_tests), `uv sync --frozen`,
+then the check command; the same command in a clean worktree at C. uv 0.14.0, CPython 3.15.3, Linux. Output below is the real output;
+the per-test tracebacks of the base run are cut where marked, nothing else is edited.
+
+===== BASE (P + hidden tests): expected FAIL =====
+$ git rev-parse HEAD
+f672ac69e3b96b89fc06ac6f49f842d611ce988b
+$ git status --short
+A  tests/entries/test_record_copies.py
+$ uv run --frozen --no-sync pytest tests/entries/test_record_copies.py -q --basetemp="$(mktemp -d)/bt"
+F..                                                                      [100%]
+=================================== FAILURES ===================================
+_______________ test_reading_scalars_and_children_copies_nothing _______________
+
+copies = ['x', True, {'a': 'b', 'deep': {'n': 1}}, {'a': 'b', 'deep': {'n': 1}}, {'n': 1}, {'n': 1}, ...]
+
+    def test_reading_scalars_and_children_copies_nothing(copies: list[object]) -> None:
+        record = sample()
+        copies.clear()
+        assert record.text("id") == "x"
+        assert record.flag("flag")
+        assert record.child("inner").child("deep").value("n") == 1
+        assert [row.text("k") for row in record.records("rows")] == ["v", "w"]
+>       assert copies == []
+E       AssertionError: assert ['x', True, {...{'n': 1}, ...] == []
+E         
+E         Left contains 12 more items, first extra item: 'x'
+E         Use -v to get more diff
+
+tests/entries/test_record_copies.py:36: AssertionError
+=========================== short test summary info ============================
+FAILED tests/entries/test_record_copies.py::test_reading_scalars_and_children_copies_nothing
+1 failed, 2 passed in 0.05s
+ogy-test-time: tests wall 0.098s, cpu user 0.070s sys 0.020s
+
+real	0m1.232s
+user	0m0.979s
+sys	0m0.153s
+exit=1
+
+===== SOLUTION (C): expected PASS =====
+$ git rev-parse HEAD
+ffc51aaabba07e2f35860092a54f12c48703cbee
+$ git status --short
+$ uv run --frozen --no-sync pytest tests/entries/test_record_copies.py -q --basetemp="$(mktemp -d)/bt"
+...                                                                      [100%]
+3 passed in 0.02s
+ogy-test-time: tests wall 0.066s, cpu user 0.060s sys 0.000s
+
+real	0m1.250s
+user	0m1.005s
+sys	0m0.115s
+exit=0
+
+RESULT: base exit 1 (1 failed, 2 passed); solution exit 0 (3 passed).

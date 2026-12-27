@@ -1,4 +1,4 @@
-"""Shared builders for the Unity tests: a minimal project folder and an Editor bound to the fake Unity command."""
+"""Shared fixtures: the fake world the workflow tests run in, and builders for the Unity tests (a project folder, a fake Editor)."""
 
 from __future__ import annotations
 
@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from yosefactory.fakes import World, make_world
 from yosefactory.unity.editor import EDITOR_ENV, PROBE, Editor, editor_for, find_project
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+WORKFLOWS = Path(__file__).parent.parent / "workflows"
 FAKE = Path(__file__).parent / "fakes" / "unity"
 
 
@@ -45,3 +47,8 @@ def make_project() -> Callable[..., Path]:
 def make_editor() -> Callable[..., Editor]:
     """``make_editor(root, scenario="ok")``: an Editor for the project at ``root`` that starts the fake."""
     return _make_editor
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return make_world(tmp_path, WORKFLOWS)

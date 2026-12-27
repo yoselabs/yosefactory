@@ -30,7 +30,7 @@ from yosefactory.github import GhCli
 from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
-from yosefactory.routing import DEFAULT, load_routes
+from yosefactory.routing import DEFAULT, load_routes, routes_path
 from yosefactory.runner import check_run_id, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StoppedError, stoppable
 from yosefactory.slots import Blocked, Pool
@@ -40,9 +40,9 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from any_fence import Fence
-    from any_workflow import Plan
+    from any_workflow import Node, Plan
 
-    from yosefactory.runner import Executor, Slots
+    from yosefactory.runner import Context, Executor, Outcome, Slots
 
 __all__ = ["ALIASES", "RunLiveError", "app"]
 
@@ -55,6 +55,8 @@ ALIASES = {
     "land_pr": ("land", "pr"),
     "land_undo": ("land", "undo"),
 }
+
+PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run started from another base cannot pick a looser one
 
 type Plain = dict[str, object]
 
@@ -87,7 +89,7 @@ class Verbs:
     @verbs.read(open_world=False, title="Usage per license and model")
     def usage(self, repo: str = ".") -> list[Plain]:
         """What the ledger recorded: launches, tokens, the CLI's own cost figure and which license is exhausted until when."""
-        return usage.report(usage.read(Path(repo).resolve() / ".yose" / usage.LEDGER), time.time())
+        return usage.report(usage.read(usage.ledger_path(Path(repo).resolve(), os.environ)), time.time())
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
     async def run(
@@ -96,8 +98,8 @@ class Verbs:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Agents run where the repo's
-        ``yose.toml`` at ``base`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
-        ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
+        ``yose.toml`` on ``origin/main`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
+        the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
         check_run_id(run_id)  # before anything is named after it: the fence, the journal, the event file
@@ -204,6 +206,7 @@ class _Setup:
     journal: SqliteJournal
     fence: Fence
     prompt: Executor
+    ledger: Path
     state: Path
     place: Place
     home: Path
@@ -218,20 +221,35 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
     if fetch:
         subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
         pool.ensure(wanted_slots(root), base)
-    place = load_place(root, base)
-    routes = load_routes(state / "routes.toml") if (state / "routes.toml").is_file() else DEFAULT
+    place = load_place(root, PLACE_REF)
+    routes_file = routes_path(os.environ)  # the owner's, outside every repository: a slot must not name the next run's program
+    routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
+    ledger = usage.ledger_path(root, os.environ)
     return _Setup(
         root=root,
         plan=plan,
         pool=pool,
         journal=SqliteJournal(state / "journal.sqlite"),
         fence=any_fence.connect(str(state / "fence.sqlite")),
-        prompt=routed(routes, state / usage.LEDGER),
+        prompt=routed(routes, ledger),
+        ledger=ledger,
         state=state,
         place=place,
         home=Path(workflow).resolve().parent,
         workflow=str(Path(workflow).resolve()),
     )
+
+
+def _judged(ledger: Path) -> Executor:
+    """The shell executor, with every gate's verdict written to the usage ledger: accepted work is counted from it."""
+
+    def execute(node: Node, ctx: Context) -> Outcome:
+        outcome = shell(node, ctx)
+        if node.kind == "gate":
+            usage.append(ledger, usage.gate_row(ctx.run, node.id, ctx.attempt, ok=outcome.ok, at=time.time()))
+        return outcome
+
+    return execute
 
 
 async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str, budget_usd: float | None) -> Plain:
@@ -247,7 +265,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
             base=base,
             journal=setup.journal,
             guard=lambda: setup.fence.check(claim),
-            executors=stoppable({"shell": shell, "prompt": setup.prompt}, record),
+            executors=stoppable({"shell": _judged(setup.ledger), "prompt": setup.prompt}, record),
             budget_usd=budget_usd,
             events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
             place=setup.place,
@@ -259,6 +277,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         await asyncio.to_thread(record.end, "failed")  # no verdict from the plan: say so, so no view shows it as running
         raise
     await asyncio.to_thread(record.end, result.state, result.failed_node)
+    await asyncio.to_thread(usage.append, setup.ledger, usage.run_row(run_id, result.state, time.time()))
     return {
         "state": result.state,
         "ran": [list(r) for r in result.ran],

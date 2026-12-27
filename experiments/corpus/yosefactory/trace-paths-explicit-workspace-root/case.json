@@ -1,0 +1,38 @@
+{
+  "slug": "trace-paths-explicit-workspace-root",
+  "repo": "yoselabs/yosefactory",
+  "base": "83b38c8a683b7cc090c0a43402b305c1af530215",
+  "solution": "6913beb2db91d177ce0ff43dc73e3b8aba118423",
+  "task": "Trace lines print file paths relative to the run's workspace, but the tracer takes the root from whichever repository the rendering process itself lives in. So when a saved stream is replayed somewhere else (for example `board.trace_comment.render` composing an issue comment after the run), paths are not shortened and the output depends on where the replay happens. Let the caller name the traced run's workspace: `StreamReader(path, ..., workspace_root=\"/abs/dir\")` and `trace_comment.render(..., workspace_root=\"/abs/dir\")`. When none is given, only the fixed container mount `/data/workspace` counts as the root. The same stream must render the same lines from any working directory, and the live executor run should pass its own workspace through.",
+  "kind": "bug_fix",
+  "size": {
+    "files": 6,
+    "lines_added": 86,
+    "lines_removed": 22
+  },
+  "size_class": "small",
+  "size_source_only": {
+    "files": 4,
+    "lines_added": 40,
+    "lines_removed": 22
+  },
+  "size_tests_only": {
+    "files": 2,
+    "lines_added": 46,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/board/test_trace_comment.py",
+    "tests/executor/test_trace.py"
+  ],
+  "check_command": "uv run --frozen pytest -p no:cacheprovider tests/board/test_trace_comment.py tests/executor/test_trace.py",
+  "setup_notes": "Older codebase (yosefactory v1, Aug 2026 layout: src/yosefactory/{protocol,runtime,executor,board}). Python 3.11+, `uv sync --frozen` installs from PyPI (claude-agent-sdk, fastmcp, pytest); nothing is called at test time. No network, model, docker or gh needed by these tests. This is the fix for an environment-dependent test: on the base, the pre-existing test test_a_path_inside_the_workspace_mount_prints_repo_relative fails unless the checkout itself sits at /data/workspace.",
+  "solution_subject": "fix: thread workspace_root through Tracer instead of ambient repo_root()",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "3 failed, 20 passed",
+    "solution_exit": "0",
+    "solution_summary": "23 passed"
+  }
+}
