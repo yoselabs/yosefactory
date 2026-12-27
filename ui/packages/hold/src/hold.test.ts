@@ -24,6 +24,6 @@ test("answered question shows its answer and sorts after open ones", () => {
 test("shows what kind of thing needs you, and for how long", () => {
   const el = document.createElement("div");
   hold(el, { questions: [{ id: "s1", run: "T-1", kind: "stuck", prompt: "may be stuck", options: ["Open"], since: Date.now() / 1000 - 125 }], onAnswer: () => {} });
-  expect(el.textContent).toContain("⏸ stuck · T-1 · waiting 2m");
+  expect(el.textContent).toContain("⚠️ stuck · T-1 · waiting 2m");
   expect(el.querySelector<HTMLElement>(".yh-item")!.dataset.kind).toBe("stuck");
 });
