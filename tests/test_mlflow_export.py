@@ -91,3 +91,11 @@ def test_export_makes_runs_and_a_second_export_updates_them(repo: Path, tmp_path
     assert "cost_usd" in runs[0].data.metrics
     assert "cost_usd" not in runs[1].data.metrics
     assert runs[1].data.tags["cost_known"] == "false"
+
+
+def test_a_recorded_workflow_version_id_wins_over_the_digest(repo: Path) -> None:
+    _trial(repo, "c1", 1, workflow=repo / "direct.yaml")
+    result = repo / ".yose" / "cases" / "c1" / "trials" / "001.result.json"
+    data = json.loads(result.read_text(encoding="utf-8"))
+    result.write_text(json.dumps({**data, "workflow": "direct@1+4e5e95950890"}), encoding="utf-8")
+    assert mlflow_export.collect(repo)[0].workflow_version == "direct@1+4e5e95950890"

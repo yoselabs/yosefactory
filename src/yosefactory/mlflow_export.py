@@ -47,6 +47,7 @@ class TrialRow:
     scored: bool  # a score file said so, not just the run's state
     models: tuple[str, ...]
     licenses: tuple[str, ...]
+    clis: tuple[str, ...]  # agent CLI versions the ledger saw
     launches: int
     input: int | None
     cached: int | None
@@ -96,7 +97,10 @@ def _row(
     mine = [r for r in ledger if r.get("run") == run_id]
     path = str(start.get("workflow") or "") if start else ""
     name = Path(path).name if path else UNKNOWN
-    version = versions.get(path) or versions.get(name) or (workflow_version(Path(path)) if path else UNKNOWN)
+    recorded = str((start or {}).get("version") or "")  # the library's id (<name>@<n>+<hex>), once runs record it
+    if not recorded and "@" in str(result.get("workflow", "")):
+        recorded = str(result["workflow"])
+    version = versions.get(path) or versions.get(name) or recorded or (workflow_version(Path(path)) if path else UNKNOWN)
     score_file = file.with_name(file.name.replace(".result.json", ".score.json"))
     verdict = json.loads(score_file.read_text(encoding="utf-8")).get("pass") if score_file.is_file() else None
     passed = bool(verdict) if verdict is not None else (str(result.get("state")) == "done" if result.get("state") else None)
@@ -114,6 +118,7 @@ def _row(
         scored=verdict is not None,
         models=tuple(sorted({str(r.get("model")) for r in mine if r.get("model")})),
         licenses=tuple(sorted({str(r.get("license")) for r in mine if r.get("license")})),
+        clis=tuple(sorted({str(r.get("cli")) for r in mine if r.get("cli")})),
         launches=len(mine),
         input=_int(counts["input"]),
         cached=_int(counts["cached"]),
@@ -188,7 +193,7 @@ def export(rows: list[TrialRow], *, store: str = DEFAULT_STORE, experiment: str 
             run_id, updated = old[0].info.run_id, updated + 1
         else:
             run_id, made = (
-                client.create_run(exp_id, run_name=f"{row.workflow_version[:8]} {row.case} t{row.trial:03d}").info.run_id,
+                client.create_run(exp_id, run_name=f"{row.workflow_version[-8:]} {row.case} t{row.trial:03d}").info.run_id,
                 made + 1,
             )
         _log(client, run_id, row)
@@ -209,6 +214,7 @@ def _log(client: object, run_id: str, row: TrialRow) -> None:
         "trial": str(row.trial),
         "model": ",".join(row.models) or UNKNOWN,
         "license": ",".join(row.licenses) or UNKNOWN,
+        "agent_cli": ",".join(row.clis) or UNKNOWN,
         "base": row.base,
         "task_sha": row.task_sha,
     }
