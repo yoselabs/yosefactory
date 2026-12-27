@@ -1,0 +1,179 @@
+.ys {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font:
+    13px / 1.4 system-ui,
+    sans-serif;
+  color: var(--yose-fg, #d7dae0);
+}
+.ys-top {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.ys-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  gap: 14px;
+  align-items: center;
+}
+.ys-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ys-num {
+  white-space: nowrap;
+}
+.ys-top strong {
+  font-size: 14px;
+}
+.ys-now {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 200px;
+}
+.ys-meta {
+  color: var(--yose-mut, #7f8799);
+  font-size: 12px;
+}
+.ys-mut {
+  color: var(--yose-mut, #7f8799);
+}
+.ys-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--yose-ok, #9ece6a);
+  flex: none;
+}
+.ys[data-health="working"] .ys-dot {
+  animation: ys-p 1.2s infinite;
+}
+.ys[data-health="quiet"] .ys-dot {
+  background: var(--yose-warn, #e0af68);
+}
+.ys[data-health="stuck"] .ys-dot {
+  background: var(--yose-err, #f7768e);
+}
+.ys[data-health="blocked"] .ys-dot {
+  background: var(--yose-acc, #7aa2f7);
+}
+.ys[data-health="done"] .ys-dot {
+  background: var(--yose-mut, #7f8799);
+}
+@keyframes ys-p {
+  50% {
+    opacity: 0.35;
+  }
+}
+.ys-warn {
+  flex: none;
+  margin-left: auto;
+  border: 1px solid var(--yose-line, #262b38);
+  background: none;
+  color: var(--yose-mut, #7f8799);
+  border-radius: 6px;
+  padding: 2px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.ys-warn:disabled {
+  cursor: default;
+  border-color: transparent;
+}
+.ys-warn[data-severity="warn"] {
+  color: var(--yose-warn, #e0af68);
+  border-color: var(--yose-warn, #e0af68);
+}
+.ys-warn[data-severity="bad"] {
+  color: var(--yose-err, #f7768e);
+  border-color: var(--yose-err, #f7768e);
+}
+.ys-meter {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.ys-meter i {
+  display: inline-block;
+  width: 70px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--yose-line, #262b38);
+  overflow: hidden;
+}
+.ys-meter b {
+  display: block;
+  height: 100%;
+  background: var(--yose-acc, #7aa2f7);
+}
+.ys-meter[data-tone="warn"] b {
+  background: var(--yose-warn, #e0af68);
+}
+.ys-meter[data-tone="bad"] b {
+  background: var(--yose-err, #f7768e);
+}
+.ys-more {
+  background: none;
+  border: 0;
+  color: var(--yose-acc, #7aa2f7);
+  cursor: pointer;
+  font: inherit;
+}
+.ys-problems {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--yose-line, #262b38);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.ys-problem {
+  border-left: 3px solid var(--yose-warn, #e0af68);
+  padding-left: 8px;
+}
+.ys-problem[data-severity="bad"] {
+  border-color: var(--yose-err, #f7768e);
+}
+.ys-problem ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+}
+.ys-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 16px;
+  margin: 0;
+  font-size: 12px;
+}
+.ys-grid dt {
+  color: var(--yose-mut, #7f8799);
+}
+.ys-grid dd {
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ys-dot {
+    animation: none !important;
+  }
+}
+.ys-chip {
+  white-space: nowrap;
+}
+.ys-meta {
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ys-meter i {
+  width: 46px;
+}

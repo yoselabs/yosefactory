@@ -1,0 +1,13 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    "src/apps/shell": {
+      "entry": ["src/main.tsx"],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
+    "src/packages/*": {
+      "entry": ["src/*.test.ts"],
+      "project": ["src/**/*.ts"]
+    }
+  }
+}

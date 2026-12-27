@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # red <test path>...: the reproduction fails on the unfixed code, for a failed assertion, and only test files changed. Then it is committed.
 set -euo pipefail
-NODE=red
+export NODE=red
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"
 [ -s .yose/repro.txt ] || die "no .yose/repro.txt: list the failing pytest ids there, one per line" "$(cat .yose/blocked.md 2>/dev/null || true)"
@@ -13,7 +14,7 @@ outside="$(changed "$base" | grep -vxF -f <(changed "$base" | under "$@") || tru
 run_tests .yose/repro.txt
 [ "$code" -eq 1 ] || die "the reproduction must fail on the unfixed code (pytest exit 1); it exited $code" "$out"
 summary="$(printf '%s\n' "$out" | tail -n 1)"
-if printf '%s' "$summary" | grep -qE 'passed|error|skipped|xfailed|xpassed|deselected'; then
+if grep -qE 'passed|error|skipped|xfailed|xpassed|deselected' <<<"$summary"; then
     die "every listed test must fail by a failed assertion, none passing, erroring or skipped; got: $summary" "$out"
 fi
 git add -A

@@ -1,0 +1,37 @@
+.yc {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font:
+    12px / 1.4 ui-monospace,
+    Menlo,
+    monospace;
+  color: var(--yose-fg, #d7dae0);
+}
+.yc-total {
+  font-weight: 700;
+}
+.yc-row {
+  display: grid;
+  grid-template-columns: 70px 1fr 120px;
+  gap: 8px;
+  align-items: center;
+}
+.yc-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--yose-line, #262b38);
+  overflow: hidden;
+}
+.yc-bar i {
+  display: block;
+  height: 100%;
+  background: var(--yose-acc, #7aa2f7);
+}
+.yc-bar[data-unknown="true"] {
+  background: repeating-linear-gradient(45deg, var(--yose-line, #262b38) 0 4px, transparent 4px 8px);
+}
+.yc-row[data-over="true"] i {
+  background: var(--yose-err, #f7768e);
+}

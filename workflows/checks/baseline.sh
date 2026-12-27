@@ -2,7 +2,8 @@
 # baseline <test path>...: on the untouched tree, record what a refactor must leave as it is: the collected test ids, a green suite
 # and its summary, and the public API of every tracked .py file outside the test paths (api_dump.py). Recorded outside the tree.
 set -euo pipefail
-NODE=baseline
+export NODE=baseline
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 here="$(dirname "$0")"
 ids="$(uv run pytest --collect-only -q -p no:cacheprovider 2>&1)" || die "the tests cannot be collected on the untouched code" "$ids"

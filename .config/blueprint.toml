@@ -6,10 +6,11 @@ clean-clone-seconds = 62
 [[module]]
 path = "ui"
 stack = "node"
+build = "ui/built"
 
 # The one contact between the two: the server's snapshot and event lines, which the UI reads through its contract package.
 [[edge]]
 from = "node"
 to = "python-uv"
-via = "ui/packages/contract/src/index.ts"
+via = "ui/src/packages/contract/src/index.ts"
 reason = "the UI reads the snapshot and event lines that yosefactory.serve writes; the contract package names their shapes"

@@ -6,3 +6,7 @@ prek = "0.5.11"
 # Agents search with rg and bulk-edit with ast-grep: pinned so none hunts for a binary on disk (shelf blueprint stack.tool-pins).
 ripgrep = "16.0.0"
 ast-grep = "0.51.3"
+# Shell scripts (workflows/checks): formatted, linted and tested with these (blueprint stack.shell).
+shellcheck = "0.11.0"
+shfmt = "3.14.1"
+bats = "1.14.0"

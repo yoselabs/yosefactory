@@ -1,0 +1,136 @@
+.ycmp {
+  width: 900px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font:
+    13px / 1.4 system-ui,
+    sans-serif;
+  color: var(--yose-fg, #d7dae0);
+}
+.ycmp-mut {
+  color: var(--yose-mut, #7f8799);
+}
+.ycmp-warn {
+  color: var(--yose-warn, #e0af68);
+  font-weight: 600;
+}
+.ycmp-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.ycmp-col {
+  border: 1px solid var(--yose-line, #262b38);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ycmp-col[data-dim] {
+  opacity: 0.5;
+}
+.ycmp-wf {
+  font-weight: 700;
+}
+.ycmp-out[data-outcome="failed"] {
+  color: var(--yose-err, #f7768e);
+  font-weight: 700;
+}
+.ycmp-out[data-outcome="running"] {
+  color: var(--yose-acc, #7aa2f7);
+}
+.ycmp-m {
+  display: grid;
+  grid-template-columns: 52px 1fr 64px;
+  gap: 8px;
+  align-items: center;
+}
+.ycmp-k {
+  color: var(--yose-mut, #7f8799);
+  font-size: 12px;
+}
+.ycmp-bar {
+  height: 8px;
+  background: var(--yose-line, #262b38);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ycmp-bar i {
+  display: block;
+  height: 100%;
+  background: var(--yose-acc, #7aa2f7);
+}
+.ycmp-v {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ycmp-best {
+  font-weight: 700;
+}
+.ycmp-fc,
+.ycmp-stages {
+  font-size: 12px;
+  color: var(--yose-mut, #7f8799);
+}
+.ycmp-stages {
+  font-family: ui-monospace, Menlo, monospace;
+}
+.ycmp-btns {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ycmp-btns button,
+.ycmp-undo {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--yose-line, #262b38);
+  border-radius: 5px;
+  padding: 3px 12px;
+  cursor: pointer;
+}
+.ycmp-pick[data-primary] {
+  background: var(--yose-acc, #7aa2f7);
+  border-color: var(--yose-acc, #7aa2f7);
+  color: #10131a;
+  font-weight: 700;
+}
+.ycmp-btns button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ycmp-btns button:focus-visible,
+.ycmp-undo:focus-visible {
+  outline: 2px solid var(--yose-acc, #7aa2f7);
+}
+.ycmp-note {
+  color: var(--yose-warn, #e0af68);
+  font-size: 12px;
+}
+.ycmp-picked {
+  font-weight: 600;
+}
+.ycmp-undo {
+  padding: 0 8px;
+  margin-left: 4px;
+}
+.ycmp-h {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.ycmp-diffs ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.ycmp-diffs li b {
+  margin-right: 4px;
+}
+.ycmp-none {
+  color: var(--yose-mut, #7f8799);
+}

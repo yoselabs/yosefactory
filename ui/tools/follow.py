@@ -3,7 +3,7 @@
     python ui/tools/follow.py <repo | events-file> [run-id] [--port 8765] [--quiet 60] [--stuck 180] [--no-open]
 
 Given a repo folder it follows `.yose/events/<run-id>.jsonl`, or the most recently written one when no run id is given.
-The UI is the built shell in ui/apps/shell/dist; it is built on first use (needs node and pnpm).
+The UI is the built shell in ui/built; it is built on first use (needs node and pnpm).
 `--quiet` and `--stuck` are the seconds of silence after which the run reads as quiet, then as maybe stuck.
 """
 
@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 UI = Path(__file__).resolve().parent.parent
-DIST = UI / "apps" / "shell" / "dist"
+DIST = UI / "built"
 
 
 def resolve(target: str, run: str | None) -> Path:
@@ -80,7 +80,7 @@ def handler(events: Path) -> type[SimpleHTTPRequestHandler]:
 def serve(events: Path, port: int) -> ThreadingHTTPServer:
     if not DIST.is_dir():
         print("building the UI (first use)…", file=sys.stderr)
-        subprocess.run(["pnpm", "--filter", "@yose/shell", "exec", "vite", "build", "--base", "./"], cwd=UI, check=True)
+        subprocess.run(["pnpm", "--filter", "@yose/shell", "build"], cwd=UI, check=True)
     cls = type("H", (handler(events),), {})
     return ThreadingHTTPServer(("127.0.0.1", port), partial(cls, directory=str(DIST)))
 
