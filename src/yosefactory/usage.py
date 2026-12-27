@@ -11,17 +11,16 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from any_route import closed
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-__all__ = ["LEDGER", "append", "blocked", "gate_row", "ledger_path", "read", "report", "run_row"]
+__all__ = ["LEDGER", "append", "gate_row", "launches", "ledger_path", "read", "report", "run_row"]
 
 LEDGER = "usage.jsonl"
-_LICENSE_WINDOWS = ("five_hour", "seven_day", "primary", "secondary")
-_CLOSING = ("window_exhausted", "credit_exhausted", "usage_credits")
 _SUMMED = ("input", "cached", "output", "requests", "cost_usd", "seconds")
 
-_MAX_AHEAD_S = 8 * 24 * 3600  # no plan window is longer than a week: a reset further off is a mistake or a forgery
 
 type Row = dict[str, object]
 
@@ -42,7 +41,7 @@ def run_row(run: str, state: str, at: float) -> Row:
     return {"kind": "run", "at": at, "run": run, "state": state}
 
 
-def _launches(rows: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
+def launches(rows: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
     return [row for row in rows if row.get("kind", "launch") == "launch"]
 
 
@@ -67,44 +66,17 @@ def read(path: Path) -> list[Row]:
     return rows
 
 
-def blocked(rows: Iterable[Mapping[str, object]], now: float, retry_unknown_s: int) -> dict[str, float]:
-    """License, or ``license/model``, -> when it opens again, from the newest launch of each.
-
-    Only the vendor's own evidence closes one: a refused window, spent credit, or a plan that began billing usage credits on a
-    license that does not allow them. A whole-plan window closes the license; any other closes the model, so a model's own weekly
-    cap leaves its neighbours open. A reset nobody named, or one already over when the launch ended, is tried again
-    ``retry_unknown_s`` after the launch ended; one more than eight days off is cut to eight days. Only a launch
-    that finished reopens: a hung or logged-out one says nothing about quota.
-    """
-    out: dict[str, float] = {}
-    for row in _launches(rows):
-        name = str(row.get("license", ""))
-        whole = row.get("window") in _LICENSE_WINDOWS or row.get("exhaustion") in ("credit_exhausted", "usage_credits")
-        key = name if whole else f"{name}/{row.get('model', '')}"
-        if row.get("exhaustion") in _CLOSING:
-            resets, at, seconds = row.get("resets_at"), row.get("at"), row.get("seconds")
-            ended = (float(at) if isinstance(at, (int, float)) else now) + (float(seconds) if isinstance(seconds, (int, float)) else 0.0)
-            known = (
-                isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets > ended
-            )  # a reset already over says nothing
-            out[key] = min(float(resets), ended + _MAX_AHEAD_S) if known else ended + retry_unknown_s
-        elif row.get("state") == "done":
-            out.pop(f"{name}/{row.get('model', '')}", None)
-            out.pop(name, None)
-    return {key: until for key, until in out.items() if until > now}
-
-
 def report(rows: Iterable[Mapping[str, object]], now: float, retry_unknown_s: int = 1800) -> list[Row]:
     """Per license and model: launches, launches that finished, launches that ran on usage credits, the runs they served and how
     many of those ended done (accepted work: every gate green at the end) or saw a red gate on the way, summed counts (``null`` when
     any launch left one out), and whether the license is exhausted now and until when. ``cost_usd`` is the CLI's own figure: on a
     subscription it is what the tokens would have cost, not money spent."""
     rows = list(rows)
-    closed = blocked(rows, now, retry_unknown_s)
+    shut = closed(launches(rows), now, retry_unknown_s)
     ended = {str(row.get("run")): row.get("state") for row in rows if row.get("kind") == "run"}
     red = {str(row.get("run")) for row in rows if row.get("kind") == "gate" and row.get("ok") is False}
     groups: dict[tuple[str, str], list[Mapping[str, object]]] = {}
-    for row in _launches(rows):
+    for row in launches(rows):
         groups.setdefault((str(row.get("license", "")), str(row.get("model", ""))), []).append(row)
     out: list[Row] = []
     for (name, model), items in sorted(groups.items()):
@@ -113,7 +85,7 @@ def report(rows: Iterable[Mapping[str, object]], now: float, retry_unknown_s: in
             values = [r.get(key) for r in items]
             known = [v for v in values if isinstance(v, (int, float))]
             line[key] = sum(known) if len(known) == len(values) else None
-        until = max(closed.get(name, 0.0), closed.get(f"{name}/{model}", 0.0))
+        until = max(shut.get(name, 0.0), shut.get(f"{name}/{model}", 0.0))
         line["exhausted_until"] = until or None
         line["on_credits"] = sum(1 for r in items if r.get("on_credits"))
         runs = {str(r.get("run")) for r in items}

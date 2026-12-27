@@ -9,6 +9,7 @@ dependencies = [
     "any-fence",
     "any-lease",
     "any-pipeline",
+    "any-route",
     "any-workflow",
     "git-porcelain",
     "sqlite-journal",
@@ -39,6 +40,7 @@ any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "package
 any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-lease", tag = "any-workflow-v0.1.0" }
 any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
 verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
+any-route = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-route", tag = "any-route-v0.1.0" }
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }

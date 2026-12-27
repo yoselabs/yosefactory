@@ -108,9 +108,9 @@ def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool
     fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
     claim = fence.take(run_id, "yose")
     routes_file = routes_path(os.environ)
-    routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
+    config = load_routes(routes_file) if routes_file.is_file() else DEFAULT
     ledger = usage.ledger_path(root, os.environ)
-    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim), routed(routes, ledger), ledger
+    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim), routed(config, ledger), ledger
 
 
 def _judged(ledger: Path) -> Executor:

@@ -17,9 +17,10 @@ from typing import TYPE_CHECKING, override
 
 from any_agent import AttemptResult, ClaudeHarness, CodexHarness, LaunchInputs, RunOutcome, finish_attempt, run
 from any_agent import Outcome as Classified
+from any_route import TIER_EFFORT, Pick, Routes, Wait, closed, pick, spare
 
 from yosefactory import usage
-from yosefactory.routing import DEFAULT, Pick, Routes, Wait, pick, spare, tier_of
+from yosefactory.routing import DEFAULT, HARNESSES, Config, tier_of
 from yosefactory.runner import Context, Executor, Outcome
 
 if TYPE_CHECKING:
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 
     from any_agent import Harness
     from any_agent.events import HarnessEvent
+    from any_route import License, Model
     from any_workflow import Node
 
 __all__ = ["agent", "compose", "routed"]
@@ -49,21 +51,25 @@ def compose(node: Node, ctx: Context) -> str:
     return "\n\n".join(parts)
 
 
-def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable[[], float] = time.time) -> Executor:
-    """The executor for ``routes``. ``ledger`` is the usage file; without one, exhaustion is remembered for this process only."""
+def routed(config: Config = DEFAULT, ledger: Path | None = None, clock: Callable[[], float] = time.time) -> Executor:
+    """The executor for ``config``. ``ledger`` is the usage file; without one, exhaustion is remembered for this process only."""
     memory: list[usage.Row] = []
+    routes = config.routes
+    launchable = routes.where(_has_harness)  # a license the factory has no harness for never runs
+    launchable = routes.where(lambda lic, _model: lic.provider in HARNESSES)  # a license the factory has no harness for never runs
 
     def execute(node: Node, ctx: Context) -> Outcome:
         env = {k: os.environ[k] for k in _KEEP if k in os.environ}
         prompt = compose(node, ctx)
-        tier, pinned = tier_of(node, routes, ctx.attempt)
-        for _ in range(sum(len(choices) for lic in routes.licenses for choices in lic.models.values())):
+        tier, pinned = tier_of(node, config, ctx.attempt)
+        for _ in range(len(routes.licenses) * len(routes.catalog.models)):
             now = clock()
             rows = usage.read(ledger) if ledger is not None else memory
             if pinned is not None:
-                choice = Pick(routes.licenses[0], pinned, "", "the node pins its model")
+                choice = _pinned(routes, pinned)
             else:
-                choice = pick(routes, tier, usage.blocked(rows, now, routes.retry_unknown_s), now, _spare(routes, env, now))
+                shut = closed(usage.launches(rows), now, routes.retry_unknown_s)
+                choice = pick(launchable, tier, shut, now, spare_on=_spare(launchable, env, now))
             if isinstance(choice, Wait):
                 return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
             result, on_credits = _launch(node, ctx, choice, prompt, env)
@@ -76,6 +82,18 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
         return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
     return execute
+
+
+def _has_harness(lic: License, _model: Model) -> bool:
+    return lic.provider in HARNESSES
+
+
+def _pinned(routes: Routes, model: Model) -> Pick:
+    lic = next((lic for lic in routes.licenses if lic.provider == model.provider), None)
+    if lic is None:
+        message = f"no license for {model.provider} model {model.alias!r}"
+        raise ValueError(message)
+    return Pick(lic, model, TIER_EFFORT.get(routes.catalog.tier_of(model.alias), ""), "", "the node pins its model")
 
 
 agent = routed()
@@ -111,7 +129,7 @@ def _spare(routes: Routes, env: dict[str, str], now: float) -> set[str]:
     """Licenses whose newest quota report shows a weekly window about to expire unused (today only Codex reports one)."""
     out: set[str] = set()
     for lic in routes.licenses:
-        readings = _harness(lic.harness, env).quota(env, _QUOTA_DAYS)
+        readings = _harness(lic.provider, env).quota(env, _QUOTA_DAYS)
         if readings and any(spare(w.used_percent, w.window_minutes, w.resets_at, now) for w in readings[-1].windows):
             out.add(lic.name)
     return out
@@ -119,13 +137,13 @@ def _spare(routes: Routes, env: dict[str, str], now: float) -> set[str]:
 
 def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, str]) -> tuple[AttemptResult, bool]:
     lic = choice.license
-    harness = _harness(lic.harness, env)
-    codex = lic.harness == "codex"
+    harness = _harness(lic.provider, env)
+    codex = lic.provider == "codex"
     inputs = LaunchInputs(
-        exe=lic.exe or lic.harness,
+        exe=lic.exe or lic.provider,
         cwd=str(ctx.slot),
-        model=choice.choice.model,
-        effort=choice.choice.effort,
+        model=choice.model.id,
+        effort=choice.effort,
         prompt=prompt,
         env=env,
         write=True,
@@ -159,11 +177,12 @@ def _row(node: Node, ctx: Context, choice: Pick, result: AttemptResult, *, at: f
         "node": node.id,
         "attempt": ctx.attempt,
         "license": choice.license.name,
-        "harness": choice.license.harness,
+        "harness": choice.license.provider,
         "tier": choice.tier,
-        "model": choice.choice.model,
+        "model": choice.model.alias,
+        "model_id": choice.model.id,
         "answered_by": summary.model,
-        "effort": choice.choice.effort,
+        "effort": choice.effort,
         "why": choice.why,
         "state": result.outcome.state,
         "reason": result.outcome.reason,

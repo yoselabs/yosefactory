@@ -26,19 +26,6 @@ def test_rows_survive_a_torn_last_line(tmp_path: Path) -> None:
     assert usage.read(tmp_path / "missing.jsonl") == []
 
 
-def test_a_license_is_closed_until_the_reset_its_newest_launch_reported() -> None:
-    hit = _row(state="failed", exhaustion="window_exhausted", window="five_hour", resets_at=NOW + 900)
-    assert usage.blocked([hit], NOW, 1800) == {"claude": NOW + 900}
-    assert usage.blocked([hit], NOW + 901, 1800) == {}
-    assert usage.blocked([hit, _row()], NOW, 1800) == {}  # a later launch got through
-
-
-def test_a_model_window_closes_only_that_model_and_an_unknown_reset_is_retried_later() -> None:
-    opus = _row(model="opus", exhaustion="window_exhausted", window="seven_day_opus", resets_at=NOW + 5000)
-    credit = _row(license="codex", at=NOW - 100, exhaustion="credit_exhausted")
-    assert usage.blocked([opus, credit], NOW, 1800) == {"claude/opus": NOW + 5000, "codex": NOW + 1700}
-
-
 def test_the_report_sums_per_license_and_model_and_keeps_unknown_unknown() -> None:
     rows = [
         _row(input=10, cached=4, output=2, requests=1, cost_usd=0.5, seconds=3.0),
@@ -49,18 +36,6 @@ def test_the_report_sums_per_license_and_model_and_keeps_unknown_unknown() -> No
     assert (sonnet["launches"], sonnet["done"], sonnet["input"], sonnet["cost_usd"]) == (2, 2, 30, None)
     assert sonnet["exhausted_until"] == NOW + 900  # the five-hour window closes the whole license
     assert (opus["model"], opus["done"], opus["input"]) == ("opus", 0, None)
-
-
-def test_a_launch_that_did_not_finish_says_nothing_about_quota() -> None:
-    hit = _row(state="failed", exhaustion="usage_credits", window="five_hour", resets_at=NOW + 900)
-    assert usage.blocked([hit, _row(state="failed", reason="hung")], NOW, 1800) == {"claude": NOW + 900}
-
-
-def test_a_reset_too_far_off_is_cut_and_one_already_over_is_unknown() -> None:
-    far = _row(state="failed", exhaustion="window_exhausted", window="five_hour", resets_at=4e9, seconds=10.0)
-    assert usage.blocked([far], NOW, 1800) == {"claude": NOW - 50 + 8 * 24 * 3600}
-    over = _row(state="failed", exhaustion="window_exhausted", window="five_hour", resets_at=1, seconds=10.0)
-    assert usage.blocked([over], NOW, 1800) == {"claude": NOW - 50 + 1800}
 
 
 def test_accepted_work_is_counted_per_license_from_gate_and_run_rows() -> None:
@@ -77,7 +52,6 @@ def test_accepted_work_is_counted_per_license_from_gate_and_run_rows() -> None:
     ]
     (line,) = usage.report(rows, NOW)
     assert (line["launches"], line["runs"], line["accepted_runs"], line["runs_with_a_red_gate"]) == (4, 3, 1, 1)
-    assert usage.blocked(rows, NOW, 1800) == {}
 
 
 def test_the_ledger_lives_in_the_owners_state_folder_never_in_the_repo(tmp_path: Path) -> None:
