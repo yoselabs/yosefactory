@@ -40,6 +40,9 @@ _QUOTA_DAYS = 2
 _TAIL = 4000
 
 
+ADVISORY = "advisory"  # a node with ``role: advisory`` may fail without failing the run
+
+
 def compose(node: Node, ctx: Context) -> str:
     """The prompt: the node's prompt file, the task, what the nodes it depends on said and what the last attempt failed on.
 
@@ -62,6 +65,14 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
     memory: list[usage.Row] = []
 
     def execute(node: Node, ctx: Context) -> Outcome:
+        outcome = _execute(node, ctx)
+        if node.role == ADVISORY and not outcome.ok and outcome.wait_until is None:
+            # An advisory agent (the reviewer) never stops the run: its failure is recorded as its output and the next check
+            # decides what to print. Waiting for quota still waits: nothing was tried yet.
+            return Outcome(ok=True, output=f"advisory step failed, no findings: {outcome.output}")
+        return outcome
+
+    def _execute(node: Node, ctx: Context) -> Outcome:
         env = env_for("agent", os.environ)
         try:
             prompt = compose(node, ctx)

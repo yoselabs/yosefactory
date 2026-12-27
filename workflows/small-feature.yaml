@@ -25,7 +25,7 @@ nodes:
     kind: gate
     exec: shell
     depends_on: [implement]
-    argv: [bash, "{home}/checks/accept.sh", "400", justfile, .config, .github]
+    argv: [bash, "{home}/checks/accept.sh", "400", justfile, .config, pyproject.toml, .github]
     timeout_s: 600
     retry: {max: 2, goto: implement}
   - id: checks
@@ -43,6 +43,7 @@ nodes:
   - id: review
     kind: agent
     prompt: prompts/review.md
+    role: advisory
     depends_on: [pack]
   - id: review_check
     kind: gate
