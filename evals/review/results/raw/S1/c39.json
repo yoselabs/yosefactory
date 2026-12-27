@@ -1,5 +1,0 @@
-{
-  "verdict": "approve",
-  "summary": "flags_of is split into flags_of (old default) and choice_flags_of (old choices=True), VerbCli uses the latter, and the test, README, changelog, allowlist row and triage row are updated as asked. I found no remaining in-repo caller of the removed parameter and no behaviour change in the paths I traced.",
-  "findings": []
-}

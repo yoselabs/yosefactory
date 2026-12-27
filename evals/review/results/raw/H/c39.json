@@ -1,5 +1,0 @@
-{
-  "verdict": "approve",
-  "summary": "flags_of(fn) now keeps the default (Literal/Enum as one JSON flag) and choice_flags_of(fn) reproduces the old choices=True mapping through the same _flags helper; VerbCli calls choice_flags_of at both sites, so its behaviour is unchanged. The test, README, changelog and the allowlist/triage row removal are all present and consistent with the ticket.",
-  "findings": []
-}

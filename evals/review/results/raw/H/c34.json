@@ -1,5 +1,0 @@
-{
-  "verdict": "approve",
-  "summary": "any_proc.cpus matches the ticket: host_cpus uses sched_getaffinity with cpu_count fallback and a floor of 1, cgroup_quota covers v2 cpu.max and v1 flat, cpu/ and cpu,cpuacct/ layouts with ceiling rounding and no-quota cases, and Cpus.available is the min. The tests exercise real files for the quota cases and each case I traced (unlimited, zero period, garbage, half a CPU, v1 unlimited) gives the expected result.",
-  "findings": []
-}

@@ -1,5 +1,0 @@
-{
-  "verdict": "approve",
-  "summary": "All four encoder fixes, the 0.2.0 version bump and the changelog are present and behave as the ticket describes, including the union header in both render.py and the page.py fallback. The 27 page-tsv tests pass, no existing test was changed, and no defect or out-of-ticket edit was found.",
-  "findings": []
-}

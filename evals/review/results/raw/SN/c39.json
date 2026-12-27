@@ -1,5 +1,0 @@
-{
-  "verdict": "approve",
-  "summary": "The change splits flags_of(choices=) into flags_of and choice_flags_of with the same behaviour on both paths, updates VerbCli, and removes the matching arch-test allowlist and triage rows. No remaining caller in the tree passes choices=, and no defects were found.",
-  "findings": []
-}

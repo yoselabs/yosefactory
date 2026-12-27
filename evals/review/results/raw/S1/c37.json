@@ -1,5 +1,0 @@
-{
-  "verdict": "approve",
-  "summary": "All four encoder fixes are implemented as the ticket describes (presence guard, pre-encoded string kept with its format key, non-tabular field left as JSON, union columns in both render.py and the page.py fallback), with tests, changelog and the 0.2.0 version. No defect introduced by the change was found on reading it; nothing was executed.",
-  "findings": []
-}
