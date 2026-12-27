@@ -1,0 +1,92 @@
+"""The little of GitHub a landing needs: read a pull request, leave a comment, mark a commit. Merging itself is a git push."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+__all__ = ["GhCli", "GitHub", "GitHubError", "PullRequest"]
+
+type Run = Callable[[tuple[str, ...], Path], tuple[int, str]]
+
+
+class GitHubError(Exception):
+    """GitHub could not be asked, or its answer was not a pull request."""
+
+
+@dataclass(frozen=True, slots=True)
+class PullRequest:
+    number: int
+    state: str  # open | closed
+    draft: bool
+    base_ref: str
+    head_ref: str
+    head_sha: str
+    title: str
+
+
+class GitHub(Protocol):
+    def pull(self, number: int) -> PullRequest:
+        """The pull request as it is now; :class:`GitHubError` when it cannot be read."""
+        ...
+
+    def comment(self, number: int, body: str) -> None:
+        """Leave ``body`` on the pull request."""
+        ...
+
+    def status(self, sha: str, description: str) -> None:
+        """Mark commit ``sha`` with a success status ``yose/land``: the record on GitHub that the gate passed on it here."""
+        ...
+
+
+def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
+    done = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
+    return done.returncode, done.stdout if done.returncode == 0 else done.stderr
+
+
+class GhCli:
+    """GitHub through the ``gh`` command in ``repo``, which names the repository from the checkout's remote."""
+
+    def __init__(self, repo: Path, *, run: Run = _run) -> None:
+        self._repo = repo
+        self._run = run
+
+    def pull(self, number: int) -> PullRequest:
+        raw = self._api(f"repos/{{owner}}/{{repo}}/pulls/{number}")
+        try:
+            found: dict[str, object] = json.loads(raw)
+            base, head = found["base"], found["head"]
+            if not isinstance(base, dict) or not isinstance(head, dict):
+                raise TypeError(type(base).__name__)  # noqa: TRY301 - one place turns every malformed answer into GitHubError
+            return PullRequest(
+                number=number,
+                state=str(found["state"]),
+                draft=found["draft"] is True,
+                base_ref=str(base["ref"]),
+                head_ref=str(head["ref"]),
+                head_sha=str(head["sha"]),
+                title=str(found["title"]),
+            )
+        except (ValueError, KeyError, TypeError) as exc:
+            message = f"unreadable pull request {number} ({type(exc).__name__}: {exc})"
+            raise GitHubError(message) from exc
+
+    def comment(self, number: int, body: str) -> None:
+        self._api(f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}")
+
+    def status(self, sha: str, description: str) -> None:
+        fields = ("-f", "state=success", "-f", "context=yose/land", "-f", f"description={description[:140]}")
+        self._api(f"repos/{{owner}}/{{repo}}/statuses/{sha}", "-X", "POST", *fields)
+
+    def _api(self, path: str, *args: str) -> str:
+        code, out = self._run(("gh", "api", path, *args), self._repo)
+        if code != 0:
+            message = f"gh api {path} failed: {out.strip()[-400:]}"
+            raise GitHubError(message)
+        return out

@@ -5,6 +5,9 @@ set -euo pipefail
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
 # Files that change what the tests or the gate do, wherever a workflow freezes anything. Matched without regard to case.
 ALWAYS_FROZEN=(conftest.py pytest.ini tox.ini setup.cfg sitecustomize.py usercustomize.py uv.toml ruff.toml .ruff.toml)
+# No bytecode cache: Python trusts a cached file when the source has the same size and the same second of mtime, so a fast
+# same-length edit (a - b to a + b) would be judged by the old code.
+export PYTHONDONTWRITEBYTECODE=1
 R="$(git rev-parse --absolute-git-dir)/yose"
 
 note() { mkdir -p "$R" && printf '%s\t%s\t%s\n' "$NODE" "$1" "$2" >>"$R/ledger.tsv"; }
