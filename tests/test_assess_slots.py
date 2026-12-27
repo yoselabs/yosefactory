@@ -262,16 +262,13 @@ async def test_starting_a_run_id_that_is_still_running_does_not_stop_the_live_ru
     """A second `yose run` of a live run id is refused before it takes the fence, so the live run keeps its journal and ends done."""
     workflow = tmp_path / "w.yaml"
     workflow.write_text(TWO_NODES, encoding="utf-8")
-    second_error: list[BaseException] = []
+    second: list[dict[str, object]] = []
 
     async def start() -> dict[str, object]:
         return await app_module.Verbs().run(str(workflow), str(clone), "t", "run-1")
 
     def second_start() -> None:
-        try:
-            asyncio.run(start())
-        except Exception as exc:  # noqa: BLE001 - the test reads what the second start died of
-            second_error.append(exc)
+        second.append(asyncio.run(start()))
 
     def live(node: Node, _ctx: Context) -> Outcome:
         if node.id == "change":
@@ -285,7 +282,7 @@ async def test_starting_a_run_id_that_is_still_running_does_not_stop_the_live_ru
     for name, value in ENV.items():
         monkeypatch.setenv(name, value)
     result = await start()  # before: the second start took the fence, and this run died of FencedError after its node ran
-    assert [type(e) for e in second_error] == [app_module.RunLiveError]
+    assert [(r["state"], r["kind"]) for r in second] == [("refused", "RunLiveError")]
     assert result["state"] == "done"
 
 

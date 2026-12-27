@@ -289,7 +289,8 @@ def test_the_same_run_id_started_twice_at_once_launches_one_agent(tmp_path: Path
         world.knob("claude_sleep", 2)
         both = [world.start("dup"), world.start("dup")]
         codes = sorted(p.wait(timeout=120) for p in both)
-        assert codes == [0, 1]
+        assert codes[0] == 0  # one ran to the end
+        assert codes[1] in {1, 2}  # the other was refused, or lost the fence before it launched anything
         assert len(list((world.ctl / "prompts").glob("*.stdin"))) == 1
     finally:
         world.close()

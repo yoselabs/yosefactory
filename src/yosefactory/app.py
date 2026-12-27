@@ -223,7 +223,8 @@ def _refused(exc: BaseException) -> Plain:
 
 
 def exit_for(name: str, value: object) -> int:
-    """The command line's exit code for a verb's value: 1 when a run ended failed or stuck, 2 when it was refused, 75 (try again later) when waiting."""
+    """The command line's exit code for a verb's value: 0 for a run that ended done, 1 for failed or stuck, 2 for refused,
+    75 (try again later) for waiting."""
     if name not in ("run", "case_run") or not isinstance(value, dict):
         return 0
     state = value.get("state")
