@@ -4,6 +4,9 @@
  * the slot lease name and budget_usd. The runner emits no events yet; `project()` builds them from journal entries so the
  * UI stays a projection of the journal, never a second source of truth.
  */
+/** One capacity window of this agent's license, e.g. the 5-hour and the weekly window each get an entry. */
+export interface Quota { label: string; remaining: number | null; total: number | null; resetsAt?: number }
+
 export type RunState = "running" | "done" | "failed" | "stuck" | "hold";
 
 /** A ticket on the board: one run in one slot. cost is null when usage is unknown (never shown as 0). */
@@ -98,7 +101,8 @@ export function problems(s: RunStatus, now: number, h: Health): Problem[] {
   const out: Problem[] = [];
   const f = s.commands.failed;
   const rate = failureRate(s.commands);
-  if (f > 0 && rate !== null && (rate > 0.15 || f >= 3)) {
+  // Real sessions fail 2-3% of shell calls (Codex 3-23%): flag a high rate, or a streak (3 of the last 5), not a count.
+  if (f > 0 && rate !== null && ((rate > 0.15 && s.commands.total >= 5) || (s.commands.recentFailed ?? 0) >= 3)) {
     out.push({
       id: "failed-commands",
       severity: rate > 0.3 ? "bad" : "warn",
@@ -114,10 +118,11 @@ export function problems(s: RunStatus, now: number, h: Health): Problem[] {
   if (ctx !== null && ctx > 0.75) {
     out.push({ id: "context", severity: ctx > 0.9 ? "bad" : "warn", title: `Context ${Math.round(ctx * 100)}% full`, detail: `${s.context.used} of ${s.context.max} tokens. Near the limit the harness compacts the conversation and the agent forgets detail.` });
   }
-  if (s.compactions >= 3) out.push({ id: "compactions", severity: "warn", title: `${s.compactions} compactions`, detail: "Many compactions mean a long session; consider a fresh start with a handoff." });
-  if (s.quota && s.quota.remaining !== null && s.quota.total) {
-    const left = s.quota.remaining / s.quota.total;
-    if (left < 0.25) out.push({ id: "quota", severity: left < 0.1 ? "bad" : "warn", title: `${s.quota.label}: ${Math.round(left * 100)}% left`, detail: "Capacity left on the license this agent runs under." });
+  // Compactions are not a problem on their own: real long sessions compact about once per active hour.
+  for (const q of s.quota ?? []) {
+    if (q.remaining === null || !q.total) continue;
+    const left = q.remaining / q.total;
+    if (left < 0.25) out.push({ id: `quota-${q.label}`, severity: left < 0.1 ? "bad" : "warn", title: `${q.label}: ${Math.round(left * 100)}% left`, detail: "Capacity left on the license this agent runs under." });
   }
   if (s.budgetUsd !== undefined && s.costUsd !== null && s.costUsd >= s.budgetUsd * 0.8) {
     out.push({ id: "budget", severity: s.costUsd >= s.budgetUsd ? "bad" : "warn", title: `Spent $${s.costUsd.toFixed(2)} of $${s.budgetUsd.toFixed(2)}`, detail: "Run budget." });
@@ -157,16 +162,20 @@ export interface RunStatus {
   startedAt: number; // unix seconds
   lastEventAt: number;
   /** The command in flight, if any. */
-  running?: { text: string; startedAt: number };
+  /** `p95`: seconds a command of this kind usually takes at worst (from this agent's own history); widens the patience. */
+  running?: { text: string; startedAt: number; p95?: number };
+  /** Seconds the agent was actually working. Wall clock lies: the owner stepping away is not the agent stalling. */
+  activeSec?: number;
   turns: { last: number | null; median: number | null }; // seconds the model took to answer
   tokens: { input: number | null; output: number | null; cacheRead: number | null; cacheCreate: number | null };
-  commands: { total: number; failed: number; failures?: FailedCommand[] };
+  /** `recentFailed`: failures among the last five commands, to catch a streak that the overall rate hides. */
+  commands: { total: number; failed: number; recentFailed?: number; failures?: FailedCommand[] };
   budgetUsd?: number;
   costUsd: number | null; // this run
   sessionCostUsd?: number | null; // everything in the session so far
   compactions: number;
   context: { used: number | null; max: number | null };
-  quota?: { label: string; remaining: number | null; total: number | null; resetsAt?: number };
+  quota?: Quota[];
 }
 
 export interface FailedCommand { text: string; at: number; exit?: number; note?: string }
@@ -196,8 +205,9 @@ export function health(s: RunStatus, now: number, opts: { quietAfter?: number; s
   if (opts.done) return "done";
   if (opts.blocked) return "blocked";
   const patience = s.running ? 3 : 1;
+  const typical = s.running?.p95 ?? 0; // real sessions: a 10-minute command is normal, not a stall
   const silent = now - s.lastEventAt;
-  if (silent >= (opts.stuckAfter ?? 120) * patience) return "stuck";
-  if (silent >= (opts.quietAfter ?? 30) * patience) return "quiet";
+  if (silent >= Math.max((opts.stuckAfter ?? 120) * patience, 2 * typical)) return "stuck";
+  if (silent >= Math.max((opts.quietAfter ?? 30) * patience, typical)) return "quiet";
   return "working";
 }

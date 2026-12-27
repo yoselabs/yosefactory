@@ -29,7 +29,7 @@ export const demoEvents: TranscriptEvent[] = [
   { type: "tool", text: "pytest -x --maxfail=1 -k outbox_retry_cap_applies --durations=10 --tb=short -p no:cacheprovider /home/user/work/yosefactory/slots/slot-1/packages/any-outbox/tests/unit/test_retry_cap.py", id: "c2", ok: true, ms: 1800, tokens: 410, exit: 0 },
   { type: "tool", text: "just test", id: "c3" },
   ...pass(12),
-  { type: "tool", text: "just test", id: "c3", ok: true, ms: 95_000, tokens: 5200, exit: 0 },
+  { type: "tool", text: "just test", id: "c3", ok: true, ms: 95_000, tokens: 5200, cost: 0.18, exit: 0 },
   { type: "subagent", id: "sub-1", text: "review the diff", status: "running", cost: 0.04 },
   { type: "tool", text: "git diff --stat main...HEAD", parent: "sub-1" },
   { type: "result", text: "core.py | 3 +++", parent: "sub-1" },
@@ -55,7 +55,7 @@ export const baseStatus = (start: number): RunStatus => ({
     ],
   },
   costUsd: 0.42, budgetUsd: 2, sessionCostUsd: 3.18, compactions: 1,
-  context: { used: 148_000, max: 200_000 }, quota: { label: "work login", remaining: 61, total: 100, resetsAt: start + 5400 },
+  context: { used: 148_000, max: 200_000 }, quota: [{ label: "5-hour window", remaining: 61, total: 100, resetsAt: start + 5400 }, { label: "weekly window", remaining: 72, total: 100 }], activeSec: 480,
 });
 
 export const tickets: Record<string, Ticket> = {

@@ -9,7 +9,7 @@ const s: RunStatus = {
   turns: { last: 4, median: 6 }, tokens: { input: 1000, output: 500, cacheRead: 8000, cacheCreate: 1000 },
   commands: { total: 10, failed: 4, failures: [{ text: "pytest -x", at: 50, exit: 1 }, { text: "just check", at: 80, exit: 2, note: "arch skipped" }] },
   costUsd: 1.234, compactions: 3, context: { used: 180_000, max: 200_000 },
-  quota: { label: "work", remaining: 5, total: 100 },
+  quota: [{ label: "work", remaining: 5, total: 100 }],
 };
 
 test("formats", () => {
@@ -36,13 +36,13 @@ test("health, sentence and context are visible; the rest is behind the problems 
   expect(el.textContent).not.toContain("cache"); // numbers wait for 'all numbers'
   expect(el.querySelector(".ys-problems")).toBeNull();
   const warn = el.querySelector<HTMLButtonElement>(".ys-warn")!;
-  expect(warn.textContent).toBe("⚠ 4 problems"); // failed commands, context, compactions, quota
+  expect(warn.textContent).toBe("⚠ 3 problems"); // failed commands, context, quota
   warn.click();
   expect(el.querySelector(".ys-problems")!.textContent).toContain("4 of 10 commands failed");
   expect(el.querySelector(".ys-problems")!.textContent).toContain("just check (exit 2) · arch skipped");
   el.querySelector<HTMLButtonElement>(".ys-more")!.click();
   expect(el.textContent).toContain("80% of input");
-  expect(el.textContent).toContain("Left on work");
+  expect(el.textContent).toContain("Left: work");
 });
 
 test("silence turns it quiet, then maybe stuck, and says so as a problem", () => {

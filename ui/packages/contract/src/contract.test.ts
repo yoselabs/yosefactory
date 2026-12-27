@@ -29,9 +29,9 @@ const base: RunStatus = {
 test("problems: plain sentences, worst first, only what deserves a look", () => {
   const calm = { ...base, commands: { total: 20, failed: 1 }, context: { used: 10, max: 100 } };
   expect(problems(calm, 110, "working")).toEqual([]);
-  const bad = { ...base, commands: { total: 10, failed: 4, failures: [{ text: "pytest", at: 1, exit: 1 }] }, quota: { label: "work", remaining: 5, total: 100 }, context: { used: 80, max: 100 } };
+  const bad = { ...base, commands: { total: 10, failed: 4, failures: [{ text: "pytest", at: 1, exit: 1 }] }, quota: [{ label: "work", remaining: 5, total: 100 }], context: { used: 80, max: 100 } };
   const ps = problems(bad, 400, "stuck");
-  expect(ps.map((p) => p.id)).toEqual(["failed-commands", "stuck", "quota", "context"]);
+  expect(ps.map((p) => p.id)).toEqual(["failed-commands", "stuck", "quota-work", "context"]);
   expect(ps[0].items).toEqual(["pytest (exit 1)"]);
 });
 test("ticket progress", () => {
@@ -54,4 +54,15 @@ test("health judges silence against what is in flight", () => {
   expect(health(running, 470)).toBe("stuck");
   expect(health(base, 9999, { done: true })).toBe("done");
   expect(health(base, 9999, { blocked: true })).toBe("blocked");
+});
+
+test("real-session thresholds: a low steady failure rate is not a problem, a streak is; slow commands earn patience", () => {
+  const long = { ...base, commands: { total: 8556, failed: 187 }, compactions: 31 };
+  expect(problems(long, 110, "working")).toEqual([]); // 2.2% failures and 31 compactions over 200 h are normal
+  const streak = { ...base, commands: { total: 40, failed: 4, recentFailed: 3 } };
+  expect(problems(streak, 110, "working").map((p) => p.id)).toEqual(["failed-commands"]);
+  const slow = { ...base, running: { text: "just test", startedAt: 90, p95: 300 } };
+  expect(health(slow, 100 + 250)).toBe("working"); // under this command's own p95
+  expect(health(slow, 100 + 500)).toBe("quiet");
+  expect(health(slow, 100 + 700)).toBe("stuck"); // beyond twice its p95
 });

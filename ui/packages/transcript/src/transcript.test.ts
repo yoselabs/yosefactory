@@ -15,9 +15,9 @@ test("paused lines wait, then appear on resume", () => {
   const t = transcript(el);
   t.pause(true);
   t.push({ type: "system", text: "x" });
-  expect(el.childElementCount).toBe(0);
+  expect(el.querySelectorAll(".yt-ln")).toHaveLength(0);
   t.pause(false);
-  expect(el.childElementCount).toBe(1);
+  expect(el.querySelectorAll(".yt-ln")).toHaveLength(1);
 });
 test("clicking a tool line collapses its output; filter hides results", () => {
   const el = document.createElement("div");
@@ -127,15 +127,34 @@ test("a running call gets its end time later, by id; heavy calls are flagged and
   t.push({ type: "tool", text: "just test", id: "c1" });
   expect(el.querySelector(".yt-end")).toBeNull();
   t.push({ type: "result", text: "x" });
-  t.push({ type: "tool", text: "just test", id: "c1", ok: true, ms: 95_000, tokens: 4200, exit: 0 });
+  t.push({ type: "tool", text: "just test", id: "c1", ok: true, ms: 95_000, tokens: 4200, cost: 0.12, exit: 0 });
   expect(el.querySelectorAll(".yt-tool")).toHaveLength(1);
   const line = el.querySelector<HTMLElement>(".yt-tool")!;
   expect(line.classList.contains("yt-heavy")).toBe(true);
-  expect(line.querySelector(".yt-end")!.textContent).toBe(" ✓ 1m 35s");
+  expect(line.querySelector(".yt-end")!.textContent).toBe(" ✓ 1m 35s · $0.12");
   const d = line.querySelector<HTMLElement>(".yt-detail")!;
   expect(d.hidden).toBe(true);
   line.querySelector<HTMLElement>(".yt-end")!.click();
   expect(d.hidden).toBe(false);
-  expect(d.textContent).toBe("took 1m 35s · 4,200 tokens · exit 0\njust test");
+  expect(d.textContent).toBe("took 1m 35s · 4,200 tokens · $0.12 · exit 0\njust test");
   expect(el.querySelector<HTMLElement>(".yt-res")!.hidden).toBe(false); // opening details does not fold the output
+});
+
+test("scrolling up stops following and shows how many new rows arrived; the pill returns to the bottom", () => {
+  const el = document.createElement("div");
+  Object.defineProperty(el, "scrollHeight", { value: 1000, configurable: true });
+  Object.defineProperty(el, "clientHeight", { value: 200, configurable: true });
+  const t = transcript(el);
+  t.push({ type: "assistant", text: "a" });
+  el.scrollTop = 0; // reader scrolled up
+  el.dispatchEvent(new Event("scroll"));
+  t.push({ type: "assistant", text: "b" });
+  t.push({ type: "assistant", text: "c" });
+  const jump = el.querySelector<HTMLElement>(".yt-jump")!;
+  expect(jump.hidden).toBe(false);
+  expect(jump.textContent).toBe("↓ 2 new");
+  expect(el.lastElementChild).toBe(jump);
+  jump.click();
+  expect(jump.hidden).toBe(true);
+  expect(el.scrollTop).toBe(1000);
 });

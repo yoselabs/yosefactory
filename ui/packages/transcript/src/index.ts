@@ -104,7 +104,17 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   const current = new WeakMap<HTMLElement, Run>(); // container -> the run receiving output now
   let lastTool: HTMLElement | null = null;
   el.classList.add("yt");
-  el.addEventListener("scroll", () => { pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 8; });
+  // Following: the view sticks to the newest line. Scrolling up stops it and shows "↓ N new" to jump back.
+  const jump = document.createElement("button");
+  jump.type = "button";
+  jump.className = "yt-jump";
+  jump.hidden = true;
+  let unseen = 0;
+  jump.onclick = () => { pinned = true; unseen = 0; jump.hidden = true; el.scrollTop = el.scrollHeight; };
+  el.addEventListener("scroll", () => {
+    pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+    if (pinned) { unseen = 0; jump.hidden = true; }
+  });
 
   /** Decide what of a run shows: nothing when the call is folded or output is hidden, else head, tail, or all when open. */
   function apply(r: Run): void {
@@ -137,7 +147,7 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     r.className = "yt-end";
     r.dataset.ok = String(ev.ok !== false);
     if (ev.ms !== undefined && ev.ms >= heavyMs) { r.dataset.heavy = "1"; s.classList.add("yt-heavy"); }
-    r.textContent = ` ${ev.ok === false ? "✗" : "✓"}${ev.ms !== undefined ? ` ${fmtMs(ev.ms)}` : ""}`;
+    r.textContent = ` ${ev.ok === false ? "✗" : "✓"}${ev.ms !== undefined ? ` ${fmtMs(ev.ms)}` : ""}${typeof ev.cost === "number" && ev.cost >= 0.05 ? ` · $${ev.cost.toFixed(2)}` : ""}`; // cost only when it is worth a look
     r.title = "details";
     r.setAttribute("aria-label", "show details of this command");
     r.onclick = (e) => {
@@ -245,7 +255,9 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
 
   function flush(): void {
     const top = document.createDocumentFragment();
-    for (const e of buf.splice(0)) {
+    const batch = buf.splice(0);
+    const added = batch.filter((e) => !(e.type === "tool" && e.id && toolsById.has(e.id))).length;
+    for (const e of batch) {
       if (e.type === "subagent") { el.append(top); group(e); continue; }
       const target = e.parent ? groups.get(e.parent)?.body : undefined;
       const dest = target ?? el;
@@ -273,12 +285,14 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
       (target ?? top).append(line(e));
     }
     el.append(top);
-    while (el.childElementCount > max) {
+    while (el.childElementCount - (jump.parentElement === el ? 1 : 0) > max) {
       const first = el.firstElementChild!;
       for (const [k, g] of groups) if (g.root === first) groups.delete(k);
       first.remove();
     }
+    el.append(jump); // always last, sticky at the bottom edge
     if (pinned) el.scrollTop = el.scrollHeight;
+    else if (added > 0) { unseen += added; jump.hidden = false; jump.textContent = `↓ ${unseen} new`; }
   }
 
   return {

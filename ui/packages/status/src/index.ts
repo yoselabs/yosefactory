@@ -112,7 +112,7 @@ export function status(root: HTMLElement, initial: RunStatus, opts: StatusOption
       el("span", undefined, `${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`),
       meter("Context", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`),
       el("span", undefined, `${usd(s.costUsd)} spent`),
-      el("span", undefined, `running ${fmtDuration(now - s.startedAt)}`),
+      el("span", undefined, `running ${fmtDuration(now - s.startedAt)}${s.activeSec !== undefined ? ` · working ${fmtDuration(s.activeSec)}` : ""}`),
     );
     const more = el("button", "ys-more", details ? "less ▴" : "all numbers ▾");
     more.type = "button";
@@ -134,10 +134,9 @@ export function status(root: HTMLElement, initial: RunStatus, opts: StatusOption
         ["Compactions", String(s.compactions)],
         ["Cost", `${usd(s.costUsd)} this run${s.sessionCostUsd !== undefined ? `, ${usd(s.sessionCostUsd)} whole session` : ""}`],
       ];
-      if (s.quota) {
-        const q = s.quota;
+      for (const q of s.quota ?? []) {
         const left = q.remaining !== null && q.total ? q.remaining / q.total : null;
-        rows.push([`Left on ${q.label}`, pct(left), `${q.remaining ?? "?"} of ${q.total ?? "?"}${q.resetsAt ? `, resets in ${fmtDuration(q.resetsAt - now)}` : ""}`]);
+        rows.push([`Left: ${q.label}`, pct(left), `${q.remaining ?? "?"} of ${q.total ?? "?"}${q.resetsAt ? `, resets in ${fmtDuration(q.resetsAt - now)}` : ""}`]);
       }
       const dl = el("dl", "ys-grid");
       for (const [k, v, title] of rows) {
