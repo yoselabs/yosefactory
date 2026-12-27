@@ -232,8 +232,8 @@ def test_the_gate_gets_the_same_small_environment_as_a_shell_node(tmp_path: Path
     assert seen.read_text(encoding="utf-8") == ""
 
 
-def _ran_fine(*_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess((), 0, "", "")
+def _ran_fine(*_a: object, **_k: object) -> tuple[int, str]:
+    return 0, ""
 
 
 @pytest.mark.parametrize("argv", [["uv", "run", "just", "check"], ["just", "check-all"]])
@@ -247,7 +247,7 @@ def test_a_node_of_kind_gate_is_run_as_the_gate(tmp_path: Path, monkeypatch: pyt
         return verify_module.GateResult("r", "ok", 1, (), 0)
 
     monkeypatch.setattr(executors, "verify", fake)
-    monkeypatch.setattr(executors.subprocess, "run", _ran_fine)
+    monkeypatch.setattr(executors.proc, "run", _ran_fine)
     shell(_node(argv, kind="gate"), _ctx(tmp_path))
     assert called == [tmp_path]
 
@@ -301,7 +301,6 @@ def test_a_relative_log_path_is_read_from_the_repo_not_the_process_folder(tmp_pa
 # --- the shell executor ------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_output_that_is_not_utf8_does_not_crash_the_shell_executor(tmp_path: Path) -> None:
     """text=True decodes strictly: one Latin-1 byte in a tool's output raises UnicodeDecodeError out of the run."""
     outcome = shell(_node(["bash", "-c", "printf 'caf\\351 ok'"]), _ctx(tmp_path))
@@ -309,7 +308,6 @@ def test_output_that_is_not_utf8_does_not_crash_the_shell_executor(tmp_path: Pat
     assert "ok" in outcome.output
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_shell_node_over_its_timeout_is_a_failed_node(tmp_path: Path) -> None:
     """subprocess.TimeoutExpired is not caught: a slow install or push ends the whole run with a traceback and no journal entry."""
     try:
@@ -320,7 +318,6 @@ def test_a_shell_node_over_its_timeout_is_a_failed_node(tmp_path: Path) -> None:
     assert "started" in outcome.output  # what it printed before the limit is the feedback
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_timeout_stops_the_whole_process_tree(tmp_path: Path) -> None:
     """Only the direct child is killed at the timeout: what it started keeps running in the slot the next attempt works in."""
     with contextlib.suppress(subprocess.TimeoutExpired):
@@ -329,7 +326,6 @@ def test_a_timeout_stops_the_whole_process_tree(tmp_path: Path) -> None:
     assert not (tmp_path / "survived").exists(), "a grandchild outlived the node's timeout and wrote into the slot"
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_command_that_is_not_installed_is_a_failed_node(tmp_path: Path) -> None:
     """A missing executable (just, gh, bd on a new box) raises FileNotFoundError instead of failing the node with a message."""
     try:

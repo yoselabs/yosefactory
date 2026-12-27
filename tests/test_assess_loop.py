@@ -125,7 +125,6 @@ async def test_the_same_failure_with_a_pass_in_between_is_not_two_in_a_row(tmp_p
 
 
 @pytest.mark.parametrize("argv", ["[sleep, '5']", "[no-such-command-xyz]"])
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_command_that_times_out_or_is_missing_fails_its_node_and_final_nodes_still_run(tmp_path: Path, argv: str) -> None:
     """L2: an executor exception (timeout, missing binary) kills the whole run: no result, no journal entry, no final node."""
     text = (
