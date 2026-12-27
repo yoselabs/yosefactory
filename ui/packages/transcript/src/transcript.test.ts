@@ -67,3 +67,32 @@ test("subagent group is collapsed, nests its events and shows status and cost", 
   expect(g.querySelector(".yt-ghead")!.textContent).toBe("🤖 review diff ✅ · $0.25");
   expect(el.querySelectorAll(".yt-group")).toHaveLength(1);
 });
+
+test("output past the cap collapses to a '… +N lines' marker that expands and folds back", () => {
+  const el = document.createElement("div");
+  const t = transcript(el, { outputLines: 2 });
+  t.push({ type: "tool", text: "ls" });
+  for (let i = 0; i < 5; i++) t.push({ type: "result", text: `r${i}` });
+  const marker = el.querySelector<HTMLElement>(".yt-moreln")!;
+  expect(marker.textContent).toBe("… +3 lines");
+  const visible = () => [...el.querySelectorAll<HTMLElement>(".yt-res")].filter((n) => !n.hidden).map((n) => n.textContent);
+  expect(visible()).toEqual(["r0", "r1"]);
+  marker.click();
+  expect(visible()).toEqual(["r0", "r1", "r2", "r3", "r4"]);
+  marker.click();
+  expect(visible()).toEqual(["r0", "r1"]);
+  t.push({ type: "tool", text: "ls" });
+  t.push({ type: "result", text: "again" });
+  expect(el.querySelectorAll(".yt-moreln")).toHaveLength(1);
+});
+test("hide output also hides the marker and extras", () => {
+  const el = document.createElement("div");
+  const t = transcript(el, { outputLines: 1 });
+  t.push({ type: "tool", text: "ls" });
+  for (let i = 0; i < 3; i++) t.push({ type: "result", text: `r${i}` });
+  t.filter("no-res");
+  expect(el.querySelector<HTMLElement>(".yt-moreln")!.hidden).toBe(true);
+  t.filter("all");
+  expect(el.querySelector<HTMLElement>(".yt-moreln")!.hidden).toBe(false);
+  expect([...el.querySelectorAll<HTMLElement>(".yt-extra")].every((n) => n.hidden)).toBe(true);
+});

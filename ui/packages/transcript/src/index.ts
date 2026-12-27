@@ -1,6 +1,6 @@
 import type { GroupStatus, ToolKind, TranscriptEvent } from "@yose/contract";
 
-export interface TranscriptOptions { max?: number; ellipsisAt?: number }
+export interface TranscriptOptions { max?: number; ellipsisAt?: number; /** output lines shown per tool call before "… +N lines" */ outputLines?: number }
 export interface Transcript {
   push(ev: TranscriptEvent): void;
   pause(v: boolean): void;
@@ -70,7 +70,7 @@ interface Group { root: HTMLElement; head: HTMLElement; body: HTMLElement; title
  * ellipsis for long commands (the ⋯ button shows the full text); clicking a tool line folds its output. Subagent
  * events draw a collapsed nested group with status and cost. Raw PTY output is out of scope: use xterm.js for that.
  */
-export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80 }: TranscriptOptions = {}): Transcript {
+export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, outputLines = 5 }: TranscriptOptions = {}): Transcript {
   let paused = false;
   let pinned = true;
   let hideRes = false;
@@ -107,13 +107,55 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80 }: Tran
       s.append(more);
     }
     s.onclick = () => {
-      let n = s.nextElementSibling;
-      while (n?.classList.contains("yt-res")) {
-        (n as HTMLElement).hidden = !(n as HTMLElement).hidden;
-        n = n.nextElementSibling;
+      const hide = s.dataset.folded !== "1";
+      s.dataset.folded = hide ? "1" : "0";
+      let n = s.nextElementSibling as HTMLElement | null;
+      while (n && (n.classList.contains("yt-res") || n.classList.contains("yt-moreln"))) {
+        n.hidden = hide || (n.classList.contains("yt-extra") && !extraOpen(n));
+        n = n.nextElementSibling as HTMLElement | null;
       }
     };
     return s;
+  }
+
+  /** An extra output line (past the cap) shows only when the "… +N lines" marker before it is open. */
+  function extraOpen(n: HTMLElement): boolean {
+    let m = n.previousElementSibling as HTMLElement | null;
+    while (m && !m.classList.contains("yt-moreln")) m = m.previousElementSibling as HTMLElement | null;
+    return m?.dataset.open === "1";
+  }
+
+  /** Per container: how many output lines the current tool call has produced, and its marker. */
+  const runs = new WeakMap<HTMLElement, { n: number; marker?: HTMLElement; extra: number }>();
+
+  function placeResult(s: HTMLElement, container: HTMLElement): void {
+    let r = runs.get(container);
+    if (!r) { r = { n: 0, extra: 0 }; runs.set(container, r); }
+    r.n++;
+    if (r.n <= outputLines) { container.append(s); return; }
+    r.extra++;
+    s.classList.add("yt-extra");
+    if (!r.marker) {
+      const m = document.createElement("button");
+      m.type = "button";
+      m.className = "yt-ln yt-moreln";
+      m.dataset.open = "0";
+      const mk = m;
+      m.onclick = () => {
+        mk.dataset.open = mk.dataset.open === "1" ? "0" : "1";
+        let n = mk.nextElementSibling as HTMLElement | null;
+        while (n?.classList.contains("yt-extra")) { n.hidden = mk.dataset.open !== "1"; n = n.nextElementSibling as HTMLElement | null; }
+        label();
+      };
+      const label = () => { mk.textContent = mk.dataset.open === "1" ? "▾ show less" : `… +${r!.extra} ${r!.extra === 1 ? "line" : "lines"}`; };
+      (m as HTMLElement & { relabel?: () => void }).relabel = label;
+      r.marker = m;
+      container.append(m);
+    }
+    (r.marker as HTMLElement & { relabel?: () => void }).relabel!();
+    r.marker.hidden = hideRes;
+    s.hidden = true;
+    container.append(s);
   }
 
   function line(ev: TranscriptEvent): HTMLElement {
@@ -153,6 +195,14 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80 }: Tran
     for (const e of buf.splice(0)) {
       if (e.type === "subagent") { el.append(top); group(e); continue; }
       const target = e.parent ? groups.get(e.parent)?.body : undefined;
+      const dest = target ?? el;
+      if (e.type === "result") {
+        // results are placed straight into the live container so the cap and marker see them in order
+        if (!target) el.append(top);
+        placeResult(line(e), dest);
+        continue;
+      }
+      if (e.type === "tool") runs.delete(dest);
       (target ?? top).append(line(e));
     }
     el.append(top);
@@ -167,7 +217,11 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80 }: Tran
   return {
     push(ev) { buf.push(ev); if (!paused) requestAnimationFrame(flush); },
     pause(v) { paused = v; if (!v) flush(); },
-    filter(f) { hideRes = f === "no-res"; el.querySelectorAll<HTMLElement>(".yt-res").forEach((n) => (n.hidden = hideRes)); },
+    filter(f) {
+      hideRes = f === "no-res";
+      el.querySelectorAll<HTMLElement>(".yt-res").forEach((n) => (n.hidden = hideRes || (n.classList.contains("yt-extra") && !extraOpen(n))));
+      el.querySelectorAll<HTMLElement>(".yt-moreln").forEach((n) => (n.hidden = hideRes));
+    },
     clear() { el.replaceChildren(); buf.length = 0; groups.clear(); },
   };
 }

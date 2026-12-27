@@ -14,11 +14,16 @@ export const journal: JournalEntry[] = [
 ];
 
 /** Display-only extras the runner may emit later: typed tool lines, a long command, a subagent's nested work. */
+const pass = (n: number): TranscriptEvent[] =>
+  Array.from({ length: n }, (_, i) => ({ type: "result", text: `tests/unit/test_case_${i + 1}.py ... passed` }));
+
 export const demoEvents: TranscriptEvent[] = [
   { type: "tool", text: 'rg -n "max_retry" packages/any-outbox/src' },
   { type: "result", text: "src/any_outbox/core.py:41:    max_retry = None" },
   { type: "tool", text: "pytest -x --maxfail=1 -k outbox_retry_cap_applies --durations=10 --tb=short -p no:cacheprovider /home/user/work/yosefactory/slots/slot-1/packages/any-outbox/tests/unit/test_retry_cap.py" },
   { type: "result", text: "1 passed in 0.4s" },
+  { type: "tool", text: "just test" },
+  ...pass(12),
   { type: "subagent", id: "sub-1", text: "review the diff", status: "running", cost: 0.04 },
   { type: "tool", text: "git diff --stat main...HEAD", parent: "sub-1" },
   { type: "result", text: "core.py | 3 +++", parent: "sub-1" },
