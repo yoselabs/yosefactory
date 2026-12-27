@@ -1,0 +1,38 @@
+{
+  "slug": "put-move-renames-an-id",
+  "repo": "yoselabs/ogy",
+  "base": "463ddcd4d3f6abcac724e961244f64d2e935fa7a",
+  "solution": "fa7a849c369c7734539a2749120d6e4e8cb0edd0",
+  "task": "Entries cannot be renamed: a `move` member of a `put` batch only changes the area. Let `{address, move: {id: <new id>}}` rename an entry, keeping its kind and area; several renames may share one batch, but id moves stand alone (no other kind of member with them; the refusal says `stands alone`) and each needs the usual `inspection.targets` fingerprint. In the same write every citation of the old address in live entries is rewritten (`because`, option `sets`, ...), also between entries renamed together; answers and what they prescribe follow the entry, no card reopens, and a rename is not a loss in the preview. The old id is reserved for good (`snapshot.reserved_ids`): creating it or renaming to it is refused, as is a new id that is taken, reserved, the same as the old one or swapped between two entries (`already used or reserved`), malformed (`new id`), a full address instead of a bare id (`bare id`), or a source that is missing (`changed or is missing`); a refusal leaves every file as it was. Stored history files are only ever added to: each rename adds one event with `operation: move`, `from: <old address>`, and `before`/`after` each mapping the one new address to a fingerprint, and `read_event` rejects a move event whose `from` is not an entry address of the same kind or whose `before` and `after` name different entries.",
+  "kind": "feature (new batch operation, event history)",
+  "size": {
+    "files": 15,
+    "lines_added": 560,
+    "lines_removed": 33
+  },
+  "size_class": "large",
+  "size_source_only": {
+    "files": 9,
+    "lines_added": 311,
+    "lines_removed": 28
+  },
+  "size_tests_only": {
+    "files": 3,
+    "lines_added": 236,
+    "lines_removed": 2
+  },
+  "hidden_tests": [
+    "tests/test_v3_id_move.py"
+  ],
+  "check_command": "uv run --frozen --no-sync pytest tests/test_v3_id_move.py -q --basetemp=\"$(mktemp -d)/bt\"",
+  "setup_notes": "Python 3.15 (pyproject: requires-python >=3.15), uv >= 0.13 (validated with uv 0.14.0, CPython 3.15.3, Linux). In the checkout run `uv sync --frozen` first: it installs the commit's own uv.lock; the shelf packages come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache (about 15 s warm). Tests use real git in temp dirs only; no network at test time, no model calls, no bd/gitleaks/shellcheck/bats. Keep the `--basetemp` in the check command: the repo sets tmp_path_retention_count = 0, and two pytest runs by one user that share /tmp/pytest-of-<user> delete each other's folders (seen here as 46 spurious FileNotFoundError errors). Older source layout: on this base the modules are flat (src/ogy/history.py, tests/test_v3_*.py), not the feature folders of later commits. The commit also changed two other test files (tests/test_v3_history.py: one error-message string; tests/test_v3_switches.py: a renamed keyword `content` -> `stored_content` of an internal class). Both are left out of hidden/ on purpose: they pin wording and an internal rename that no task text could ask for without giving the solution. With all three files the result was base 25 failed / 129 passed, solution 154 passed; the recorded check is the new file only: base 23 failed, solution 23 passed, about 17 s. All 23 tests fail on the base (most at the first rename, which the base refuses with 'move changes only area placement'), so the base result does not discriminate between tests.",
+  "test_coupling": "high: the tests read internal names of the solution's design (`snapshot.reserved_ids`, `history.stored_events`, the move event's `from`/`before`/`after` fields, refusal phrases). The task names them; an independent design that keeps the behaviour but other names fails. Best used to compare workflows on one fixed ticket, not as an absolute score.",
+  "solution_subject": "ogy-b9515: put move {id} renames an entry; citations and history follow",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "23 failed",
+    "solution_exit": "0",
+    "solution_summary": "23 passed"
+  }
+}

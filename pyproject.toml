@@ -12,7 +12,9 @@ dependencies = [
     "any-workflow",
     "child-env",
     "git-porcelain",
+    "launchd-agent",
     "sqlite-journal",
+    "stream-proc",
     "verbs",
 ]
 
@@ -47,6 +49,8 @@ verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/ve
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
+launchd-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/launchd-agent", tag = "any-workflow-v0.1.0" }
+stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/stream-proc", tag = "any-workflow-v0.1.0" }
 sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "any-workflow-v0.1.0" }
 blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "any-workflow-v0.1.0" }
 gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "any-workflow-v0.1.0" }
@@ -63,6 +67,8 @@ packages = ["src/yosefactory"]
 required-version = ">=0.13.0"
 
 [tool.ruff]
+# The case corpus holds other repositories' test files, frozen as they were: data for experiments, not this project's code.
+extend-exclude = ["experiments/corpus"]
 cache-dir = ".cache/ruff"
 line-length = 140
 
@@ -128,7 +134,7 @@ fail_under = 65
 show_missing = true
 
 [tool.codespell]
-skip = "uv.lock,.venv,.git,.cache"
+skip = "uv.lock,.venv,.git,.cache,./experiments/corpus"
 
 [tool.importlinter]
 root_packages = ["yosefactory"]
@@ -140,3 +146,4 @@ ancestors = ["yosefactory"]
 
 [tool.deptry]
 known_first_party = ["yosefactory"]
+extend_exclude = ["experiments/corpus"]

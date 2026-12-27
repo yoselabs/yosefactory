@@ -279,7 +279,8 @@ class Handler(BaseHTTPRequestHandler):
         # a retry asked again after a while is launched again: the first launch may have died before it could say so
         due = new or time.time() - intent.at > _RELAUNCH_AFTER_S
         launched = False
-        if intent.kind == "retry" and config.launch is not None and due:
+        resumes = intent.kind == "retry" or not config.model.live(intent.run)  # an answer to a run that stopped to wait
+        if resumes and config.launch is not None and due:
             launched = config.launch(intent)
         self.server.hub.refresh()
         self._json(202, {"id": intent.id, "state": "pending", "new": new, "launched": launched})

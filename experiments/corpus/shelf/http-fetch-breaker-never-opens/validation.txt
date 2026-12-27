@@ -1,0 +1,74 @@
+Validation of http-fetch-breaker-never-opens (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 2 failed, 38 passed in 0.25s | exit=1 wall=1s
+        solution = 40 passed in 0.19s | exit=0 wall=2s
+repeat 2: base = 2 failed, 38 passed in 0.24s | exit=1 wall=1s ; solution = 40 passed in 0.20s | exit=0 wall=2s
+repeat 3: base = 2 failed, 38 passed in 0.29s | exit=1 wall=1s ; solution = 40 passed in 0.20s | exit=0 wall=2s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     762f34e7e66bbf56acfa74ddf1a50415eb0bfe7e
+solution: 1fcaf98cbc5464e37d0a7c1160fa19e4b7ac781b
+hidden_tests: packages/http-fetch/tests/test_http_fetch.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/http-fetch/src python -m pytest -c /dev/null --rootdir packages/http-fetch --confcutdir packages/http-fetch -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/http-fetch/tests/test_http_fetch.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/http-fetch/src python -m pytest -c /dev/null --rootdir packages/http-fetch --confcutdir packages/http-fetch -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/http-fetch/tests/test_http_fetch.py
+    async def test_a_transport_failure_is_recorded_by_the_breaker(monkeypatch: Any) -> None:
+        """The defect. `_do` maps every transport error to a verdict and returns
+        normally, so the breaker context used to exit cleanly and could never open.
+        """
+        _patch_session(monkeypatch, ce.Timeout("slow"))
+        breaker = _CountingBreaker()
+        result = await fetch_bytes("https://example.com/", breaker=breaker)
+        assert result.verdict is FetchVerdict.timeout  # the caller still sees a verdict, not a raise
+        assert breaker.calls == 1
+>       assert breaker.failures == 1
+E       assert 0 == 1
+E        +  where 0 = <test_http_fetch._CountingBreaker object at 0x7f66eb5f1be0>.failures
+
+packages/http-fetch/tests/test_http_fetch.py:309: AssertionError
+_______________________ test_the_sentinel_never_escapes ________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f66eb773150>
+
+    async def test_the_sentinel_never_escapes(monkeypatch: Any) -> None:
+        """`fetch_bytes` promises it never raises on a routine failure.
+    
+        The fix carries the failure into the breaker by raising, so the contract is
+        only intact if that raise is caught on the way out — including when the
+        breaker's own `__aexit__` re-raises rather than swallowing.
+        """
+    
+        class _ReRaising(_CountingBreaker):
+            async def __aexit__(self, exc_type: object, *_: object) -> bool:
+                if exc_type is not None:
+                    self.failures += 1
+                return False  # propagate
+    
+        _patch_session(monkeypatch, ce.ConnectionError("down"))
+        breaker = _ReRaising()
+        result = await fetch_bytes("https://example.com/", breaker=breaker)
+        assert result.verdict is FetchVerdict.connection_error
+>       assert breaker.failures == 1
+E       assert 0 == 1
+E        +  where 0 = <test_http_fetch.test_the_sentinel_never_escapes.<locals>._ReRaising object at 0x7f66eb5f1fd0>.failures
+
+packages/http-fetch/tests/test_http_fetch.py:348: AssertionError
+=========================== short test summary info ============================
+FAILED packages/http-fetch/tests/test_http_fetch.py::test_a_transport_failure_is_recorded_by_the_breaker
+FAILED packages/http-fetch/tests/test_http_fetch.py::test_the_sentinel_never_escapes
+2 failed, 38 passed in 0.25s
+exit=1 wall=1s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/http-fetch/src python -m pytest -c /dev/null --rootdir packages/http-fetch --confcutdir packages/http-fetch -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/http-fetch/tests/test_http_fetch.py
+........................................                                 [100%]
+40 passed in 0.19s
+exit=0 wall=2s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     2 failed, 38 passed in 0.25s
+solution: 40 passed in 0.21s

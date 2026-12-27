@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from typing import TYPE_CHECKING
+
+from yosefactory.place import env_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -32,7 +35,7 @@ class BootstrapError(Exception):
 
 
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
-    done = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
+    done = subprocess.run(argv, cwd=cwd, env=env_for("tool", os.environ), check=False, capture_output=True, text=True)
     return done.returncode, done.stdout + done.stderr
 
 

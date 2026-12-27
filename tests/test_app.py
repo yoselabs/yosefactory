@@ -70,7 +70,18 @@ async def test_slot_status_lists_a_blocked_slot_with_its_prompt(tmp_path: Path, 
 async def test_the_mcp_server_offers_the_same_verbs() -> None:
     server = await app.server()
     names = {tool.name for tool in await server.list_tools()}
-    assert {"slot_status", "workflow_plan", "gate_verify", "land_pr", "land_undo"} <= names
+    assert {"slot_status", "workflow_plan", "gate_verify"} <= names
+    assert not {name for name in names if name.startswith("land")}  # landing is the owner's command line, never an agent's tool
+
+
+async def test_landing_is_on_the_command_line_and_refuses_a_repository_with_slots(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo_with_dirty_slot(tmp_path)  # a repository with slots: agents can write it, so the lander refuses it
+    code, out = await _cli(capsys, "land", "undo", "--sha", "0" * 40, "--repo", str(repo))
+    assert code == 0
+    assert isinstance(out, dict)
+    assert out["state"] == "rejected"
 
 
 def test_the_lander_pushes_with_its_own_key_when_one_is_named() -> None:

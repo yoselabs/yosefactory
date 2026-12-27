@@ -1,0 +1,123 @@
+"""Views folded from runs for the UI's newer cubes: the stage stepper, quota waits and the comparison of a case's trials.
+
+Shapes are the UI's own (``ui/packages/stages``, ``contract/waiting.ts``, ``ui/packages/compare``); every value is derived from a
+:class:`RunFold` or from the files the case commands write under ``.yose/cases``.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+from yosefactory.serve.sources import RUN_ID, Row, text
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from pathlib import Path
+
+    from yosefactory.serve.fold import RunFold
+
+__all__ = ["cases", "stages", "trial", "wait"]
+
+
+def _label(node: str) -> str:
+    return node.replace("_", " ").replace("-", " ").capitalize()
+
+
+def stages(fold: RunFold, state: str, now: float) -> list[Row]:
+    """The contract's ``Stage[]``: the plan's nodes in order, then any node that ran without being in the recorded plan."""
+    order = [*fold.steps, *(name for name in fold.stages if name not in fold.steps)]
+    out: list[Row] = []
+    for name in order:
+        seen = fold.stages.get(name)
+        row: Row = {"id": name, "label": _label(name), "state": "pending", "attempts": seen.attempts if seen else 0}
+        if seen is not None:
+            if seen.since is not None and state in ("running", "hold"):
+                row["state"] = "running"
+            elif seen.last_ok is True:
+                row["state"] = "done"
+            elif seen.last_ok is False:
+                row["state"] = "failed" if fold.failed_node == name or state in ("failed", "stuck") else "back"
+            ms = seen.ms + ((now - seen.since) * 1000 if seen.since is not None and row["state"] == "running" else 0)
+            if ms:
+                row["ms"] = round(ms)
+            if seen.cost is not None:
+                row["cost"] = seen.cost
+            if seen.fails:
+                row["fails"] = seen.fails
+        if fold.wait and fold.wait[0] == name:
+            row["note"] = "waiting for your answer" if fold.questions else "waiting for quota"
+        out.append(row)
+    return out
+
+
+def wait(fold: RunFold, state: str, plan: str) -> Row | None:
+    """The contract's ``QuotaWait`` for a run its runner ended as waiting for quota (not for the owner); else ``None``."""
+    if fold.result != "waiting" or fold.wait is None or state != "hold" or fold.questions:
+        return None
+    return {"run": fold.run, "wakeAt": fold.wait[1], "plan": plan or "?", "node": fold.wait[0]}
+
+
+def trial(fold: RunFold | None, run_id: str, number: int, state: str) -> Row:
+    """The compare cube's ``Trial`` for one trial of a case. A trial with no run on disk yet is all unknowns."""
+    out: Row = {
+        "id": run_id,
+        "n": number,
+        "workflow": "?",
+        "outcome": {"done": "landed", "running": "running", "hold": "running"}.get(state, "failed"),
+        "sec": 0,
+        "costUsd": None,
+        "freshTokens": None,
+        "failedCommands": 0,
+        "attempts": 0,
+        "stages": [],
+    }
+    if fold is None:
+        return out
+    if fold.result == "stopped":
+        out["outcome"] = "stopped"
+    rows: list[Row] = []
+    for name, seen in fold.stages.items():
+        how = "ok" if seen.last_ok and not seen.fails else "retried" if seen.last_ok else "failed" if seen.last_ok is False else "skipped"
+        rows.append({"name": _label(name), "state": how, "sec": round(seen.ms / 1000)})
+    workflow = fold.workflow.rsplit("/", 1)[-1].removesuffix(".yaml") if fold.workflow else "?"
+    out |= {
+        "workflow": workflow,
+        "sec": round((fold.last_at or 0.0) - (fold.started_at or 0.0)),
+        "costUsd": fold.cost_usd,
+        "freshTokens": fold.tokens["input"],
+        "failedCommands": fold.failed,
+        "attempts": max((seen.attempts for seen in fold.stages.values()), default=0),
+        "stages": rows,
+    }
+    if fold.failed_node:
+        out["failedAt"] = _label(fold.failed_node)
+    return out
+
+
+def cases(root: Path, runs: Mapping[str, RunFold], states: Mapping[str, str]) -> list[Row]:
+    """Every captured case that has at least one trial: ``{caseId, title, trials: Trial[]}``, trials in their numbered order.
+
+    The UI builds its ``Compare`` from any two trials of one case; which two is the owner's choice, not the server's.
+    """
+    out: list[Row] = []
+    for folder in sorted(root.glob("*/case.json")) if root.is_dir() else ():
+        frozen = _json(folder)
+        trials: list[Row] = []
+        for path in sorted((folder.parent / "trials").glob("[0-9][0-9][0-9].json")):  # the trial record: there from the start
+            number = int(path.name[:3])
+            run_id = f"case-{folder.parent.name}-t{number:03d}"  # case.run_id
+            if RUN_ID.fullmatch(run_id):
+                trials.append(trial(runs.get(run_id), run_id, number, states.get(run_id, "")))
+        if trials:
+            title = text(frozen, "task").strip().splitlines()[0][:80] if text(frozen, "task").strip() else folder.parent.name
+            out.append({"caseId": folder.parent.name, "title": title, "trials": trials})
+    return out
+
+
+def _json(path: Path) -> Row:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}

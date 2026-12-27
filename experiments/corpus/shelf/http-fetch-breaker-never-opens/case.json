@@ -1,0 +1,40 @@
+{
+  "slug": "http-fetch-breaker-never-opens",
+  "repo": "yoselabs/shelf",
+  "package": "http-fetch",
+  "base": "762f34e7e66bbf56acfa74ddf1a50415eb0bfe7e",
+  "solution": "1fcaf98cbc5464e37d0a7c1160fa19e4b7ac781b",
+  "solution_subject": "fix(http-fetch): the injected circuit breaker never opened",
+  "solution_date": "2026-08-02",
+  "task": "A circuit breaker passed to `http_fetch.fetch_bytes(url, breaker=...)` never opens. The breaker is an async context manager that counts a failure when an exception reaches its `__aexit__`; after any number of timeouts or connection errors against a dead host it has still seen zero failures and stays closed. Fix it so a transport failure (timeout, connection error) is seen by the breaker as a failure, while a response the server actually served (200, 404, 429) is not counted, because one missing URL must not take a healthy host out of service. `fetch_bytes` keeps its contract: the caller gets a result with the right verdict and no exception for a routine failure, also when the breaker does not suppress the exception it saw.",
+  "interface": "No new public names. `fetch_bytes(url, breaker=<async context manager>)` returns a result whose `.verdict` is a `FetchVerdict`.",
+  "kind": "bug fix",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 8,
+    "lines_added": 110,
+    "lines_removed": 10,
+    "class": "medium",
+    "source_only": {
+      "files": 1,
+      "lines_added": 64,
+      "lines_removed": 6
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 74,
+      "lines_removed": 0
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/http-fetch/tests/test_http_fetch.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/http-fetch/src python -m pytest -c /dev/null --rootdir packages/http-fetch --confcutdir packages/http-fetch -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/http-fetch/tests/test_http_fetch.py",
+  "expected": {
+    "base": "2 failed, 38 passed in 0.25s | exit=1 wall=1s",
+    "solution": "40 passed in 0.19s | exit=0 wall=2s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins (tools.blueprint_fitness, test budget, filterwarnings=error) that need the full `uv sync` toolchain and differ across history. Validated with pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0 on Linux x86_64. Install: `uv pip install pytest pytest-asyncio curl_cffi`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). Async tests: the check command sets asyncio_mode=auto as the repo root config does. curl_cffi is imported but patched; no network is used.",
+  "validated": true
+}

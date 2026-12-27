@@ -20,11 +20,22 @@ if TYPE_CHECKING:
 
     from git_porcelain import Change
 
-__all__ = ["OFF", "POLICY_PATH", "TESTS", "Policy", "PolicyError", "parse"]
+__all__ = ["FACTORY", "OFF", "POLICY_PATH", "TESTS", "Policy", "PolicyError", "parse"]
 
 POLICY_PATH = "yose.toml"
 _TABLE = "land"
 
+#: The factory's own rules wherever they are kept: what agents are asked to do, the steps a run takes, and the code that lands.
+FACTORY = (
+    "workflows/*",
+    "prompts/*",
+    "skills/*",
+    "*/yosefactory/land.py",
+    "*/yosefactory/land_policy.py",
+    "*/yosefactory/protected.py",
+    "*/yosefactory/github.py",
+    "*/yosefactory/verify.py",
+)
 #: Where tests live: a test file removed, or left with fewer lines than it had, is the owner's to decide.
 TESTS = ("tests/*", "test/*")
 _MAX_LINES = 600
@@ -39,7 +50,7 @@ class PolicyError(Exception):
 class Policy:
     """``ask`` and ``tests`` are shell patterns over repo paths in which ``*`` also crosses ``/``; matching folds case.
 
-    Both add to what is always held (``yosefactory.protected`` and :data:`TESTS`): a policy can hold more, never less.
+    Both add to what is always held (``yosefactory.protected``, :data:`FACTORY` and :data:`TESTS`): a policy can hold more, never less.
     """
 
     enabled: bool = False
@@ -54,7 +65,7 @@ class Policy:
         lines = 0
         for change in changes:
             lines += change.added + change.deleted
-            if protected(change.path) or _matches(change.path, self.ask):
+            if protected(change.path) or _matches(change.path, (*FACTORY, *self.ask)):
                 reasons.append(f"{change.path}: a path the owner decides")
             elif _matches(change.path, (*TESTS, *self.tests)) and (change.kind == "D" or change.deleted > change.added):
                 reasons.append(f"{change.path}: a test {'removed' if change.kind == 'D' else 'made shorter'}")
