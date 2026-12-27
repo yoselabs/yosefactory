@@ -14,10 +14,10 @@ import os
 import time
 from typing import TYPE_CHECKING
 
-from any_agent import AttemptResult, ClaudeHarness, CodexHarness, LaunchInputs, RunOutcome, finish_attempt, run
+from any_agent import AttemptResult, ClaudeHarness, CodexHarness, LaunchInputs, RunHooks, RunOutcome, finish_attempt, run
 from any_agent import Outcome as Classified
 
-from yosefactory import usage
+from yosefactory import usage, writers
 from yosefactory.place import claude_settings, env_for
 from yosefactory.routing import DEFAULT, Pick, Routes, Wait, pick, spare, tier_of
 from yosefactory.runner import Context, Executor, Outcome
@@ -27,9 +27,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from any_agent import Harness
+    from any_agent.procs import Worker
     from any_workflow import Node
 
-    from yosefactory.events import NodeSink
 
 __all__ = ["agent", "compose", "routed"]
 
@@ -126,11 +126,29 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
         budget_usd=None if codex else ctx.budget_usd,
     )
     live = ctx.events.sink(node.id, ctx.attempt, choice.choice.model) if ctx.events else None
-    return finish_attempt(harness, lambda: _run(harness, inputs, float(node.timeout_s), live), env)
+    started: list[int] = []
+
+    def note(worker: Worker) -> None:
+        started.append(worker.pgid)
+        writers.note(ctx.slot, worker.pgid)  # the slot is in use for as long as this group lives, whatever happens to the runner
+
+    def execute() -> RunOutcome:
+        return run(harness, harness.launch_spec(inputs), float(node.timeout_s), RunHooks(started=note), live=live)
+
+    try:
+        return finish_attempt(harness, execute, env)
+    finally:
+        for pgid in started:
+            if not _group_alive(pgid):
+                writers.forget(ctx.slot, pgid)
 
 
-def _run(harness: Harness, inputs: LaunchInputs, timeout: float, live: NodeSink | None) -> RunOutcome:
-    return run(harness, harness.launch_spec(inputs), timeout, live=live)
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
 
 
 def _row(node: Node, ctx: Context, choice: Pick, result: AttemptResult, *, at: float, seconds: float) -> usage.Row:

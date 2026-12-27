@@ -53,6 +53,8 @@ class Slots(Protocol):
 
     def reacquire(self, name: str, *, label: str) -> Lease: ...
 
+    def park(self, lease: Lease, label: str, why: str) -> str: ...
+
 
 class UnsupportedError(Exception):
     """The plan uses something the runner does not run yet; nothing was started."""
@@ -103,6 +105,7 @@ class RunResult:
     outputs: Mapping[str, str] = field(default_factory=dict)
     failed_node: str = ""
     wake_at: float | None = None
+    parked: str = ""  # the branch that holds what the run left uncommitted in its slot; empty when it left nothing
 
 
 async def run_plan(
@@ -138,7 +141,11 @@ async def run_plan(
     with await _lease(pool, base, run_id, journal, guard) as lease:
         await _same_start(journal, guard, run_id, plan.digest, task)
         shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
-        return await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
+        result = await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
+        if result.state == "waiting":
+            return result  # it comes back for its slot at ``wake_at``: what it left stays where it is
+        # The run has ended and will not come back for what it left: park it on a branch, so the slot is free for the next run.
+        return replace(result, parked=pool.park(lease, run_id, result.state))
 
 
 class RunChangedError(Exception):

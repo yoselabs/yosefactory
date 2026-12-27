@@ -96,7 +96,7 @@ class Verbs:
         """
         setup = await asyncio.to_thread(_setup, workflow, repo, base)
         slot = await recorded_slot(setup.journal, run_id)
-        if slot is not None and any(s.name == slot and s.state == "leased" for s in setup.pool.status()):
+        if slot is not None and setup.pool.held(slot):
             raise RunLiveError(run_id, slot)
         return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
 
@@ -231,6 +231,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         "ran": [list(r) for r in result.ran],
         "failed_node": result.failed_node,
         "wake_at": result.wake_at,
+        "parked": result.parked,
         "outputs": dict(result.outputs),
     }
 
