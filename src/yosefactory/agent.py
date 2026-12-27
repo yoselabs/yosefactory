@@ -57,7 +57,7 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
         env = {k: os.environ[k] for k in _KEEP if k in os.environ}
         prompt = compose(node, ctx)
         tier, pinned = tier_of(node, routes, ctx.attempt)
-        while True:
+        for _ in range(sum(len(choices) for lic in routes.licenses for choices in lic.models.values())):
             now = clock()
             rows = usage.read(ledger) if ledger is not None else memory
             if pinned is not None:
@@ -73,6 +73,7 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
                 usage.append(ledger, row)
             if row["exhaustion"] == "none" or pinned is not None or result.outcome.state == "done":
                 return _outcome(result)  # work that finished is kept, even when its last request was the one that closed the license
+        return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
     return execute
 

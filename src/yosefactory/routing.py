@@ -7,22 +7,35 @@ in the order of the routes file. A license whose window is exhausted is skipped 
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
-    from pathlib import Path
 
     from any_workflow import Node
 
-__all__ = ["DEFAULT", "TIERS", "Choice", "License", "Pick", "Routes", "Wait", "load_routes", "pick", "spare", "tier_of"]
+__all__ = ["DEFAULT", "TIERS", "Choice", "License", "Pick", "Routes", "Wait", "load_routes", "pick", "routes_path", "spare", "tier_of"]
 
 TIERS = ("high", "mid", "low")
 _PREFIX = "tier:"
 _DEFAULT_TIER = "mid"
 _WEEK_MINUTES = 10080
+_PROGRAM = re.compile(r"[A-Za-z0-9._-]*")
+_SANDBOXES = ("", "read-only", "workspace-write", "danger-full-access")
+
+
+def routes_path(env: Mapping[str, str]) -> Path:
+    """The owner's routes file: ``$XDG_CONFIG_HOME/yose/routes.toml``, else ``~/.config/yose/routes.toml``.
+
+    Never inside a repository: a run works in a slot under ``<repo>/.yose``, and a file it can reach must not name the next
+    run's program, sandbox or credits.
+    """
+    base = Path(env["XDG_CONFIG_HOME"]) if env.get("XDG_CONFIG_HOME") else Path(env.get("HOME", "~")).expanduser() / ".config"
+    return base / "yose" / "routes.toml"
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,5 +198,9 @@ def load_routes(path: Path) -> Routes:
     if not licenses:
         message = f"{path}: no [[license]]"
         raise ValueError(message)
+    for lic in licenses:
+        if not _PROGRAM.fullmatch(lic.exe) or lic.sandbox not in _SANDBOXES or lic.harness not in ("claude", "codex"):
+            message = f"{path}: license {lic.name!r}: exe is a bare program name, sandbox one of {_SANDBOXES[1:]}, harness claude or codex"
+            raise ValueError(message)
     waits = {k: int(raw[k]) for k in ("escalate_from", "wait_under_s", "max_wait_s", "retry_unknown_s") if k in raw}
     return Routes(licenses=licenses, roles={str(k): str(v) for k, v in raw.get("roles", DEFAULT.roles).items()}, **waits)

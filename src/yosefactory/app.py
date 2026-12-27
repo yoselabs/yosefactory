@@ -19,7 +19,7 @@ from yosefactory import usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.executors import shell
-from yosefactory.routing import DEFAULT, load_routes
+from yosefactory.routing import DEFAULT, load_routes, routes_path
 from yosefactory.runner import run_plan
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
@@ -27,9 +27,9 @@ from yosefactory.verify import failure_report, verify
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from any_workflow import Plan
+    from any_workflow import Node, Plan
 
-    from yosefactory.runner import Executor
+    from yosefactory.runner import Context, Executor, Outcome
 
 __all__ = ["ALIASES", "app"]
 
@@ -66,7 +66,7 @@ class Verbs:
     @verbs.read(open_world=False, title="Usage per license and model")
     def usage(self, repo: str = ".") -> list[Plain]:
         """What the ledger recorded: launches, tokens, the CLI's own cost figure and which license is exhausted until when."""
-        return usage.report(usage.read(Path(repo).resolve() / ".yose" / usage.LEDGER), time.time())
+        return usage.report(usage.read(usage.ledger_path(Path(repo).resolve(), os.environ)), time.time())
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
     async def run(
@@ -77,7 +77,7 @@ class Verbs:
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Licenses, models and waits come
         from ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         """
-        plan, pool, journal, guard, prompt = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+        plan, pool, journal, guard, prompt, ledger = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
         result = await run_plan(
             plan,
             task=task,
@@ -86,9 +86,10 @@ class Verbs:
             base=base,
             journal=journal,
             guard=guard,
-            executors={"shell": shell, "prompt": prompt},
+            executors={"shell": _judged(ledger), "prompt": prompt},
             budget_usd=budget_usd,
         )
+        usage.append(ledger, usage.run_row(run_id, result.state, time.time()))
         return {
             "state": result.state,
             "ran": [list(r) for r in result.ran],
@@ -98,7 +99,7 @@ class Verbs:
         }
 
 
-def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None], Executor]:
+def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None], Executor, Path]:
     root = Path(repo).resolve()
     plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
     subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
@@ -106,9 +107,22 @@ def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool
     pool.ensure(wanted_slots(root), base)
     fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
     claim = fence.take(run_id, "yose")
-    state = root / ".yose"
-    routes = load_routes(state / "routes.toml") if (state / "routes.toml").is_file() else DEFAULT
-    return plan, pool, SqliteJournal(state / "journal.sqlite"), lambda: fence.check(claim), routed(routes, state / usage.LEDGER)
+    routes_file = routes_path(os.environ)
+    routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
+    ledger = usage.ledger_path(root, os.environ)
+    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim), routed(routes, ledger), ledger
+
+
+def _judged(ledger: Path) -> Executor:
+    """The shell executor, with every gate's verdict written to the usage ledger: accepted work is counted from it."""
+
+    def execute(node: Node, ctx: Context) -> Outcome:
+        outcome = shell(node, ctx)
+        if node.kind == "gate":
+            usage.append(ledger, usage.gate_row(ctx.run, node.id, ctx.attempt, ok=outcome.ok, at=time.time()))
+        return outcome
+
+    return execute
 
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")

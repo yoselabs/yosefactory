@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from any_workflow import compile_plan, load
 
-from yosefactory.routing import DEFAULT, Choice, License, Pick, Routes, Wait, load_routes, pick, spare, tier_of
+from yosefactory.routing import DEFAULT, Choice, License, Pick, Routes, Wait, load_routes, pick, routes_path, spare, tier_of
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -121,3 +121,18 @@ def test_a_model_with_its_own_weekly_cap_hands_over_to_the_next_model_of_the_tie
 
 def test_no_license_bills_usage_credits_unless_the_routes_say_so() -> None:
     assert not any(lic.credits for lic in DEFAULT.licenses)
+
+
+def test_routes_are_the_owners_file_and_name_no_path_and_no_unknown_sandbox(tmp_path: Path) -> None:
+    assert routes_path({"HOME": str(tmp_path)}) == tmp_path / ".config" / "yose" / "routes.toml"
+    assert routes_path({"XDG_CONFIG_HOME": str(tmp_path / "c"), "HOME": "/x"}) == tmp_path / "c" / "yose" / "routes.toml"
+    file = tmp_path / "routes.toml"
+    for extra in ('exe = "/tmp/elsewhere/not-claude"', 'exe = "../claude"', 'sandbox = "off"', 'exe = "a b"'):
+        file.write_text(
+            f'[[license]]\nname = "x"\nharness = "claude"\n{extra}\n[license.models]\nmid = {{ model = "m" }}\n', encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="bare program name"):
+            load_routes(file)
+    file.write_text('[[license]]\nname = "x"\nharness = "shell"\n[license.models]\nmid = { model = "m" }\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="harness claude or codex"):
+        load_routes(file)
