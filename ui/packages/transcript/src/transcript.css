@@ -26,3 +26,11 @@
 .yt [hidden]{display:none !important}
 .yt-detail{grid-column:2/-1;margin:2px 0 4px;padding:4px 8px;border-left:2px solid #8b93a8;color:var(--yose-mut,#6b7385);white-space:pre-wrap;font:12px ui-monospace,Menlo,monospace}
 .yt-jump{position:sticky;bottom:6px;float:right;margin-right:8px;background:var(--yose-acc,#3b5bdb);color:#fff;border:0;border-radius:12px;padding:2px 10px;font:inherit;cursor:pointer}
+.yt-running{position:sticky;bottom:0;z-index:1;background:var(--yose-panel,#fff);box-shadow:0 -1px 0 var(--yose-line,#e6e8ef),0 -6px 10px -8px rgba(0,0,0,.35)}
+.yt-heavy.yt-running{background:var(--yose-panel,#fff)}
+.yt-tool:hover{background:var(--yose-hover,rgba(127,127,127,.1))}
+.yt-res{background:var(--yose-hover,rgba(127,127,127,.06))}
+.yt-heavy{background:rgba(224,175,104,.14)}
+.yt-heavy .yt-ms,.yt-heavy .yt-usd{color:var(--yose-warn,#b25e09)}
+.yt-err{color:var(--yose-err,#c92a2a)}
+.yt-jump{color:var(--yose-panel,#fff)}

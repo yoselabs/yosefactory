@@ -143,6 +143,7 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     s.querySelector(".yt-end")?.remove();
     if (ev.ok === undefined && ev.ms === undefined) return;
     s.querySelector(".yt-live")?.remove();
+    s.classList.remove("yt-running");
     const r = document.createElement("button");
     r.type = "button";
     r.className = "yt-end";
@@ -193,10 +194,13 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     label.textContent = short;
     label.title = full;
     s.append(icon, label);
-    const run = document.createElement("span");
-    run.className = "yt-live";
-    run.textContent = "⏳";
-    s.append(run);
+    if (ev.id && ev.ok === undefined && ev.ms === undefined) { // only a call that will report its end can be "running"
+      const run = document.createElement("span");
+      run.className = "yt-live";
+      run.textContent = "⏳";
+      s.append(run);
+      s.classList.add("yt-running");
+    }
     if (short !== full.replace(/\s+/g, " ").trim()) {
       const more = document.createElement("button");
       more.type = "button";
