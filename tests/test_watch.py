@@ -40,6 +40,18 @@ class Run:
         self._n += 1
         self.add("tool", node=node, attempt=1, id=f"t{self._n}", text=text, done=done, ok=ok, exit=0 if ok else 1, ms=500, out="")
 
+    def edit(self, text: str = "Edit src/a.py", node: str = "fix") -> None:
+        """A model's own tool call: its end line carries no exit."""
+        self._n += 1
+        self.add("tool", node=node, attempt=1, id=f"t{self._n}", text=text, done=True, ok=True, exit=None, ms=5, out="")
+
+    def gate(self, node: str, *, ok: bool, attempt: int = 1) -> None:
+        self.add("node", node=node, attempt=attempt, state="start")
+        self.add("node", node=node, attempt=attempt, state="end", ok=ok)
+
+    def resume(self, budget: float | None = None) -> None:
+        self.add("run", state="start", task="t", workflow="workflows/bugfix.yaml", base="main", budget_usd=budget)
+
     def tokens(self, out: int = 200, context: int | None = None, window: int = 200_000, compactions: int = 0) -> None:
         self.add("tokens", node="fix", attempt=1, input=3000, cached=2500, output=out, cache_write=0,
                  context=context, window=window, compactions=compactions)  # fmt: skip
@@ -102,7 +114,7 @@ def test_same_command_again_and_again_says_so_with_the_count() -> None:
     (w,) = scan("r1", r.ev, now=r.t + 1)
     assert (w.code, w.observed, w.expected) == ("repeat", 5, 4)
     assert "5 times in a row" in w.detail
-    assert "5 of them failed" in w.detail
+    assert "failed every time" in w.detail
 
 
 def test_four_repeats_and_a_changed_command_are_not_a_loop() -> None:
@@ -136,23 +148,127 @@ def test_a_command_that_never_ends() -> None:
     assert r.codes(now=r.t + 5000) == []  # a finished run has nothing in flight
 
 
-def test_last_try_is_named_with_the_workflows_own_limit() -> None:
+def test_a_gate_on_its_last_try_is_named_with_the_workflows_own_limit() -> None:
+    r = Run()
+    nodes = {"fix": NodeLimit(1800, 1), "checks": NodeLimit(3000, 3)}
+    for attempt in range(1, 6):  # the agent node runs many times; only a gate's failures count against its tries
+        r.start("fix", attempt)
+    r.gate("checks", ok=False)
+    assert r.codes(nodes=nodes) == []
+    r.gate("checks", ok=False, attempt=2)
+    (w,) = scan("r1", r.ev, now=r.t + 1, nodes=nodes)
+    assert (w.code, w.node, w.observed, w.expected) == ("tries", "checks", 2, 3)
+    assert "failed 2 times and is allowed 3 tries" in w.detail
+
+
+def test_without_a_plan_three_failures_of_one_node_are_flagged() -> None:
+    r = Run()
+    for attempt in range(1, 4):
+        r.gate("checks", ok=False, attempt=attempt)
+    assert r.codes() == ["tries"]
+    r2 = Run()
+    for attempt in range(1, 3):
+        r2.gate("checks", ok=False, attempt=attempt)
+    assert r2.codes() == []
+
+
+def test_edits_between_commands_neither_make_nor_break_a_loop() -> None:
+    quiet = Run()
+    quiet.start()
+    for _ in range(6):
+        quiet.edit()
+    assert quiet.codes() == []
+    loop = Run()
+    loop.start()
+    for _ in range(5):
+        loop.tool("pytest -x", ok=False)
+        loop.edit()
+    assert loop.codes() == ["repeat"]
+    converging = Run()
+    converging.start()
+    for _ in range(6):
+        converging.tool("pytest -x", ok=False)
+        converging.edit()
+    converging.tool("pytest -x", ok=True)  # green at last: not a loop any more
+    assert converging.codes() == []
+
+
+def test_a_resumed_run_is_judged_on_its_newest_segment() -> None:
+    r = Run(budget=1.0)
+    r.start()
+    r.finish("stopped")
+    r.resume(budget=None)
+    r.start("fix", 2)
+    r.tool("npm test", done=False)
+    assert r.codes(now=r.t + 100, alive=_up) == []
+    assert r.codes(now=r.t + 1000, alive=_up) == ["tool_hung"]
+    assert r.codes(now=r.t + 1000, alive=_dead) == ["dead_agent", "tool_hung"]
+
+
+def test_a_command_left_open_by_an_attempt_that_ended_is_not_hung() -> None:
     r = Run()
     r.start("fix", 1)
+    r.tool("npm test", done=False)
+    r.end("fix", 1)
     r.start("fix", 2)
-    nodes = {"fix": NodeLimit(1800, 3)}
-    assert r.codes(nodes=nodes) == []
-    r.start("fix", 3)
-    (w,) = scan("r1", r.ev, now=r.t + 1, nodes=nodes)
-    assert (w.code, w.observed, w.expected) == ("tries", 3, 3)
-    assert "attempt 3 of 3" in w.detail
+    assert r.codes(now=r.t + 2000, alive=_up) == []
+    r2 = Run()
+    r2.start()
+    r2.add("tool", node="fix", attempt=1, id=None, text="sleep 99999", done=False)
+    r2.add("tool", node="fix", attempt=1, id=None, text="make", done=False)
+    found = scan("r1", r2.ev, now=r2.t + 2000)
+    assert [w.code for w in found] == ["tool_hung", "tool_hung"]
+    assert len({w.id for w in found}) == 2
 
 
-def test_without_a_plan_a_fourth_attempt_is_flagged() -> None:
+def test_a_dead_run_with_no_end_does_not_warn_for_days() -> None:
+    r = Run(budget=1.0)
+    r.start()
+    r.tool("rg x")
+    nodes = {"fix": NodeLimit(1800, 1)}
+    assert r.codes(now=r.t + 72 * 3600, nodes=nodes, usual=USUAL, alive=_dead) == []
+    assert r.codes(now=r.t + 1800 + 3000, nodes=nodes, alive=_up) == []  # past limit plus grace: a dead attempt, not a slow one
+
+
+def test_waiting_between_resumes_is_not_run_time() -> None:
     r = Run()
-    for attempt in range(1, 5):
-        r.start("fix", attempt)
-    assert r.codes() == ["tries"]
+    r.start()
+    r.end(cost=0.1)
+    r.finish("waiting")
+    r.t += 5.5 * 3600
+    r.resume()
+    r.start("fix", 2)
+    r.end("fix", 2, cost=0.1)
+    r.finish("done")
+    assert r.codes(now=r.t + 1, usual=USUAL) == []
+
+
+def test_one_network_blip_is_one_incident() -> None:
+    r = Run()
+    r.start()
+    for _ in range(3):
+        r.add("system", dt=1, node="fix", text="Reconnecting")
+    assert r.codes() == []
+    r.add("system", dt=120, node="fix", text="Reconnecting")
+    r.add("error", dt=120, node="fix", text="stream closed")
+    assert r.codes() == ["harness"]
+
+
+def test_context_of_an_attempt_that_ended_is_not_warned() -> None:
+    r = Run()
+    r.start("fix", 1)
+    r.tokens(100, context=190_000)
+    r.end("fix", 1)
+    r.start("fix", 2)
+    assert r.codes() == []
+
+
+def test_odd_values_do_not_crash_the_scan() -> None:
+    r = Run(budget=1.0)
+    r.ev.append({"at": T0 + 5, "type": "tool", "node": ["x"], "attempt": {"a": 1}, "id": [1], "text": "t", "done": False})
+    r.ev.append({"at": T0 + 6, "type": "tokens", "node": "fix", "output": float("inf"), "context": float("nan"), "window": 1})
+    r.ev.append({"at": "soon", "type": "end", "node": "fix", "cost_usd": "free"})
+    scan("r1", r.ev, now=T0 + 2000, usual=USUAL, alive=_up)
 
 
 def test_node_close_to_its_time_limit() -> None:
@@ -163,17 +279,19 @@ def test_node_close_to_its_time_limit() -> None:
     assert r.codes(now=r.t + 850, nodes=nodes, alive=_up) == ["node_time"]
 
 
-def test_budget_near_and_over() -> None:
+def test_budget_is_judged_per_attempt_and_the_run_total_is_not_over_budget() -> None:
     r = Run(budget=1.0)
-    r.start()
-    r.end(cost=0.5)
-    assert r.codes() == []
-    r.start("fix", 2)
-    r.end("fix", 2, cost=0.35)
+    for attempt, cost in enumerate((0.4, 0.4, 0.4), start=1):
+        r.start("fix", attempt)
+        r.end("fix", attempt, cost=cost)
+    assert r.codes() == []  # three healthy attempts: $1.20 in all, never more than $0.40 in one
+    r.start("fix", 4)
+    r.end("fix", 4, cost=0.85)
     (near,) = scan("r1", r.ev, now=r.t + 1)
-    assert near.code == "near_budget"
-    r.start("fix", 3)
-    r.end("fix", 3, cost=0.4)
+    assert (near.code, near.node) == ("near_budget", "fix")
+    assert "attempt 4" in near.detail
+    r.start("fix", 5)
+    r.end("fix", 5, cost=1.25)
     (over,) = scan("r1", r.ev, now=r.t + 1)
     assert (over.code, over.observed, over.expected) == ("over_budget", 1.25, 1.0)
 
@@ -196,7 +314,7 @@ def test_far_above_usual_cost_time_and_tokens() -> None:
     assert sorted(codes) == ["cost_vs_usual", "time_vs_usual", "tokens_vs_usual"]
     (w,) = [w for w in scan("r1", r.ev, now=r.t + 2000, usual=USUAL) if w.code == "cost_vs_usual"]
     assert "usual for this workflow is $0.40" in w.detail
-    assert "median of 5" in w.detail
+    assert "median of finished runs" in w.detail
 
 
 def test_context_window_and_compactions() -> None:

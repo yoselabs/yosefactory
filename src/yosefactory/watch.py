@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import statistics
@@ -114,7 +115,11 @@ class Limits:
     fail_streak: int = 6  # this many commands in a row that failed
     tool_hung_s: float = 900  # one command begun and not ended for this long
     node_share: float = 0.8  # an agent attempt that has used this share of its time limit
-    unplanned_attempts: int = 4  # with no plan to say the limit: a node on this attempt or later
+    unplanned_failures: int = 3  # with no plan to say the limit: a node that has failed this many times
+    node_grace_s: float = 600  # past its time limit plus this, an attempt is a dead one, not a slow one
+    abandoned_s: float = 6 * 3600  # a run with no line for this long is not live
+    incident_gap_s: float = 60  # the same error line within this many seconds is one incident
+    recent_s: float = 24 * 3600  # scan_repo skips runs whose newest line is older than this
     budget_share: float = 0.8  # spend at this share of the budget (over 1.0 is "over")
     usual_cost: float = 2.0  # spend at this many times the usual cost of this workflow
     usual_time: float = 2.5  # run time at this many times the usual
@@ -166,7 +171,7 @@ class Warning_:  # noqa: N801  # not ``Warning``: that is the builtin
 
 
 def _num(value: object) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
 def _short(text: object, n: int = 70) -> str:
@@ -187,6 +192,45 @@ def _usd(x: float) -> str:
     return f"${x:.2f}"
 
 
+def _at(e: Mapping[str, object]) -> float:
+    return _num(e.get("at")) or 0.0
+
+
+def _node(e: Mapping[str, object]) -> str:
+    return str(e.get("node", ""))
+
+
+def _attempt(e: Mapping[str, object]) -> str:
+    return str(e.get("attempt", ""))
+
+
+def _is(e: Mapping[str, object], type_: str, state: str = "") -> bool:
+    return e.get("type") == type_ and (not state or e.get("state") == state)
+
+
+def _segments(ev: Sequence[Row]) -> list[list[Row]]:
+    """The lines of each ``yose run`` of this run id: a resume starts a new segment at its ``run start`` line."""
+    out: list[list[Row]] = []
+    for e in ev:
+        if _is(e, "run", "start") or not out:
+            out.append([])
+        out[-1].append(e)
+    return [s for s in out if any(_is(e, "run", "start") for e in s)] or out
+
+
+def _seconds(segments: Sequence[Sequence[Row]], until: float) -> float | None:
+    """Time the run was actually running: each segment from its start to its end (the last one to ``until`` if it has none)."""
+    total, known = 0.0, False
+    for seg in segments:
+        begun = next((e for e in seg if _is(e, "run", "start")), None)
+        if begun is None:
+            continue
+        end = next((e for e in reversed(seg) if _is(e, "run", "end")), None)
+        total += max((_at(end) if end else until) - _at(begun), 0.0)
+        known = True
+    return total if known else None
+
+
 # ---- while a run runs ---------------------------------------------------------------------------------------------------
 
 
@@ -203,111 +247,133 @@ def scan(
 ) -> list[Warning_]:
     """The warnings for one run, from its event lines in order. Pure: ``now`` and ``alive`` (is this pid running?) are passed in.
 
-    ``budget_usd`` is the run's own cap, when its ``run start`` line says one (the caller may pass it; this reads it too).
-    ``nodes`` gives each node's time limit and tries from the compiled workflow; without it only the tries check falls back to a flat limit.
+    A resumed run (``run start`` again) is judged on its newest segment for what is in flight, and on all segments for what was spent.
+    ``budget_usd`` caps one agent attempt (``runner.py``); it is read from the newest ``run start`` line unless passed.
+    ``nodes`` gives each node's time limit and tries from the compiled workflow.
     """
     ev = [e for e in events if isinstance(e, dict)]
-    began = next((e for e in ev if e.get("type") == "run" and e.get("state") == "start"), None)
+    segs = _segments(ev)
+    cur = segs[-1] if segs else []
+    began = next((e for e in cur if _is(e, "run", "start")), None)
     if budget_usd is None and began is not None:
         budget_usd = _num(began.get("budget_usd"))
-    last_end = next((e for e in reversed(ev) if e.get("type") == "run" and e.get("state") == "end"), None)
-    live = last_end is None or (began is not None and (_num(began.get("at")) or 0) > (_num(last_end.get("at")) or 0))
+    ended = any(_is(e, "run", "end") for e in cur)
+    newest = max((_at(e) for e in ev), default=0.0)
+    live = not ended and now - newest <= limits.abandoned_s  # a run silent for hours is dead, not slow
     out: list[Warning_] = []
-    out += _repeats(run, ev, limits)
-    out += _tool_hung(run, ev, now, limits, live)
+    out += _repeats(run, cur, limits)
+    out += _tool_hung(run, cur, now, limits, live)
     out += _tries(run, ev, nodes or {}, limits)
-    out += _node_time(run, ev, now, nodes or {}, limits, live)
-    out += _spend(run, ev, now, budget_usd, usual, limits, began, last_end)
-    out += _context(run, ev, limits)
-    out += _harness(run, ev, now, limits)
-    out += _dead_agent(run, ev, now, limits, live, alive)
+    out += _node_time(run, cur, now, nodes or {}, limits, live)
+    out += _spend(run, ev, segs, now if live else newest, budget_usd, usual, limits)
+    out += _context(run, cur, limits, live)
+    out += _harness(run, cur, now, limits)
+    out += _dead_agent(run, cur, now, limits, live, alive)
     return sorted(out, key=lambda w: (w.level != "warn", w.at, w.id))
 
 
 def _repeats(run: str, ev: Sequence[Row], limits: Limits) -> list[Warning_]:
-    """Commands that finished, newest last: the same text again and again, or failure after failure."""
-    done = [e for e in ev if e.get("type") == "tool" and e.get("done")]
+    """Commands that finished (a command has an exit; a model's tool call such as an edit has none), newest last, within one attempt:
+    the same command with the same result again and again, or failure after failure. Edits between the commands do not break a streak."""
+    done = [e for e in ev if e.get("type") == "tool" and e.get("done") and e.get("exit") is not None]
     out: list[Warning_] = []
-    if done:
-        last = done[-1]
-        same = 0
-        for e in reversed(done):
-            if e.get("text") != last.get("text") or e.get("node") != last.get("node"):
-                break
-            same += 1
-        if same >= limits.repeat:
-            failed = sum(1 for e in done[-same:] if e.get("ok") is False)
-            ending = f"; {failed} of them failed" if failed else ""
-            out.append(Warning_(
-                f"{run}:repeat:{last.get('node', '')}:{_short(last.get('text'), 40)}", "repeat", "warn",
-                f"Same command {same} times in a row",
-                f"Node {last.get('node', '?')} ran `{_short(last.get('text'))}` {same} times in a row{ending}. A run that is getting somewhere "
-                f"changes what it runs; more than {limits.repeat - 1} identical runs in a row looks like a loop.",
-                run, str(last.get("node", "")), _num(last.get("at")) or 0.0, same, limits.repeat - 1, "times",
-            ))  # fmt: skip
-        streak = 0
-        for e in reversed(done):
-            if e.get("ok") is not False:
-                break
-            streak += 1
-        if streak >= limits.fail_streak and not out:
-            out.append(Warning_(
-                f"{run}:fail_streak:{last.get('node', '')}", "fail_streak", "warn", f"{streak} commands failed in a row",
-                f"The last {streak} commands of node {last.get('node', '?')} all failed (the last was `{_short(last.get('text'))}`). "
-                f"{limits.fail_streak} in a row is where a run is usually fighting its environment, not its task.",
-                run, str(last.get("node", "")), _num(last.get("at")) or 0.0, streak, limits.fail_streak - 1, "commands",
-            ))  # fmt: skip
+    if not done:
+        return out
+    last = done[-1]
+    mine = [e for e in done if _node(e) == _node(last) and _attempt(e) == _attempt(last)]
+    same = 0
+    for e in reversed(mine):
+        if e.get("text") != last.get("text") or (e.get("ok") is False) != (last.get("ok") is False):
+            break
+        same += 1
+    if same >= limits.repeat:
+        result = "failed every time" if last.get("ok") is False else "succeeded every time"
+        out.append(Warning_(
+            f"{run}:repeat:{_node(last)}:{_short(last.get('text'), 40)}", "repeat", "warn", f"Same command {same} times in a row",
+            f"Node {_node(last) or '?'} ran `{_short(last.get('text'))}` {same} times in a row and it {result}. A run that is getting somewhere "
+            f"changes what it runs or what it gets; more than {limits.repeat - 1} identical runs in a row looks like a loop.",
+            run, _node(last), _at(last), same, limits.repeat - 1, "times",
+        ))  # fmt: skip
+    streak = 0
+    for e in reversed(mine):
+        if e.get("ok") is not False:
+            break
+        streak += 1
+    if streak >= limits.fail_streak and not out:
+        out.append(Warning_(
+            f"{run}:fail_streak:{_node(last)}", "fail_streak", "warn", f"{streak} commands failed in a row",
+            f"The last {streak} commands of node {_node(last) or '?'} all failed (the last was `{_short(last.get('text'))}`). "
+            f"{limits.fail_streak} in a row is where a run is usually fighting its environment, not its task.",
+            run, _node(last), _at(last), streak, limits.fail_streak - 1, "commands",
+        ))  # fmt: skip
     return out
+
+
+def _open_calls(ev: Sequence[Row]) -> dict[tuple[str, str, str], Row]:
+    """Commands begun and not ended. An attempt that ended, or a node that started again, leaves none open."""
+    open_: dict[tuple[str, str, str], Row] = {}
+    for e in ev:
+        kind = e.get("type")
+        if kind == "tool":
+            key = (_node(e), _attempt(e), str(e.get("id") if e.get("id") is not None else e.get("text")))
+            if e.get("done"):
+                open_.pop(key, None)
+            else:
+                open_[key] = e
+        elif kind in ("end", "node") and (kind == "end" or e.get("state") in ("end", "waiting")):
+            for key in [k for k in open_ if k[0] == _node(e) and k[1] == _attempt(e)]:
+                del open_[key]
+        elif kind in ("start", "node") and (kind == "start" or e.get("state") == "start"):
+            for key in [k for k in open_ if k[0] == _node(e) and k[1] != _attempt(e)]:
+                del open_[key]
+    return open_
 
 
 def _tool_hung(run: str, ev: Sequence[Row], now: float, limits: Limits, live: bool) -> list[Warning_]:
     if not live:
         return []
-    open_: dict[object, Row] = {}
-    for e in ev:
-        if e.get("type") != "tool":
-            continue
-        key = (e.get("node"), e.get("attempt"), e.get("id"))
-        if e.get("done"):
-            open_.pop(key, None)
-        else:
-            open_[key] = e
     out = []
-    for e in open_.values():
-        at = _num(e.get("at"))
-        if at is not None and now - at >= limits.tool_hung_s:
+    for (node, _, call), e in _open_calls(ev).items():
+        at = _at(e)
+        if at and now - at >= limits.tool_hung_s:
             out.append(Warning_(
-                f"{run}:tool_hung:{e.get('node', '')}:{e.get('id', '')}", "tool_hung", "warn", "A command has not finished",
-                f"`{_short(e.get('text'))}` in node {e.get('node', '?')} began {_dur(now - at)} ago and has not ended; "
+                f"{run}:tool_hung:{node}:{call}", "tool_hung", "warn", "A command has not finished",
+                f"`{_short(e.get('text'))}` in node {node or '?'} began {_dur(now - at)} ago and has not ended; "
                 f"commands that matter here finish within {_dur(limits.tool_hung_s)}.",
-                run, str(e.get("node", "")), at, round(now - at), round(limits.tool_hung_s), "seconds",
+                run, node, at, round(now - at), round(limits.tool_hung_s), "seconds",
             ))  # fmt: skip
     return out
 
 
 def _tries(run: str, ev: Sequence[Row], nodes: Mapping[str, NodeLimit], limits: Limits) -> list[Warning_]:
-    top: dict[str, int] = {}
-    seen_at: dict[str, float] = {}
+    """A node that fails and sends the run back is counted by its failures (``node`` lines with ``ok`` false), as the runner counts them.
+    Its limit is the workflow's ``max_tries`` for that gate; the run fails when the failures reach it."""
+    failed: dict[str, int] = {}
+    last_at: dict[str, float] = {}
     for e in ev:
-        if e.get("type") == "start" and isinstance(e.get("attempt"), int) and e.get("node"):
-            node = str(e["node"])
-            top[node] = max(top.get(node, 0), e["attempt"])
-            seen_at[node] = _num(e.get("at")) or 0.0
+        if _is(e, "node", "end") and e.get("ok") is False:
+            failed[_node(e)] = failed.get(_node(e), 0) + 1
+            last_at[_node(e)] = _at(e)
     out = []
-    for node, attempt in sorted(top.items()):
+    for node, n in sorted(failed.items()):
         cap = nodes[node].max_tries if node in nodes else None
-        if cap is not None and cap > 1 and attempt >= cap:
-            title, why = "Last try", f"is on attempt {attempt} of {cap}; one more failure ends the run"
-        elif cap is None and attempt >= limits.unplanned_attempts:
-            title, why = (
-                "Many tries",
-                f"is on attempt {attempt}; the workflow's limit is not known here, and {limits.unplanned_attempts} is a lot",
+        if cap is not None:
+            if cap < 2 or n < cap - 1:
+                continue
+            why = (
+                f"has failed {n} times and is allowed {cap} tries; one more failure ends the run"
+                if n < cap
+                else f"failed {n} times, all its {cap} tries"
             )
+            expected: float = cap
+        elif n >= limits.unplanned_failures:
+            why = f"has failed {n} times (the workflow's limit is not known here; {limits.unplanned_failures} is a lot)"
+            expected = limits.unplanned_failures - 1
         else:
             continue
         out.append(Warning_(
-            f"{run}:tries:{node}", "tries", "warn", f"{title}: {node}", f"Node {node} {why}.",
-            run, node, seen_at[node], attempt, cap if cap is not None else limits.unplanned_attempts - 1, "attempts",
+            f"{run}:tries:{node}", "tries", "warn", f"{node} keeps failing", f"Node {node} {why}.",
+            run, node, last_at[node], n, expected, "failures",
         ))  # fmt: skip
     return out
 
@@ -315,127 +381,135 @@ def _tries(run: str, ev: Sequence[Row], nodes: Mapping[str, NodeLimit], limits: 
 def _node_time(run: str, ev: Sequence[Row], now: float, nodes: Mapping[str, NodeLimit], limits: Limits, live: bool) -> list[Warning_]:
     if not live:
         return []
-    open_: dict[tuple[object, object], Row] = {}
+    open_: dict[tuple[str, str], Row] = {}
     for e in ev:
         if e.get("type") == "start":
-            open_[(e.get("node"), e.get("attempt"))] = e
+            open_[(_node(e), _attempt(e))] = e
         elif e.get("type") == "end":
-            open_.pop((e.get("node"), e.get("attempt")), None)
+            open_.pop((_node(e), _attempt(e)), None)
     out = []
     for (node, attempt), e in open_.items():
-        cap = nodes.get(str(node))
-        at = _num(e.get("at"))
-        if cap is None or at is None or cap.timeout_s <= 0:
+        cap = nodes.get(node)
+        at = _at(e)
+        if cap is None or not at or cap.timeout_s <= 0:
             continue
         used = now - at
-        if used >= limits.node_share * cap.timeout_s:
+        if limits.node_share * cap.timeout_s <= used <= cap.timeout_s + limits.node_grace_s:
             out.append(Warning_(
                 f"{run}:node_time:{node}:{attempt}", "node_time", "warn", f"{node} is near its time limit",
                 f"Attempt {attempt} of {node} has run {_dur(used)} of its {_dur(cap.timeout_s)} limit "
                 f"({used / cap.timeout_s:.0%}); it is stopped at the limit and the work so far is lost to the next attempt.",
-                run, str(node), at, round(used), round(cap.timeout_s), "seconds",
+                run, node, at, round(used), round(cap.timeout_s), "seconds",
             ))  # fmt: skip
     return out
 
 
 def _spend(
-    run: str, ev: Sequence[Row], now: float, budget: float | None, usual: Baseline | None, limits: Limits,
-    began: Row | None, last_end: Row | None,
+    run: str, ev: Sequence[Row], segs: Sequence[Sequence[Row]], until: float, budget: float | None, usual: Baseline | None, limits: Limits
 ) -> list[Warning_]:  # fmt: skip
     ends = [e for e in ev if e.get("type") == "end"]
-    known = [c for e in ends if (c := _num(e.get("cost_usd"))) is not None]
-    spent = sum(known) if known else None
+    costs = [(e, c) for e in ends if (c := _num(e.get("cost_usd"))) is not None]
+    spent = sum(c for _, c in costs) if costs else None
+    partial = len(costs) < len(ends)
+    floor = "at least " if partial else ""
+    stamp = _at(ends[-1]) if ends else 0.0
     out: list[Warning_] = []
-    if budget is not None and ends and not known:
+    if budget is not None and ends and not costs:
         out.append(Warning_(
             f"{run}:cost_blind", "cost_blind", "notice", "Spend is not reported",
             f"This run has a ${budget:.2f} budget, but none of its {len(ends)} finished agent attempts reported a cost, so the budget cannot be watched.",
-            run, "", _num(ends[-1].get("at")) or 0.0, None, budget, "usd",
+            run, "", stamp, None, budget, "usd",
         ))  # fmt: skip
-    if spent is not None and budget and budget > 0:
-        if spent >= budget:
+    if costs and budget and budget > 0:
+        worst_e, worst = max(costs, key=lambda x: x[1])  # the budget caps one attempt, not the run
+        where = f"{_node(worst_e)} attempt {_attempt(worst_e)}"
+        if worst >= budget:
             out.append(Warning_(
                 f"{run}:over_budget", "over_budget", "warn", "Over budget",
-                f"{_usd(spent)} spent against a {_usd(budget)} budget ({spent / budget:.0%}).",
-                run, "", _num(ends[-1].get("at")) or 0.0, round(spent, 4), budget, "usd",
+                f"{where} cost {_usd(worst)} against a {_usd(budget)} budget for one attempt ({worst / budget:.0%}).",
+                run, _node(worst_e), _at(worst_e), round(worst, 4), budget, "usd",
             ))  # fmt: skip
-        elif spent >= limits.budget_share * budget:
+        elif worst >= limits.budget_share * budget:
             out.append(Warning_(
                 f"{run}:near_budget", "near_budget", "warn", "Close to the budget",
-                f"{_usd(spent)} spent of a {_usd(budget)} budget ({spent / budget:.0%}); the warning starts at {limits.budget_share:.0%}.",
-                run, "", _num(ends[-1].get("at")) or 0.0, round(spent, 4), budget, "usd",
+                f"{where} cost {_usd(worst)} of a {_usd(budget)} budget for one attempt ({worst / budget:.0%}); the warning starts at {limits.budget_share:.0%}.",
+                run, _node(worst_e), _at(worst_e), round(worst, 4), budget, "usd",
             ))  # fmt: skip
     if usual is not None and usual.n >= limits.history_min:
         if spent is not None and usual.cost_usd and spent >= limits.usual_cost * usual.cost_usd:
             out.append(Warning_(
                 f"{run}:cost_vs_usual", "cost_vs_usual", "warn", "Costs more than usual",
-                f"{_usd(spent)} so far; the usual for this workflow is {_usd(usual.cost_usd)} (median of {usual.n} finished runs), "
+                f"{floor}{_usd(spent)} so far; the usual for this workflow is {_usd(usual.cost_usd)} (median of finished runs), "
                 f"and the warning starts at {limits.usual_cost:g} times that.",
-                run, "", _num(ends[-1].get("at")) or 0.0, round(spent, 4), round(usual.cost_usd, 4), "usd",
+                run, "", stamp, round(spent, 4), round(usual.cost_usd, 4), "usd",
             ))  # fmt: skip
-        t0 = _num(began.get("at")) if began else None
-        t1 = (
-            _num(last_end.get("at"))
-            if last_end and last_end is not None and (t0 is None or (_num(last_end.get("at")) or 0) >= t0)
-            else None
-        ) or now
-        if t0 is not None and usual.seconds and t1 - t0 >= limits.usual_time * usual.seconds:
+        ran = _seconds(segs, until)
+        if ran is not None and usual.seconds and ran >= limits.usual_time * usual.seconds:
             out.append(Warning_(
                 f"{run}:time_vs_usual", "time_vs_usual", "warn", "Takes longer than usual",
-                f"{_dur(t1 - t0)} since it started; the usual is {_dur(usual.seconds)} (median of {usual.n} finished runs), "
+                f"{_dur(ran)} running (waits between resumes not counted); the usual is {_dur(usual.seconds)} (median of finished runs), "
                 f"and the warning starts at {limits.usual_time:g} times that.",
-                run, "", t1, round(t1 - t0), round(usual.seconds), "seconds",
+                run, "", until, round(ran), round(usual.seconds), "seconds",
             ))  # fmt: skip
         toks = [o for e in ev if e.get("type") == "tokens" and (o := _num(e.get("output"))) is not None]
         if toks and usual.output_tokens and sum(toks) >= limits.usual_tokens * usual.output_tokens:
             out.append(Warning_(
                 f"{run}:tokens_vs_usual", "tokens_vs_usual", "warn", "Writes more than usual",
-                f"{sum(toks):,.0f} output tokens so far; the usual is {usual.output_tokens:,.0f} (median of {usual.n} finished runs), "
+                f"{sum(toks):,.0f} output tokens so far; the usual is {usual.output_tokens:,.0f} (median of finished runs), "
                 f"and the warning starts at {limits.usual_tokens:g} times that.",
-                run, "", now, round(sum(toks)), round(usual.output_tokens), "tokens",
+                run, "", until, round(sum(toks)), round(usual.output_tokens), "tokens",
             ))  # fmt: skip
     return out
 
 
-def _context(run: str, ev: Sequence[Row], limits: Limits) -> list[Warning_]:
-    last: dict[str, Row] = {}
+def _context(run: str, ev: Sequence[Row], limits: Limits, live: bool) -> list[Warning_]:
+    """The newest ``tokens`` line of each agent attempt still running."""
+    if not live:
+        return []
+    running = {(_node(e), _attempt(e)) for e in ev if e.get("type") == "start"} - {
+        (_node(e), _attempt(e)) for e in ev if e.get("type") == "end"
+    }
+    last: dict[tuple[str, str], Row] = {}
     for e in ev:
-        if e.get("type") == "tokens" and _num(e.get("context")) is not None:
-            last[str(e.get("node", ""))] = e
+        if e.get("type") == "tokens" and _num(e.get("context")) is not None and (_node(e), _attempt(e)) in running:
+            last[(_node(e), _attempt(e))] = e
     out = []
-    for node, e in sorted(last.items()):
+    for (node, _a), e in sorted(last.items()):
         used, window, squeezed = _num(e.get("context")), _num(e.get("window")), _num(e.get("compactions")) or 0
-        at = _num(e.get("at")) or 0.0
         if used is not None and window and used >= limits.context_share * window:
             out.append(Warning_(
                 f"{run}:context:{node}", "context", "warn", f"{node}: context window nearly full",
                 f"The agent holds {used:,.0f} of {window:,.0f} tokens ({used / window:.0%}); the warning starts at {limits.context_share:.0%}. "
                 "Near the top it spends tokens summarising itself instead of working.",
-                run, node, at, round(used), round(window), "tokens",
+                run, node, _at(e), round(used), round(window), "tokens",
             ))  # fmt: skip
         elif squeezed >= limits.compactions:
             out.append(Warning_(
                 f"{run}:compactions:{node}", "compactions", "warn", f"{node}: context squeezed {squeezed:.0f} times",
                 f"The agent has had to compact its context {squeezed:.0f} times; {limits.compactions} or more usually means the task is too big for one attempt.",
-                run, node, at, squeezed, limits.compactions - 1, "times",
+                run, node, _at(e), squeezed, limits.compactions - 1, "times",
             ))  # fmt: skip
     return out
 
 
 def _harness(run: str, ev: Sequence[Row], now: float, limits: Limits) -> list[Warning_]:
-    bad = [e for e in ev if e.get("type") in ("error", "system") and _num(e.get("at")) is not None]
-    bad = [
-        e for e in bad if e["type"] == "error" or ("Stall" not in str(e.get("text")) and not str(e.get("text", "")).startswith("no output"))
-    ]
-    recent = [e for e in bad if now - (_num(e.get("at")) or 0.0) <= limits.trouble_window_s]
+    """Incidents, not lines: one network blip writes several reconnect lines in a row, and counts once."""
+    bad = [e for e in ev if e.get("type") in ("error", "system") and not str(e.get("text", "")).startswith("no output")]
+    incidents: list[Row] = []
+    for e in bad:
+        if incidents and incidents[-1].get("text") == e.get("text") and _at(e) - _at(incidents[-1]) <= limits.incident_gap_s:
+            incidents[-1] = e
+        else:
+            incidents.append(e)
+    recent = [e for e in incidents if now - _at(e) <= limits.trouble_window_s]
     if len(recent) < limits.trouble_count:
         return []
     sample = _short(recent[-1].get("detail") or recent[-1].get("text"), 60)
     return [Warning_(
         f"{run}:harness", "harness", "warn", "The agent keeps hitting errors",
-        f"{len(recent)} errors, reconnects or rate limits in the last {_dur(limits.trouble_window_s)} (latest: {sample}); "
+        f"{len(recent)} separate errors, reconnects or rate limits in the last {_dur(limits.trouble_window_s)} (latest: {sample}); "
         f"{limits.trouble_count} inside that window is where a run is mostly waiting, not working.",
-        run, str(recent[-1].get("node", "")), _num(recent[-1].get("at")) or 0.0, len(recent), limits.trouble_count - 1, "events",
+        run, _node(recent[-1]), _at(recent[-1]), len(recent), limits.trouble_count - 1, "incidents",
     )]  # fmt: skip
 
 
@@ -444,13 +518,13 @@ def _dead_agent(
 ) -> list[Warning_]:  # fmt: skip
     if not live or alive is None:
         return []
-    open_: dict[tuple[object, object], Row] = {}
+    open_: dict[tuple[str, str], Row] = {}
     for e in ev:
         if e.get("type") == "start":
-            open_[(e.get("node"), e.get("attempt"))] = e
+            open_[(_node(e), _attempt(e))] = e
         elif e.get("type") == "end":
-            open_.pop((e.get("node"), e.get("attempt")), None)
-    newest = max((_num(e.get("at")) or 0.0 for e in ev), default=0.0)
+            open_.pop((_node(e), _attempt(e)), None)
+    newest = max((_at(e) for e in ev), default=0.0)
     out = []
     for (node, attempt), e in open_.items():
         pid = e.get("pid")
@@ -459,7 +533,7 @@ def _dead_agent(
                 f"{run}:dead_agent:{node}:{attempt}", "dead_agent", "warn", f"The agent of {node} is gone",
                 f"Attempt {attempt} of {node} started process {pid}, which is no longer running, and nothing was written for "
                 f"{_dur(now - newest)} (a live agent writes within {_dur(limits.dead_quiet_s)}). The run never recorded an end for it.",
-                run, str(node), newest, round(now - newest), round(limits.dead_quiet_s), "seconds",
+                run, node, newest, round(now - newest), round(limits.dead_quiet_s), "seconds",
             ))  # fmt: skip
     return out
 
@@ -596,17 +670,19 @@ def baseline(runs: Mapping[str, Sequence[Row]], workflow: str, *, skip: str = ""
     outs: list[float] = []
     n = 0
     for run, ev in runs.items():
-        began = next((e for e in ev if e.get("type") == "run" and e.get("state") == "start"), None)
-        end = next((e for e in reversed(ev) if e.get("type") == "run" and e.get("state") == "end"), None)
+        segs = _segments([e for e in ev if isinstance(e, dict)])
+        began = next((e for e in segs[-1] if _is(e, "run", "start")), None) if segs else None
+        end = next((e for e in reversed(segs[-1]) if _is(e, "run", "end")), None) if segs else None
         if run == skip or began is None or end is None or end.get("result") != "done":
             continue
         if Path(str(began.get("workflow", ""))).name != Path(workflow).name:
             continue
         n += 1
-        if (a := _num(began.get("at"))) is not None and (b := _num(end.get("at"))) is not None:
-            secs.append(b - a)
-        c = [x for e in ev if e.get("type") == "end" and (x := _num(e.get("cost_usd"))) is not None]
-        if c:
+        if (ran := _seconds(segs, _at(end))) is not None:
+            secs.append(ran)
+        agent_ends = [e for e in ev if e.get("type") == "end"]
+        c = [x for e in agent_ends if (x := _num(e.get("cost_usd"))) is not None]
+        if c and len(c) == len(agent_ends):  # a run with an unreported cost says nothing about what runs cost
             costs.append(sum(c))
         o = [x for e in ev if e.get("type") == "tokens" and (x := _num(e.get("output"))) is not None]
         if o:
@@ -638,7 +714,9 @@ def scan_repo(repo: Path, now: float | None = None, *, limits: Limits = Limits()
     plans: dict[str, dict[str, NodeLimit]] = {}
     found: list[Warning_] = []
     for run, ev in runs.items():
-        began = next((e for e in ev if e.get("type") == "run" and e.get("state") == "start"), None)
+        if ev and now - max(_at(e) for e in ev) > limits.recent_s:
+            continue  # an old run, finished or dead, has nothing left to warn about
+        began = next((e for e in reversed(ev) if e.get("type") == "run" and e.get("state") == "start"), None)
         wf = str(began.get("workflow", "")) if began else ""
         if wf and wf not in plans:
             plans[wf] = _plan_limits(wf)
