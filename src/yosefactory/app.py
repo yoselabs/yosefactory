@@ -281,11 +281,16 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         raise
     await asyncio.to_thread(record.end, result.state, result.failed_node)
     await asyncio.to_thread(usage.append, setup.ledger, usage.run_row(run_id, result.state, time.time()))
+    waiting_on = None
+    if result.state == "waiting":  # for whoever starts runs: an owner wait ends with an answer, a quota wait at wake_at
+        asked = await asyncio.to_thread(record.asked, result.failed_node)
+        waiting_on = "owner" if any(answer is None for _, answer in asked.values()) else "quota"
     return {
         "state": result.state,
         "ran": [list(r) for r in result.ran],
         "failed_node": result.failed_node,
         "wake_at": result.wake_at,
+        "waiting_on": waiting_on,
         "parked": result.parked,
         "outputs": dict(result.outputs),
     }

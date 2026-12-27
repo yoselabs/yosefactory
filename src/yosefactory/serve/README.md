@@ -101,3 +101,6 @@ Other programs of the same user are not defended against: they can already write
 - The slot pool's status is asked every two seconds (it runs git in each slot), so a slot leased a moment ago can read free
   for that long.
 - Two `yose run` processes for one run id are the fence's business, not this module's: the loser still writes its own verdict line.
+- A trial's `sec` is first line to last line, so it includes time spent waiting for the owner or for quota.
+- A stop mid-node leaves that attempt's time out of the stage's total, and the attempt is counted again on resume.
+- `writers` (PR 49) reads and rewrites its file without a lock; the stop watcher is now a second thread calling it.
