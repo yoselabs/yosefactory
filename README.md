@@ -15,3 +15,4 @@ kill or a reboot without starting a ticket twice. `status`, `stop` (`--drain`), 
 and, on macOS, `install` / `uninstall` (a login item that launchd keeps alive) are the other verbs. Machine settings are in
 `<repo>/.yose/loop.toml`. Tickets come from `<repo>/.yose/tickets.json` until shelf any-tracker's dispatch is tagged.
 Start reading at `src/yosefactory/loop/supervisor.py`.
+- Adding a repository: `yose onboard --repo <path or URL>`; guide in [docs/onboarding.md](docs/onboarding.md).
