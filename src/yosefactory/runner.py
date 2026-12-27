@@ -6,6 +6,7 @@ it again with the same ``run_id``: a node whose input is unchanged is read back 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import dataclass, field
@@ -21,11 +22,12 @@ if TYPE_CHECKING:
 
     from yosefactory.slots import Lease, Pool
 
-__all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "recorded_slot", "run_plan"]
+__all__ = ["Context", "Executor", "Outcome", "RunChangedError", "RunResult", "UnsupportedError", "recorded_slot", "run_plan"]
 
 _CAPPED = 4000
 _HEAD = 500
 SLOT_NODE = "__slot__"
+START_NODE = "__start__"
 
 
 class UnsupportedError(Exception):
@@ -89,9 +91,31 @@ async def run_plan(
             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
             raise UnsupportedError(message)
     with await _lease(pool, base, run_id, journal, guard) as lease:
+        await _same_start(journal, guard, run_id, plan.digest, task)
         return await _loop(
             plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd
         )
+
+
+class RunChangedError(Exception):
+    """A run id is being resumed with another workflow or task than it started with; nothing was run."""
+
+
+async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, digest: str, task: str) -> None:
+    """Record what the run started with, or refuse a resume that differs.
+
+    The journal key of every node holds the plan digest and the task, so a resume with either changed would miss every
+    entry and run all nodes again in the slot the first start already worked in.
+    """
+    fp = fingerprint(START_NODE, "", run_id)
+    now = json.dumps({"plan": digest, "task": hashlib.sha256(task.encode()).hexdigest()})
+    was = next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+    if was is None:
+        await journal.append(Entry(run_id, fp, now, time.time()), guard=guard)
+    elif was != now:
+        what = "workflow" if json.loads(was)["plan"] != digest else "task"
+        message = f"run {run_id} started with another {what}; resume it with the same one, or start a new run id"
+        raise RunChangedError(message)
 
 
 async def recorded_slot(journal: Journal, run_id: str) -> str | None:

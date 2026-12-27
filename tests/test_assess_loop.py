@@ -145,7 +145,6 @@ async def test_a_command_that_times_out_or_is_missing_fails_its_node_and_final_n
 
 
 @pytest.mark.parametrize("change", ["task", "workflow"])
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_resume_with_another_task_or_workflow_does_not_start_over_in_the_used_slot(tmp_path: Path, change: str) -> None:
     """L3: nothing records what a run_id was started with; any difference misses every journal entry and silently re-runs it all."""
     journal, pool = SqliteJournal(tmp_path / "j.sqlite"), _pool(tmp_path)
