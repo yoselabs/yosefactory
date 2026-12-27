@@ -25,6 +25,7 @@ _PREFIX = "tier:"
 _DEFAULT_TIER = "mid"
 _WEEK_MINUTES = 10080
 _PROGRAM = re.compile(r"[A-Za-z0-9._-]*")
+_HARNESSES = ("claude", "codex", "opencode", "pi")  # the agents yosefactory.adapters can launch through any-agent
 _SANDBOXES = ("", "read-only", "workspace-write", "danger-full-access")
 
 
@@ -46,7 +47,7 @@ class Choice:
 
 @dataclass(frozen=True, slots=True)
 class License:
-    """One paid plan behind one CLI. ``harness`` is claude or codex; ``exe`` is the program, the harness's own name when empty.
+    """One paid plan behind one CLI. ``harness`` is the agent CLI; ``exe`` is the program, the harness's own name when empty.
 
     A tier lists its models in order of preference: a model whose own weekly cap is exhausted hands over to the next one.
     ``credits`` says whether a launch may go on once the plan starts billing usage credits; off unless the routes file turns it on.
@@ -199,8 +200,10 @@ def load_routes(path: Path) -> Routes:
         message = f"{path}: no [[license]]"
         raise ValueError(message)
     for lic in licenses:
-        if not _PROGRAM.fullmatch(lic.exe) or lic.sandbox not in _SANDBOXES or lic.harness not in ("claude", "codex"):
-            message = f"{path}: license {lic.name!r}: exe is a bare program name, sandbox one of {_SANDBOXES[1:]}, harness claude or codex"
+        if not _PROGRAM.fullmatch(lic.exe) or lic.sandbox not in _SANDBOXES or lic.harness not in _HARNESSES:
+            message = (
+                f"{path}: license {lic.name!r}: exe is a bare program name, sandbox one of {_SANDBOXES[1:]}, harness one of {_HARNESSES}"
+            )
             raise ValueError(message)
     waits = {k: int(raw[k]) for k in ("escalate_from", "wait_under_s", "max_wait_s", "retry_unknown_s") if k in raw}
     return Routes(licenses=licenses, roles={str(k): str(v) for k, v in raw.get("roles", DEFAULT.roles).items()}, **waits)
