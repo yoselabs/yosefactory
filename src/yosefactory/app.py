@@ -17,6 +17,7 @@ from sqlite_journal import SqliteJournal
 from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.executors import shell
+from yosefactory.place import Place, load
 from yosefactory.runner import run_plan
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
@@ -65,8 +66,9 @@ class Verbs:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
+        Agents run where the repo's ``yose.toml`` at ``base`` says: ``direct`` (the default) or ``sandbox``.
         """
-        plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+        plan, pool, journal, guard, place = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
         result = await run_plan(
             plan,
             task=task,
@@ -77,6 +79,7 @@ class Verbs:
             guard=guard,
             executors={"shell": shell, "prompt": agent},
             budget_usd=budget_usd,
+            place=place,
         )
         return {
             "state": result.state,
@@ -86,15 +89,16 @@ class Verbs:
         }
 
 
-def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
+def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None], Place]:
     root = Path(repo).resolve()
     plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
     subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
+    place = load(root, base)
     pool = Pool(root, dict(os.environ))
     pool.ensure(wanted_slots(root), base)
     fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
     claim = fence.take(run_id, "yose")
-    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim)
+    return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim), place
 
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")

@@ -7,6 +7,7 @@ import re
 import subprocess
 from typing import TYPE_CHECKING
 
+from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome
 from yosefactory.verify import failure_report, verify
 
@@ -15,23 +16,23 @@ if TYPE_CHECKING:
 
 __all__ = ["shell"]
 
-_KEEP = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME")
 _TAIL = 4000
 _GATE_ARGV = ("just", "check")
 _PLACEHOLDER = re.compile(r"\{(?:task|slot|run)\}")
 
 
 def shell(node: Node, ctx: Context) -> Outcome:
-    """Run the node's ``argv`` in the slot with a small environment; ``{task}``, ``{slot}`` and ``{run}`` are filled in.
+    """Run the node's ``argv`` in the slot with the ``tool`` environment; ``{task}``, ``{slot}`` and ``{run}`` are filled in.
 
     A node whose argv is ``just check`` is the repo's gate: it runs as blueprint's gate and a failure carries each failed step's
-    log tail. Any other command is ok when it exits 0, and its output (last 4000 characters) is the node's output.
+    log tail, with the ``check`` environment. Any other command is the workflow's own step: it is ok when it
+    exits 0, and its output (last 4000 characters) is the node's output.
     """
     fill = {"{task}": ctx.task, "{slot}": str(ctx.slot), "{run}": ctx.run}
     argv = tuple(_PLACEHOLDER.sub(lambda m: fill[m.group(0)], a) for a in node.argv)  # one pass: text put in is never filled again
     if argv == _GATE_ARGV:
         result = verify(ctx.slot)
         return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
-    env = {k: os.environ[k] for k in _KEEP if k in os.environ}
+    env = env_for("tool", os.environ)
     done = subprocess.run(argv, cwd=ctx.slot, env=env, check=False, capture_output=True, text=True, timeout=node.timeout_s)
     return Outcome(ok=done.returncode == 0, output=(done.stdout + done.stderr)[-_TAIL:])

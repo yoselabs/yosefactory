@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 from any_pipeline import Entry, Journal, fingerprint
 
+from yosefactory.place import Place
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
@@ -39,7 +41,7 @@ class Outcome:
 
 @dataclass(frozen=True, slots=True)
 class Context:
-    """What an executor is given: the task, the slot it works in, earlier outputs and what the last failure said."""
+    """What an executor is given: the task, the slot it works in, earlier outputs, what the last failure said, and the place."""
 
     task: str
     slot: Path
@@ -48,6 +50,7 @@ class Context:
     attempt: int
     run: str
     budget_usd: float | None = None
+    place: Place = field(default_factory=Place)
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -75,10 +78,12 @@ async def run_plan(
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
     budget_usd: float | None = None,
+    place: Place | None = None,
 ) -> RunResult:
     """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends.
 
     ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap.
+    ``place`` is where the project's agents and checks run; ``None`` is directly, as the user.
     """
     for step in plan.steps:
         if step.node.when or step.node.foreach:
@@ -89,7 +94,15 @@ async def run_plan(
             raise UnsupportedError(message)
     with await _lease(pool, base, run_id, journal, guard) as lease:
         return await _loop(
-            plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd
+            plan,
+            task=task,
+            run_id=run_id,
+            lease=lease,
+            journal=journal,
+            guard=guard,
+            executors=executors,
+            budget_usd=budget_usd,
+            place=place or Place(),
         )
 
 
@@ -118,6 +131,7 @@ async def _loop(
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
     budget_usd: float | None,
+    place: Place,
 ) -> RunResult:
     kept = {e.fingerprint: e for e in await journal.read(run_id)}
     steps = plan.steps
@@ -141,7 +155,7 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd))
+            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd, place))
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:

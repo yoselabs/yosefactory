@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from yosefactory.place import env_for
+
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 __all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "read_summary", "verify"]
 
@@ -81,8 +84,8 @@ def failure_report(result: GateResult, *, lines: int = _TAIL) -> str:
     return "\n\n".join(parts)
 
 
-def _spawn(argv: tuple[str, ...], cwd: Path) -> int:
-    return subprocess.run(argv, cwd=cwd, check=False).returncode
+def _spawn(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str]) -> int:
+    return subprocess.run(argv, cwd=cwd, env=env, check=False).returncode
 
 
 def _gate_dir(repo: Path) -> Path:
@@ -97,18 +100,20 @@ def _snapshot(repo: Path) -> str:
     return f"{head}:{hashlib.sha256(diff).hexdigest()}"
 
 
-def verify(repo: Path, *, spawn: Callable[[tuple[str, ...], Path], int] = _spawn) -> GateResult:
+def verify(repo: Path, *, spawn: Callable[[tuple[str, ...], Path, Mapping[str, str]], int] = _spawn) -> GateResult:
     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
 
     A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
     never read as this one. Green needs exit 0 (``check-extra`` runs after the summary).
     A gate with no new result, or one that ran while HEAD or the tracked files changed, is a :class:`VerifyError`.
+
+    The gate gets the ``check`` environment (no credentials, no ssh agent), not the caller's.
     """
     gate_dir = _gate_dir(repo)
     summary = gate_dir / "summary.json"
     before = summary.stat().st_mtime_ns if summary.exists() else 0
     snapshot = _snapshot(repo)
-    code = spawn(GATE, repo)
+    code = spawn(GATE, repo, env_for("check", os.environ))
     if _snapshot(repo) != snapshot:
         message = "the tree changed while the gate ran; its result is not for the code being verified"
         raise VerifyError(message)
