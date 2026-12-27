@@ -19,7 +19,7 @@ from typing import IO
 from any_lease import Leases
 
 from yosefactory.loop import tree
-from yosefactory.loop.files import BUSY, read_json, write_json
+from yosefactory.loop.files import BUSY, document
 
 __all__ = ["main"]
 
@@ -104,7 +104,7 @@ def _run(command: list[str], printed: IO[str], log: IO[str]) -> int:
 
 def main(argv: list[str]) -> int:
     run_dir = Path(argv[0])
-    spec = read_json(run_dir / "spec.json")
+    spec = document(run_dir / "spec.json").get()
     if spec is None:
         return 2
     command = spec.get("argv")
@@ -125,10 +125,8 @@ def main(argv: list[str]) -> int:
             log.seek(start)
             written = log.read()
         stdout = printed_path.read_text(encoding="utf-8", errors="replace")
-        write_json(
-            run_dir / "result.json",
-            _result(spec.get("launch"), code, stdout, written, Path(str(spec["events"])) if spec.get("events") else None),
-        )
+        events = Path(str(spec["events"])) if spec.get("events") else None
+        document(run_dir / "result.json").write(_result(spec.get("launch"), code, stdout, written, events))
     return 0
 
 

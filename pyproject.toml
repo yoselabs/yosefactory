@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "any-agent",
     "any-fence",
+    "any-json-doc",
     "any-lease",
     "any-pipeline",
     "any-repo-detect",
@@ -51,6 +52,7 @@ any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "package
 any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
 verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
+any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-json-doc", tag = "any-json-doc-v0.4.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
 any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-repo-detect", tag = "any-repo-detect-v0.1.0" }
 any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-test-results", tag = "any-test-results-v0.1.0" }
