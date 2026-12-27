@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from any_agent import Outcome as Classified
 from any_agent import RunHooks
 
-from yosefactory import usage, writers
+from yosefactory import proc, usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.place import claude_settings, env_for, refuse_unprotected
 from yosefactory.routing import DEFAULT, Pick, Routes, Wait, pick, spare, tier_of
@@ -38,6 +38,7 @@ __all__ = ["agent", "compose", "routed"]
 
 _QUOTA_DAYS = 2
 _TAIL = 4000
+_HEAD = 300
 
 
 ADVISORY = "advisory"  # a node with ``role: advisory`` may fail without failing the run
@@ -94,7 +95,7 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
                 crashed = True  # the CLI died or the API failed: one more launch of the same agent before the node fails
                 continue
             if row["exhaustion"] == "none" or pinned is not None or report.state == "done":
-                return _outcome(report)  # work that finished is kept, even when its last request was the one that closed the license
+                return _final(node, ctx, report, row, env)  # work that finished is kept, even when its last request closed the license
         return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
     return _advisory(execute)
@@ -115,6 +116,44 @@ def _early(report: AgentReport, row: usage.Row, ctx: Context, now: float, retry_
     if writers.halted(ctx.slot):
         return _outcome(report)  # the run was told to stop: what died was killed by us, and nothing is launched again
     return None
+
+
+def _final(node: Node, ctx: Context, report: AgentReport, row: usage.Row, env: dict[str, str]) -> Outcome:
+    """The node's outcome once no other license will be tried. A failure says what the launch used before it ended."""
+    if report.verdict == "timeout" and _left_work(ctx.slot, env):
+        return Outcome(ok=True, output=_handed_over(node, report, row))
+    done = _outcome(report)
+    if done.ok:
+        return done
+    note = f"\n(used before it ended: {_spent(row)})"
+    text = done.output if len(done.output) + len(note) <= _TAIL else done.output[:_HEAD] + done.output[-(_TAIL - _HEAD - len(note)) :]
+    return Outcome(ok=False, output=text + note)  # the verdict still leads
+
+
+def _left_work(slot: Path, env: dict[str, str]) -> bool:
+    """True when git sees a change in the slot: something a check can judge."""
+    code, output = proc.run(("git", "status", "--porcelain"), slot, env=env, timeout=60)
+    return code == 0 and bool(output.strip())
+
+
+def _handed_over(node: Node, report: AgentReport, row: usage.Row) -> str:
+    """The output of an agent step stopped at its time limit with work in the slot. The step counts as finished so that the check
+    after it judges that work: a change that is complete goes on, one that is not comes back with the check's reason. Nothing is
+    published on this step's word, since an agent step's word never decided anything."""
+    return (
+        f"timeout: stopped at this step's limit of {node.timeout_s}s; what it left in the slot goes to the next check.\n"
+        f"Used before the stop: {_spent(row)}.\n{(report.text or report.detail)[-(_TAIL - 400) :]}"
+    )
+
+
+def _spent(row: usage.Row) -> str:
+    """Tokens and cost of one launch in words; what the CLI did not report is said to be unknown, never left out."""
+    if row["input"] is None and row["output"] is None:
+        tokens = "tokens unknown"
+    else:
+        part = " (partial: the run was stopped)" if row["incomplete"] or row["state"] != "done" else ""
+        tokens = f"{row['input'] or 0} input and {row['output'] or 0} output tokens{part}"
+    return f"{tokens}, cost {'unknown' if row['cost_usd'] is None else '$' + format(row['cost_usd'], '.4f')}"
 
 
 def _advisory(run: Executor) -> Executor:
@@ -231,6 +270,7 @@ def _row(node: Node, ctx: Context, choice: Pick, report: AgentReport, *, at: flo
         "reasoning": report.usage.reasoning,
         "requests": report.usage.requests,
         "incomplete": report.usage.incomplete,
+        "usage_known": _known(report),
         "cost_usd": report.cost_usd,
         "context_tokens": report.context.tokens,
         "context_peak": report.context.peak_tokens,
@@ -241,6 +281,14 @@ def _row(node: Node, ctx: Context, choice: Pick, report: AgentReport, *, at: flo
         "seconds": round(seconds, 3),
         "cli": report.harness_version,
     }
+
+
+def _known(report: AgentReport) -> str:
+    """How much of the launch's usage is on record: ``complete`` (the CLI's own final figures), ``partial`` (the steps seen
+    before the run was stopped or died) or ``unknown`` (nothing was reported). A stopped launch is never silent about it."""
+    if report.usage.input is None and report.usage.output is None:
+        return "unknown"
+    return "partial" if report.usage.incomplete or report.state != "done" else "complete"
 
 
 def _outcome(report: AgentReport) -> Outcome:

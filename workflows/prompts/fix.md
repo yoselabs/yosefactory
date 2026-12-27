@@ -20,8 +20,12 @@ the same test must pass, unchanged, and the repository's gate must pass after yo
   it does not count against any limit below.
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
   knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
-- You may run the linter and the type checker on the files you touched (their commands are recipes in the `justfile` or its imports),
-  and the test suite when it takes under a minute. Do not run the whole gate: the next step does, and returns its failures to you.
+- You may run the linter and the type checker on the files you touched (their commands are recipes in the `justfile` or its imports).
+- Tests: run only the tests for what you changed (the ones you added and the test files next to what you touched), in the
+  foreground, each command under a time limit (`timeout 300 <command>`). Never start a test or any command in the background, and
+  never sleep or poll to wait for one: this step has a time limit of its own, and a step stopped while waiting has proved nothing.
+  If a test command does not finish in time, stop, say so under "Not verified" and hand over. Do not run the whole suite or the
+  whole gate: the next step does, and returns its failures to you.
 
 ## Limits (a script checks each one)
 
