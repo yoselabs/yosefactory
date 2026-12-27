@@ -97,8 +97,8 @@ def _acceptance(record: Record) -> Iterator[Finding]:
                 yield Finding("acceptance", f"{ticket.key}.{one}", "duplicate acceptance id")
         for item in ticket.acceptance:
             yield from _item(ticket, item)
-        if ticket.type == "bug" and not any(a.keeps for a in ticket.acceptance):
-            yield Finding("acceptance", ticket.key, "bug without an item that keeps")
+        if ticket.type in {"bug", "refactor"} and not any(a.keeps for a in ticket.acceptance):
+            yield Finding("acceptance", ticket.key, f"{ticket.type} without an item that keeps")
 
 
 def _texts(ticket: Ticket) -> Iterator[str]:

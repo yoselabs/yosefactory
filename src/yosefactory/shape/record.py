@@ -31,7 +31,7 @@ INTENT_KINDS = ("build", "decide", "explain", "musing", "status")
 DECISION_KINDS = ("default", "ask")
 CLASSES = ("none", "money", "outside", "authority", "irreversible", "data-shape", "contract", "time", "target")
 UNDO = ("low", "medium", "high")
-TICKET_TYPES = ("feature", "bug", "research", "chore")
+TICKET_TYPES = ("feature", "bug", "refactor", "research", "chore")
 SIZES = ("s", "m")
 PROOF_KINDS = ("new-test", "existing-check", "command", "owner-look")
 

@@ -71,7 +71,7 @@ ticket parsed back out of prose loses fields. An unknown key is an error. Ids ar
 | `decisions[].cost` | What is lost if the choice turns out wrong after the work landed; one short sentence. Required on `ask`, optional on `default`. |
 | `decisions[].heard` | A paraphrase of what he said on this point, never a quote. Empty when he said nothing. |
 | `decisions[].options` | At least two. `chose` names one. Question and labels are 25 words or fewer. |
-| `tickets[].type` | `feature`, `bug`, `research`, `chore`. |
+| `tickets[].type` | `feature`, `bug`, `refactor` (no behaviour change), `research`, `chore`. A `bug` and a `refactor` carry at least one acceptance item marked `keeps`. A run started for a ticket gets a `type: <type>` line in its task text, which is what the workflow chooser reads. |
 | `tickets[].size` | `s` or `m`. Larger work is split. |
 | `tickets[].repo` | Optional. Set when the work belongs to another repository than the record's. |
 | `tickets[].area` | A component in words. Advisory. No file list: git shows what changed. |
@@ -182,3 +182,20 @@ Could not check: tracker: bd not reachable
 
 `full_digest` is the long form: every intent with its kind, note and answer, every ticket's outcome, each question
 with all its options and the reason for the recommended one.
+
+## What else the gate refuses
+
+So that nobody has to read the gate's code to pass it:
+
+- A `then` that holds one of: works, working, properly, correctly, as expected, good, nicely, appropriate,
+  appropriately, etc, looks right. Say what a stranger would observe.
+- A ticket whose rendered body is longer than 60 lines. Split it.
+- A machine-local path anywhere in a ticket: `/Users/`, `/home/`, `~/`, `C:\`. Name the thing, not where it lies
+  on one machine.
+- A question or an option label longer than 25 words.
+- `names` holds public names a worker will meet or create. A name that does not exist yet is allowed: say in the
+  outcome that the ticket introduces it.
+
+The gate's exit status is 0 whenever it could judge the record; read `ok` in its output. It compares the record's
+`source.sha256` with the `source.txt` beside it, so a caller that does not trust the folder keeps its own copy of
+the message and compares that.

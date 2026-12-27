@@ -66,6 +66,7 @@ CLAUSES: list[tuple[str, dict[str, object]]] = [
     ("acceptance", {"tickets.0.acceptance.0.proof.observes": ...}),
     ("acceptance", {"tickets.0.acceptance.0.proof.kind": "owner-look"}),
     ("acceptance", {"tickets.0.type": "bug"}),
+    ("acceptance", {"tickets.0.type": "refactor"}),
     ("reference", {"tickets.0.rests_on": ["D9"]}),
     ("reference", {"tickets.0.gated_by": ["D9"]}),
     ("reference", {"tickets.0.gated_by": ["D1"]}),

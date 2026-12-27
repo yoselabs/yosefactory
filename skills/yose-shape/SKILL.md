@@ -32,7 +32,9 @@ resolve what "it" or "that" points at. It is never quoted as his words and never
    check), `status` (he asked where things stand). An `explain` or `status` intent carries the looked-up `answer`.
    "Up to you" is a `decide` whose choice you record as a default decision. In his speech "I don't know" and "right?" are
    mostly filler; when one is a real open choice, it is a decision (step 5). When he corrects himself, keep both
-   sides in `says`. The real ask often comes last. A tie between `build` and `musing` is a `musing`:
+   sides in `says`. The real ask often comes last. A correction is one where the later words replace the earlier
+   ones ("no, actually", "or rather"); take the later. When both sides stand and cannot both be met, that is a
+   contradiction: gap rule 5. A tie between `build` and `musing` is a `musing`:
    he promotes it by saying so. Only `build` intents get tickets.
 4. **Look up, never ask facts.** What the repository, the tracker, the design record or the web can answer is your
    job. The design record is whatever the repository's AGENTS.md names (an ogy knowledge base: `ogy find`,
