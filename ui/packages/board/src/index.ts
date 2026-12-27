@@ -43,7 +43,9 @@ export function board(el: HTMLElement, opts: BoardOptions): Board {
     t.textContent = c.title;
     const m = document.createElement("div");
     m.className = "yb-meta";
-    const parts = [c.id, c.slot, c.cost === null ? "$?" : `$${c.cost.toFixed(2)}`];
+    // cost shows only when it is worth a look: near or over budget (80%)
+    const hot = c.budgetUsd !== undefined && c.cost !== null && c.cost >= c.budgetUsd * 0.8;
+    const parts = [c.id, c.slot, hot ? `$${c.cost!.toFixed(2)} / $${c.budgetUsd!.toFixed(2)}` : undefined];
     for (const p of parts) if (p) { const s = document.createElement("span"); s.textContent = p; m.append(s); }
     if (c.budgetUsd !== undefined && c.cost !== null && c.cost >= c.budgetUsd) d.dataset.overBudget = "true";
     d.append(t, m);

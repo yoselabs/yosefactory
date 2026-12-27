@@ -101,22 +101,29 @@ export function problems(s: RunStatus, now: number, h: Health): Problem[] {
   const out: Problem[] = [];
   const f = s.commands.failed;
   const rate = failureRate(s.commands);
-  // Real sessions fail 2-3% of shell calls (Codex 3-23%): flag a high rate, or a streak (3 of the last 5), not a count.
-  if (f > 0 && rate !== null && ((rate > 0.15 && s.commands.total >= 5) || (s.commands.recentFailed ?? 0) >= 3)) {
+  // Real sessions fail 2-3% of shell calls (Codex 3-23%), so a count or a low rate is not a problem. Flag a streak
+  // (3 of the last 5), the same command failing twice, or a high rate over a meaningful number of commands.
+  const byText = new Map<string, FailedCommand[]>();
+  for (const c of s.commands.failures ?? []) byText.set(c.text, [...(byText.get(c.text) ?? []), c]);
+  const repeated = [...byText.values()].some((v) => v.length >= 2);
+  if (f > 0 && rate !== null && ((rate > 0.3 && s.commands.total >= 10) || (s.commands.recentFailed ?? 0) >= 3 || repeated)) {
     out.push({
       id: "failed-commands",
       severity: rate > 0.3 ? "bad" : "warn",
       title: `${f} of ${s.commands.total} commands failed`,
-      detail: "A command that exits with an error. Some failures are normal while testing; many in a row mean the agent is guessing.",
-      items: s.commands.failures?.map((c) => `${c.text}${c.exit !== undefined ? ` (exit ${c.exit})` : ""}${c.note ? ` · ${c.note}` : ""}`),
+      detail: "A command that exits with an error. Some failures are normal while testing; a streak or the same command failing again means the agent is guessing.",
+      items: [...byText.values()].map((v) => {
+        const c = v[v.length - 1];
+        return `${c.text}${v.length > 1 ? ` ×${v.length}` : ""}${c.exit !== undefined ? ` (exit ${c.exit})` : ""}${c.note ? ` · ${c.note}` : ""}`;
+      }),
     });
   }
   if (h === "stuck") {
     out.push({ id: "stuck", severity: "bad", title: "No activity for a long time", detail: `Nothing for ${Math.round(now - s.lastEventAt)} s${s.running ? ` while running ${s.running.text}` : ""}. It may be waiting on something that never finishes.` });
   }
   const ctx = contextShare(s.context);
-  if (ctx !== null && ctx > 0.75) {
-    out.push({ id: "context", severity: ctx > 0.9 ? "bad" : "warn", title: `Context ${Math.round(ctx * 100)}% full`, detail: `${s.context.used} of ${s.context.max} tokens. Near the limit the harness compacts the conversation and the agent forgets detail.` });
+  if (ctx !== null && ctx > 0.9) { // the meter already shows fill; only the edge is worth a sentence
+    out.push({ id: "context", severity: "bad", title: `Context ${Math.round(ctx * 100)}% full`, detail: `${s.context.used} of ${s.context.max} tokens. Near the limit the harness compacts the conversation and the agent forgets detail.` });
   }
   // Compactions are not a problem on their own: real long sessions compact about once per active hour.
   for (const q of s.quota ?? []) {

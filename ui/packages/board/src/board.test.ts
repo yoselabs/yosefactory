@@ -6,11 +6,12 @@ import { board, type LaneDef } from "./index";
 const lanes: LaneDef[] = [{ id: "ready", title: "Ready", color: "#888" }, { id: "run", title: "Running", color: "#00f" }];
 const cards: RunCard[] = [{ id: "T-1", title: "a", lane: "ready", cost: null }];
 
-test("renders unknown cost as $?, not $0", () => {
+test("cost shows only near or over budget, never as $0 or $?", () => {
   const el = document.createElement("div");
-  board(el, { lanes, cards });
-  expect(el.textContent).toContain("$?");
+  board(el, { lanes, cards: [...cards, { id: "T-2", title: "b", lane: "ready", cost: 1.7, budgetUsd: 2 }, { id: "T-3", title: "c", lane: "ready", cost: 0.2, budgetUsd: 2 }] });
+  expect(el.textContent).toContain("$1.70 / $2.00");
   expect(el.textContent).not.toContain("$0");
+  expect(el.textContent).not.toContain("$?");
 });
 test("arrow right moves the card and reports it", () => {
   const el = document.createElement("div");

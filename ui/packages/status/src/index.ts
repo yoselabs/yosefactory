@@ -112,7 +112,11 @@ export function status(root: HTMLElement, initial: RunStatus, opts: StatusOption
       el("span", undefined, `${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`),
       meter("Context", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`),
       el("span", undefined, `${usd(s.costUsd)} spent`),
-      el("span", undefined, `running ${fmtDuration(now - s.startedAt)}${s.activeSec !== undefined ? ` · working ${fmtDuration(s.activeSec)}` : ""}`),
+      (() => {
+        const t = el("span", undefined, s.activeSec !== undefined ? `active ${fmtDuration(s.activeSec)}` : `running ${fmtDuration(now - s.startedAt)}`);
+        t.title = `started ${fmtDuration(now - s.startedAt)} ago${s.activeSec !== undefined ? `; ${fmtDuration(s.activeSec)} of it the agent was working` : ""}`;
+        return t;
+      })(),
     );
     const more = el("button", "ys-more", details ? "less ▴" : "all numbers ▾");
     more.type = "button";

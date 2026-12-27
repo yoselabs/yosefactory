@@ -36,7 +36,7 @@ test("health, sentence and context are visible; the rest is behind the problems 
   expect(el.textContent).not.toContain("cache"); // numbers wait for 'all numbers'
   expect(el.querySelector(".ys-problems")).toBeNull();
   const warn = el.querySelector<HTMLButtonElement>(".ys-warn")!;
-  expect(warn.textContent).toBe("⚠ 3 problems"); // failed commands, context, quota
+  expect(warn.textContent).toBe("⚠ 2 problems"); // failed commands, quota (context at 90% is not past the edge)
   warn.click();
   expect(el.querySelector(".ys-problems")!.textContent).toContain("4 of 10 commands failed");
   expect(el.querySelector(".ys-problems")!.textContent).toContain("just check (exit 2) · arch skipped");

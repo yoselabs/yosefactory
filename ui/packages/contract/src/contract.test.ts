@@ -31,7 +31,7 @@ test("problems: plain sentences, worst first, only what deserves a look", () => 
   expect(problems(calm, 110, "working")).toEqual([]);
   const bad = { ...base, commands: { total: 10, failed: 4, failures: [{ text: "pytest", at: 1, exit: 1 }] }, quota: [{ label: "work", remaining: 5, total: 100 }], context: { used: 80, max: 100 } };
   const ps = problems(bad, 400, "stuck");
-  expect(ps.map((p) => p.id)).toEqual(["failed-commands", "stuck", "quota-work", "context"]);
+  expect(ps.map((p) => p.id)).toEqual(["failed-commands", "stuck", "quota-work"]);
   expect(ps[0].items).toEqual(["pytest (exit 1)"]);
 });
 test("ticket progress", () => {
@@ -65,4 +65,12 @@ test("real-session thresholds: a low steady failure rate is not a problem, a str
   expect(health(slow, 100 + 250)).toBe("working"); // under this command's own p95
   expect(health(slow, 100 + 500)).toBe("quiet");
   expect(health(slow, 100 + 700)).toBe("stuck"); // beyond twice its p95
+});
+
+test("the same command failing twice is flagged and grouped into one line", () => {
+  const rep = { ...base, commands: { total: 30, failed: 2, failures: [{ text: "just check", at: 1, exit: 2, note: "arch skipped" }, { text: "just check", at: 2, exit: 2, note: "arch skipped" }] } };
+  const ps = problems(rep, 110, "working");
+  expect(ps[0].items).toEqual(["just check ×2 (exit 2) · arch skipped"]);
+  expect(problems({ ...base, context: { used: 95, max: 100 } }, 110, "working").map((p) => p.id)).toEqual(["context"]);
+  expect(problems({ ...base, context: { used: 80, max: 100 } }, 110, "working")).toEqual([]);
 });

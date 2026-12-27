@@ -25,3 +25,5 @@ header{padding:10px 14px;border-bottom:1px solid var(--yose-line);font-weight:60
 .panel[hidden]{display:none}
 .panel{overflow:auto}
 .panel>.yt{flex:1 0 220px}
+.bar.demo{color:var(--yose-mut);font-size:11px}
+.box>.ys{border-bottom:1px solid var(--yose-line)}

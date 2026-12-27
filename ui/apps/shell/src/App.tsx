@@ -72,6 +72,8 @@ function TicketView({ card, tab, onTab }: { card: RunCard; tab: string; onTab: (
   }, []);
 
   return (
+    <>
+    <div ref={bar} />
     <Tabs.Root className="tabs inner" value={tab} onValueChange={(v) => onTab(String(v))}>
       <Tabs.List className="tablist">
         <Tabs.Tab className="tab" value="work">Work</Tabs.Tab>
@@ -79,16 +81,15 @@ function TicketView({ card, tab, onTab }: { card: RunCard; tab: string; onTab: (
       </Tabs.List>
       <Tabs.Panel className="panel" value="work" keepMounted><div ref={work} /></Tabs.Panel>
       <Tabs.Panel className="panel" value="exec" keepMounted>
-        <div ref={bar} />
         <div ref={tr} />
-        <div className="bar">
-          <button className="btn" onClick={() => { const p = !paused; t.current?.pause(p); setPaused(p); }}>{paused ? "resume" : "pause"}</button>
-          <button className="btn" onClick={() => t.current?.filter("no-res")}>hide output</button>
-          <button className="btn" onClick={() => t.current?.filter("all")}>show output</button>
+        <div className="bar demo">
+          <span>demo controls</span>
+          <button className="btn" onClick={() => { const p = !paused; t.current?.pause(p); setPaused(p); }}>{paused ? "resume feed" : "pause feed"}</button>
           <button className="btn" onClick={() => { silent.current = !silent.current; }}>simulate silence</button>
         </div>
       </Tabs.Panel>
     </Tabs.Root>
+    </>
   );
 }
 
@@ -121,7 +122,7 @@ function Cubes() {
         <div ref={kb} />
       </section>
       <section className="box">
-        <h2>{selected.id} · {selected.title}</h2>
+        <h2>{selected.id}</h2>
         <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} />
       </section>
     </div>
