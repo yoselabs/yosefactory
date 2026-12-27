@@ -7,6 +7,7 @@ slot, and a holder that dies frees it. A slot with leftovers is blocked, never c
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
@@ -88,6 +89,7 @@ class Pool:
 
     def __init__(self, repo: Path, ambient: Mapping[str, str], *, root: Path | None = None) -> None:
         self._repo_path = repo
+        self._ambient = ambient
         self._repo = git_porcelain.RealRepo(repo, ambient=ambient)
         self._root = root if root is not None else repo / SLOTS
         self._leases = Leases(repo / _LEASES)
@@ -165,6 +167,30 @@ class Pool:
     def _owner(self, name: str) -> Path:
         """Where the label of the run that last took a fresh lease of ``name`` is kept, beside the slot."""
         return self._root / f"{name}.owner"
+
+    def park(self, lease: Lease, label: str, why: str) -> str:
+        """Commit what an ended run left in its slot to the branch ``yose/parked/<label>`` and return that name; "" when clean.
+
+        A run that ended (done, failed or stuck) will not come back for its leftovers, and a slot with leftovers is blocked
+        for every later run. Nothing is thrown away: tracked edits and untracked files are all in the commit, on a branch
+        of their own, and the next lease starts detached at its base. Hooks do not run. When the commit cannot be made
+        the slot is left as it is, blocked, for a person to look at.
+        """
+        if not self._leftovers(lease.path):
+            return ""
+        branch = f"yose/parked/{label}"
+        git = ("git", "-c", "user.name=yose", "-c", "user.email=yose@localhost", "-c", "core.hooksPath=/dev/null")
+        steps = (
+            ("checkout", "-q", "-B", branch),
+            ("add", "-A"),
+            ("commit", "-q", "--no-verify", "-m", f"Parked: left by run {label} ({why})"),
+        )
+        try:
+            for args in steps:
+                subprocess.run((*git, *args), cwd=lease.path, check=True, capture_output=True, env=dict(self._ambient))
+        except (subprocess.CalledProcessError, OSError):
+            return ""
+        return branch
 
     def _leftovers(self, path: Path) -> tuple[str, ...]:
         dirty = self._repo.worktree(path).dirty()

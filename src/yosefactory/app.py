@@ -85,6 +85,7 @@ class Verbs:
             "state": result.state,
             "ran": [list(r) for r in result.ran],
             "failed_node": result.failed_node,
+            "parked": result.parked,
             "outputs": dict(result.outputs),
         }
 

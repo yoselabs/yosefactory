@@ -346,7 +346,6 @@ def test_a_run_bootstraps_its_slot(tmp_path: Path) -> None:
 # --- 7. a failed run halts a one-slot factory, and its run id can never run again ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_failed_run_does_not_leave_the_factory_without_a_slot(repo: Path, tmp_path: Path) -> None:
     """After a run fails with its edits in the slot, the next run still gets a slot (the failed work is set aside, not left in the way)."""
     pool = Pool(repo, ENV)
@@ -370,8 +369,11 @@ async def test_a_failed_run_does_not_leave_the_factory_without_a_slot(repo: Path
         journal=journal,
         guard=_nothing,
         executors={"shell": lambda _n, _c: Outcome(ok=True, output="ok")},
-    )  # today: NoFreeSlotError, for every later run, until a person cleans slot-1
+    )  # before: NoFreeSlotError, for every later run, until a person cleaned slot-1
     assert second.state == "done"
+    assert first.parked == "yose/parked/run-1"
+    assert _git(repo, "show", "yose/parked/run-1:half.txt") == "half"  # nothing the failed run left is lost
+    assert second.parked == ""
 
 
 @pytest.mark.xfail(strict=True, reason="open finding, see the assessment")

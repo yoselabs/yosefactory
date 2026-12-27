@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from any_pipeline import Entry, Journal, fingerprint
@@ -68,6 +68,7 @@ class RunResult:
     ran: tuple[tuple[str, int, bool], ...]  # (node id, attempt, ok), in order, journal hits excluded
     outputs: Mapping[str, str] = field(default_factory=dict)
     failed_node: str = ""
+    parked: str = ""  # the branch that holds what the run left uncommitted in its slot; empty when it left nothing
 
 
 async def run_plan(
@@ -98,9 +99,11 @@ async def run_plan(
             raise UnsupportedError(message)
     with await _lease(pool, base, run_id, journal, guard) as lease:
         await _same_start(journal, guard, run_id, plan.digest, task)
-        return await _loop(
+        result = await _loop(
             plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd
         )
+        # The run has ended and will not come back for what it left: park it on a branch, so the slot is free for the next run.
+        return replace(result, parked=pool.park(lease, run_id, result.state))
 
 
 class RunChangedError(Exception):
