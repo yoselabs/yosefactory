@@ -1,4 +1,7 @@
-import type { CapacityLane, CostRow, FloorSlot, HoldQuestion, RunCard, RunNeed, RunStatus, Ticket } from "@yose/contract";
+import type { Stage } from "@yose/stages";
+import type { LandingState } from "@yose/landing";
+import type { Trial } from "@yose/compare";
+import type { QuotaWait, CapacityLane, CostRow, FloorSlot, HoldQuestion, RunCard, RunNeed, RunStatus, Ticket } from "@yose/contract";
 
 /** One read model from the local server (`GET /api/state`; yosefactory PR 51). Key names and shapes are the contract's. */
 export interface Snapshot {
@@ -11,6 +14,11 @@ export interface Snapshot {
   costs: CostRow[];
   tickets: Record<string, Ticket>;
   statuses: Record<string, RunStatus>;
+  /** Newer server keys; absent on older servers. */
+  stages?: Record<string, Stage[]>;
+  waitingRuns?: (QuotaWait & { run: string })[];
+  landing?: LandingState;
+  cases?: { caseId: string; title: string; trials: Trial[] }[];
 }
 
 /** Ask the server we were served from for its state. Returns null when there is none (the hosted preview): the shell then shows sample data. */
@@ -20,7 +28,7 @@ export async function fetchSnapshot(): Promise<Snapshot | null> {
     if (!r.ok) return null;
     const j = (await r.json()) as Partial<Snapshot>;
     if (!Array.isArray(j.cards)) return null;
-    return { cards: j.cards, slots: j.slots ?? [], queue: j.queue ?? [], lanes: j.lanes ?? [], questions: j.questions ?? [], needRuns: j.needRuns ?? [], costs: j.costs ?? [], tickets: j.tickets ?? {}, statuses: j.statuses ?? {} };
+    return { cards: j.cards, slots: j.slots ?? [], queue: j.queue ?? [], lanes: j.lanes ?? [], questions: j.questions ?? [], needRuns: j.needRuns ?? [], costs: j.costs ?? [], tickets: j.tickets ?? {}, statuses: j.statuses ?? {}, stages: j.stages, waitingRuns: j.waitingRuns, landing: j.landing, cases: j.cases };
   } catch {
     return null;
   }
