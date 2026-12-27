@@ -324,12 +324,9 @@ def test_a_command_that_is_not_installed_is_a_failed_node(tmp_path: Path) -> Non
     assert "no-such-tool-yose" in outcome.output
 
 
-@pytest.mark.parametrize("where", ["run", "task"])
 @pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-def test_a_placeholder_inside_a_bash_script_cannot_run_commands(tmp_path: Path, where: str) -> None:
-    """{run} and {task} are pasted into `bash -c` text (workflows/first-ogy-run.yaml does it): their content runs as shell."""
-    evil = "x; touch pwned"
-    ctx = _ctx(tmp_path, task=evil) if where == "task" else _ctx(tmp_path, run=evil)
+def test_a_task_placeholder_inside_a_bash_script_cannot_run_commands(tmp_path: Path) -> None:
+    """{task} is pasted into `bash -c` text when a workflow writes it there: the task's content runs as shell."""
     with contextlib.suppress(ValueError):  # refusing the value is as good as passing it as data
-        shell(_node(["bash", "-c", "git check-ref-format --branch yose/{" + where + "} || true"]), ctx)
+        shell(_node(["bash", "-c", "echo {task} || true"]), _ctx(tmp_path, task="x; touch pwned"))
     assert not (tmp_path / "pwned").exists()

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -27,6 +28,7 @@ __all__ = ["Context", "Executor", "Outcome", "RunChangedError", "RunResult", "Un
 
 _CAPPED = 4000
 _HEAD = 500
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SLOT_NODE = "__slot__"
 START_NODE = "__start__"
 
@@ -84,6 +86,9 @@ async def run_plan(
 
     ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap.
     """
+    if not _RUN_ID.fullmatch(run_id):
+        message = f"run id {run_id!r}: use letters, digits, '.', '_' and '-' (it names a branch and is put into commands)"
+        raise ValueError(message)
     for step in plan.steps:
         if step.node.when or step.node.foreach:
             message = f"node {step.node.id}: when/foreach are not run yet"

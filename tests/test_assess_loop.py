@@ -266,3 +266,11 @@ async def test_the_event_loop_keeps_turning_while_a_node_runs(tmp_path: Path) ->
         result = await _run(HEAD + PLAN, _pool(tmp_path), slow)
         task.cancel()
     assert int(result.outputs["plan"]) >= 5  # about 30 ticks fit in the node's 0.3 s
+
+
+async def test_a_run_id_that_is_not_a_plain_name_is_refused_before_anything_runs(tmp_path: Path) -> None:
+    """{run} is put into `bash -c` text and names a branch (workflows/first-ogy-run.yaml): only a plain name is accepted."""
+    script = Script()
+    with pytest.raises(ValueError, match="run id"):
+        await _run(DEFAULT, _pool(tmp_path), script, run_id="x; touch pwned")
+    assert script.ids() == []
