@@ -273,7 +273,7 @@ export interface RunStatus {
   budgetUsd?: number;
   costUsd: number | null; // this run
   sessionCostUsd?: number | null; // everything in the session so far
-  compactions: number;
+  compactions: number | null; // null: not reported
   context: { used: number | null; max: number | null };
   quota?: Quota[];
 }
@@ -311,3 +311,5 @@ export function health(s: RunStatus, now: number, opts: { quietAfter?: number; s
   if (silent >= Math.max((opts.quietAfter ?? 30) * patience, typical)) return "quiet";
   return "working";
 }
+
+export * from "./follow";

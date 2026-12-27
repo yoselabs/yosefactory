@@ -120,7 +120,7 @@ export function status(root: HTMLElement, initial: RunStatus, opts: StatusOption
     meta.append(
       chip("🤖", `${s.model} · ${s.harness}`, `${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`),
       meter("🧠", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`),
-      chip("🗜", String(s.compactions), `compacted ${s.compactions} time${s.compactions === 1 ? "" : "s"}`),
+      chip("🗜", s.compactions === null ? "?" : String(s.compactions), s.compactions === null ? "compactions: not reported" : `compacted ${s.compactions} time${s.compactions === 1 ? "" : "s"}`),
       chip("♻", pct(cacheRatio(t0)), `cached input: read ${t0.cacheRead ?? "?"}, written ${t0.cacheCreate ?? "?"}, fresh ${t0.input ?? "?"}`),
       chip("💲", usd(s.costUsd).slice(1), `this run ${usd(s.costUsd)}${s.sessionCostUsd !== undefined ? `, whole session ${usd(s.sessionCostUsd)}` : ""}`),
       chip("⏱", fmtDuration(act), `started ${fmtDuration(now - s.startedAt)} ago${s.activeSec !== undefined ? `; ${fmtDuration(s.activeSec)} of it the agent was working` : ""}`),
@@ -143,7 +143,7 @@ export function status(root: HTMLElement, initial: RunStatus, opts: StatusOption
         ["Tokens", `${fmtCount(t.input)} in, ${fmtCount(t.output)} out`, `input ${t.input ?? "?"}, output ${t.output ?? "?"}`],
         ["Cached", `${pct(cacheRatio(t))} of input`, `cache read ${t.cacheRead ?? "?"}, cache write ${t.cacheCreate ?? "?"}`],
         ["Commands", `${s.commands.total} run, ${s.commands.failed} failed`],
-        ["Compactions", String(s.compactions)],
+        ["Compactions", s.compactions === null ? "?" : String(s.compactions)],
         ["Cost", `${usd(s.costUsd)} this run${s.sessionCostUsd !== undefined ? `, ${usd(s.sessionCostUsd)} whole session` : ""}`],
       ];
       for (const q of s.quota ?? []) {

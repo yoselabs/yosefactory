@@ -36,3 +36,11 @@ The runner writes its journal to `.yose/journal.sqlite` (columns run, stage, ver
     python ui/tools/export_journal.py .yose/journal.sqlite [run-id] > journal.json
 
 Only what the journal holds is shown: stages with their attempt number counted in order, ok/failed and output. Command-level lines, timings and cost are not journaled, so they stay empty until the runner records them.
+
+## Following a run live
+
+    pnpm --dir ui follow <repo | events-file> [run-id] [--quiet 60] [--stuck 180]
+
+Opens the UI on `.yose/events/<run>.jsonl` (written by the runner, yosefactory PR 44) and follows it as it grows: commands with time and result, tokens, cost, model. Anything the file does not report (context window, compactions) shows as `?`, never 0. Silence turns the run quiet after `--quiet` seconds and "maybe stuck" after `--stuck`; a command in flight gets more patience.
+
+`ui/tools/fake_run.py` writes a fake run with a silent stretch, and `node ui/tools/check_follow.cjs` (needs Playwright) follows it in a browser and prints the states seen: working, quiet, stuck, working.

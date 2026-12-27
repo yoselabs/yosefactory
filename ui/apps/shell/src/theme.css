@@ -30,3 +30,5 @@ header{display:flex;justify-content:space-between;align-items:center;padding:10p
 .need{color:var(--yose-warn)}
 .split[data-wide=true]{grid-template-columns:1fr}.split[data-wide=true] .board-box{display:none}
 .box>h2{display:flex;align-items:center}
+.mut{color:var(--yose-mut);font-weight:400;margin-left:10px}
+.follow{display:flex;flex-direction:column;height:calc(100vh - 80px)}.follow>.yt{flex:1}
