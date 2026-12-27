@@ -49,14 +49,8 @@ class AlreadyRunningError(Exception):
 
 
 def request_stop(repo: Path, mode: str = "now") -> None:
-    """Ask the repo's loop to stop: ``now`` stops its runs (they resume at the next start), ``drain`` lets them finish first.
-
-    An empty ``mode`` takes the request back, which lets a paused service loop go on.
-    """
+    """Ask the repo's loop to stop: ``now`` stops its runs (they resume at the next start), ``drain`` lets them finish first."""
     path = repo / ".yose" / "loop" / "stop"
-    if not mode:
-        path.unlink(missing_ok=True)
-        return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(mode, encoding="utf-8")
 
@@ -90,18 +84,13 @@ class Loop:
 
     # --- the loop ---
 
-    def run(self, *, once: bool = False, service: bool = False, sleep: Callable[[float], None] = time.sleep) -> str:
-        """Tick until stopped. ``once`` also ends it when nothing is held and nothing is ready. Returns stopped | drained | idle.
-
-        ``service`` is for a loop that launchd keeps alive: a stop request pauses it instead of ending it (launchd would start an
-        ended one again at once), and it goes on when the request is taken back. A signal ends it either way.
-        """
+    def run(self, *, once: bool = False, sleep: Callable[[float], None] = time.sleep) -> str:
+        """Tick until stopped. ``once`` also ends it when nothing is held and nothing is ready. Returns stopped | drained | idle."""
         held = Leases(self._repo / ".yose" / "leases").try_claim("loop", label=self._config.holder)
         if held is None:
             raise AlreadyRunningError(str(self._repo))
         with held:
-            if not service:
-                self._stop_file.unlink(missing_ok=True)  # a stop asked of an earlier loop is not for this one
+            self._stop_file.unlink(missing_ok=True)  # a stop asked of an earlier loop is not for this one
             if once:
                 self._poll_s = min(self._poll_s, self._config.tick_s)
             main = threading.current_thread() is threading.main_thread()
@@ -111,14 +100,12 @@ class Loop:
                     mode = self.mode()
                     if mode == "now":
                         self.halt()
-                        if self._signal or not service:
-                            return "stopped"
-                    else:
-                        idle = self.tick(drain=mode == "drain")
-                        if mode == "drain" and not service and not any(w.state == "running" for w in self._store.active()):
-                            return "drained"
-                        if once and idle:
-                            return "idle"
+                        return "stopped"
+                    idle = self.tick(drain=mode == "drain")
+                    if mode == "drain" and not any(w.state == "running" for w in self._store.active()):
+                        return "drained"
+                    if once and idle:
+                        return "idle"
                     self._publish()
                     sleep(self._config.tick_s)
             finally:
