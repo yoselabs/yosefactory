@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import threading
 import time
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from yosefactory.serve.model import ReadModel
 
 __all__ = ["KINDS", "Inbox", "Intent", "IntentError", "append_line"]
+
+_SUBMIT = threading.Lock()  # one check-then-append at a time in this process: two clicks at once are one intent
 
 KINDS = ("answer", "approve", "stop", "retry")
 _VALUE_MAX = 4000
@@ -71,17 +74,21 @@ class Inbox:
         run, kind, question, value = text(body, "run"), text(body, "kind"), text(body, "question"), text(body, "value")
         if kind not in KINDS:
             raise IntentError(400, f"kind must be one of {', '.join(KINDS)}")
-        if not RUN_ID.fullmatch(run) or not model.has(run):
-            raise IntentError(404, "no such run")
         if len(value) > _VALUE_MAX:
             raise IntentError(413, "value is too long")
-        self._check(model, run, kind, question, value)
-        for row in model.pending():
-            if (row.get("run"), row.get("kind"), row.get("question")) == (run, kind, question):
-                return _intent(row), False
-        intent = Intent(secrets.token_hex(8), time.time(), run, kind, question, value if kind == "answer" else "")
-        append_line(self.path, dict(asdict(intent)))
-        return intent, True
+        with _SUBMIT:
+            model.refresh()  # judge the ask against the files as they are now, not as of the last tick
+            if not RUN_ID.fullmatch(run) or not model.has(run):
+                raise IntentError(404, "no such run")
+            self._check(model, run, kind, question, value)
+            for row in model.pending():
+                if (row.get("run"), row.get("kind"), row.get("question")) == (run, kind, question):
+                    if kind == "answer" and row.get("value") != value:
+                        raise IntentError(409, "another answer to that question is waiting for the runner")
+                    return _intent(row), False
+            intent = Intent(secrets.token_hex(8), time.time(), run, kind, question, value if kind == "answer" else "")
+            append_line(self.path, dict(asdict(intent)))
+            return intent, True
 
     @staticmethod
     def _check(model: ReadModel, run: str, kind: str, question: str, value: str) -> None:
@@ -107,12 +114,12 @@ class Inbox:
         _, rows = read_from(self.path, 0)
         return [_intent(row) for row in rows if row.get("run") == run and text(row, "id") not in done]
 
-    def confirm(self, intent: Intent, *, applied: bool = True, note: str = "") -> None:
+    def confirm(self, intent: Intent, *, applied: bool = True, note: str = "", at: float | None = None) -> None:
         """The runner's word on an intent, written to the run's event file: from here the read model shows it as fact."""
         append_line(
             self._events / f"{intent.run}.jsonl",
             {
-                "at": time.time(),
+                "at": time.time() if at is None else at,
                 "type": "intent",
                 "id": intent.id,
                 "kind": intent.kind,

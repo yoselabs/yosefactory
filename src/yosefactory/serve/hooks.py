@@ -46,12 +46,15 @@ class RunRecord:
         self._write("run", state="start", task=task, workflow=workflow, base=base, budget_usd=budget_usd)
         for intent in self.inbox.pending(self.run):
             if intent.kind == "retry":
-                self.inbox.confirm(intent, note="run started again")
+                self.inbox.confirm(intent, note="run started again", at=self._clock())
             elif intent.kind == "stop":
-                self.inbox.confirm(intent, applied=False, note="the run had already ended")
+                self.inbox.confirm(intent, applied=False, note="the run had already ended", at=self._clock())
 
     def end(self, result: str, failed_node: str = "") -> None:
         self._write("run", state="end", result=result, failed_node=failed_node)
+        for intent in self.inbox.pending(self.run):
+            if intent.kind == "stop":  # it arrived during the last node: say so, so it does not wait forever
+                self.inbox.confirm(intent, applied=False, note="the run ended first", at=self._clock())
 
     def ask(self, question: str, prompt: str, options: Sequence[str] = (), *, kind: str = "question") -> None:
         self._write("question", id=question, text=prompt, options=list(options), kind=kind)
@@ -60,7 +63,7 @@ class RunRecord:
         """The owner's answer to ``question`` (``approve`` for an approval), confirmed as it is taken; ``None`` while there is none."""
         for intent in self.inbox.pending(self.run):
             if intent.kind in ("answer", "approve") and intent.question == question:
-                self.inbox.confirm(intent)
+                self.inbox.confirm(intent, at=self._clock())
                 return intent.value or intent.kind
         return None
 
@@ -68,7 +71,7 @@ class RunRecord:
         """True once, when the owner asked to stop: the intent is confirmed here, and the caller must then stop."""
         asked = [i for i in self.inbox.pending(self.run) if i.kind == "stop"]
         for intent in asked:
-            self.inbox.confirm(intent, note="stopped before the next node")
+            self.inbox.confirm(intent, note="stopped before the next node", at=self._clock())
         return bool(asked)
 
 

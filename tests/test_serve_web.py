@@ -27,7 +27,7 @@ def server(tmp_path: Path) -> Iterator[Server]:
     (tmp_path / "secret.txt").write_text("no", encoding="utf-8")
     model = ReadModel(tmp_path, slots=lease_slots(tmp_path, ("slot-1", "slot-2")))
     launched: list[str] = []
-    config = Config(model, Inbox(tmp_path), ui=ui, port=0, interval=0.05, launch=lambda intent: launched.append(intent.run))
+    config = Config(model, Inbox(tmp_path), ui=ui, port=0, interval=0.05, launch=lambda intent: launched.append(intent.run) is None)
     srv = serve(config)
     srv.launched = launched  # type: ignore[attr-defined]
     thread = threading.Thread(target=srv.serve_forever, daemon=True)

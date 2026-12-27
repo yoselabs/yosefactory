@@ -62,7 +62,7 @@ def test_a_stop_that_arrives_after_the_run_ended_is_rejected_by_the_next_start(t
     fake = FakeRun(tmp_path, "r")
     fake.start("t", "slot-1")
     Inbox(tmp_path).submit({"run": "r", "kind": "stop"}, _model(tmp_path))
-    fake.finish("failed")
+    fake.release()  # the runner died before it saw the stop
     fake.record.start(task="t", workflow="w.yaml", base="origin/main", budget_usd=1.0)
     intent = _model(tmp_path).snapshot()["intents"][0]  # type: ignore[index]
     assert (intent["state"], intent["note"]) == ("rejected", "the run had already ended")
@@ -115,25 +115,10 @@ def test_a_retry_starts_the_run_again_with_what_its_record_says(tmp_path: Path, 
 
     monkeypatch.setattr(subprocess, "Popen", popen)
     launch = relaunch(tmp_path, _model(tmp_path))
-    launch(Intent("i", 0.0, "r", "retry"))
-    launch(Intent("j", 0.0, "unknown", "retry"))
-    assert [a[3:] for a in started] == [
-        [
-            "run",
-            "--workflow",
-            "workflows/fake.yaml",
-            "--repo",
-            str(tmp_path),
-            "--task",
-            "the task",
-            "--run-id",
-            "r",
-            "--base",
-            "origin/main",
-            "--budget-usd",
-            "1.5",
-        ]
-    ]
+    assert launch(Intent("i", 0.0, "r", "retry")) is True
+    assert launch(Intent("j", 0.0, "unknown", "retry")) is False
+    expected = ["run", "--workflow=workflows/fake.yaml", f"--repo={tmp_path}", "--task=the task", "--run-id=r"]
+    assert [a[3:] for a in started] == [[*expected, "--base=origin/main", "--budget-usd=1.5"]]
 
 
 def test_the_command_line_serves_until_interrupted(
@@ -145,3 +130,12 @@ def test_the_command_line_serves_until_interrupted(
     monkeypatch.setattr("yosefactory.serve.web.Server.serve_forever", interrupted)
     assert cli.main([str(tmp_path), "--port", "0", "--allow-launch"]) == 0
     assert "http://127.0.0.1:" in capsys.readouterr().err
+
+
+def test_a_stop_that_arrives_during_the_last_node_is_rejected_when_the_run_ends(tmp_path: Path) -> None:
+    fake = FakeRun(tmp_path, "r")
+    fake.start("t", "slot-1")
+    Inbox(tmp_path).submit({"run": "r", "kind": "stop"}, _model(tmp_path))
+    fake.finish("done")
+    intent = _model(tmp_path).snapshot()["intents"][0]  # type: ignore[index]
+    assert (intent["state"], intent["note"]) == ("rejected", "the run ended first")

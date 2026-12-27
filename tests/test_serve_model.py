@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from yosefactory.serve.fake import FakeRun, lease_slots
 from yosefactory.serve.hooks import RunRecord
-from yosefactory.serve.intents import Inbox
+from yosefactory.serve.intents import Inbox, IntentError
 from yosefactory.serve.model import ReadModel, Thresholds
 
 if TYPE_CHECKING:
@@ -203,3 +205,63 @@ def test_nothing_written_yet_is_an_empty_board(tmp_path: Path) -> None:
     snap = model.snapshot(T0)
     assert (snap["cards"], snap["slots"], snap["lanes"], snap["intents"]) == ([], [], [], [])
     assert not (tmp_path / ".yose").exists()  # reading creates nothing
+
+
+def test_a_run_resumed_in_a_slot_another_run_used_since_is_the_one_shown_running(tmp_path: Path) -> None:
+    clock = Clock()
+    a, b = FakeRun(tmp_path, "a", clock=clock), FakeRun(tmp_path, "b", clock=clock)
+    a.start("first", "slot-1")
+    a.release()  # a dies
+    b.start("second", "slot-1")
+    b.finish()
+    a.record.start(task="first", workflow="w.yaml", base="origin/main", budget_usd=None)  # resumed: no new slot entry
+    held = lease_slots(tmp_path, ("slot-1",))
+    model = ReadModel(tmp_path, slots=lambda: [row.__class__("slot-1", "leased") for row in held()])
+    model.refresh()
+    snap = model.snapshot(clock.now)
+    assert (snap["runs"]["a"]["state"], snap["runs"]["b"]["state"]) == ("running", "done")  # type: ignore[index]
+    assert snap["slots"][0]["ticket"]["id"] == "a"  # type: ignore[index]
+    assert model.live("a")
+
+
+def test_a_question_asked_again_is_open_again(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    model, inbox = _model(tmp_path), Inbox(tmp_path)
+    for _ in range(2):
+        run.record.ask("q", "Again?", ["yes", "no"])
+        model.refresh()
+        assert model.open_questions("r") == {"q": ["yes", "no"]}
+        inbox.submit({"run": "r", "kind": "answer", "question": "q", "value": "yes"}, model)
+        assert run.record.answer("q") == "yes"
+        model.refresh()
+        assert model.open_questions("r") == {}
+
+
+def test_a_line_with_a_value_of_the_wrong_kind_is_skipped_and_the_rest_still_counts(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    events = tmp_path / ".yose" / "events" / "r.jsonl"
+    with events.open("a", encoding="utf-8") as stream:
+        stream.write('{"at": 5, "type": "node", "state": "start", "node": "n", "attempt": 1e999}\n')
+        stream.write('{"at": NaN, "type": "end", "cost_usd": NaN}\n')
+    run.finish("done")
+    model = _model(tmp_path)
+    model.refresh()
+    snap = model.snapshot(clock.now)
+    assert snap["runs"]["r"]["state"] == "done"  # type: ignore[index]
+    assert snap["costs"][0]["spent"] is None  # type: ignore[index]
+    json.dumps(snap, allow_nan=False)
+
+
+def test_a_different_answer_while_one_waits_is_refused_not_dropped(tmp_path: Path) -> None:
+    run = FakeRun(tmp_path, "r")
+    run.start("t", "slot-1")
+    run.record.ask("q", "Which?", ["a", "b"])
+    model, inbox = _model(tmp_path), Inbox(tmp_path)
+    inbox.submit({"run": "r", "kind": "answer", "question": "q", "value": "a"}, model)
+    with pytest.raises(IntentError) as refused:
+        inbox.submit({"run": "r", "kind": "answer", "question": "q", "value": "b"}, model)
+    assert refused.value.status == 409

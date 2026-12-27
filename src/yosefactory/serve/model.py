@@ -139,13 +139,17 @@ class ReadModel:
     # ---- the snapshot ----
 
     def _holders(self) -> dict[str, str]:
-        """Leased slot -> the run that holds it: the newest slot entry in the journal for a slot that is leased now."""
-        newest: dict[str, RunFold] = {}
+        """Leased slot -> the run that holds it: of the runs without a verdict that name the slot, the one that started last.
+
+        A resumed run writes no new slot entry, so its newest ``run start`` counts as much as the entry itself.
+        """
+        newest: dict[str, tuple[float, str]] = {}
         for fold in self._runs.values():
-            if fold.slot and (fold.slot not in newest or (fold.slot_at or 0) > (newest[fold.slot].slot_at or 0)):
-                newest[fold.slot] = fold
+            since = max(fold.slot_at or 0.0, fold.run_started_at or 0.0)
+            if fold.slot and not fold.result and since >= newest.get(fold.slot, (0.0, ""))[0]:
+                newest[fold.slot] = (since, fold.run)
         leased = {s.name for s in self._slot_rows if s.state == "leased"}
-        return {slot: fold.run for slot, fold in newest.items() if slot in leased}
+        return {slot: run for slot, (_, run) in newest.items() if slot in leased}
 
     def _state(self, fold: RunFold, holders: dict[str, str]) -> str:
         """The contract's ``RunState``, plus ``ready`` for a run that has not started a node or leased a slot."""
@@ -157,8 +161,18 @@ class ReadModel:
             return "ready"
         return "failed"  # no verdict and nobody holds its slot: the runner is gone; running it again resumes it
 
+    def _answers(self, fold: RunFold) -> dict[str, Row]:
+        """Question id -> the intent the runner applied for it, if it was applied after the question was (last) asked."""
+        out: dict[str, Row] = {}
+        for intent in self._intents:
+            state, _, at = fold.acks.get(text(intent, "id"), ("", "", 0.0))
+            question = fold.questions.get(text(intent, "question"))
+            if state == "applied" and question is not None and at >= question.since:
+                out[question.id] = intent
+        return out
+
     def _open(self, fold: RunFold) -> list[str]:
-        answered = {text(i, "question") for i in self._intents if fold.acks.get(text(i, "id"), ("", ""))[0] == "applied"}
+        answered = self._answers(fold)
         return [q for q in fold.questions if q not in answered]
 
     def _health(self, fold: RunFold, state: str, now: float) -> str:
@@ -256,7 +270,7 @@ class ReadModel:
         return need
 
     def _questions(self, fold: RunFold) -> list[Row]:
-        applied = {text(i, "question"): i for i in self._intents if fold.acks.get(text(i, "id"), ("", ""))[0] == "applied"}
+        applied = self._answers(fold)
         out: list[Row] = []
         for q in fold.questions.values():
             row: Row = {"id": q.id, "run": fold.run, "prompt": q.prompt, "options": list(q.options), "kind": q.kind, "since": q.since}
@@ -336,7 +350,7 @@ class ReadModel:
         out: list[Row] = []
         for intent in self._intents:
             fold = self._runs.get(text(intent, "run"))
-            state, note = fold.acks.get(text(intent, "id"), ("pending", "")) if fold else ("pending", "")
+            state, note, _ = fold.acks.get(text(intent, "id"), ("pending", "", 0.0)) if fold else ("pending", "", 0.0)
             out.append({**intent, "state": state, "note": note})
         return out
 

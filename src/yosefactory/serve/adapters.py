@@ -53,24 +53,26 @@ def file_tracker(repo: Path) -> Callable[[str], Row | None]:
     return ticket
 
 
-def relaunch(repo: Path, model: ReadModel) -> Callable[[Intent], None]:
+def relaunch(repo: Path, model: ReadModel) -> Callable[[Intent], bool]:
     """Start ``yose run`` again for a retry, with what the run's own record says it was started with.
 
-    The new process is the runner: it confirms the intent when it starts. A run with no record cannot be started from here.
+    The new process is the runner: it confirms the intent when it starts. A run with no record cannot be started from here:
+    the answer is then ``False``. Values go as ``--name=value`` so a task that begins with ``--`` stays a value.
     """
 
-    def launch(intent: Intent) -> None:
+    def launch(intent: Intent) -> bool:
         fold = model.run(intent.run)
         if fold is None or not fold.workflow or not fold.task:
-            return
-        argv = [sys.executable, "-m", "yosefactory", "run", "--workflow", fold.workflow, "--repo", str(repo)]
-        argv += ["--task", fold.task, "--run-id", fold.run]
+            return False
+        argv = [sys.executable, "-m", "yosefactory", "run", f"--workflow={fold.workflow}", f"--repo={repo}"]
+        argv += [f"--task={fold.task}", f"--run-id={fold.run}"]
         if fold.base:
-            argv += ["--base", fold.base]
+            argv.append(f"--base={fold.base}")
         if fold.budget_usd is not None:
-            argv += ["--budget-usd", str(fold.budget_usd)]
+            argv.append(f"--budget-usd={fold.budget_usd}")
         log = repo / ".yose" / "events" / f"{fold.run}.relaunch.log"
         with log.open("ab") as out:
             subprocess.Popen(argv, cwd=repo, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+        return True
 
     return launch

@@ -32,7 +32,7 @@ line in the run's event file; only then does the read model show the question an
 
 - **stop**: checked before every node (`hooks.stoppable` wraps the executors). The node in flight finishes; the journal keeps
   it; the slot is released; the run can be resumed with the same id. It does not interrupt a running agent.
-- **retry**: confirmed by the next `yose run` of that run id. With `--allow-launch` the server starts that command with what the
+- **retry**: confirmed by the next `yose run` of that run id; asked again after 30 seconds it is launched again. With `--allow-launch` the server starts that command with what the
   run's record says it was started with; without it the retry waits for a person.
 - **answer / approve**: `RunRecord.ask()` writes the question, `RunRecord.answer()` returns the owner's answer once there is
   one. Nothing in the runner asks a question yet: landing (PR 46) is the first place that should.
@@ -73,3 +73,7 @@ Other programs of the same user are not defended against: they can already write
 - A run's harness and license in the status line come from the usage ledger only (license); harness shows `?`.
 - The journal is read straight from sqlite-journal's table; a `runs()` on the shelf package would remove that coupling.
 - `fold.py` repeats the arithmetic of `RunFollow` in the UI contract; a shared fixture test would keep the two honest.
+- An event file that is deleted, or a journal that is replaced, stays in a running server's model until it restarts.
+- The slot pool's status is asked every two seconds (it runs git in each slot), so a slot leased a moment ago can read free
+  for that long.
+- Two `yose run` processes for one run id are the fence's business, not this module's: the loser still writes its own verdict line.

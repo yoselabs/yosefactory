@@ -27,6 +27,7 @@ import json
 import mimetypes
 import secrets
 import threading
+import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, ClassVar, override
@@ -46,6 +47,7 @@ __all__ = ["Config", "Hub", "Server", "serve"]
 
 _BODY_MAX = 16 * 1024
 _HEARTBEAT_S = 15.0
+_RELAUNCH_AFTER_S = 30.0
 
 
 @dataclass(slots=True)
@@ -58,7 +60,7 @@ class Config:
     port: int = 8765
     interval: float = 0.5
     token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
-    launch: Callable[[Intent], None] | None = None
+    launch: Callable[[Intent], bool] | None = None
 
 
 class Hub:
@@ -259,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _intent(self, config: Config) -> None:
         length = self.headers.get("Content-Length", "")
-        if not length.isdigit() or int(length) > _BODY_MAX:
+        if not (length.isascii() and length.isdigit()) or int(length) > _BODY_MAX:
             self._refuse(413, "body too large or of unknown length")
             return
         try:
@@ -269,23 +271,23 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._refuse(400, "the body must be a JSON object")
             return
-        config.model.refresh()  # judge the ask against the files as they are now, not as of the last tick
         try:
             intent, new = config.inbox.submit(body, config.model)
         except IntentError as refused:
             self._refuse(refused.status, str(refused))
             return
+        # a retry asked again after a while is launched again: the first launch may have died before it could say so
+        due = new or time.time() - intent.at > _RELAUNCH_AFTER_S
         launched = False
-        if new and intent.kind == "retry" and config.launch is not None:
-            config.launch(intent)
-            launched = True
+        if intent.kind == "retry" and config.launch is not None and due:
+            launched = config.launch(intent)
         self.server.hub.refresh()
         self._json(202, {"id": intent.id, "state": "pending", "new": new, "launched": launched})
 
 
 def _offset(query: dict[str, list[str]]) -> int:
     raw = query.get("offset", ["0"])[0]
-    return int(raw) if raw.isdigit() else 0
+    return int(raw) if raw.isascii() and raw.isdigit() else 0
 
 
 def serve(config: Config) -> Server:

@@ -50,6 +50,7 @@ class RunFold:
     result: str = ""  # done | failed | stuck | stopped, "" while the runner has not said
     failed_node: str = ""
     ended_at: float | None = None
+    run_started_at: float | None = None  # the newest `run start`: a resume counts
     # the journal
     slot: str = ""
     slot_at: float | None = None
@@ -72,7 +73,7 @@ class RunFold:
     context: dict[str, float | None] = field(default_factory=lambda: _unknown("used", "max"))
     compactions: float | None = None
     questions: dict[str, Question] = field(default_factory=dict)
-    acks: dict[str, tuple[str, str]] = field(default_factory=dict)  # intent id -> (applied | rejected, note)
+    acks: dict[str, tuple[str, str, float]] = field(default_factory=dict)  # intent id -> (applied | rejected, note, at)
     _counted: set[str] = field(default_factory=set)
 
     def journal(self, row: JournalRow) -> None:
@@ -89,7 +90,10 @@ class RunFold:
             self._seen(at)
         handler = _HANDLERS.get(text(line, "type"))
         if handler is not None:
-            handler(self, line, at or 0.0)
+            try:
+                handler(self, line, at or 0.0)
+            except (ValueError, TypeError, OverflowError):
+                return  # one line with a value of the wrong kind is skipped; the lines after it still count
 
     def _seen(self, at: float) -> None:
         self.started_at = at if self.started_at is None else min(self.started_at, at)
@@ -101,6 +105,7 @@ class RunFold:
             self.base = text(line, "base") or self.base
             self.budget_usd = num(line, "budget_usd")
             self.result, self.failed_node, self.ended_at = "", "", None  # a resumed run is running again
+            self.run_started_at = at
         else:
             self.result, self.failed_node, self.ended_at = text(line, "result") or "failed", text(line, "failed_node"), at
             self.node, self.running = "", None
@@ -167,9 +172,9 @@ class RunFold:
             at,
         )
 
-    def _intent(self, line: Row, _at: float) -> None:
+    def _intent(self, line: Row, at: float) -> None:
         if (iid := text(line, "id")) and (state := text(line, "state")) in ("applied", "rejected"):
-            self.acks[iid] = (state, text(line, "note"))
+            self.acks[iid] = (state, text(line, "note"), at)
 
     def status(self) -> Row:
         """The contract's ``RunStatus``."""

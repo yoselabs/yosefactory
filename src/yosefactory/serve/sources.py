@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -19,9 +20,10 @@ RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 def num(row: Row, key: str) -> float | None:
-    """A number the row reports, or ``None``: unknown is never zero."""
+    """A finite number the row reports, or ``None``: unknown is never zero, and NaN or infinity is not a reading."""
     value = row.get(key)
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return float(value) if ok else None
 
 
 def text(row: Row, key: str) -> str:
