@@ -23,3 +23,7 @@ target branch says `enabled = true`. States: `landed`, `off`, `held` (the owner 
 lift a hold from here), `rejected`, `conflict`, `red`, `base_red`, `moved`, `refused`, `busy`. `yose land undo --sha <full sha>`
 reverts a commit this factory landed through the same gate; any other commit is the owner's to revert. Every result is appended to `.yose/land.jsonl`. Never edit the policy to get a
 change through: a change to it is always held.
+
+Several pull requests ready at once: `yose land batch --prs "N=<sha>,M=<sha>"` merges them one on top of the other, runs the gate
+once, and moves main only if it is green. A red batch is bisected to the pull request that breaks it; that one comes back `red`
+and the rest is checked again. Prefer it to one `land pr` per pull request: the gate is the expensive part.

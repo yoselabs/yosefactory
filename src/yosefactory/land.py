@@ -1,7 +1,9 @@
 """Land a pull request on the owner's behalf: one at a time, the exact commit the gate passed, never forced.
 
 A landing builds the merge of the pull request's head into the current tip of the target in a checkout of its own, runs the repo's
-gate on that merge, and pushes that very commit as a fast-forward. The push succeeds only while the target is still the tip the
+gate on that merge, and pushes that very commit as a fast-forward. Several ready pull requests land as one batch: each is merged
+on top of the last, the gate runs once on the whole, and a red batch is bisected to the pull request that broke it, which is
+taken out before the rest is checked again. The push succeeds only while the target is still the tip the
 merge was built on, so what lands is what was checked. When the target moved, the merge is built and checked again. GitHub marks
 the pull request merged because its head became part of the target.
 
@@ -27,10 +29,11 @@ from any_lease import Leases, LeaseTimeoutError
 from git_porcelain import Delivered, MergeStarted, Moved, Sha
 
 from yosefactory.github import GitHub, GitHubError, PullRequest
+from yosefactory.land_guard import require_own_clone
 from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from git_porcelain import Repo, Worktree
 
@@ -84,6 +87,15 @@ class _At:
         return Landing(state, self.change, self.head, self.base, sha, reasons, detail)
 
 
+@dataclass(frozen=True, slots=True)
+class _Merged:
+    """A pull request merged in the landing checkout: ``sha`` is its merge commit on top of the ones before it."""
+
+    at: _At
+    pr: PullRequest
+    sha: Sha
+
+
 class Lander:
     """Landings into one repository. ``gate`` runs the repo's gate in a checkout; ``ambient`` is the environment git starts from.
 
@@ -112,7 +124,29 @@ class Lander:
 
         A change the policy holds is never landed here, whoever asks: the owner merges it themselves.
         """
-        return self._queued(f"#{number}", head, lambda: self._land(number, head), tell=number)
+        return self.land_many([(number, head)])[0]
+
+    def land_many(self, requests: Sequence[tuple[int, str]]) -> tuple[Landing, ...]:
+        """Land the pull requests ``(number, judged head)`` as one batch, in the order given; one outcome each, in that order.
+
+        Every rule of a single landing holds for each of them. Those that may land are merged one on top of the other and the
+        gate runs once on the last merge. When it fails, the gate is run on halves of the batch until the first pull request
+        that breaks it is known; that one is ``red``, and the rest is merged again without it and checked again.
+        """
+        label = ", ".join(f"#{number}" for number, _ in requests)
+        try:
+            require_own_clone(self._repo, self._root, self._root / _CHECKOUT)
+            with self._leases.acquire("land", 1, timeout=self._wait_s, label=label):
+                done = self._batch(requests)
+        except LeaseTimeoutError:
+            done = tuple(Landing("busy", f"#{number}", head) for number, head in requests)
+        except (GitHubError, PolicyError, ValueError) as exc:
+            done = tuple(Landing("rejected", f"#{number}", head, detail=str(exc)) for number, head in requests)
+        for (number, _), one in zip(requests, done, strict=True):
+            self._record(one)
+            if one.state not in {"off", "busy"}:
+                self._tell(number, one)
+        return done
 
     def undo(self, sha: str) -> Landing:
         """Take the commit ``sha`` that this factory landed back out of the target with a revert that passes the gate.
@@ -121,73 +155,115 @@ class Lander:
         conflicts, fails the gate, or touches what the policy holds is not pushed.
         """
         change = f"undo {sha[:12]}"
-        return self._queued(change, "", lambda: self._undo(sha, change))
+        return self._queued(change, lambda: self._undo(sha, change))
 
-    def _queued(self, change: str, head: str, work: Callable[[], Landing], *, tell: int | None = None) -> Landing:
+    def _queued(self, change: str, work: Callable[[], Landing]) -> Landing:
         try:
-            self._own_clone()
+            require_own_clone(self._repo, self._root, self._root / _CHECKOUT)
             with self._leases.acquire("land", 1, timeout=self._wait_s, label=change):
                 done = work()
         except LeaseTimeoutError:
-            done = Landing("busy", change, head)
+            done = Landing("busy", change)
         except (GitHubError, PolicyError, ValueError) as exc:
-            done = Landing("rejected", change, head, detail=str(exc))
+            done = Landing("rejected", change, detail=str(exc))
         self._record(done)
-        if tell is not None and done.state not in {"off", "busy"}:
-            self._tell(tell, done)
         return done
 
-    def _own_clone(self) -> None:
-        """Refuse a repository agents can write, and one that would push somewhere other than where it fetches."""
-        foreign = [str(w.path) for w in self._repo.worktrees() if not w.is_main and not w.path.is_relative_to(self._root / _CHECKOUT)]
-        if foreign or (self._root / ".yose" / "slots").exists():
-            message = "this repository holds slots or other worktrees; landing runs only in a clone of its own"
+    def _batch(self, requests: Sequence[tuple[int, str]]) -> tuple[Landing, ...]:
+        pulls = {number: self._github.pull(number) for number, _ in requests}
+        targets = {pr.base_ref for pr in pulls.values()}
+        if len(targets) != 1:
+            message = f"one batch lands into one branch, not {', '.join(sorted(targets))}"
             raise ValueError(message)
-        fetch, push = self._repo.remote_urls("origin"), self._repo.remote_push_urls("origin")
-        if len(fetch) != 1 or len(push) != 1 or _place(fetch[0]) != _place(push[0]):
-            message = f"origin fetches from {', '.join(fetch)} and pushes to {', '.join(push)}; they must be one place"
-            raise ValueError(message)
-
-    def _land(self, number: int, head: str) -> Landing:
-        pr = self._github.pull(number)
-        pin = f"refs/yose/land/pr-{number}"
+        (target,) = targets
+        done: dict[int, Landing] = {}
         for _ in range(_ROUNDS):
-            self._repo.fetch("origin", refspecs=[f"+refs/pull/{number}/head:{pin}", *_target_spec(pr.base_ref)])
-            at = _At(f"#{number}", head, pr.base_ref, self._repo.commit(_tracking(pr.base_ref)))
-            policy = parse(self._repo.read_regular(at.base, POLICY_PATH))
-            refusal = _refusal(pr, policy, head, self._repo.commit(pin))
-            if refusal is not None:
-                return at.end(refusal[0], detail=refusal[1])
-            checkout = self._checkout(at.target, at.base)
-            changes = checkout.diff(self._repo.merge_base(at.base, head) or at.base, head, cap=0).changes
-            asked = tuple(f"changes requested by {who}" for who in self._github.changes_requested(number))
-            reasons = (*asked, *policy.holds(changes))
-            if not changes:
-                return at.end("rejected", detail="the pull request changes nothing")
-            if reasons:
-                return at.end("held", reasons=reasons)
-            done = self._merge(checkout, at, _message(pr))
-            if done is not None:
-                return done
-        return Landing("moved", f"#{number}", head, detail=f"{pr.base_ref} changed during {_ROUNDS} attempts")
+            pins = [f"+refs/pull/{number}/head:refs/yose/land/pr-{number}" for number in pulls]
+            self._repo.fetch("origin", refspecs=[*pins, *_target_spec(target)])
+            base = self._repo.commit(_tracking(target))
+            policy = parse(self._repo.read_regular(base, POLICY_PATH))
+            checkout = self._checkout(target, base)
+            done = {}
+            ready: list[tuple[_At, PullRequest]] = []
+            for number, head in requests:
+                at = _At(f"#{number}", head, target, base)
+                verdict = self._judge(pulls[number], policy, at, checkout)
+                if verdict is None:
+                    ready.append((at, pulls[number]))
+                else:
+                    done[number] = verdict
+            if self._land_ready(checkout, ready, done):
+                return tuple(done[number] for number, _ in requests)
+        moved = f"{target} changed during {_ROUNDS} attempts"
+        return tuple(done.get(number) or Landing("moved", f"#{number}", head, detail=moved) for number, head in requests)
 
-    def _merge(self, checkout: Worktree, at: _At, message: str) -> Landing | None:
-        """Build the merge, check it, publish it; None when the target moved and the caller starts again."""
-        started = checkout.start_merge(at.head)
-        if not isinstance(started, MergeStarted):
-            return at.end("rejected", detail="the target already holds this head")
-        if started.conflicts:
-            checkout.abort_merge()
-            return at.end("conflict", reasons=started.conflicts)
-        candidate = checkout.finish_merge(message)
-        path = self._root / _CHECKOUT / at.target
-        gate = self._gate(path)
-        if not gate.ok:
-            checkout.reset(at.base, mode="hard")
-            if not self._gate(path).ok:
-                return at.end("base_red", detail=f"{at.target} fails the gate without this change")
-            return at.end("red", detail=gate.report)
-        return self._publish(checkout, candidate, at)
+    def _judge(self, pr: PullRequest, policy: Policy, at: _At, checkout: Worktree) -> Landing | None:
+        """Why this pull request is not merged into the batch; None when it may be."""
+        refusal = _refusal(pr, policy, at.head, self._repo.commit(f"refs/yose/land/pr-{pr.number}"))
+        if refusal is not None:
+            return at.end(refusal[0], detail=refusal[1])
+        changes = checkout.diff(self._repo.merge_base(at.base, at.head) or at.base, at.head, cap=0).changes
+        if not changes:
+            return at.end("rejected", detail="the pull request changes nothing")
+        asked = tuple(f"changes requested by {who}" for who in self._github.changes_requested(pr.number))
+        reasons = (*asked, *policy.holds(changes))
+        return at.end("held", reasons=reasons) if reasons else None
+
+    def _land_ready(self, checkout: Worktree, ready: list[tuple[_At, PullRequest]], done: dict[int, Landing]) -> bool:
+        """Merge, check and publish the ready ones, writing each outcome into ``done``; False when the target moved."""
+        chain = self._green(checkout, self._merge_all(checkout, ready, done), done)
+        if not chain:
+            return True
+        at = chain[-1].at
+        published = self._publish(checkout, chain[-1].sha, at)
+        if published is None:
+            return False
+        for merged in chain:
+            landed = published.state == "landed"
+            done[merged.pr.number] = merged.at.end(published.state, sha=merged.sha if landed else "", detail=published.detail)
+        return True
+
+    def _merge_all(self, checkout: Worktree, ready: list[tuple[_At, PullRequest]], done: dict[int, Landing]) -> list[_Merged]:
+        """Each ready head merged on top of the last, from the base; one that does not apply is left out with its outcome."""
+        chain: list[_Merged] = []
+        if ready:
+            checkout.reset(ready[0][0].base, mode="hard")
+        for at, pr in ready:
+            started = checkout.start_merge(at.head)
+            if not isinstance(started, MergeStarted):
+                done[pr.number] = at.end("rejected", detail="the target already holds this head")
+            elif started.conflicts:
+                checkout.abort_merge()
+                done[pr.number] = at.end("conflict", reasons=started.conflicts)
+            else:
+                chain.append(_Merged(at, pr, checkout.finish_merge(_message(pr))))
+        return chain
+
+    def _green(self, checkout: Worktree, chain: list[_Merged], done: dict[int, Landing]) -> list[_Merged]:
+        """The part of ``chain`` whose last merge passes the gate, after taking out each pull request that breaks it."""
+        while chain:
+            path, at = self._root / _CHECKOUT / chain[0].at.target, chain[0].at
+
+            def gate_at(rev: str, path: Path = path) -> GateRun:
+                checkout.reset(rev, mode="hard")
+                return self._gate(path)
+
+            whole = gate_at(chain[-1].sha)
+            if whole.ok:
+                return chain
+            low, high, report = 0, len(chain) - 1, whole.report  # the first red merge is in chain[low..high]
+            while low < high:
+                middle = (low + high) // 2
+                half = gate_at(chain[middle].sha)
+                low, high, report = (middle + 1, high, report) if half.ok else (low, middle, half.report)
+            if low == 0 and not gate_at(at.base).ok:
+                for merged in chain:
+                    done[merged.pr.number] = merged.at.end("base_red", detail=f"{at.target} fails the gate without this change")
+                return []
+            culprit = chain.pop(low)
+            done[culprit.pr.number] = culprit.at.end("red", detail=report)
+            chain = self._merge_all(checkout, [(merged.at, merged.pr) for merged in chain], done)
+        return []
 
     def _undo(self, sha: str, change: str) -> Landing:
         for _ in range(_ROUNDS):
@@ -285,14 +361,6 @@ class Lander:
             self._github.comment(number, "\n".join(lines))
         except GitHubError:
             return  # the landing already happened or not; the log has it
-
-
-def _place(url: str) -> str:
-    """Where a remote URL points, whatever the transport: ``https://github.com/a/b.git`` and ``git@github.com:a/b`` are one place."""
-    rest = re.sub(r"^[a-z+]+://", "", url.strip())
-    rest = re.sub(r"^[^/@]+@", "", rest)
-    rest = re.sub(r"^([^/:]+):(?!\d+/)", r"\1/", rest)
-    return rest.removesuffix("/").removesuffix(".git").casefold()
 
 
 def _tracking(branch: str) -> str:

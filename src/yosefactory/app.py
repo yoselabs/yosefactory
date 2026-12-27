@@ -37,6 +37,7 @@ ALIASES = {
     "workflow_plan": ("workflow", "plan"),
     "gate_verify": ("gate", "verify"),
     "land_pr": ("land", "pr"),
+    "land_batch": ("land", "batch"),
     "land_undo": ("land", "undo"),
 }
 
@@ -106,6 +107,16 @@ class Verbs:
         holds comes back ``held``: the owner merges that one themselves.
         """
         return _plain(await asyncio.to_thread(_lander(repo).land, pr, head))
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land ready pull requests as one batch", surfaces=("cli",))
+    async def land_batch(self, prs: str, repo: str = ".") -> list[Plain]:
+        """Land several pull requests with one run of the gate: ``prs`` is ``number=head,number=head`` in landing order.
+
+        Each one must pass every rule of ``land pr`` on its own. The ready ones are merged one on top of the other and checked
+        once; a red batch is bisected to the pull request that breaks it, which is taken out before the rest is checked again.
+        """
+        requests = [(int(number), head) for number, _, head in (item.strip().partition("=") for item in prs.split(",") if item.strip())]
+        return [_plain(done) for done in await asyncio.to_thread(_lander(repo).land_many, requests)]
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert", surfaces=("cli",))
     async def land_undo(self, sha: str, repo: str = ".") -> Plain:
