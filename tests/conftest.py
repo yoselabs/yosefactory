@@ -1,4 +1,4 @@
-"""A golden shaped record and a way to bend it."""
+"""A golden shaped record, a golden review of it and a way to bend both."""
 
 from __future__ import annotations
 
@@ -62,6 +62,23 @@ GOLDEN = """\
 """
 
 
+REVIEW = """\
+{
+  "schema": "yose.review/1",
+  "intake": "2026-12-27-a3f9c21e",
+  "record_sha256": "",
+  "asks": [
+    {"id": "R1", "quote": "it says in the middle of just check which step it is on",
+     "says": "See which step just check is on while it runs.", "kind": "build"},
+    {"id": "R2", "quote": "later we could create more cubes", "says": "More cubes, some day.", "kind": "musing"}
+  ],
+  "tickets": [{"key": "T1", "verdict": "matches", "asks": ["R1"], "why": "The steps are what he wants to see."}],
+  "missed": [],
+  "decisions": [{"id": "D1", "verdict": "fine", "why": "Cheap to change."}]
+}
+"""
+
+
 def _step(node: object, part: str) -> object:
     if isinstance(node, list):
         return cast("list[object]", node)[int(part)]
@@ -82,19 +99,26 @@ def _bend(raw: object, path: str, value: object) -> None:
         cast("dict[str, object]", node)[last] = value
 
 
+def _edited(text: str, edits: dict[str, object]) -> str:
+    raw: object = json.loads(text)
+    for path, value in edits.items():
+        _bend(raw, path, copy.deepcopy(value))
+    return json.dumps(raw)
+
+
 @pytest.fixture
 def source_text() -> str:
     return SOURCE
 
 
 @pytest.fixture
+def second_reading() -> Callable[[dict[str, object]], str]:
+    """The golden review as JSON after ``edits``, as :func:`shaped` takes them."""
+    return lambda edits: _edited(REVIEW, edits)
+
+
+@pytest.fixture
 def shaped() -> Callable[[dict[str, object]], str]:
     """The golden record as JSON after ``edits``: a dotted path (``tickets.0.title``) to its new value, ``...`` to drop the key."""
 
-    def build(edits: dict[str, object]) -> str:
-        raw: object = json.loads(GOLDEN.replace("<sha>", hashlib.sha256(SOURCE.encode()).hexdigest()))
-        for path, value in edits.items():
-            _bend(raw, path, copy.deepcopy(value))
-        return json.dumps(raw)
-
-    return build
+    return lambda edits: _edited(GOLDEN.replace("<sha>", hashlib.sha256(SOURCE.encode()).hexdigest()), edits)

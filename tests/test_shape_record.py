@@ -21,6 +21,8 @@ def test_the_golden_record_loads(shaped: Shaped) -> None:
     assert record.repairs[0].meant == "Codex"
     decision = record.decisions[0]
     assert (decision.class_, decision.undo, decision.chose) == ("none", "low", "read-gate-summary")
+    assert decision.cost == ""
+    assert load(shaped({"decisions.0.cost": "One field is renamed."})).decisions[0].cost == "One field is renamed."
     ticket = record.tickets[0]
     assert ticket.names == ("GateResult.steps",)
     assert ticket.rests_on == ("D1",)
@@ -67,6 +69,7 @@ def test_a_duplicate_key_is_refused(shaped: Shaped) -> None:
         ({"decisions.0.options.1.label": ...}, r"^decisions\[0\]\.options\[1\]\.label: missing"),
         ({"repo": 7}, r"^repo: must be a string"),
         ({"intents.0.note": None}, r"^intents\[0\]\.note: must be a string"),
+        ({"decisions.0.cost": 3}, r"^decisions\[0\]\.cost: must be a string"),
         ({"tickets.0.names": "GateResult.steps"}, r"^tickets\[0\]\.names: must be a list"),
         ({"tickets.0.names": [1]}, r"^tickets\[0\]\.names\[0\]: must be a string"),
         ({"tickets.0.acceptance.0.keeps": "yes"}, r"^tickets\[0\]\.acceptance\[0\]\.keeps: must be true or false"),

@@ -1,4 +1,4 @@
-"""The gate: judge the form of a shaped record. It cannot tell a wrong reading of the owner's intent from a right one."""
+"""The gate: judge the form of a shaped record. A wrong reading of the owner's intent it learns only from a second reader's review."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
     from yosefactory.shape.record import Acceptance, Decision, Record, Ticket
+    from yosefactory.shape.review import Review
 
 __all__ = ["Finding", "TicketState", "Verdict", "judge"]
 
@@ -23,10 +24,19 @@ _VAGUE = re.compile(
     r"\b(?:works|working|properly|correctly|as\s+expected|good|nicely|appropriate|appropriately|etc|looks\s+right)\b", re.IGNORECASE
 )
 _LOCAL = ("/Users/", "/home/", "~/", "C:\\")
+_ALWAYS_ASK = frozenset({"money", "outside", "authority", "irreversible", "target"})
 
 
 def _fold(text: str) -> str:
     return " ".join(text.split())
+
+
+def _quote(rule: str, where: str, quote: str, folded: str) -> Iterator[Finding]:
+    quote = _fold(quote)
+    if not quote:
+        yield Finding(rule, where, "empty quote")
+    elif quote not in folded:
+        yield Finding(rule, where, "quote is not in the source text")
 
 
 def _source(record: Record, source_text: str) -> Iterator[Finding]:
@@ -34,11 +44,7 @@ def _source(record: Record, source_text: str) -> Iterator[Finding]:
         yield Finding("source", "source.sha256", "does not match the source text")
     folded = _fold(source_text)
     for intent in record.intents:
-        quote = _fold(intent.quote)
-        if not quote:
-            yield Finding("quote", intent.id, "empty quote")
-        elif quote not in folded:
-            yield Finding("quote", intent.id, "quote is not in the source text")
+        yield from _quote("quote", intent.id, intent.quote, folded)
 
 
 def _intents(record: Record) -> Iterator[Finding]:
@@ -171,16 +177,67 @@ def _decision(decision: Decision) -> Iterator[Finding]:
     for what, text in (("says", decision.says), *((f"option {o.id}", o.label) for o in decision.options)):
         if len(text.split()) > MAX_WORDS:
             yield Finding("decision", decision.id, f"{what} is over {MAX_WORDS} words")
-    if decision.kind == "default" and decision.class_ != "none":
-        yield Finding("decision", decision.id, f"class {decision.class_} must be asked")
-    if decision.kind == "default" and decision.undo == "high":
-        yield Finding("decision", decision.id, "undo high must be asked")
+    yield from _stakes(decision)
 
 
-def judge(record: Record, source_text: str, answers: Mapping[str, str] | None = None, *, max_questions: int = 3) -> Verdict:
+def _stakes(decision: Decision) -> Iterator[Finding]:
+    """A question must cost the owner less than a wrong default would."""
+    low = decision.undo == "low"
+    costly = decision.class_ in _ALWAYS_ASK or (decision.class_ != "none" and not low)
+    if decision.kind == "default":
+        if costly:
+            yield Finding("decision", decision.id, f"class {decision.class_} must be asked")
+        if decision.undo == "high":
+            yield Finding("decision", decision.id, "undo high must be asked")
+        return
+    if low and not costly:
+        yield Finding("decision", decision.id, "trivial question: make it a default")
+    if not decision.cost.strip():
+        yield Finding("decision", decision.id, "ask without cost")
+
+
+def _reviewed_tickets(record: Record, review: Review) -> Iterator[Finding]:
+    asks = {a.id for a in review.asks}
+    keys = {t.key for t in record.tickets}
+    seen = {t.key for t in review.tickets}
+    yield from (Finding("intent", t.key, "review gives no verdict") for t in record.tickets if t.key not in seen)
+    for ticket in review.tickets:
+        if ticket.key not in keys:
+            yield Finding("intent", ticket.key, "review names unknown ticket")
+        elif ticket.verdict != "matches":
+            yield Finding("intent", ticket.key, ticket.why)
+        elif not ticket.asks:
+            yield Finding("intent", ticket.key, "matches names no ask")
+        else:
+            yield from (Finding("intent", ticket.key, f"matches names unknown ask {a}") for a in ticket.asks if a not in asks)
+
+
+def _review(record: Record, review: Review, source_text: str, record_sha256: str) -> Iterator[Finding]:
+    if review.intake != record.intake:
+        yield Finding("intent", "review.intake", f"review is of intake {review.intake}")
+    if record_sha256 and review.record_sha256 != record_sha256:
+        yield Finding("intent", "review.record_sha256", "review is of another revision")
+    folded = _fold(source_text)
+    for ask in review.asks:
+        yield from _quote("intent", ask.id, ask.quote, folded)
+    yield from _reviewed_tickets(record, review)
+    yield from (Finding("intent", m.ask, m.why) for m in review.missed)
+    yield from (Finding("intent", d.id, f"{d.verdict}: {d.why}") for d in review.decisions if d.verdict != "fine")
+
+
+def judge(
+    record: Record,
+    source_text: str,
+    answers: Mapping[str, str] | None = None,
+    *,
+    max_questions: int = 3,
+    review: Review | None = None,
+    record_sha256: str = "",
+) -> Verdict:
     """Every finding against the record's form, each ticket ready or held, and which questions reach the owner.
 
     An answer counts when it names an option of its decision; an answer for a decision the record lacks is ignored.
+    ``review`` adds the second reader's objections as ``intent`` findings; ``record_sha256`` is the digest of the record it must be of.
     """
     gating = Counter(d for t in record.tickets for d in set(t.gated_by))
     findings = [*_source(record, source_text), *_coverage(record), *_acceptance(record), *_reference(record)]
@@ -193,6 +250,8 @@ def judge(record: Record, source_text: str, answers: Mapping[str, str] | None = 
             answered.add(decision.id)
         elif answer is not None:
             findings.append(Finding("decision", decision.id, f"answer {answer!r} is not an option"))
+    if review is not None:
+        findings += _review(record, review, source_text, record_sha256)
     states = [(t.key, tuple(d for d in t.gated_by if d not in answered)) for t in record.tickets]
     order = {d.id: i for i, d in enumerate(record.decisions)}
     waiting = sorted((d.id for d in record.decisions if d.kind == "ask" and d.id not in answered), key=lambda d: (-gating[d], order[d]))
@@ -202,4 +261,5 @@ def judge(record: Record, source_text: str, answers: Mapping[str, str] | None = 
         tickets=tuple(TicketState(key, "held" if waits else "ready", waits) for key, waits in states),
         asked=tuple(waiting[:cut]),
         parked=tuple(waiting[cut:]),
+        reviewed=review is not None,
     )

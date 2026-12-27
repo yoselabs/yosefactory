@@ -39,6 +39,13 @@ resolve what "it" or "that" points at. It is never quoted as his words and never
    `ogy show`; a vault: its own tools). Check whether the work already exists, is already ticketed, is already
    decided or was already answered. A source you could not reach goes into `unchecked`, one line each; never guess
    what it would have said.
+   Start every such `note` with its status, because the phone digest cuts a note short: `Exists:` (on the main
+   branch), `Under way:` (a draft pull request or a thread still working; name it), `Dropped:` (he took it back;
+   say where) or `Later:` (a later message of his carries it; name the intake). A draft is under way, never
+   exists. When a draft covers part of an ask, split the intent: note the covered part, ticket the rest, and name
+   the draft the ticket builds on in its outcome. Work the factory thought up and he never approved is not
+   ticketed; offer it in the hand-back. A prerequisite he did not name may be a ticket when its outcome says so
+   and names the ticket of his that cannot run without it.
 5. **Settle each gap with the rule below.** Write every default and every question into `decisions`.
 6. **Slice.** Follow the vertical-slice rules in `vendor/mattpocock-688f28b/to-tickets.md` (steps 2 and 3 only; its
    quiz and its publishing are replaced by the record). One ticket per independently observable outcome, sized for
@@ -48,7 +55,11 @@ resolve what "it" or "that" points at. It is never quoted as his words and never
    observe, and exactly one proof route. A bug carries one item marked `keeps` (what must stay the same).
 8. **Run the gate** (`yose shape gate --intake docs/intake/<id>`). Fix every finding and run it again, at most twice. Report
    what still fails; never edit the record to silence a rule.
-9. **Hand back the digest** the gate printed, unchanged, and stop.
+9. **Get a second reading.** A fresh agent that has not seen your work follows `review.md` and writes
+   `review.json`; you never write it yourself. Run the gate again: its `intent` findings are that reader's
+   objections. Fix the record where the reader is right, record a decision where the two of you differ, and have
+   the changed record read again, at most twice.
+10. **Hand back the digest** the gate printed (`digest`, the phone form), unchanged, and stop.
 
 ## The rule for a gap
 
@@ -59,8 +70,8 @@ For each place where two sensible readings would produce different work:
 | 1 | A source can answer it | Look it up. Not a gap. |
 | 2 | He said it in this message, or answered it before | Cite it. Not a gap. |
 | 3 | Every reading gives the same tickets | Nothing. The worker's discretion. |
-| 4 | Cheap to undo, outside the costly classes | **Default**: choose the better end state, record it as a decision with `kind: default`, proceed. He can veto. |
-| 5 | A costly class, or expensive to undo, or he contradicted himself and the readings change acceptance | **Ask**: `kind: ask`. The tickets it changes are `gated_by` it and wait. Everything else proceeds. |
+| 4 | Cheap to undo and not a hard class | **Default**: choose the better end state, record it as a decision with `kind: default`, proceed. He can veto. |
+| 5 | A hard class, or expensive to undo, or he contradicted himself and the readings change acceptance | **Ask**: `kind: ask`, with `cost`: what is lost if the guess is wrong after the work landed. The tickets it changes are `gated_by` it and wait. Everything else proceeds. |
 | 6 | It cannot be put as options yet | A `research` ticket that the build ticket starts after. |
 
 The class belongs to the gap, not to the option you picked: choosing the narrow option does not make a costly gap
@@ -69,13 +80,17 @@ through this skill. A question may gate no ticket yet, when "yes" is what would 
 Work he did not ask for but his ask cannot run without is a ticket of its own that names the same intent and says
 so in its outcome; it is never slipped into another ticket.
 
-Costly classes: `money` (spend beyond a cap that exists), `outside` (tells or touches an outside party), `authority`
-(who may do what), `irreversible`, `data-shape` (a kept data format), `contract` (an interface others call), `time`
-(a deadline or more than about a day of agent work), `target` (which repository or product the work belongs to, when
-he did not say and a rival reading survives the look-up).
+Hard classes, always asked: `money` (spend beyond a cap that exists), `outside` (tells or touches an outside party),
+`authority` (who may do what), `irreversible`, `target` (which repository or product the work belongs to, when he did
+not say and a rival reading survives the look-up). Soft classes, asked only when undoing is not cheap: `data-shape`
+(a kept data format), `contract` (an interface others call), `time` (a deadline or more than about a day of agent
+work). A soft-class choice that is cheap to undo is a default; the digest flags it. Anything with `undo: high` is
+asked. A question with class `none` and `undo: low` is trivial: the gate refuses it. Before you ask, say the `cost`
+in one sentence; if you cannot name a loss he would mind, it is a default.
 
 Every decision, asked or defaulted, has at least two options a reasonable owner might pick, your choice, and one
-sentence of why that names the end state. "No" and "not now" are options. A question is worded so "yes" accepts your
+sentence of why that names the end state. "No" and "not now" are options. Keep each option label under a dozen
+words: he reads them on a phone. A question is worded so "yes" accepts your
 choice. Never ask "anything else?".
 
 At most three questions per message reach him, the ones gating the most tickets first. Further asks stay recorded

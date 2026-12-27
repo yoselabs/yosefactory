@@ -28,7 +28,8 @@ def _ticket(key: str, **fields: object) -> dict[str, object]:
 def _ask(key: str) -> dict[str, object]:
     options = [{"id": "yes", "label": "Do it."}, {"id": "no", "label": "Not now."}]
     base: dict[str, object] = {"id": key, "kind": "ask", "class": "contract", "undo": "high", "intents": ["I1"]}
-    return base | {"says": f"Question {key}?", "options": options, "chose": "yes", "why": "It ends with one interface."}
+    said: dict[str, object] = {"says": f"Question {key}?", "options": options, "chose": "yes", "why": "It ends with one interface."}
+    return base | said | {"cost": "Every caller is rewritten."}
 
 
 def test_an_ask_may_gate_no_ticket_yet_and_an_answered_question_passes(shaped: Shaped, source_text: str) -> None:
@@ -86,6 +87,12 @@ CLAUSES: list[tuple[str, dict[str, object]]] = [
     ("decision", {"decisions.0.options.1.label": WORDS}),
     ("decision", {"decisions.0.class": "money"}),
     ("decision", {"decisions.0.undo": "high"}),
+    ("decision", {"decisions.0.class": "target"}),
+    ("decision", {"decisions.0.class": "contract", "decisions.0.undo": "medium"}),
+    ("decision", {"decisions.1": _ask("D2") | {"class": "none", "undo": "low"}}),
+    ("decision", {"decisions.1": _ask("D2") | {"class": "time", "undo": "low"}}),
+    ("decision", {"decisions.1": _ask("D2") | {"cost": " "}}),
+    ("decision", {"decisions.1": {k: v for k, v in _ask("D2").items() if k != "cost"}}),
     ("coverage", {"decisions.0.intents": []}),
     ("coverage", {"intents.1.kind": "explain"}),
     ("coverage", {"intents.1.kind": "status", "intents.1.answer": " "}),
@@ -97,6 +104,28 @@ def test_one_broken_clause_fires_exactly_its_rule(shaped: Shaped, source_text: s
     verdict = judge(load(shaped(edits)), source_text)
     assert not verdict.ok
     assert {f.rule for f in verdict.findings} == {rule}
+
+
+STAKES: list[tuple[dict[str, object], list[str]]] = [
+    ({"decisions.0.class": "money"}, ["class money must be asked"]),
+    ({"decisions.0.class": "data-shape", "decisions.0.undo": "medium"}, ["class data-shape must be asked"]),
+    ({"decisions.0.class": "time", "decisions.0.undo": "high"}, ["class time must be asked", "undo high must be asked"]),
+    ({"decisions.0.undo": "high"}, ["undo high must be asked"]),
+    ({"decisions.0.class": "contract"}, []),
+    ({"decisions.0.undo": "medium"}, []),
+    ({"decisions.1": _ask("D2") | {"class": "none", "undo": "low"}}, ["trivial question: make it a default"]),
+    ({"decisions.1": _ask("D2") | {"class": "data-shape", "undo": "low"}}, ["trivial question: make it a default"]),
+    ({"decisions.1": _ask("D2") | {"class": "none", "undo": "medium"}}, []),
+    ({"decisions.1": _ask("D2") | {"class": "outside", "undo": "low"}}, []),
+    ({"decisions.1": _ask("D2") | {"cost": ""}}, ["ask without cost"]),
+]
+
+
+@pytest.mark.parametrize(("edits", "whys"), STAKES)
+def test_a_question_is_asked_only_when_a_wrong_default_would_cost(
+    shaped: Shaped, source_text: str, edits: dict[str, object], whys: list[str]
+) -> None:
+    assert [f.why for f in judge(load(shaped(edits)), source_text).findings] == whys
 
 
 def test_what_stays_inside_the_limits_passes(shaped: Shaped, source_text: str) -> None:
@@ -190,7 +219,10 @@ async def test_the_verb_judges_an_intake_folder(
         {"key": "T4", "state": "held", "waits_on": ["D5"]},
         {"key": "T5", "state": "ready", "waits_on": []},
     ]
-    assert "D3. Question D3?" in str(out["digest"])
+    assert "D3. Question D3?\n   Mine: Do it. Or: B Not now\n" in str(out["digest"])
+    assert "D3. Question D3?\nA. Do it. (recommended: It ends with one interface.)\n" in str(out["full_digest"])
+    assert out["reviewed"] is False
+    assert "NOT checked by a second reader." in str(out["digest"])
 
     answers = tmp_path / "answers.json"
     answers.write_text(json.dumps({"D3": "yes"}), encoding="utf-8")
@@ -208,6 +240,7 @@ async def test_the_verb_reports_a_malformed_record_as_a_shape_finding(
     assert out["ok"] is False
     assert out["findings"] == [{"rule": "shape", "where": "record.json", "why": "tickets[0].files: unknown key"}]
     assert out["tickets"] == []
+    assert (out["reviewed"], out["digest"]) == (False, out["full_digest"])
 
 
 async def test_the_verb_keeps_the_source_bytes(shaped: Shaped, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

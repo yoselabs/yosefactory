@@ -29,6 +29,7 @@ class Verdict:
     tickets: tuple[TicketState, ...]
     asked: tuple[str, ...]
     parked: tuple[str, ...]
+    reviewed: bool = False
 
     @property
     def ok(self) -> bool:

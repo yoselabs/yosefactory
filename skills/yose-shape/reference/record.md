@@ -66,8 +66,9 @@ ticket parsed back out of prose loses fields. An unknown key is an error. Ids ar
 | `intents[].answer` | Required on `explain` and `status`: the looked-up answer, short. |
 | `decisions[].intents` | At least one. |
 | `decisions[].undo` | `low`, `medium`, `high`: the cost of reversing the choice after the work landed. |
-| `decisions[].kind` | `default` (ticket proceeds, open to veto) or `ask` (gates tickets until he answers). |
-| `decisions[].class` | `none` or a costly class: `money`, `outside`, `authority`, `irreversible`, `data-shape`, `contract`, `time`, `target`. A costly class or `undo: high` must be `ask`. |
+| `decisions[].kind` | `default` (ticket proceeds, open to veto) or `ask` (gates tickets until he answers). See the stakes test below. |
+| `decisions[].class` | `none`, a hard class (`money`, `outside`, `authority`, `irreversible`, `target`) or a soft class (`data-shape`, `contract`, `time`). |
+| `decisions[].cost` | What is lost if the choice turns out wrong after the work landed; one short sentence. Required on `ask`, optional on `default`. |
 | `decisions[].heard` | A paraphrase of what he said on this point, never a quote. Empty when he said nothing. |
 | `decisions[].options` | At least two. `chose` names one. Question and labels are 25 words or fewer. |
 | `tickets[].type` | `feature`, `bug`, `research`, `chore`. |
@@ -82,9 +83,102 @@ ticket parsed back out of prose loses fields. An unknown key is an error. Ids ar
 | `gated_by` | Ask decisions that must be answered before the ticket may start. The ticket is shaped for the recommended option; another answer reshapes it. |
 | `start_after` | Keys of tickets that must be finished first. No cycles. |
 
+## The stakes test: ask or default
+
+A question costs him attention; a wrong default costs what `cost` says. The gate enforces which one a decision is.
+
+| `class` | `undo` | Must be |
+|---|---|---|
+| hard (`money`, `outside`, `authority`, `irreversible`, `target`) | any | `ask` |
+| any | `high` | `ask` |
+| soft (`data-shape`, `contract`, `time`) | `medium` | `ask` |
+| soft | `low` | `default`; the digest flags it with `! ` |
+| `none` | `medium` | either |
+| `none` | `low` | `default` |
+
+Findings: `class <c> must be asked`, `undo high must be asked`, `trivial question: make it a default`, `ask without cost`
+(an `ask` whose `cost` is missing or empty).
+
+## The intent review (`yose.review/1`)
+
+Optional: `docs/intake/<id>/review.json`, written by a fresh agent that read `source.txt` and `record.json` and nothing
+else. Loaded as strictly as the record: an unknown key, a missing field or a wrong enum value is refused. All four lists
+are required; `missed` may be empty.
+
+```json
+{
+  "schema": "yose.review/1",
+  "intake": "2026-12-27-a3f9c21e",
+  "record_sha256": "<64 hex of record.json as reviewed>",
+  "asks": [
+    {"id": "R1", "quote": "when a run dies I want to see which step it died on",
+     "says": "A failed run names the step that failed.", "kind": "build"}
+  ],
+  "tickets": [{"key": "T1", "verdict": "matches", "asks": ["R1"], "why": "The result names the failed step."}],
+  "missed": [{"ask": "R4", "why": "No ticket, note or answer covers it."}],
+  "decisions": [{"id": "D1", "verdict": "fine", "why": "Cheap to move later."}]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `intake` | The record's `intake`. |
+| `record_sha256` | Digest of the `record.json` bytes reviewed. A record edited after the review needs a new review. |
+| `asks[]` | What the reviewer heard, on his own reading. `quote` is found in `source.txt` like an intent's. `kind` as `intents[].kind`. Ids unique. |
+| `tickets[]` | One per ticket of the record, by `key`. `verdict`: `matches` (names at least one known ask in `asks`), `distorts`, `not-asked`. `why`: one sentence. |
+| `missed[]` | An ask that no ticket, note or answer covers. |
+| `decisions[].verdict` | `fine`, `should-ask`, `should-default`, `wrong-pick`. |
+
+Every objection is a finding of rule `intent`: another intake, another revision, a quote not in the source, a ticket
+without a verdict or an unknown ticket key, each `distorts` and `not-asked` (the reviewer's `why`), each `missed`, each
+decision verdict other than `fine` (`<verdict>: <why>`), a `matches` naming no ask or an unknown one. A review that
+does not load is one `intent` finding at `review.json`, and the record counts as not reviewed.
+
 ## What the gate says
 
 Malformed (the shaper fixes it): `shape`, `source`, `quote`, `coverage`, `acceptance`, `reference`, `cycle`, `size`,
-`decision`. Then each ticket is `ready` or `held` (naming the questions it waits on), and the digest is printed.
-The gate checks form. It cannot tell a wrong reading of his intent from a right one; the read-back in the digest
-is there for that.
+`decision`, `intent`. Then each ticket is `ready` or `held` (naming the questions it waits on). The verb returns
+`ok`, `reviewed`, `findings`, `tickets`, `asked`, `parked`, `digest` and `full_digest`.
+The gate checks form. A wrong reading of his intent it learns only from `review.json`; without one the digest says
+`NOT checked by a second reader.`
+
+## The two digests
+
+`digest` is the phone form: every line but the summary cut to 110 characters (a cut line shows `…`; the part after
+`Why:`, `->`, `(needs` or `(+n more)` is kept when it fits in half the line), empty sections left out.
+
+```
+NOT READY: 1 findings
+decision D4: ask without cost
+Heard 14 things. 5 tickets: 3 ready, 2 waiting. 4 decided for you. 2 questions. Checked by a second reader.
+Ready:
+T1 Name the failed step in a run's result
+   Done when: the result names that step and its exit status (+1 more)
+Waiting:
+T3 Keep the journal in one file (needs D2, D5)
+Not ticketed:
+I5 A dashboard for runs. Why: Already ticketed as yf-12.
+Answers:
+I2 No. The journal needs one row per step that a resume can look up.
+Decided for you (say "no D1" to change):
+! D3 Which name does the new field get? -> steps
+D1 Where does a failed run name its step? -> In the result the run verb returns.
+Questions (say "yes" to take mine):
+D2. Keep the journal format as it is?
+   Mine: Keep it. Or: B Change it; C Not now
+Also waiting, not asked yet:
+D6 Which repository gets the dashboard?
+Guessed names: bids -> beads; shelve -> shelf
+Could not check: tracker: bd not reachable
+```
+
+- Summary line ends `Checked by a second reader.` with a review and no `intent` finding, `NOT checked by a second
+  reader.` without a review, and neither when the review objects.
+- `Ready`: title, then the first acceptance item's `then`. `Waiting`: the unanswered questions it needs.
+- `Not ticketed`: every `build` intent without a ticket, with its `note`. This is the dropped-work list.
+- `Answers`: `explain` and `status` intents. `musing` and `decide` intents are in `full_digest` only.
+- `! ` marks a default with a soft class; those lines come first.
+- A question lists his option first as `Mine`, the others lettered from `B` in record order.
+
+`full_digest` is the long form: every intent with its kind, note and answer, every ticket's outcome, each question
+with all its options and the reason for the recommended one.

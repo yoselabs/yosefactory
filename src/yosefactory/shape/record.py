@@ -9,7 +9,22 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-__all__ = ["Acceptance", "Decision", "Intent", "Option", "Proof", "Record", "RecordError", "Repair", "Source", "Ticket", "load"]
+__all__ = [
+    "Acceptance",
+    "Decision",
+    "Intent",
+    "Node",
+    "Option",
+    "Proof",
+    "Record",
+    "RecordError",
+    "Repair",
+    "Source",
+    "Ticket",
+    "load",
+    "parse",
+    "unique",
+]
 
 SCHEMA = "yose.shaped/1"
 INTENT_KINDS = ("build", "decide", "explain", "musing", "status")
@@ -56,7 +71,7 @@ class Option:
 
 @dataclass(frozen=True, slots=True)
 class Decision:
-    """``class_`` is the record's ``class`` key, which Python reserves."""
+    """``class_`` is the record's ``class`` key, which Python reserves. ``cost``: what a wrong choice loses once the work landed."""
 
     id: str
     kind: str
@@ -68,6 +83,7 @@ class Decision:
     chose: str
     why: str
     heard: str = ""
+    cost: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,12 +139,12 @@ def _fail(path: str, why: str) -> RecordError:
     return RecordError(f"{path}: {why}")
 
 
-class _Node:
+class Node:
     """One JSON object being read: every key must be taken before :meth:`done`."""
 
-    def __init__(self, raw: object, path: str) -> None:
+    def __init__(self, raw: object, path: str, document: str = "record") -> None:
         if not isinstance(raw, dict):
-            raise _fail(path or "record", "must be an object")
+            raise _fail(path or document, "must be an object")
         self._raw = cast("dict[str, object]", raw)
         self._path = path
         self._taken: set[str] = set()
@@ -179,11 +195,11 @@ class _Node:
             out.append(item)
         return tuple(out)
 
-    def nodes(self, key: str, *, required: bool = False) -> list[_Node]:
-        return [_Node(item, f"{self._at(key)}[{i}]") for i, item in enumerate(self._items(key, required=required))]
+    def nodes(self, key: str, *, required: bool = False) -> list[Node]:
+        return [Node(item, f"{self._at(key)}[{i}]") for i, item in enumerate(self._items(key, required=required))]
 
-    def node(self, key: str) -> _Node:
-        return _Node(self._take(key, required=True), self._at(key))
+    def node(self, key: str) -> Node:
+        return Node(self._take(key, required=True), self._at(key))
 
     def done(self) -> None:
         for key in self._raw:
@@ -201,7 +217,7 @@ def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return out
 
 
-def _unique(path: str, field: str, ids: Iterable[str]) -> None:
+def unique(path: str, field: str, ids: Iterable[str]) -> None:
     seen: set[str] = set()
     for i, one in enumerate(ids):
         if one in seen:
@@ -210,25 +226,25 @@ def _unique(path: str, field: str, ids: Iterable[str]) -> None:
         seen.add(one)
 
 
-def _repair(n: _Node) -> Repair:
+def _repair(n: Node) -> Repair:
     out = Repair(n.text("heard"), n.text("meant"), n.text("basis"))
     n.done()
     return out
 
 
-def _intent(n: _Node) -> Intent:
+def _intent(n: Node) -> Intent:
     out = Intent(n.text("id"), n.text("kind", enum=INTENT_KINDS), n.text("quote"), n.text("says"), n.text("note", ""), n.text("answer", ""))
     n.done()
     return out
 
 
-def _option(n: _Node) -> Option:
+def _option(n: Node) -> Option:
     out = Option(n.text("id"), n.text("label"))
     n.done()
     return out
 
 
-def _decision(n: _Node) -> Decision:
+def _decision(n: Node) -> Decision:
     out = Decision(
         id=n.text("id"),
         kind=n.text("kind", enum=DECISION_KINDS),
@@ -240,12 +256,13 @@ def _decision(n: _Node) -> Decision:
         chose=n.text("chose"),
         why=n.text("why"),
         heard=n.text("heard", ""),
+        cost=n.text("cost", ""),
     )
     n.done()
     return out
 
 
-def _acceptance(n: _Node) -> Acceptance:
+def _acceptance(n: Node) -> Acceptance:
     p = n.node("proof")
     proof = Proof(p.text("kind", enum=PROOF_KINDS), p.text("ref"), p.text("observes", ""))
     p.done()
@@ -254,7 +271,7 @@ def _acceptance(n: _Node) -> Acceptance:
     return out
 
 
-def _ticket(n: _Node) -> Ticket:
+def _ticket(n: Node) -> Ticket:
     out = Ticket(
         key=n.text("key"),
         title=n.text("title"),
@@ -275,14 +292,19 @@ def _ticket(n: _Node) -> Ticket:
     return out
 
 
-def load(text: str) -> Record:
-    """Parse one record; a duplicate key, an unknown key, a missing field, a wrong type or a wrong enum value is refused."""
+def parse(text: str, document: str = "record") -> Node:
+    """The root object of a JSON document; a duplicate key is refused."""
     try:
         raw: object = json.loads(text, object_pairs_hook=_no_duplicates)
     except ValueError as exc:
         message = f"not JSON ({exc})"
         raise RecordError(message) from exc
-    n = _Node(raw, "")
+    return Node(raw, "", document)
+
+
+def load(text: str) -> Record:
+    """Parse one record; a duplicate key, an unknown key, a missing field, a wrong type or a wrong enum value is refused."""
+    n = parse(text)
     s = n.node("source")
     source = Source(s.text("file"), s.text("sha256"))
     s.done()
@@ -299,7 +321,7 @@ def load(text: str) -> Record:
         unchecked=n.texts("unchecked"),
     )
     n.done()
-    _unique("intents", "id", (i.id for i in record.intents))
-    _unique("decisions", "id", (d.id for d in record.decisions))
-    _unique("tickets", "key", (t.key for t in record.tickets))
+    unique("intents", "id", (i.id for i in record.intents))
+    unique("decisions", "id", (d.id for d in record.decisions))
+    unique("tickets", "key", (t.key for t in record.tickets))
     return record

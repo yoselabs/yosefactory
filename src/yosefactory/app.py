@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,7 +20,7 @@ from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.executors import shell
 from yosefactory.runner import run_plan
-from yosefactory.shape import Finding, RecordError, digest, judge, load
+from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load, load_review
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
 
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from any_workflow import Plan
+
+    from yosefactory.shape import Review
 
 __all__ = ["ALIASES", "app"]
 
@@ -67,25 +70,35 @@ class Verbs:
 
     @verbs.read(open_world=False, title="Shape gate: judge a shaped record")
     def shape_gate(self, intake: str, answers: str = "") -> Plain:
-        """Judge ``<intake>/record.json`` against ``<intake>/source.txt`` and return the findings, ticket states and digest.
+        """Judge ``<intake>/record.json`` against ``<intake>/source.txt`` and return the findings, ticket states and digests.
 
-        ``answers`` is a JSON file mapping a decision id to the option id the owner picked.
+        ``answers`` is a JSON file mapping a decision id to the option id the owner picked. ``<intake>/review.json``,
+        when present, is the second reader's review; its objections are findings.
         """
         folder = Path(intake)
         source = (folder / "source.txt").read_bytes().decode("utf-8")  # bytes: newline translation would change the digest
+        raw = (folder / "record.json").read_bytes()
         try:
-            record = load((folder / "record.json").read_text(encoding="utf-8"))
+            record = load(raw.decode("utf-8"))
         except RecordError as exc:
             shape = asdict(Finding("shape", "record.json", str(exc)))
-            return {"ok": False, "findings": [shape], "tickets": [], "asked": [], "parked": [], "digest": f"NOT READY: shape: {exc}\n"}
-        verdict = judge(record, source, _answers(Path(answers)) if answers else None)
+            text = f"NOT READY: shape: {exc}\n"
+            none: Plain = {"tickets": [], "asked": [], "parked": []}
+            return {"ok": False, "reviewed": False, "findings": [shape], **none, "digest": text, "full_digest": text}
+        review, broken = _review(folder / "review.json")
+        verdict = judge(
+            record, source, _answers(Path(answers)) if answers else None, review=review, record_sha256=hashlib.sha256(raw).hexdigest()
+        )
+        verdict = replace(verdict, findings=(*verdict.findings, *broken))
         return {
             "ok": verdict.ok,
+            "reviewed": verdict.reviewed,
             "findings": [asdict(f) for f in verdict.findings],
             "tickets": [{"key": t.key, "state": t.state, "waits_on": list(t.waits_on)} for t in verdict.tickets],
             "asked": list(verdict.asked),
             "parked": list(verdict.parked),
             "digest": digest(record, verdict),
+            "full_digest": full_digest(record, verdict),
         }
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
@@ -114,6 +127,16 @@ class Verbs:
             "failed_node": result.failed_node,
             "outputs": dict(result.outputs),
         }
+
+
+def _review(file: Path) -> tuple[Review | None, tuple[Finding, ...]]:
+    """The review beside the record, if any; one that does not load is a finding, not a review."""
+    if not file.is_file():
+        return None, ()
+    try:
+        return load_review(file.read_text(encoding="utf-8")), ()
+    except RecordError as exc:
+        return None, (Finding("intent", "review.json", str(exc)),)
 
 
 def _answers(file: Path) -> dict[str, str]:
