@@ -10,7 +10,7 @@ import { cost } from "@yose/cost";
 import "@yose/cost/src/cost.css";
 import { hold } from "@yose/hold";
 import "@yose/hold/src/hold.css";
-import { cards, costs, journal, questions } from "./fixture";
+import { cards, costs, demoEvents, journal, questions } from "./fixture";
 
 const LANES = [
   { id: "ready", title: "Ready", color: "#7f8799" },
@@ -36,11 +36,11 @@ function Cubes() {
     });
     const tx = transcript(tr.current!);
     t.current = tx;
-    const events = project(journal);
+    const events = [...project(journal), ...demoEvents];
     let i = 0;
     const id = setInterval(() => {
       if (i < events.length) tx.push(events[i++]);
-    }, 600);
+    }, 250);
     return () => {
       clearInterval(id);
       tx.clear();

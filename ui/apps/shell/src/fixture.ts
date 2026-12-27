@@ -1,4 +1,4 @@
-import { SLOT_NODE, type CostRow, type HoldQuestion, type JournalEntry, type RunCard } from "@yose/contract";
+import { SLOT_NODE, type CostRow, type HoldQuestion, type JournalEntry, type RunCard, type TranscriptEvent } from "@yose/contract";
 
 /** A recorded run in the runner's journal shape (PR 40). Replaced by a live feed once the runner serves events. */
 const fp = (stage: string) => ({ stage, version: "v1", input: "d" });
@@ -11,6 +11,21 @@ export const journal: JournalEntry[] = [
   { run: "T-101", fingerprint: fp("gate"), value: bad("FAIL arch: required check skipped"), at: 3 },
   { run: "T-101", fingerprint: fp("implement"), value: ok("re-ran arch check"), at: 4 },
   { run: "T-101", fingerprint: fp("gate"), value: ok("ruff ok\npyright ok\npytest: 212 passed"), at: 5 },
+];
+
+/** Display-only extras the runner may emit later: typed tool lines, a long command, a subagent's nested work. */
+export const demoEvents: TranscriptEvent[] = [
+  { type: "tool", text: 'rg -n "max_retry" packages/any-outbox/src' },
+  { type: "result", text: "src/any_outbox/core.py:41:    max_retry = None" },
+  { type: "tool", text: "pytest -x --maxfail=1 -k outbox_retry_cap_applies --durations=10 --tb=short -p no:cacheprovider /home/user/work/yosefactory/slots/slot-1/packages/any-outbox/tests/unit/test_retry_cap.py" },
+  { type: "result", text: "1 passed in 0.4s" },
+  { type: "subagent", id: "sub-1", text: "review the diff", status: "running", cost: 0.04 },
+  { type: "tool", text: "git diff --stat main...HEAD", parent: "sub-1" },
+  { type: "result", text: "core.py | 3 +++", parent: "sub-1" },
+  { type: "assistant", text: "No blocking issues.", parent: "sub-1" },
+  { type: "subagent", id: "sub-1", text: "review the diff", status: "done", cost: 0.11 },
+  { type: "tool", text: "apply_patch core.py" },
+  { type: "error", text: "arch: required check skipped" },
 ];
 
 export const questions: HoldQuestion[] = [

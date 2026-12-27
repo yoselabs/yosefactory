@@ -19,8 +19,26 @@ export interface RunCard {
 export type Lane = "ready" | "run" | "gate" | "hold" | "done";
 
 /** One line of the transcript. `tool` opens a group; the `result` lines after it belong to it. */
-export type TranscriptEvent =
-  | { type: "user" | "assistant" | "tool" | "result" | "error" | "system"; text: string; ts?: number; node?: string; attempt?: number };
+export type ToolKind = "read" | "edit" | "search" | "test" | "web" | "git" | "run";
+export type GroupStatus = "running" | "done" | "failed";
+
+/**
+ * `kind` picks the emoji of a tool line; when absent the transcript infers it from the command.
+ * `subagent` opens (or updates, same `id`) a collapsed nested group with its own status and cost; later events with
+ * `parent` set to that id render inside it. Display only: nothing here starts a subagent.
+ */
+export interface TranscriptEvent {
+  type: "user" | "assistant" | "tool" | "result" | "error" | "system" | "subagent";
+  text: string;
+  ts?: number;
+  node?: string;
+  attempt?: number;
+  kind?: ToolKind;
+  id?: string;
+  parent?: string;
+  status?: GroupStatus;
+  cost?: number | null;
+}
 
 /** The runner's journal Entry as any-pipeline stores it: stage is the node id (SLOT_NODE for the lease), at is a unix time. */
 export interface JournalEntry { run: string; fingerprint: { stage: string; version: string; input: string }; value: string; at: number }

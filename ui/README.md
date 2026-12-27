@@ -6,7 +6,7 @@ Small, framework-free cubes plus a thin React + Base UI shell. Draft; the Python
 |--|--|
 | `@yose/contract` | JSON shapes shared with the runner, and `project()`: journal entries to transcript events. Based on the runner as of PR 40 (journal `Entry(run, fingerprint(stage, version, input), value, at)`, slot lease under `__slot__`). The attempt number is inside the input digest, so attempts are counted per stage in journal order. |
 | `@yose/board` | Kanban: data in, `onMove`/`onSelect` out. Drag and drop, Left/Right arrows, unknown cost shown as `$?`, over-budget card marked. |
-| `@yose/transcript` | Rolling transcript of structured agent events: bounded, pinned to bottom, pause, collapsible tool output. Not a PTY; use xterm.js for an interactive shell. |
+| `@yose/transcript` | Rolling transcript of structured agent events: bounded, pinned to bottom, pause, collapsible tool output, an emoji per action (read, edit, search, test, web, git, run) and a smart ellipsis for long commands (keeps the program and the target, `⋯` shows the full text). A `subagent` event draws a collapsed nested group with status and cost; display only, nothing starts a subagent. Not a PTY; use xterm.js for an interactive shell. |
 | `@yose/hold` | Owner-hold inbox: one durable question per item; answering is an intent (`onAnswer`), the item shows answered only when the runner confirms via `update()`. |
 | `@yose/cost` | Cost strip: spend vs ceiling per run; unknown usage drawn as `?` and counted apart from 0; over-budget flagged. |
 | `@yose/shell` | React + Base UI (tabs, dialog) host. Replays a recorded journal fixture. |

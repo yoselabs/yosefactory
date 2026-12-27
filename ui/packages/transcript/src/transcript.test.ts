@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, test, vi } from "vitest";
-import { transcript } from "./index";
+import { inferKind, smartEllipsis, transcript } from "./index";
 
 beforeEach(() => { vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f(); return 0; }); });
 
@@ -29,4 +29,41 @@ test("clicking a tool line collapses its output; filter hides results", () => {
   el.querySelector<HTMLElement>(".yt-tool")!.click();
   t.filter("no-res");
   expect(el.querySelector<HTMLElement>(".yt-res")!.hidden).toBe(true);
+});
+
+test("smartEllipsis keeps program and target, shortens long paths, leaves short text alone", () => {
+  expect(smartEllipsis("ls -la")).toBe("ls -la");
+  const long = "pytest -x --maxfail=1 -k some_long_filter_expression --durations=10 --tb=short -p no:cacheprovider /home/user/work/repo/tests/unit/test_outbox_retry.py";
+  const out = smartEllipsis(long, 80);
+  expect(out.length).toBeLessThanOrEqual(80);
+  expect(out.startsWith("pytest")).toBe(true);
+  expect(out.endsWith("…/unit/test_outbox_retry.py")).toBe(true);
+  expect(out).toContain(" … ");
+});
+test("inferKind picks an action from the command", () => {
+  expect(inferKind('rg -n "x" src')).toBe("search");
+  expect(inferKind("just check")).toBe("test");
+  expect(inferKind("apply_patch core.py")).toBe("edit");
+  expect(inferKind("make build")).toBe("run");
+});
+test("long command gets a ⋯ button that shows the full text", () => {
+  const el = document.createElement("div");
+  const t = transcript(el, { ellipsisAt: 20 });
+  const cmd = "curl -sS https://example.com/a/very/long/path/to/resource.json";
+  t.push({ type: "tool", text: cmd });
+  el.querySelector<HTMLElement>(".yt-more")!.click();
+  expect(el.querySelector(".yt-cmd")!.textContent).toBe(cmd);
+  expect(el.querySelector(".yt-icon")!.textContent).toContain("🌐");
+});
+test("subagent group is collapsed, nests its events and shows status and cost", () => {
+  const el = document.createElement("div");
+  const t = transcript(el);
+  t.push({ type: "subagent", id: "s1", text: "review diff", status: "running", cost: 0.1 });
+  t.push({ type: "assistant", text: "inner", parent: "s1" });
+  t.push({ type: "subagent", id: "s1", text: "review diff", status: "done", cost: 0.25 });
+  const g = el.querySelector(".yt-group")!;
+  expect(g.querySelector<HTMLElement>(".yt-gbody")!.hidden).toBe(true);
+  expect(g.querySelector(".yt-gbody")!.textContent).toBe("inner");
+  expect(g.querySelector(".yt-ghead")!.textContent).toBe("🤖 review diff ✅ · $0.25");
+  expect(el.querySelectorAll(".yt-group")).toHaveLength(1);
 });

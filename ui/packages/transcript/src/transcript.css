@@ -1,2 +1,9 @@
 .yt{overflow:auto;background:#0b0d12;color:#cfd3dc;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:8px 10px;white-space:pre-wrap;word-break:break-word}
 .yt-ln{display:block}.yt-u{color:#7aa2f7}.yt-tool{color:#e0af68;cursor:pointer}.yt-res{color:#7f8799;padding-left:14px}.yt-err{color:#f7768e}.yt-sys{color:#565f89}
+.yt-icon{display:inline-block;width:1.6em}
+.yt-cmd{white-space:pre-wrap}
+.yt-more{background:none;border:0;color:#7aa2f7;cursor:pointer;padding:0 6px;font:inherit}
+.yt-group{margin:2px 0;border-left:2px solid #565f89;padding-left:8px}
+.yt-group[data-status=failed]{border-color:#f7768e}.yt-group[data-status=done]{border-color:#9ece6a}
+.yt-ghead{display:block;width:100%;text-align:left;background:none;border:0;color:#bb9af7;font:inherit;cursor:pointer;padding:0}
+.yt-gbody{padding-left:6px}
