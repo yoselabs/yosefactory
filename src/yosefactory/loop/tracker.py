@@ -98,7 +98,7 @@ class LocalTracker:
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
                 tasks = self._read()
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, TypeError) as error:
                 message = f"{self.path} could not be read: {error}"
                 raise TrackerError(message) from error
             yield tasks

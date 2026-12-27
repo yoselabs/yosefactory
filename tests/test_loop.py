@@ -25,6 +25,7 @@ class Launcher:
         self.results: dict[str, tuple[int, Result]] = {}
         self.spawned: list[tuple[str, int]] = []
         self.killed: list[str] = []
+        self.asked: list[str] = []
         self.progress: dict[str, float] = {}
 
     def alive(self, run_id: str) -> bool:
@@ -42,9 +43,13 @@ class Launcher:
         result = self.results.get(run_id)
         return Seen(run_id in self.live, result[1] if result and result[0] == launch else None, progress_at=self.progress.get(run_id))
 
+    def ask(self, run_id: str) -> None:
+        self.asked.append(run_id)
+
     def kill(self, run_id: str, grace_s: float) -> None:
-        self.live.discard(run_id)
-        self.killed.append(run_id)
+        if run_id in self.live:
+            self.live.discard(run_id)
+            self.killed.append(run_id)
 
     def end(self, run_id: str, state: str, **more: object) -> None:
         self.results[run_id] = (self.specs[run_id][0], Result(state, **more))  # type: ignore[arg-type]
@@ -58,7 +63,7 @@ class Bench:
         self.store = Store(tmp_path / "loop.sqlite")
         self.launcher = Launcher()
         self.config = replace(Config(workflow="w.yaml", holder="me", poll_s=0, renew_s=0), **settings)  # type: ignore[arg-type]
-        self.asked: dict[str, list[str]] = {}  # run id -> what the owner asked through the UI
+        self.asked: dict[str, list[tuple[str, str]]] = {}  # run id -> (kind, id) of what the owner asked through the UI
         self.loop = Loop(
             tmp_path,
             self.config,
@@ -324,7 +329,7 @@ def test_a_run_that_asked_the_owner_holds_no_place_and_wakes_on_the_answer(bench
     assert bench.launcher.spawned[-1] == ("t-2-1", 1)  # the factory goes on with the next ticket while the owner is away
     bench.tick(after=3600)
     assert ("t-1-1", 2) not in bench.launcher.spawned
-    bench.asked["t-1-1"] = ["answer"]
+    bench.asked["t-1-1"] = [("answer", "i1")]
     bench.tick()
     assert ("t-1-1", 2) not in bench.launcher.spawned  # answered, but the one place is taken by beta
     bench.launcher.end("t-2-1", "done")
@@ -344,7 +349,7 @@ def test_a_run_the_owner_stopped_is_parked_without_counting_against_the_factory_
     for _ in range(3):
         bench.tick()
     assert len(bench.launcher.spawned) == 1
-    bench.asked["t-1-1"] = ["retry"]
+    bench.asked["t-1-1"] = [("retry", "i1")]
     bench.tick()
     assert bench.launcher.spawned[-1] == ("t-1-1", 1)  # the same run id: the run itself takes the retry from there
     assert bench.tracker.ready("factory") == []
@@ -352,6 +357,58 @@ def test_a_run_the_owner_stopped_is_parked_without_counting_against_the_factory_
     bench.launcher.end("t-1-1", "done")
     bench.tick()
     assert bench.state() == "done"
+
+
+def test_a_retry_the_run_never_confirms_is_acted_on_once_and_not_in_a_loop(tmp_path: Path) -> None:
+    bench = Bench(tmp_path, max_crashes=1)
+    bench.add("alpha")
+    bench.tick()
+    bench.launcher.end("t-1-1", "failed", failed_node="checks")
+    bench.tick()
+    bench.asked["t-1-1"] = [("retry", "i1")]  # and it stays pending: every launch dies before the run can confirm it
+    for _ in range(50):
+        bench.tick(after=bench.config.spawn_grace_s)
+        bench.launcher.live.clear()
+    assert len(bench.launcher.spawned) == 2
+    assert bench.state() == "parked"
+    bench.asked["t-1-1"].append(("retry", "i2"))  # asked again: once more
+    for _ in range(50):
+        bench.tick(after=bench.config.spawn_grace_s)
+        bench.launcher.live.clear()
+    assert len(bench.launcher.spawned) == 3
+
+
+def test_a_stop_acts_on_a_result_that_is_already_there_and_asks_every_run_before_it_forces_any(tmp_path: Path) -> None:
+    bench = Bench(tmp_path, max_parallel=3)
+    for name in ("a", "b", "c"):
+        bench.add(name)
+    bench.tick()
+    bench.launcher.end("t-1-1", "failed", failed_node="checks")  # ended after the last look, before the stop
+    bench.loop.halt()
+    assert bench.state("t-1") == "parked"  # not queued to run again
+    assert bench.launcher.asked == ["t-2-1", "t-3-1"]
+    assert bench.launcher.killed == ["t-2-1", "t-3-1"]
+    for ticket in ("t-2", "t-3"):
+        work = bench.store.get(ticket)
+        assert work is not None
+        assert (work.state, work.wait, work.launches, work.crashes) == ("queued", "stopped", 1, 0)
+
+
+def test_a_tracker_that_fails_in_the_middle_of_a_claim_does_not_make_the_loop_take_more_than_its_share(bench: Bench) -> None:
+    for name in ("a", "b", "c"):
+        bench.add(name)
+    real = bench.tracker.claim
+
+    def lost_answer(task: object, holder: str) -> object:
+        real(task, holder)  # type: ignore[arg-type]
+        message = "timed out"
+        raise TrackerError(message)
+
+    bench.tracker.claim = lost_answer  # type: ignore[method-assign,assignment]
+    bench.tick()
+    assert [w.ticket for w in bench.store.active()] == ["t-1"]
+    bench.tick()
+    assert bench.state("t-1") == "running"  # the next pass found the claim was taken after all
 
 
 def test_the_local_tracker_keeps_the_dispatch_contract(tmp_path: Path) -> None:
@@ -391,7 +448,8 @@ def test_settings_come_from_the_local_file_and_the_command_line_wins(tmp_path: P
     (tmp_path / ".yose" / "loop.toml").write_text('workflow = "w.yaml"\nmax_parallel = 3\n', encoding="utf-8")
     config = load(tmp_path, max_parallel=2, label=None)
     assert (config.workflow, config.max_parallel, config.label) == ("w.yaml", 2, "factory")
-    assert config.holder.startswith("yose@")
+    assert config.named().holder.startswith("yose@")
+    assert config.named("yose@before").holder == "yose@before"  # the name this repo's loop used before wins over the host's
     (tmp_path / ".yose" / "loop.toml").write_text("max_paralel = 3\n", encoding="utf-8")
     with pytest.raises(ValueError, match="max_paralel"):
         load(tmp_path)
@@ -408,6 +466,7 @@ def test_what_a_launch_printed_becomes_its_result(tmp_path: Path) -> None:
     assert _result(1, 0, '{"state": "waiting", "wake_at": 9}', "", events)["waiting_on"] == "owner"
     events.write_text('{"type": "question", "id": "q1"}\n{"type": "run", "state": "start"}\n', encoding="utf-8")
     assert _result(1, 0, '{"state": "waiting", "wake_at": 9}', "", events)["waiting_on"] == "quota"  # an older launch asked, not this one
-    assert _result(1, 1, "", "yosefactory.slots.NoFreeSlotError: no free slot (1 blocked)")["state"] == "no_slot"
+    assert _result(1, 1, "", "Traceback ...\nyosefactory.slots.NoFreeSlotError: no free slot (1 blocked)\n")["state"] == "no_slot"
+    assert _result(1, 1, "", "the log said: no free slot, NoFreeSlotError\nValueError: other")["state"] == "error"
     assert _result(1, 1, "", "Traceback ...")["state"] == "error"
     assert _result(1, 0, "not json", "")["state"] == "error"

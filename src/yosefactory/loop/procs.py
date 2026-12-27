@@ -55,6 +55,8 @@ class Launcher(Protocol):
 
     def seen(self, run_id: str, launch: int) -> Seen: ...
 
+    def ask(self, run_id: str) -> None: ...
+
     def kill(self, run_id: str, grace_s: float) -> None: ...
 
 
@@ -129,7 +131,7 @@ class Procs:
         pid = self._pid(run_id)
         if pid is None:
             return
-        now = tree.note(pid)
+        now = {**self._noted.get(run_id, {}), **tree.note(pid)}  # merged: a process whose parent has gone is still the run's
         if now != self._noted.get(run_id):
             self._noted[run_id] = now
             write_json(self._root / run_id / "tree.json", now)
@@ -154,18 +156,24 @@ class Procs:
             str(raw.get("waiting_on", "")),
         )
 
+    def ask(self, run_id: str) -> None:
+        """Ask the run and everything under it to end (SIGTERM); the runner then stops its agent itself."""
+        if self.alive(run_id):
+            self._note(run_id)
+            self._end_noted(run_id, signal.SIGTERM)
+
     def kill(self, run_id: str, grace_s: float) -> None:
         """Stop the run and everything under it: ask, wait ``grace_s`` for the run to end itself, then force what is left."""
         if not self.alive(run_id):
             return
-        self._note(run_id)
-        self._end_noted(run_id, signal.SIGTERM)
+        self.ask(run_id)
         deadline = time.monotonic() + grace_s
         while self.alive(run_id) and time.monotonic() < deadline:
             time.sleep(0.05)
         self._end_noted(run_id, signal.SIGKILL)
         child = self._children.pop(run_id, None)
         if child is not None:
+            child.kill()  # by its handle too: the note may have missed it
             child.wait()
         while self.alive(run_id) and time.monotonic() < deadline + 5:
             time.sleep(0.05)

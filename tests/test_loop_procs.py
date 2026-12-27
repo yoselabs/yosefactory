@@ -7,6 +7,7 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
+import pytest
 from launchd_agent.testing import FakeLaunchctl
 from stream_proc import proctable
 
@@ -158,6 +159,10 @@ def test_a_service_loop_pauses_on_a_stop_and_goes_on_when_it_is_taken_back(tmp_p
 def test_the_login_item_runs_the_loop_as_a_service_for_this_repo(tmp_path: Path) -> None:
     launchctl = FakeLaunchctl()
     agents = tmp_path / "LaunchAgents"
+    with pytest.raises(ValueError, match="set workflow"):
+        service.install(tmp_path, agents_dir=agents, run_launchctl=launchctl)
+    (tmp_path / ".yose").mkdir()
+    (tmp_path / ".yose" / "loop.toml").write_text('workflow = "w.yaml"\n', encoding="utf-8")
     plist = service.install(tmp_path, agents_dir=agents, run_launchctl=launchctl)
     text = plist.read_text(encoding="utf-8")
     for part in ("yosefactory.loop", "--service", str(tmp_path), "KeepAlive"):

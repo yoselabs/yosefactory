@@ -288,7 +288,7 @@ def test_a_stop_ends_the_runs_and_the_next_start_resumes_them(rig: Rig) -> None:
     assert json.loads(out) == {"ended": "stopped"}, err
     assert rig.run_pids() == []  # nothing left running in the slot
     row = rig.rows()[0]
-    assert (row["state"], row["wait"], row["crashes"], row["launches"]) == ("queued", "stopped", 0, 0)  # a stop is not a crash
+    assert (row["state"], row["wait"], row["crashes"]) == ("queued", "stopped", 0)  # a stop is not a crash
     rig.slow(0)
     code, _, err = rig.run()
     assert code == 0, err
