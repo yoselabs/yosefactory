@@ -317,7 +317,7 @@ def test_every_rule_still_applies_to_each_pull_request_of_a_batch(world: World) 
     done = world.lander().land_many([(pr.number, pr.head_sha) for pr in (good, gate, draft, clash, asked)])
     assert [one.state for one in done] == ["landed", "held", "rejected", "conflict", "held"]
     assert world.gates == [world.main()] == [done[0].sha]
-    assert set(_git(world.origin, "ls-tree", "--name-only", "main").split()) == {".config", "a.n", "b.n", "check.sh", "tests"}
+    assert set(_git(world.origin, "ls-tree", "--name-only", "main").split()) == {"a.n", "b.n", "check.sh", "tests", "yose.toml"}
 
 
 def test_a_red_batch_is_bisected_to_the_culprit_and_the_rest_lands(world: World) -> None:
