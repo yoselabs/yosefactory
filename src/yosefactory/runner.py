@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from any_pipeline import Entry, Journal, fingerprint
 
+from yosefactory import flow
 from yosefactory.place import Place
 
 if TYPE_CHECKING:
@@ -107,6 +108,7 @@ class RunResult:
     failed_node: str = ""
     wake_at: float | None = None
     parked: str = ""  # the branch that holds what the run left uncommitted in its slot; empty when it left nothing
+    skipped: tuple[str, ...] = ()  # nodes off the branch the run took (their ``when`` was false, or all they depend on was skipped)
 
 
 async def run_plan(
@@ -131,12 +133,16 @@ async def run_plan(
     """
     check_run_id(run_id)
     for step in plan.steps:
-        if step.node.when or step.node.foreach:
-            message = f"node {step.node.id}: when/foreach are not run yet"
+        if step.node.foreach:
+            message = f"node {step.node.id}: foreach is not run yet"
             raise UnsupportedError(message)
         if step.node.exec not in executors:
             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
             raise UnsupportedError(message)
+    try:
+        flow.check(plan)
+    except ValueError as err:
+        raise UnsupportedError(str(err)) from err
     with await _lease(pool, base, run_id, journal, guard) as lease:
         await _same_start(journal, guard, run_id, plan.digest, task)
         shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
@@ -208,12 +214,13 @@ async def _loop(
     attempts: dict[str, int] = {}
     failures: dict[str, int] = {}
     last_failure: dict[str, str] = {}
+    skipped: list[str] = []
     feedback, failure_state, failed_node = "", "", ""
     i = 0
     while i < len(steps):
         step = steps[i]
         node = step.node
-        if failure_state and not node.final:
+        if (failure_state and not node.final) or _off_branch(node, outputs, skipped, shared.events):
             i += 1
             continue
         attempt = attempts.get(node.id, 0) + 1
@@ -225,7 +232,7 @@ async def _loop(
         else:
             outcome = await _execute(executors[node.exec], node, replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt))
             if outcome.wait_until is not None:
-                return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until)
+                return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
@@ -241,11 +248,23 @@ async def _loop(
             feedback = _feedback(node, outcome.output)
             i = index_of[step.back_to]
             outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
+            skipped = [name for name in skipped if index_of[name] < i]
             continue
         retriable = bool(step.back_to) and failures[node.id] < step.max_tries
         failure_state, failed_node = failure_state or ("stuck" if retriable else "failed"), failed_node or node.id
         i += 1
-    return RunResult(failure_state or "done", tuple(ran), outputs, failed_node)
+    return RunResult(failure_state or "done", tuple(ran), outputs, failed_node, skipped=tuple(skipped))
+
+
+def _off_branch(node: Node, outputs: Mapping[str, str], skipped: list[str], events: EventLog | None) -> bool:
+    """True, and noted in ``skipped``, when the run took another branch than the one ``node`` is on. Nothing is journaled: the
+    same outputs decide it the same way on a resume."""
+    if not flow.skips(node, outputs, skipped):
+        return False
+    skipped.append(node.id)
+    if events:
+        events.write("node", node=node.id, attempt=0, state="skipped")
+    return True
 
 
 async def _execute(executor: Executor, node: Node, ctx: Context) -> Outcome:

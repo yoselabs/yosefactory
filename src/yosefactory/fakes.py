@@ -63,7 +63,7 @@ class World:
     def git(self, cwd: Path, *args: str) -> str:
         return subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True, text=True, env=self.env).stdout.strip()
 
-    def run(self, workflow: str, agent: str, *, task: str = "add(2, 3) returns -1") -> dict[str, object]:
+    def run(self, workflow: str, agent: str, *, task: str = "add(2, 3) returns -1", run_id: str = "run-1") -> dict[str, object]:
         """Run a shipped workflow with ``agent`` (Python source) as every agent step; the run's result as ``yose run`` prints it."""
         (self.home / "agent.py").write_text(agent, encoding="utf-8")
         argv = (
@@ -76,7 +76,7 @@ class World:
             "--repo",
             str(self.repo),
         )
-        done = subprocess.run((*argv, "--task", task, "--run-id", "run-1"), env=self.env, check=False, capture_output=True, text=True)
+        done = subprocess.run((*argv, "--task", task, "--run-id", run_id), env=self.env, check=False, capture_output=True, text=True)
         if done.returncode != 0:
             raise RuntimeError(done.stderr)
         result: dict[str, object] = json.loads(done.stdout)

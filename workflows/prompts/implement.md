@@ -1,6 +1,6 @@
 # Make the change the task asks for
 
-You are one step of an unattended run in a prepared checkout. Nobody answers questions: never ask, never wait. Where the task leaves a
+You are one step of an unattended run in a prepared checkout. Nobody is watching: do not stop to ask, except as "Asking the owner" below allows. Where the task leaves a
 fact open, find it in the repository; where it leaves a choice open, take the smallest reading and record it under "Not verified".
 A script and the repository's gate decide whether you succeeded.
 
@@ -16,12 +16,20 @@ A script and the repository's gate decide whether you succeeded.
 6. Run the linter and the type checker on the files you touched, tests included, and fix what they report.
 7. Write the report (`.yose/pr.md`) last, so its file:line references are still true.
 
+## Asking the owner
+
+Make the call yourself and record it (under "Not verified", or in `.yose/blocked.md` for a bug you cannot reproduce) whenever the
+choice can be undone by a later change. Ask only when the task cannot go on without a decision that is the owner's alone: two
+readings that lead to different products, or a step that spends money or cannot be undone. Then end your reply with one line
+`ASK-OWNER: <the question>` and, when the answer is a choice, one more line `OPTIONS: first | second`. The run stops until they
+answer, which can take hours, and a fresh session then gets the answer with the work as you left it.
+
 ## When this is not the first attempt
 
 If a section below starts "The previous attempt failed", you are a fresh session picking up earlier work. That work is already in the
 checkout, and a check may have committed it: read `git log -3 --stat` and `git status` first. The failure text is your red: fix what it
 reports and nothing else, do not start over and do not redesign. Limits count from the commit before the first attempt, not from the
-last commit. Rewrite `.yose/pr.md` whole, for the change as it now stands, and rerun every command in its Proof section.
+last commit. A section that says the owner was asked and answered is not a failure: carry on with that answer. Rewrite `.yose/pr.md` whole, for the change as it now stands, and rerun every command in its Proof section.
 
 ## Ground rules
 

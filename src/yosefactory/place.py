@@ -47,7 +47,10 @@ class PlaceError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Place:
+    """``install`` is the command that makes a fresh checkout ready to work in; empty means the factory picks one (``steps.install``)."""
+
     where: str = "direct"
+    install: tuple[str, ...] = ()
 
 
 def parse(text: str) -> Place:
@@ -61,7 +64,11 @@ def parse(text: str) -> Place:
     if where not in WHERE:
         message = f"{FILE}: [run] where must be one of {', '.join(WHERE)}, not {where!r}"
         raise PlaceError(message)
-    return Place(where)
+    install = run.get("install", []) if isinstance(run, dict) else []
+    if not isinstance(install, list) or not all(isinstance(part, str) and part for part in install):
+        message = f'{FILE}: [run] install must be a command as a list of words, such as ["just", "bootstrap"]'
+        raise PlaceError(message)
+    return Place(where, tuple(install))
 
 
 def load(repo: Path, ref: str) -> Place:

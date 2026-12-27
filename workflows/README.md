@@ -11,9 +11,39 @@ so the agent working in the slot cannot edit what instructs or judges it.
 | `refactor.yaml` | a change of structure with no change of behaviour | 1 | the tests that passed before still pass unedited, the public API dump is unchanged, the gate |
 | `investigation.yaml` | a question, not a change | 1 | a report under `docs/investigations/` whose every claim cites a file and line that exists; no code changed, no gate |
 | `shape.yaml` | the owner's raw message, to tickets | 1 | the shape gate on `docs/intake/<run>/record.json` against his stored words; needs the `yosefactory.shape` package (draft PR 52) |
+| `auto.yaml` | a shaped ticket: its `type:` line picks the path | 1 or 2 | `type: bug` goes the bugfix way, anything else the direct way; the same checks as those |
 | `first-ogy-run.yaml` | the first scripted run (no model) | 0 | the gate |
 
 Run one: `yose run --workflow workflows/bugfix.yaml --repo <path> --task "<text>" --run-id <id>`.
+
+## How a workflow is written
+
+A workflow is one YAML file (shelf's `any-workflow` format) with its prompts and scripts beside it. What needs code is a script
+in `checks/`, or a step coded in the factory and called by name. Nothing else is a programming language on purpose: the file
+stays a list a person can read, and `yose workflow plan <file>` prints it.
+
+- **Order and loops**: `depends_on`, and `retry: {max, goto}` on a check, which sends the run back to an earlier step with the
+  failure text. `max` is 1 to 20. Two identical failures in a row stop the run as stuck.
+- **Branches**: `when: <step> == <word>` or `!=`, about a step this one depends on. A step's result is the last line it printed
+  that is not blank. A skipped step skips the steps that depend only on it; a step with one dependency that ran is where the
+  paths join. A check that should pick a path instead of failing exits 0 and prints the word. `foreach` is not run yet.
+- **Steps by name**: `exec: python` with `call: yosefactory.steps:<name>`. Today: `install` (the project's `[run] install` in
+  `yose.toml`, else `just install`, `just bootstrap` or `uv sync`, whichever the checkout has), `gate` (the repository's
+  gate), `task_type` (the ticket's `type:` line) and `changed`. Only names in that list can be called.
+- **Asking the owner**: a `kind: ask` step. The question is the last line of the step before it, with an optional
+  `OPTIONS: a | b` line. The run stops as `waiting` without holding its slot's lease; the answer is the step's result, so a
+  `when` can branch on it. An agent step can ask the same way by ending its reply with `ASK-OWNER:`; three prompts say when.
+- **Before a run starts**: a `[just, <recipe>]` step whose recipe the repository does not have is refused, as is a `when`
+  that cannot be decided.
+
+## Versions
+
+`yose workflow plan` and every run's result carry `workflow: <name>@<version>+<digest>`. The digest covers the workflow file,
+each prompt it names and every file in the script folders its commands use, so two runs with the same id were instructed and
+judged by the same bytes. Editing `checks/lib.sh` therefore changes the id of every workflow here. The number after `@` is
+for people: raise it when the workflow changes on purpose. Steps coded in the factory are versioned by the factory's commit,
+and the model and agent CLI are not part of the id: an experiment records those next to it. For an experiment, copy the folder
+(or use two git revisions of it) and run each copy: the ids differ exactly when the content does.
 
 ## Rules the files follow
 

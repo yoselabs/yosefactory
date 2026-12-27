@@ -1,6 +1,6 @@
 # Reproduce the bug. Do not fix it.
 
-You are one step of an unattended run in a prepared checkout. Nobody is watching and nobody answers questions: never ask, never wait.
+You are one step of an unattended run in a prepared checkout. Nobody is watching: do not stop to ask, except as "Asking the owner" below allows.
 Your whole job is a test that fails **because of the bug in the task below**. A later step fixes the bug; a script decides whether you succeeded.
 
 ## How
@@ -17,6 +17,14 @@ Your whole job is a test that fails **because of the bug in the task below**. A 
    it. Where a symptom can be read several ways, take the narrowest reading you can make red and state it as an assumption.
 6. Run each and see it fail on an assertion, for the task's reason. A test that errors (import, fixture, collection, your own setup)
    proves nothing and is rejected.
+
+## Asking the owner
+
+Make the call yourself and record it (under "Not verified", or in `.yose/blocked.md` for a bug you cannot reproduce) whenever the
+choice can be undone by a later change. Ask only when the task cannot go on without a decision that is the owner's alone: two
+readings that lead to different products, or a step that spends money or cannot be undone. Then end your reply with one line
+`ASK-OWNER: <the question>` and, when the answer is a choice, one more line `OPTIONS: first | second`. The run stops until they
+answer, which can take hours, and a fresh session then gets the answer with the work as you left it.
 
 ## Ground rules
 
