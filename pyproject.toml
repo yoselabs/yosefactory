@@ -9,6 +9,8 @@ dependencies = [
     "any-fence",
     "any-lease",
     "any-pipeline",
+    "any-repo-detect",
+    "any-test-results",
     "any-workflow",
     "child-env",
     "git-porcelain",
@@ -50,6 +52,8 @@ any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "pack
 verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
+any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-repo-detect", tag = "any-repo-detect-v0.1.0" }
+any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-test-results", tag = "any-test-results-v0.1.0" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
 stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/stream-proc", tag = "any-workflow-v0.1.0" }
 sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "any-workflow-v0.1.0" }

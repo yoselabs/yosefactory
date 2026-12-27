@@ -2,42 +2,13 @@
 
 from __future__ import annotations
 
-import shlex
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-__all__ = ["Canary", "Command", "Detection", "Finding", "Measurement", "Options", "Step", "TestRun", "Verdict"]
-
-
-@dataclass(frozen=True, slots=True)
-class Command:
-    """One command and the file that made onboarding believe in it; ``runner`` names the test framework when it is known."""
-
-    argv: tuple[str, ...]
-    source: str
-    runner: str = ""
-
-    @property
-    def text(self) -> str:
-        return shlex.join(self.argv)
-
-
-@dataclass(frozen=True, slots=True)
-class Detection:
-    """What reading the repository (running nothing) says about how to install, build and test it."""
-
-    kinds: tuple[str, ...] = ()
-    install: tuple[Command, ...] = ()
-    build: Command | None = None
-    test: Command | None = None
-    others: tuple[tuple[str, Command], ...] = ()  # (phase, command) candidates that lost to a better source
-    missing_tools: tuple[str, ...] = ()
-    ci: tuple[str, ...] = ()
-    notes: tuple[str, ...] = ()
-    locked: bool = True
+__all__ = ["Canary", "Finding", "Measurement", "Options", "Step", "TestRun", "Verdict"]
 
 
 @dataclass(frozen=True, slots=True)

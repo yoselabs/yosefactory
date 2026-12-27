@@ -8,10 +8,12 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
+from any_repo_detect import Command, Detection
+
 from yosefactory.app import ALIASES, app
 from yosefactory.onboard import Options, check, onboard
 from yosefactory.onboard.measure import environment
-from yosefactory.onboard.model import Command, Detection, Measurement, Step, TestRun
+from yosefactory.onboard.model import Measurement, Step, TestRun
 from yosefactory.onboard.verdict import classify, judge
 
 if TYPE_CHECKING:
