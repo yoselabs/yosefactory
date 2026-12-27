@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import any_fence
 import pytest
@@ -57,6 +57,13 @@ def _pool(tmp_path: Path) -> Pool:
     pool = Pool(repo, ENV)
     pool.ensure(1, "HEAD")
     return pool
+
+
+def _fresh(tmp_path: Path) -> Path:
+    """A second, separate directory for a second pool in one test."""
+    other = tmp_path / "second"
+    other.mkdir()
+    return other
 
 
 class Fakes:
@@ -180,3 +187,73 @@ async def test_a_plan_the_runner_cannot_run_is_refused_before_anything_starts(tm
             executors=fakes.executors(),
         )
     assert fakes.calls == []
+
+
+class Steady(Fakes):
+    """An agent that answers the same every time, so only the attempt number tells two attempts apart."""
+
+    @override
+    def prompt(self, node: Node, ctx: Context) -> Outcome:
+        self.calls.append((node.id, ctx.attempt, ctx.feedback))
+        return Outcome(ok=True, output=node.id)
+
+
+class Crashing(Steady):
+    """The gate dies on its ``die_on``-th call, like a killed process."""
+
+    def __init__(self, die_on: int, reds: int) -> None:
+        super().__init__(reds=reds, same_red=True)
+        self.die_on, self.gate_calls = die_on, 0
+
+    @override
+    def shell(self, node: Node, ctx: Context) -> Outcome:
+        self.gate_calls += 1
+        if self.gate_calls == self.die_on:
+            message = "killed"
+            raise RuntimeError(message)
+        return super().shell(node, ctx)
+
+
+async def test_attempts_two_and_three_of_a_node_are_journaled_apart_so_a_resume_runs_the_missing_one(tmp_path: Path) -> None:
+    text = WORKFLOW.replace("retry: {max: 2, goto: implement}", "retry: {max: 3, goto: implement, stop_if_same: false}")
+    path, pool = tmp_path / "j.sqlite", _pool(tmp_path)
+
+    async def go(fakes: Fakes) -> RunResult:
+        return await run_plan(
+            compile_plan(load(text)),
+            task="t1",
+            run_id="run-1",
+            pool=pool,
+            base="HEAD",
+            journal=SqliteJournal(path),
+            guard=lambda: None,
+            executors=fakes.executors(),
+        )
+
+    with pytest.raises(RuntimeError, match="killed"):
+        await go(Crashing(die_on=3, reds=2))  # attempts 1 and 2 red with the same text, the third is cut
+    second = Steady()
+    result = await go(second)
+    assert result.state == "done"
+    assert [c[0] for c in second.calls if c[0] == "checks"] == ["checks"]  # the third attempt ran; it was not read back as the second
+
+
+async def test_a_retry_does_not_carry_the_outputs_of_the_nodes_it_goes_back_over(tmp_path: Path) -> None:
+    seen: list[tuple[str, int, tuple[str, ...]]] = []
+
+    class Seeing(Fakes):
+        @override
+        def prompt(self, node: Node, ctx: Context) -> Outcome:
+            seen.append((node.id, ctx.attempt, tuple(ctx.outputs)))
+            return super().prompt(node, ctx)
+
+    result = await _run(tmp_path, Seeing(reds=1))
+    assert result.state == "done"
+    assert ("implement", 2, ("plan",)) in seen  # not ("plan", "implement"): the first implement output is stale now
+
+
+async def test_the_failed_node_is_the_one_that_stopped_the_run_and_empty_when_a_retry_recovered(tmp_path: Path) -> None:
+    recovered = await _run(tmp_path, Fakes(reds=1))
+    assert (recovered.state, recovered.failed_node) == ("done", "")
+    stopped = await _run(tmp_path, Fakes(reds=9), run_id="run-2", pool=_pool(_fresh(tmp_path)))
+    assert (stopped.state, stopped.failed_node) == ("failed", "checks")

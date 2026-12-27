@@ -45,7 +45,7 @@ class GateResult:
 
     @property
     def failed(self) -> tuple[StepResult, ...]:
-        return tuple(step for step in self.steps if step.status == "fail")
+        return tuple(step for step in self.steps if step.status.lower() == "fail")  # gate-runner writes FAIL
 
 
 def read_summary(text: str) -> GateResult:

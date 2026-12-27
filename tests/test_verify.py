@@ -7,6 +7,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
+from gate_runner.runlog import RunLog
 
 from yosefactory.verify import GATE, VerifyError, failure_report, read_summary, verify
 
@@ -70,3 +71,19 @@ def test_a_gate_that_leaves_no_new_summary_is_an_error(tmp_path: Path) -> None:
     (repo / ".git" / "gate-logs" / "summary.json").write_text(_summary(tmp_path / "x.log", "ok"), encoding="utf-8")
     with pytest.raises(VerifyError, match="no new summary"):
         verify(repo, spawn=lambda _argv, _cwd: 0)
+
+
+def test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback(tmp_path: Path) -> None:
+    """The producer-to-reader check: whatever spelling gate-runner writes for a failed step, the report must name it."""
+    folder, root = tmp_path / "logs", tmp_path / "root"
+    folder.mkdir()
+    root.mkdir()
+    (folder / "lint.log").write_text("E501 line too long\n", encoding="utf-8")
+    run = RunLog(folder, root, "r1", tmp_path, ["just", "check"], "just check")
+    run.plan(["lint", "test"], {}, {})
+    run.mark("lint", "FAIL", 2)
+    run.mark("test", "pass", 3)
+    run.finish("FAIL (exit 1)")
+    result = read_summary((folder / "summary.json").read_text(encoding="utf-8"))
+    assert [s.name for s in result.failed] == ["lint"]
+    assert "E501 line too long" in failure_report(result)
