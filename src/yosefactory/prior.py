@@ -19,9 +19,10 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from any_test_results import from_output
+
 from yosefactory import proc
 from yosefactory.install import install_command
-from yosefactory.onboard.results import from_output
 from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome
 from yosefactory.verify import GATE, GateResult, VerifyError, failure_report, verify

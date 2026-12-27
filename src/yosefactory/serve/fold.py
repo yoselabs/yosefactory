@@ -1,6 +1,6 @@
 """One run folded from its event lines and journal entries into what the UI contract shows.
 
-The token and command arithmetic follows ``RunFollow`` in ``ui/src/packages/contract`` line for line, so the board and the
+The token and command arithmetic follows ``RunFollow`` in shelf's ``ui-contract`` line for line, so the board and the
 single-run view agree. A figure no line reported stays ``None``: unknown is never drawn as zero.
 """
 

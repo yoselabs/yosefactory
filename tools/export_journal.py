@@ -1,6 +1,6 @@
 """Export a run's journal from .yose/journal.sqlite as JSON the UI can load (stdlib only).
 
-    python ui/tools/export_journal.py .yose/journal.sqlite [run-id] > journal.json
+    python tools/export_journal.py .yose/journal.sqlite [run-id] > journal.json
 
 With no run id the most recent run is exported. Entries come out in journal order as
 {run, fingerprint: {stage, version, input}, value, at}, the shape of @yose/contract JournalEntry.

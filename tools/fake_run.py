@@ -1,6 +1,6 @@
 """Write a fake run's event file over time, with a silent stretch in the middle, to watch `follow.py` against (no model, no cost).
 
-python ui/tools/fake_run.py /tmp/run.jsonl [--silent 12]
+python tools/fake_run.py /tmp/run.jsonl [--silent 12]
 """
 
 import argparse

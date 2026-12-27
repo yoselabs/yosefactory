@@ -14,6 +14,7 @@ dependencies = [
     "any-test-results",
     "any-workflow",
     "child-env",
+    "factory-ui",
     "git-porcelain",
     "sqlite-journal",
     "stream-proc",
@@ -28,6 +29,7 @@ mlflow = ["mlflow>=3.4,<4"]
 
 [dependency-groups]
 dev = [
+    "jsonschema>=4,<5",
     "pytest-asyncio>=1.3,<2",
     "blueprint",
     "codespell>=2.4.3",
@@ -54,6 +56,7 @@ verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/ve
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
 any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-json-doc", tag = "any-json-doc-v0.4.0" }
 any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
+factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/factory-ui", tag = "factory-ui-v0.1.0" }
 any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-repo-detect", tag = "any-repo-detect-v0.1.0" }
 any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-test-results", tag = "any-test-results-v0.1.0" }
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
@@ -88,7 +91,7 @@ ignore = ["ANN401", "ISC001", "PLR0913", "PLR2004", "S603", "S607", "TRY003"]
 "tests/**" = ["ANN", "ARG", "S101", "S104", "S105", "S106", "PLR2004", "PLR0915", "PYI034", "TRY300", "TRY301", "FBT001", "SLF", "INP", "T201"]
 
 # Stand-alone helper scripts for the UI (run with python, not imported).
-"ui/tools/**" = ["INP001", "T201", "E501", "PTH123", "SIM105", "RUF100"]
+"tools/**" = ["INP001", "T201", "E501", "PTH123", "SIM105", "RUF100"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]
@@ -146,7 +149,7 @@ fail_under = 65
 show_missing = true
 
 [tool.codespell]
-skip = "uv.lock,.venv,.git,.cache,./experiments/corpus,./ui/built,ui/built/*,./ui/node_modules,./ui/pnpm-lock.yaml,ui/pnpm-lock.yaml"
+skip = "uv.lock,.venv,.git,.cache,./experiments/corpus"
 
 [tool.importlinter]
 root_packages = ["yosefactory"]

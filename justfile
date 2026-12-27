@@ -1,4 +1,3 @@
-import '.config/blueprint/node.just'
 import '.config/blueprint/shell.just'
 
 import '.config/blueprint/guards.just'
