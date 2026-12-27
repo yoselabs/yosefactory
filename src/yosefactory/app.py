@@ -31,6 +31,8 @@ __all__ = ["ALIASES", "app"]
 
 ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
 
+PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run started from another base cannot pick a looser one
+
 type Plain = dict[str, object]
 
 
@@ -66,7 +68,7 @@ class Verbs:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
-        Agents run where the repo's ``yose.toml`` at ``base`` says: ``direct`` (the default) or ``sandbox``.
+        Agents run where the repo's ``yose.toml`` on ``origin/main`` says: ``direct`` (the default) or ``sandbox``.
         """
         plan, pool, journal, guard, place = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
         result = await run_plan(
@@ -93,7 +95,7 @@ def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool
     root = Path(repo).resolve()
     plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
     subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
-    place = load(root, base)
+    place = load(root, PLACE_REF)
     pool = Pool(root, dict(os.environ))
     pool.ensure(wanted_slots(root), base)
     fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))

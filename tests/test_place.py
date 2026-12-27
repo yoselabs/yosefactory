@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
+from yosefactory import bootstrap
 from yosefactory import verify as verify_module
 from yosefactory.place import Place, PlaceError, claude_settings, env_for, load, parse
 from yosefactory.verify import verify
@@ -55,6 +57,38 @@ def test_the_place_is_read_from_the_ref_not_from_the_working_files(tmp_path: Pat
     assert load(repo, "main") == Place("sandbox")
 
 
+def test_a_ref_that_does_not_exist_is_an_error_not_a_direct_place(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, '[run]\nwhere = "sandbox"\n')
+    for ref in ("origin/main", "no-such-branch"):
+        with pytest.raises(PlaceError, match="not a commit"):
+            load(repo, ref)
+    with pytest.raises(PlaceError):
+        load(tmp_path, "main")  # not a repository
+
+
+def test_a_check_cannot_ask_the_users_git_credential_helper(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".git-credentials").write_text("https://someone:FAKE-token@git.example.invalid\n", encoding="utf-8")
+    (home / ".gitconfig").write_text("[credential]\n\thelper = store\n", encoding="utf-8")
+    ambient = {"PATH": os.environ["PATH"], "HOME": str(home)}
+
+    def asked(role: str) -> str:
+        fill = ("git", "credential", "fill")
+        query = "protocol=https\nhost=git.example.invalid\n\n"
+        return subprocess.run(
+            fill, env=env_for(role, ambient), input=query, cwd=tmp_path, check=False, capture_output=True, text=True
+        ).stdout
+
+    assert "FAKE-token" in asked("tool")
+    assert "FAKE-token" not in asked("check")
+
+
+def test_bootstrap_commands_get_the_tool_environment_not_the_callers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_TOKEN", "ghp_x")
+    assert bootstrap._run(("sh", "-c", "echo [$GH_TOKEN]"), tmp_path) == (0, "[]\n")
+
+
 def test_an_unknown_place_is_refused_by_name() -> None:
     with pytest.raises(PlaceError, match="direct, sandbox"):
         parse('[run]\nwhere = "docker"\n')
@@ -64,7 +98,14 @@ def test_an_unknown_place_is_refused_by_name() -> None:
 
 def test_a_check_gets_no_credential_no_ssh_agent_and_nothing_the_caller_added() -> None:
     env = env_for("check", AMBIENT)
-    assert env == {"PATH": "/bin", "HOME": "/home/u", "HTTPS_PROXY": "http://proxy:1"}
+    assert env == {
+        "PATH": "/bin",
+        "HOME": "/home/u",
+        "HTTPS_PROXY": "http://proxy:1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
 
 
 def test_the_agent_keeps_its_login_folder_and_gets_no_ssh_agent_while_a_tool_step_can_push() -> None:
