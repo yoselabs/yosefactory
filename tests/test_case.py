@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import subprocess
 from typing import TYPE_CHECKING
@@ -96,3 +98,46 @@ def test_restore_refuses_a_case_whose_environment_inputs_changed(repo: Path, tmp
         restore(repo, drifted, label="trial", root=tmp_path / "cases", run=lambda *_: OK)
     lease, _ = restore(repo, case, label="trial", root=tmp_path / "cases", run=lambda *_: OK)  # the lease was released
     lease.release()
+
+
+def test_the_same_case_runs_twice_from_the_same_start_and_both_results_are_recorded(repo: Path, tmp_path: Path) -> None:
+    from any_pipeline import MemoryJournal  # noqa: PLC0415
+    from any_workflow import compile_plan, load  # noqa: PLC0415
+
+    from yosefactory.case import CasePool, next_number, run_id, save_result  # noqa: PLC0415
+    from yosefactory.runner import Context, Outcome, run_plan  # noqa: PLC0415
+
+    plan = compile_plan(load("schema: factory.workflow/2\nname: w\nversion: 1\nnodes:\n  - id: work\n    kind: agent\n    prompt: p.md\n"))
+    root = tmp_path / "cases"
+    case = capture(repo, "main", "fix the bug", root=root)
+    _commit(repo, "v2")  # main moves on
+    starts: list[tuple[str, str, str]] = []
+
+    def fake_agent(_node: object, ctx: Context) -> Outcome:  # records what it was given, then leaves output behind
+        starts.append((ctx.task, _git(ctx.slot, "rev-parse", "HEAD"), ctx.run))
+        (ctx.slot / "out.txt").write_text(f"attempt by {ctx.run}", encoding="utf-8")
+        return Outcome(ok=True, output="done")
+
+    journal = MemoryJournal()
+    results = []
+    for _ in range(2):
+        number = next_number(root, case)
+        rid = run_id(case, number)
+        pool = CasePool(repo, case, root=root, number=number, run=lambda *_: OK)
+        result = asyncio.run(
+            run_plan(
+                plan,
+                task=case.task,
+                run_id=rid,
+                pool=pool,
+                base=case.base,
+                journal=journal,
+                guard=lambda: None,
+                executors={"prompt": fake_agent},
+            )
+        )
+        results.append(save_result(root, case, number, {"state": result.state, "run_id": rid}))
+    assert [s[:2] for s in starts] == [("fix the bug", case.base)] * 2
+    assert len({s[2] for s in starts}) == 2  # each trial has its own run id
+    assert [json.loads(p.read_text(encoding="utf-8"))["state"] for p in results] == ["done", "done"]
+    assert sorted(p.name for p in (root / case.id / "trials").glob("*")) == ["001.json", "001.result.json", "002.json", "002.result.json"]

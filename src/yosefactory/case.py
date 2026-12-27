@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
     from yosefactory.bootstrap import Run
 
-__all__ = ["Case", "DriftError", "Trial", "capture", "load", "restore"]
+__all__ = ["Case", "CasePool", "DriftError", "Trial", "capture", "load", "next_number", "restore", "run_id", "save_result"]
 
 CASES = "cases"
 SLOTS = 4  # checkouts a case keeps; a trial takes the first free one
@@ -86,7 +86,9 @@ def load(case_id: str, *, root: Path) -> Case:
     return Case(data["id"], data["base"], data["task"], data["env"], tuple(data["inputs"]))
 
 
-def restore(repo: Path, case: Case, *, label: str, root: Path, run: Run | None = None, git: Git = _git) -> tuple[Lease, Trial]:
+def restore(
+    repo: Path, case: Case, *, label: str, root: Path, run: Run | None = None, git: Git = _git, number: int | None = None
+) -> tuple[Lease, Trial]:
     """Lease this case's own checkout, put it on the case's commit and prepare it; ``DriftError`` (lease released) if it differs.
 
     A trial's checkout is a separate repository holding only the case's commit and what led to it, never a worktree of ``repo``: a
@@ -107,7 +109,7 @@ def restore(repo: Path, case: Case, *, label: str, root: Path, run: Run | None =
             _isolate(repo, case, lease.path, git)
             _check(case, lease.path, git)
             ran = prepare(lease, inputs=case.inputs) if run is None else prepare(lease, run=run, inputs=case.inputs)
-            trial = _record(folder, Trial(case.id, 0, lease.name, ran))
+            trial = _record(folder, Trial(case.id, number or next_number(root, case), lease.name, ran))
         except BaseException:
             lease.release()
             raise
@@ -139,13 +141,52 @@ def _check(case: Case, path: Path, git: Git) -> None:
         raise DriftError(found=now, expected=case.env, what="environment inputs")
 
 
+def next_number(root: Path, case: Case) -> int:
+    """The number the next trial of ``case`` takes."""
+    return len(list((root / case.id / "trials").glob("[0-9][0-9][0-9].json"))) + 1
+
+
+def run_id(case: Case, number: int) -> str:
+    """The run id of trial ``number``: its own journal key, so a re-run never collides with an earlier trial's entries."""
+    return f"case-{case.id}-t{number:03d}"
+
+
+def save_result(root: Path, case: Case, number: int, result: dict[str, object]) -> Path:
+    """Write what a trial's run returned next to its trial record."""
+    out = root / case.id / "trials" / f"{number:03d}.result.json"
+    out.write_text(json.dumps(result, indent=1, default=str) + "\n", encoding="utf-8")
+    return out
+
+
+class CasePool:
+    """What ``run_plan`` needs of a pool (``acquire`` and ``reacquire``), served by one case's isolated checkouts for one trial."""
+
+    def __init__(self, repo: Path, case: Case, *, root: Path, number: int, run: Run | None = None) -> None:
+        self._repo, self._case, self._root, self._number, self._run = repo, case, root, number, run
+
+    def acquire(self, base: str, *, label: str) -> Lease:
+        """Restore the case; ``base`` must be the case's own commit, anything else is a caller bug."""
+        if base != self._case.base:
+            message = f"a case runs at its own commit {self._case.base[:12]}, not {base}"
+            raise ValueError(message)
+        lease, _ = restore(self._repo, self._case, label=label, root=self._root, run=self._run, number=self._number)
+        return lease
+
+    def reacquire(self, name: str, *, label: str) -> Lease:
+        """Take back the checkout ``name`` as the dead run left it (a resumed trial keeps its own work)."""
+        folder = self._root / self._case.id
+        path = folder / "slots" / name
+        held = Leases(folder / "leases").try_claim(f"case/{self._case.id}/{name}", label=label) if path.is_dir() else None
+        if held is None:
+            raise NoFreeSlotError(())
+        return Lease(name, path, held)
+
+
 def _record(folder: Path, trial: Trial) -> Trial:
     done = folder / "trials"
     done.mkdir(parents=True, exist_ok=True)
-    number = len(list(done.glob("*.json"))) + 1
-    out = Trial(trial.case, number, trial.slot, trial.bootstrapped)
-    (done / f"{number:03d}.json").write_text(json.dumps(asdict(out), indent=1) + "\n", encoding="utf-8")
-    return out
+    (done / f"{trial.number:03d}.json").write_text(json.dumps(asdict(trial), indent=1) + "\n", encoding="utf-8")
+    return trial
 
 
 def _blob(repo: Path, commit: str, name: str) -> bytes:

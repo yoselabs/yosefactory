@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from any_pipeline import Entry, Journal, fingerprint
 
@@ -19,12 +19,20 @@ if TYPE_CHECKING:
 
     from any_workflow import Node, Plan
 
-    from yosefactory.slots import Lease, Pool
+    from yosefactory.slots import Lease
 
-__all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
+__all__ = ["Context", "Executor", "Outcome", "RunResult", "Slots", "UnsupportedError", "run_plan"]
 
 _CAPPED = 4000
 SLOT_NODE = "__slot__"
+
+
+class Slots(Protocol):
+    """Where a run gets its working folder: ``Pool`` (shared worktrees) or a case's isolated checkouts."""
+
+    def acquire(self, base: str, *, label: str) -> Lease: ...
+
+    def reacquire(self, name: str, *, label: str) -> Lease: ...
 
 
 class UnsupportedError(Exception):
@@ -69,7 +77,7 @@ async def run_plan(
     *,
     task: str,
     run_id: str,
-    pool: Pool,
+    pool: Slots,
     base: str,
     journal: Journal,
     guard: Callable[[], None],
@@ -93,7 +101,7 @@ async def run_plan(
         )
 
 
-async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
+async def _lease(pool: Slots, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
     """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
     fp = fingerprint(SLOT_NODE, "", run_id)
     for entry in await journal.read(run_id):

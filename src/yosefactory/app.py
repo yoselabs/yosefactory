@@ -16,6 +16,7 @@ from sqlite_journal import SqliteJournal
 
 from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
+from yosefactory.case import Case, CasePool, capture, load, next_number, run_id, save_result
 from yosefactory.executors import shell
 from yosefactory.runner import run_plan
 from yosefactory.slots import Blocked, Pool
@@ -28,7 +29,13 @@ if TYPE_CHECKING:
 
 __all__ = ["ALIASES", "app"]
 
-ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
+ALIASES = {
+    "case_capture": ("case", "capture"),
+    "case_run": ("case", "run"),
+    "slot_status": ("slot", "status"),
+    "workflow_plan": ("workflow", "plan"),
+    "gate_verify": ("gate", "verify"),
+}
 
 type Plain = dict[str, object]
 
@@ -85,13 +92,62 @@ class Verbs:
             "outputs": dict(result.outputs),
         }
 
+    @verbs.write(destructive=False, idempotent=True, open_world=False, title="Freeze a task as a re-runnable case")
+    def case_capture(self, repo: str, task: str, ref: str = "origin/main") -> Plain:
+        """Freeze ``task`` at the commit ``ref`` points to now, with a digest of the files bootstrap reads; returns the case id."""
+        root = Path(repo).resolve()
+        case = capture(root, ref, task, root=root / ".yose" / "cases")
+        out: Plain = {**asdict(case)}
+        return out
 
-def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a frozen case (one trial)")
+    async def case_run(self, case: str, workflow: str, repo: str, *, trial: int = 0, budget_usd: float | None = None) -> Plain:
+        """Run ``workflow`` on a captured case in its own isolated checkout: the same commit, task text and environment every time.
+
+        Each call is a new numbered trial with its own run id; pass ``trial`` to resume a trial that died. The result is written next
+        to the trial record under ``.yose/cases/<case>/trials``.
+        """
+        root, cases, frozen, number = await asyncio.to_thread(_open_case, repo, case, trial)
+        rid = run_id(frozen, number)
+        plan, _, journal, guard = await asyncio.to_thread(_setup, workflow, repo, rid, frozen.base, fetch=False)
+        result = await run_plan(
+            plan,
+            task=frozen.task,
+            run_id=rid,
+            pool=CasePool(root, frozen, root=cases, number=number),
+            base=frozen.base,
+            journal=journal,
+            guard=guard,
+            executors={"shell": shell, "prompt": agent},
+            budget_usd=budget_usd,
+        )
+        out: Plain = {
+            "case": frozen.id,
+            "trial": number,
+            "run_id": rid,
+            "state": result.state,
+            "ran": [list(r) for r in result.ran],
+            "failed_node": result.failed_node,
+            "outputs": dict(result.outputs),
+        }
+        save_result(cases, frozen, number, out)
+        return out
+
+
+def _open_case(repo: str, case: str, trial: int) -> tuple[Path, Path, Case, int]:
+    root = Path(repo).resolve()
+    cases = root / ".yose" / "cases"
+    frozen = load(case, root=cases)
+    return root, cases, frozen, trial or next_number(cases, frozen)
+
+
+def _setup(workflow: str, repo: str, run_id: str, base: str, *, fetch: bool = True) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:
     root = Path(repo).resolve()
     plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
-    subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
     pool = Pool(root, dict(os.environ))
-    pool.ensure(wanted_slots(root), base)
+    if fetch:
+        subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
+        pool.ensure(wanted_slots(root), base)
     fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
     claim = fence.take(run_id, "yose")
     return plan, pool, SqliteJournal(root / ".yose" / "journal.sqlite"), lambda: fence.check(claim)
