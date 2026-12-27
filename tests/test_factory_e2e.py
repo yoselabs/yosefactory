@@ -70,11 +70,14 @@ if args[:2] == ["pr", "create"]:
     head, title = args[args.index("--head") + 1], args[args.index("--title") + 1]
     sha = git("rev-parse", f"refs/heads/{{head}}")
     git("update-ref", "refs/pull/1/head", sha)
-    pull.write_text(json.dumps({{"state": "open", "draft": False, "title": title, "base": {{"ref": "main"}},
-                                "head": {{"ref": head, "sha": sha}}}}))
+    here = {{"full_name": "o/r"}}
+    pull.write_text(json.dumps({{"state": "open", "draft": False, "title": title, "base": {{"ref": "main", "repo": here}},
+                                "head": {{"ref": head, "sha": sha, "repo": here}}}}))
     print("https://example.test/pr/1")
 elif args[0] == "api" and args[1].endswith("/pulls/1"):
     print(pull.read_text())
+elif args[0] == "api" and "/reviews" in args[1]:
+    print("[]")
 elif args[0] == "api":
     with (home / "gh-posts.txt").open("a") as log:
         log.write(" ".join(args[1:]) + "\\n")
@@ -178,14 +181,17 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     assert any(e["type"] == "end" and e["node"] == "implement" and e["cost_usd"] == 0.02 for e in events)
 
     # Landing: the pull request is merged on the target's tip, gated, and pushed to the origin; the policy on main allowed it.
-    landed = _result(_yose(world, "land", "pr", "--pr", "1", "--head", head))
+    # The lander works in a clone of its own, never in the repository the slots live in.
+    lander = repo.parent / "lander"
+    _git(repo.parent, env, "clone", "-q", str(origin), str(lander))
+    landed = _result(_yose((lander, env), "land", "pr", "--pr", "1", "--head", head))
     assert isinstance(landed, dict)
-    assert landed["state"] == "landed", landed
+    assert landed["state"] == "landed", landed["detail"]
     assert _git(origin, env, "rev-parse", "main") == landed["sha"]
     assert _git(origin, env, "show", "main:calc.py").endswith("a + b")
     assert _git(origin, env, "merge-base", "--is-ancestor", head, "main") == ""
     assert "yose land: **landed**" in (home / "gh-posts.txt").read_text(encoding="utf-8")
-    assert [line["state"] for line in _lines(repo / ".yose" / "land.jsonl")] == ["landed"]
+    assert [line["state"] for line in _lines(lander / ".yose" / "land.jsonl")] == ["landed"]
 
     # The slot is free again for the next task.
     slots = _result(_yose(world, "slot", "status"))

@@ -136,9 +136,11 @@ class Verbs:
         save_result(cases, frozen, number, out)
         return out
 
-    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf")
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf", surfaces=("cli",))
     async def land_pr(self, pr: int, head: str, repo: str = ".") -> Plain:
         """Merge pull request ``pr`` into its target if its head is still ``head`` and the repo's policy allows it.
+
+        Command line only: no agent reaches it through the MCP server. ``repo`` is the lander's own clone, never one with slots.
 
         Off unless ``[land]`` in ``yose.toml`` on the target branch says ``enabled = true``. The merge is built on the target's
         current tip, must pass the gate, and is pushed as a fast-forward; one landing runs at a time. A change the policy
@@ -146,7 +148,7 @@ class Verbs:
         """
         return _plain(await asyncio.to_thread(_lander(repo).land, pr, head))
 
-    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert")
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert", surfaces=("cli",))
     async def land_undo(self, sha: str, repo: str = ".") -> Plain:
         """Revert the commit ``sha`` (full id) that this factory landed: the revert must pass the gate and is a fast-forward."""
         return _plain(await asyncio.to_thread(_lander(repo).undo, sha))
