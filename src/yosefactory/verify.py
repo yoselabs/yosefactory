@@ -154,7 +154,7 @@ def verify(repo: Path, *, spawn: Spawn | None = None, timeout: float | None = No
     code, output = (spawn(GATE, repo), "") if spawn is not None else proc.run(GATE, repo, timeout=timeout)
     output = output[-_STEP_CHARS:]
     if code is None:
-        message = f"the gate ran past its {timeout:g}s limit and was stopped"
+        message = f"the gate ran past its {timeout}s limit and was stopped"
         raise VerifyError(message, output)
     after = _snapshot(repo)
     if after != snapshot:
