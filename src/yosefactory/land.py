@@ -6,6 +6,10 @@ merge was built on, so what lands is what was checked. When the target moved, th
 the pull request merged because its head became part of the target.
 
 Nothing here decides with a model, and nothing lands unless the policy on the target branch says so (``land_policy``).
+
+The lander works in a clone of its own. A repository that holds slots is shared with the agents that run in them: its config,
+hooks and refs are theirs to write, and git obeys all three. So the lander refuses such a repository, reads no replacement
+refs, and pushes only to the place it fetched the policy from.
 """
 
 from __future__ import annotations
@@ -96,7 +100,7 @@ class Lander:
         wait_s: float = 3600,
     ) -> None:
         self._root = repo
-        self._ambient = {**ambient, **git_porcelain.hardened_env(ambient)}
+        self._ambient = {**ambient, **git_porcelain.hardened_env(ambient), "GIT_NO_REPLACE_OBJECTS": "1"}
         self._repo: Repo = git_porcelain.RealRepo(repo, ambient=self._ambient)
         self._github = github
         self._gate = gate
@@ -121,6 +125,7 @@ class Lander:
 
     def _queued(self, change: str, head: str, work: Callable[[], Landing], *, tell: int | None = None) -> Landing:
         try:
+            self._own_clone()
             with self._leases.acquire("land", 1, timeout=self._wait_s, label=change):
                 done = work()
         except LeaseTimeoutError:
@@ -131,6 +136,17 @@ class Lander:
         if tell is not None and done.state not in {"off", "busy"}:
             self._tell(tell, done)
         return done
+
+    def _own_clone(self) -> None:
+        """Refuse a repository agents can write, and one that would push somewhere other than where it fetches."""
+        foreign = [str(w.path) for w in self._repo.worktrees() if not w.is_main and not w.path.is_relative_to(self._root / _CHECKOUT)]
+        if foreign or (self._root / ".yose" / "slots").exists():
+            message = "this repository holds slots or other worktrees; landing runs only in a clone of its own"
+            raise ValueError(message)
+        fetch, push = self._repo.remote_urls("origin"), self._repo.remote_push_urls("origin")
+        if len(fetch) != 1 or len(push) != 1 or _place(fetch[0]) != _place(push[0]):
+            message = f"origin fetches from {', '.join(fetch)} and pushes to {', '.join(push)}; they must be one place"
+            raise ValueError(message)
 
     def _land(self, number: int, head: str) -> Landing:
         pr = self._github.pull(number)
@@ -144,7 +160,8 @@ class Lander:
                 return at.end(refusal[0], detail=refusal[1])
             checkout = self._checkout(at.target, at.base)
             changes = checkout.diff(self._repo.merge_base(at.base, head) or at.base, head, cap=0).changes
-            reasons = policy.holds(changes)
+            asked = tuple(f"changes requested by {who}" for who in self._github.changes_requested(number))
+            reasons = (*asked, *policy.holds(changes))
             if not changes:
                 return at.end("rejected", detail="the pull request changes nothing")
             if reasons:
@@ -270,6 +287,14 @@ class Lander:
             return  # the landing already happened or not; the log has it
 
 
+def _place(url: str) -> str:
+    """Where a remote URL points, whatever the transport: ``https://github.com/a/b.git`` and ``git@github.com:a/b`` are one place."""
+    rest = re.sub(r"^[a-z+]+://", "", url.strip())
+    rest = re.sub(r"^[^/@]+@", "", rest)
+    rest = re.sub(r"^([^/:]+):(?!\d+/)", r"\1/", rest)
+    return rest.removesuffix("/").removesuffix(".git").casefold()
+
+
 def _tracking(branch: str) -> str:
     return f"refs/remotes/origin/{branch}"
 
@@ -284,6 +309,8 @@ def _refusal(pr: PullRequest, policy: Policy, head: str, fetched: str) -> tuple[
         return "off", f"no enabled {POLICY_PATH} on {pr.base_ref}"
     if pr.base_ref != policy.target:
         return "rejected", f"the pull request targets {pr.base_ref}, the policy lands into {policy.target}"
+    if pr.fork:
+        return "rejected", "the pull request comes from another repository"
     if pr.state != "open" or pr.draft:
         return "rejected", "the pull request is a draft" if pr.draft else f"the pull request is {pr.state}"
     if not (pr.head_sha == head == fetched):

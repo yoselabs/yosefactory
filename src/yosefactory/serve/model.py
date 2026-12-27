@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from yosefactory.serve import landing, views
 from yosefactory.serve.fold import RunFold
 from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, num, read_from, text
 
@@ -59,6 +60,7 @@ class ReadModel:
     repo: Path
     slots: Slots = no_slots
     tracker: Tracker | None = None
+    pulls: landing.Pulls | None = None
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)
@@ -67,6 +69,9 @@ class ReadModel:
     _usage_tail: JsonlTail | None = None
     _intents: list[Row] = field(default_factory=list)
     _intent_tail: JsonlTail | None = None
+    _land: list[Row] = field(default_factory=list)
+    _land_tail: JsonlTail | None = None
+    _landing: Row = field(default_factory=dict)
     _slot_rows: Sequence[SlotRow] = ()
     _lock: threading.RLock = field(default_factory=threading.RLock)
 
@@ -80,6 +85,7 @@ class ReadModel:
                 self._journal = JournalTail(self._dir / "journal.sqlite")
                 self._usage_tail = JsonlTail(self._dir / "usage.jsonl")
                 self._intent_tail = JsonlTail(self._dir / "intents.jsonl")
+                self._land_tail = JsonlTail(self._dir / "land.jsonl")
             for row in self._journal.poll():
                 self._fold(row.run).journal(row)
             self._events()
@@ -87,6 +93,9 @@ class ReadModel:
                 self._usage = _grown(self._usage, self._usage_tail)
             if self._intent_tail is not None:
                 self._intents = _grown(self._intents, self._intent_tail)
+            if self._land_tail is not None:
+                self._land = _grown(self._land, self._land_tail)
+            self._landing = landing.landing(self.repo, self._land, self.pulls)  # asks GitHub here, not in snapshot
             self._slot_rows = tuple(self.slots())
 
     def _events(self) -> None:
@@ -120,7 +129,8 @@ class ReadModel:
 
     def live(self, run: str) -> bool:
         with self._lock:
-            return self._state(self._runs[run], self._holders()) in ("running", "hold") if run in self._runs else False
+            fold = self._runs.get(run)  # a run its runner ended as waiting holds no process: it is not live
+            return fold is not None and not fold.result and self._state(fold, self._holders()) in ("running", "hold")
 
     def events(self, run: str, offset: int) -> Row:
         """New event lines of one run from a byte offset: the answer ``ui/tools/follow.py`` gives, so the same page follows it."""
@@ -201,6 +211,9 @@ class ReadModel:
             questions: list[Row] = []
             tickets: dict[str, Row] = {}
             statuses: dict[str, Row] = {}
+            stages: dict[str, list[Row]] = {}
+            waits: list[Row] = []
+            states: dict[str, str] = {}
             for fold in sorted(self._runs.values(), key=lambda f: f.started_at or 0.0):
                 state = self._state(fold, holders)
                 health = self._health(fold, state, now)
@@ -222,6 +235,10 @@ class ReadModel:
                     "acceptance": [],
                 }
                 statuses[fold.run] = fold.status()
+                asks = bool(self._open(fold))
+                stages[fold.run], states[fold.run] = views.stages(fold, state, now, asks=asks), state
+                if not asks and (waiting := views.wait(fold, state, self._license(fold.run))) is not None:
+                    waits.append(waiting)
                 runs[fold.run] = {
                     "state": state,
                     "health": health,
@@ -236,13 +253,17 @@ class ReadModel:
                 "slots": self._floor(holders, runs, tickets, now),
                 "queue": [{"id": c["id"], "title": c["title"]} for c in cards if c["lane"] == "ready"],
                 "lanes": self._lanes(holders, runs, now),
-                "questions": questions,
+                "questions": [*questions, *landing.needs(self._landing)],
                 "needRuns": needs,
                 "costs": costs,
                 "tickets": tickets,
                 "statuses": statuses,
                 "runs": runs,
                 "intents": self._intent_rows(),
+                "stages": stages,
+                "waitingRuns": waits,
+                "landing": self._landing or {"enabled": False, "target": "main", "items": []},
+                "cases": views.cases(self._dir / "cases", self._runs, states),
             }
 
     def _card(self, fold: RunFold, state: str, title: str, holders: dict[str, str]) -> Row:

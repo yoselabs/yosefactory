@@ -49,7 +49,7 @@ OK = json.dumps(
     }
 )
 REFUSED = json.dumps({"type": "result", "result": "session limit reached", "session_id": "s1", "is_error": True, "num_turns": 0})
-CLAUDE = Routes(licenses=(License("claude", "claude", {"mid": Choice("sonnet")}),))
+CLAUDE = Routes(licenses=(License("claude", "claude", {"mid": (Choice("sonnet"),)}),))
 ENV = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
 NOW = 1_800_000_000.0
 
@@ -109,7 +109,6 @@ def _pool(tmp_path: Path) -> Pool:
 # -- 1. quota: launches with no pause, and the shipped workflows never wait ----------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_refusal_whose_reset_is_already_past_is_not_launched_again_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The vendor refuses and names a reset a few seconds ago (the boundary of a window, or a skewed clock). ``usage.blocked`` drops a
     block that is not in the future, so the executor's ``while True`` picks the same license and launches again with no pause, for as
@@ -374,7 +373,7 @@ def test_a_budget_is_not_dropped_without_a_word_on_a_codex_license(tmp_path: Pat
     )
     count = _fake(tmp_path, "".join(f"echo '{json.dumps(x)}'\n" for x in lines), monkeypatch, name="codex")
     monkeypatch.setenv("HOME", str(tmp_path))
-    routes = Routes(licenses=(License("codex", "codex", {"mid": Choice("gpt-mid", "medium")}),))
+    routes = Routes(licenses=(License("codex", "codex", {"mid": (Choice("gpt-mid", "medium"),)}),))
     ledger, log = tmp_path / ".yose" / usage.LEDGER, EventLog(tmp_path / "events.jsonl")
     outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", budget_usd=0.5, events=log))
     said = outcome.output + ledger.read_text(encoding="utf-8") + (log.path.read_text(encoding="utf-8") if log.path.is_file() else "")

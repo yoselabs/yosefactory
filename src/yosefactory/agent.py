@@ -6,13 +6,15 @@ seen; its answer text is the node's output.
 
 Routing picks the license, model and effort (:mod:`yosefactory.routing`). Every launch is a row in the usage ledger. A launch the
 vendor refused for an exhausted window moves the node to the next license; with none open the node asks the runner to wait.
+A license bills usage credits only when its ``credits`` is on: otherwise the launch is stopped at the first report of one.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from any_agent import AttemptResult, ClaudeHarness, CodexHarness, LaunchInputs, RunHooks, RunOutcome, finish_attempt, run
 from any_agent import Outcome as Classified
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from any_agent import Harness
+    from any_agent.events import HarnessEvent
     from any_agent.procs import Worker
     from any_workflow import Node
 
@@ -65,7 +68,7 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
         except (OSError, ValueError) as exc:  # a prompt that cannot be read fails the node before anything is launched
             return Outcome(ok=False, output=f"no launch: {exc}")
         tier, pinned = tier_of(node, routes, ctx.attempt)
-        while True:
+        for _ in range(sum(len(choices) for lic in routes.licenses for choices in lic.models.values())):
             now = clock()
             rows = usage.read(ledger) if ledger is not None else memory
             if pinned is not None:
@@ -74,13 +77,14 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
                 choice = pick(routes, tier, usage.blocked(rows, now, routes.retry_unknown_s), now, _spare(routes, env, now))
             if isinstance(choice, Wait):
                 return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
-            result = _launch(node, ctx, choice, prompt, env)
-            row = _row(node, ctx, choice, result, at=now, seconds=clock() - now)
+            result, on_credits = _launch(node, ctx, choice, prompt, env)
+            row = _row(node, ctx, choice, result, at=now, seconds=clock() - now, on_credits=on_credits)
             memory.append(row)
             if ledger is not None:
                 usage.append(ledger, row)
-            if row["exhaustion"] == "none" or pinned is not None:
-                return _outcome(result)
+            if row["exhaustion"] == "none" or pinned is not None or result.outcome.state == "done":
+                return _outcome(result)  # work that finished is kept, even when its last request was the one that closed the license
+        return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
     return execute
 
@@ -90,9 +94,26 @@ def agent(node: Node, ctx: Context) -> Outcome:
     return routed()(node, ctx)
 
 
+class _Claude(ClaudeHarness):
+    """Claude Code says in its rate-limit report when a request was billed to usage credits; any-agent does not keep that yet."""
+
+    on_credits = False
+
+    @override
+    def parse_line(self, line: str) -> list[HarnessEvent]:
+        if '"rate_limit_event"' in line:
+            try:
+                info = json.loads(line).get("rate_limit_info")
+            except ValueError:
+                info = None
+            if isinstance(info, dict) and (info.get("isUsingOverage") is True or info.get("overageInUse") is True):
+                self.on_credits = True
+        return super().parse_line(line)
+
+
 def _harness(kind: str, env: dict[str, str]) -> Harness:
     if kind == "claude":
-        return ClaudeHarness(env=env)
+        return _Claude(env=env)
     if kind == "codex":
         return CodexHarness(env=env)
     message = f"no harness {kind!r}: claude or codex"
@@ -109,7 +130,7 @@ def _spare(routes: Routes, env: dict[str, str], now: float) -> set[str]:
     return out
 
 
-def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, str]) -> AttemptResult:
+def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, str]) -> tuple[AttemptResult, bool]:
     lic = choice.license
     harness = _harness(lic.harness, env)
     codex = lic.harness == "codex"
@@ -132,11 +153,16 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
         started.append(worker.pgid)
         writers.note(ctx.slot, worker.pgid)  # the slot is in use for as long as this group lives, whatever happens to the runner
 
+    def gone() -> tuple[str, str] | None:
+        if not lic.credits and isinstance(harness, _Claude) and harness.on_credits:
+            return "credit", "the plan began billing usage credits and this license does not allow them"
+        return None
+
     def execute() -> RunOutcome:
-        return run(harness, harness.launch_spec(inputs), float(node.timeout_s), RunHooks(started=note), live=live)
+        return run(harness, harness.launch_spec(inputs), float(node.timeout_s), RunHooks(started=note), live=live, gone=gone)
 
     try:
-        return finish_attempt(harness, execute, env)
+        return finish_attempt(harness, execute, env), isinstance(harness, _Claude) and harness.on_credits
     finally:
         for pgid in started:
             if not _group_alive(pgid):
@@ -151,10 +177,14 @@ def _group_alive(pgid: int) -> bool:
     return True
 
 
-def _row(node: Node, ctx: Context, choice: Pick, result: AttemptResult, *, at: float, seconds: float) -> usage.Row:
+def _row(node: Node, ctx: Context, choice: Pick, result: AttemptResult, *, at: float, seconds: float, on_credits: bool) -> usage.Row:
     summary, cls = result.summary, result.outcome.classification
     counts = summary.usage()
+    refused = on_credits and not choice.license.credits
     limit = next((r for r in summary.rate_limits if r.exhausted), None)
+    if limit is None and refused and summary.rate_limits:
+        limit = summary.rate_limits[-1]  # the plan window that ran out: its reset is when the license opens again
+    exhaustion = "usage_credits" if refused else cls.exhaustion if isinstance(cls, Classified) else "none"
     return {
         "at": at,
         "run": ctx.run,
@@ -169,7 +199,8 @@ def _row(node: Node, ctx: Context, choice: Pick, result: AttemptResult, *, at: f
         "why": choice.why,
         "state": result.outcome.state,
         "reason": result.outcome.reason,
-        "exhaustion": cls.exhaustion if isinstance(cls, Classified) else "none",
+        "exhaustion": exhaustion,
+        "on_credits": on_credits,
         "window": limit.window if limit else None,
         "resets_at": limit.resets_at if limit else None,
         "input": counts.input if counts else None,

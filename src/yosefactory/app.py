@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import shlex
 import subprocess
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,7 +20,7 @@ import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory import usage
+from yosefactory import history, learn, lessons, usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.case import Case, CasePool, capture, next_number, save_result
@@ -30,9 +32,11 @@ from yosefactory.github import GhCli
 from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
-from yosefactory.routing import DEFAULT, load_routes
+from yosefactory.routing import DEFAULT, load_routes, routes_path
 from yosefactory.runner import RunChangedError, UnsupportedError, check_run_id, recorded_slot, run_plan
-from yosefactory.serve.hooks import RunRecord, StoppedError, stoppable
+from yosefactory.serve.hooks import RunRecord, StoppedError, asking, stoppable
+from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
+from yosefactory.shape import load as load_record
 from yosefactory.slots import Blocked, NoFreeSlotError, Pool
 from yosefactory.verify import VerifyError, failure_report, verify
 
@@ -40,9 +44,10 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from any_fence import Fence
-    from any_workflow import Plan
+    from any_workflow import Node, Plan
 
-    from yosefactory.runner import Executor, Slots
+    from yosefactory.runner import Context, Executor, Outcome, Slots
+    from yosefactory.shape import Review
 
 __all__ = ["ALIASES", "RunLiveError", "app", "exit_for"]
 
@@ -52,9 +57,16 @@ ALIASES = {
     "slot_status": ("slot", "status"),
     "workflow_plan": ("workflow", "plan"),
     "gate_verify": ("gate", "verify"),
+    "shape_gate": ("shape", "gate"),
     "land_pr": ("land", "pr"),
     "land_undo": ("land", "undo"),
+    "lesson_accept": ("lesson", "accept"),
+    "lesson_decline": ("lesson", "decline"),
+    "lesson_fixed": ("lesson", "fixed"),
+    "lesson_prune": ("lesson", "prune"),
 }
+
+PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run started from another base cannot pick a looser one
 
 type Plain = dict[str, object]
 
@@ -86,10 +98,43 @@ class Verbs:
         result = verify(Path(repo).resolve())
         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
 
+    @verbs.read(open_world=False, title="Shape gate: judge a shaped record")
+    def shape_gate(self, intake: str, answers: str = "") -> Plain:
+        """Judge ``<intake>/record.json`` against ``<intake>/source.txt`` and return the findings, ticket states and digests.
+
+        ``answers`` is a JSON file mapping a decision id to the option id the owner picked. ``<intake>/review.json``,
+        when present, is the second reader's review; its objections are findings.
+        """
+        folder = Path(intake)
+        source = (folder / "source.txt").read_bytes().decode("utf-8")  # bytes: newline translation would change the digest
+        raw = (folder / "record.json").read_bytes()
+        try:
+            record = load_record(raw.decode("utf-8"))
+        except RecordError as exc:
+            shape = asdict(Finding("shape", "record.json", str(exc)))
+            text = f"NOT READY: shape: {exc}\n"
+            none: Plain = {"tickets": [], "asked": [], "parked": []}
+            return {"ok": False, "reviewed": False, "findings": [shape], **none, "digest": text, "full_digest": text}
+        review, broken = _review(folder / "review.json")
+        verdict = judge(
+            record, source, _answers(Path(answers)) if answers else None, review=review, record_sha256=hashlib.sha256(raw).hexdigest()
+        )
+        verdict = replace(verdict, findings=(*verdict.findings, *broken))
+        return {
+            "ok": verdict.ok,
+            "reviewed": verdict.reviewed,
+            "findings": [asdict(f) for f in verdict.findings],
+            "tickets": [{"key": t.key, "state": t.state, "waits_on": list(t.waits_on)} for t in verdict.tickets],
+            "asked": list(verdict.asked),
+            "parked": list(verdict.parked),
+            "digest": digest(record, verdict),
+            "full_digest": full_digest(record, verdict),
+        }
+
     @verbs.read(open_world=False, title="Usage per license and model")
     def usage(self, repo: str = ".") -> list[Plain]:
         """What the ledger recorded: launches, tokens, the CLI's own cost figure and which license is exhausted until when."""
-        return usage.report(usage.read(Path(repo).resolve() / ".yose" / usage.LEDGER), time.time())
+        return usage.report(usage.read(usage.ledger_path(Path(repo).resolve(), os.environ)), time.time())
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
     async def run(
@@ -98,8 +143,8 @@ class Verbs:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Agents run where the repo's
-        ``yose.toml`` at ``base`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
-        ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
+        ``yose.toml`` on ``origin/main`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
+        the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
         try:
@@ -148,9 +193,11 @@ class Verbs:
         save_result(cases, frozen, number, out)
         return out
 
-    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf")
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf", surfaces=("cli",))
     async def land_pr(self, pr: int, head: str, repo: str = ".") -> Plain:
         """Merge pull request ``pr`` into its target if its head is still ``head`` and the repo's policy allows it.
+
+        Command line only: no agent reaches it through the MCP server. ``repo`` is the lander's own clone, never one with slots.
 
         Off unless ``[land]`` in ``yose.toml`` on the target branch says ``enabled = true``. The merge is built on the target's
         current tip, must pass the gate, and is pushed as a fast-forward; one landing runs at a time. A change the policy
@@ -158,10 +205,28 @@ class Verbs:
         """
         return _plain(await asyncio.to_thread(_lander(repo).land, pr, head))
 
-    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert")
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert", surfaces=("cli",))
     async def land_undo(self, sha: str, repo: str = ".") -> Plain:
         """Revert the commit ``sha`` (full id) that this factory landed: the revert must pass the gate and is a fast-forward."""
         return _plain(await asyncio.to_thread(_lander(repo).undo, sha))
+
+
+def _review(file: Path) -> tuple[Review | None, tuple[Finding, ...]]:
+    """The review beside the record, if any; one that does not load is a finding, not a review."""
+    if not file.is_file():
+        return None, ()
+    try:
+        return load_review(file.read_text(encoding="utf-8")), ()
+    except RecordError as exc:
+        return None, (Finding("intent", "review.json", str(exc)),)
+
+
+def _answers(file: Path) -> dict[str, str]:
+    raw: object = json.loads(file.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        message = f"{file}: answers must be a JSON object of decision id to option id"
+        raise TypeError(message)
+    return {str(key): str(value) for key, value in raw.items()}
 
 
 def _gate(checkout: Path) -> GateRun:
@@ -255,6 +320,7 @@ class _Setup:
     journal: SqliteJournal
     fence: Fence
     prompt: Executor
+    ledger: Path
     state: Path
     place: Place
     home: Path
@@ -269,15 +335,18 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
     if fetch:
         subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
         pool.ensure(wanted_slots(root), base)
-    place = load_place(root, base)
-    routes = load_routes(state / "routes.toml") if (state / "routes.toml").is_file() else DEFAULT
+    place = load_place(root, PLACE_REF)
+    routes_file = routes_path(os.environ)  # the owner's, outside every repository: a slot must not name the next run's program
+    routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
+    ledger = usage.ledger_path(root, os.environ)
     return _Setup(
         root=root,
         plan=plan,
         pool=pool,
         journal=SqliteJournal(state / "journal.sqlite"),
         fence=any_fence.connect(str(state / "fence.sqlite")),
-        prompt=routed(routes, state / usage.LEDGER),
+        prompt=routed(routes, ledger),
+        ledger=ledger,
         state=state,
         place=place,
         home=Path(workflow).resolve().parent,
@@ -285,10 +354,60 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
     )
 
 
+class OwnerVerbs:
+    """The loop that learns from finished runs. Reading is open to any caller; deciding is the owner's, on the command line only."""
+
+    @verbs.read(open_world=False, title="What the run history suggests changing, and how each accepted lesson is doing")
+    def learn(self, repo: str = ".") -> Plain:
+        """Count repeated causes in ``repo``'s run history and list at most a few proposals; nothing is written or changed."""
+        root = Path(repo).resolve()
+        return learn.report(history.read(root / learn.HISTORY), lessons.load(root / learn.LESSONS), time.time())
+
+    @verbs.write(destructive=False, idempotent=False, open_world=False, surfaces=("cli",), title="Accept a proposal")
+    def lesson_accept(self, proposal: str, by: str, repo: str = ".", text: str = "") -> Plain:
+        """Accept ``proposal`` (an id from ``learn``) into the tracked lessons file; ``text`` replaces a rule's wording."""
+        return _lesson(learn.accept(Path(repo).resolve(), proposal, by, text=text))
+
+    @verbs.write(destructive=False, idempotent=False, open_world=False, surfaces=("cli",), title="Decline a proposal")
+    def lesson_decline(self, proposal: str, by: str, repo: str = ".") -> Plain:
+        """Say no to ``proposal``; the same cause is not proposed again for three months."""
+        return _lesson(learn.decline(Path(repo).resolve(), proposal, by))
+
+    @verbs.write(destructive=False, idempotent=True, open_world=False, surfaces=("cli",), title="A ticket's fix has landed")
+    def lesson_fixed(self, lesson: str, repo: str = ".") -> Plain:
+        """Mark a ticket lesson fixed; if its cause comes back afterwards it is proposed again."""
+        return _lesson(learn.fixed(Path(repo).resolve(), lesson))
+
+    @verbs.write(destructive=True, idempotent=True, open_world=False, surfaces=("cli",), title="Delete ended lessons")
+    def lesson_prune(self, repo: str = ".") -> list[str]:
+        """Delete from the lessons file every entry that ended more than three months ago; returns the ids deleted."""
+        return learn.prune(Path(repo).resolve())
+
+
+def _lesson(lesson: lessons.Lesson) -> Plain:
+    out: Plain = {}
+    out.update(asdict(lesson))
+    return out
+
+
+def _judged(ledger: Path) -> Executor:
+    """The shell executor, with every gate's verdict written to the usage ledger: accepted work is counted from it."""
+
+    def execute(node: Node, ctx: Context) -> Outcome:
+        outcome = shell(node, ctx)
+        if node.kind == "gate":
+            usage.append(ledger, usage.gate_row(ctx.run, node.id, ctx.attempt, ok=outcome.ok, at=time.time()))
+        return outcome
+
+    return execute
+
+
 async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str, budget_usd: float | None) -> Plain:
     claim = setup.fence.take(run_id, "yose")  # only after the live check: sooner would cut a live run of this id off from its journal
     record = RunRecord(setup.root, run_id)  # the run's own account of itself in its event file, which the UI server reads
-    await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd))
+    steps = [step.node.id for step in setup.plan.steps]
+    await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd, steps=steps))
+    session = await asyncio.to_thread(learn.Session, setup.root, Path(setup.workflow).stem, task, run_id)  # the run's history row
     try:
         result = await run_plan(
             setup.plan,
@@ -298,7 +417,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
             base=base,
             journal=setup.journal,
             guard=lambda: setup.fence.check(claim),
-            executors=stoppable({"shell": shell, "prompt": setup.prompt}, record),
+            executors=stoppable(session.wrap({"shell": _judged(setup.ledger), **asking({"prompt": setup.prompt}, record)}), record),
             budget_usd=budget_usd,
             events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
             place=setup.place,
@@ -310,11 +429,18 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         await asyncio.to_thread(record.end, "failed")  # no verdict from the plan: say so, so no view shows it as running
         raise
     await asyncio.to_thread(record.end, result.state, result.failed_node)
+    await asyncio.to_thread(partial(session.finish, result.state, base=base))
+    await asyncio.to_thread(usage.append, setup.ledger, usage.run_row(run_id, result.state, time.time()))
+    waiting_on = None
+    if result.state == "waiting":  # for whoever starts runs: an owner wait ends with an answer, a quota wait at wake_at
+        asked = await asyncio.to_thread(record.asked, result.failed_node)
+        waiting_on = "owner" if any(answer is None for _, answer in asked.values()) else "quota"
     return {
         "state": result.state,
         "ran": [list(r) for r in result.ran],
         "failed_node": result.failed_node,
         "wake_at": result.wake_at,
+        "waiting_on": waiting_on,
         "parked": result.parked,
         "outputs": dict(result.outputs),
     }
@@ -322,3 +448,4 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
 
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")
 app.include(Verbs(), group=None)
+app.include(OwnerVerbs(), group=None)

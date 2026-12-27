@@ -1,0 +1,37 @@
+{
+  "slug": "isolate-case-trials",
+  "repo": "yoselabs/yosefactory",
+  "base": "a28f9f90234e297b3d0b1aa8cbdae2297f4f0e1d",
+  "solution": "1229b5f8713d36a8e717fd466934a6c7ed116d16",
+  "task": "`yosefactory.case.restore()` gives a trial a worktree slot of the real repository. A worktree shares branches and objects with that repository, so an agent working in a trial can read other trials' work or the real solution that landed later. Change it to `restore(repo, case, *, label, root, run=..., git=...)`, where `repo` is the path of the source repository, still returning `(lease, trial)`. A trial's checkout must be a separate repository under the case's own folder that holds only the case's commit and its ancestors: no refs at all, no objects of later commits, and nothing an earlier trial left (commits, branches, untracked files). The checkout is reused between trials of one case so bootstrap still runs once, trials are still numbered 1, 2, ..., and a case whose environment digest does not match still raises `DriftError` with the lease released.",
+  "kind": "refactor (behaviour and signature change, tests rewritten)",
+  "size": {
+    "files": 2,
+    "lines_added": 73,
+    "lines_removed": 29
+  },
+  "size_class": "small",
+  "size_source_only": {
+    "files": 1,
+    "lines_added": 44,
+    "lines_removed": 14
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 29,
+    "lines_removed": 15
+  },
+  "hidden_tests": [
+    "tests/test_case.py"
+  ],
+  "check_command": "uv run --frozen pytest -p no:cacheprovider tests/test_case.py",
+  "setup_notes": "Python 3.12+, uv >= 0.13. Run `uv sync --frozen` in the checkout first: it installs the commit's own uv.lock, whose shelf packages (any-workflow, any-pipeline, any-lease, any-fence, sqlite-journal, gate-runner, ...) come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache. Tests use real git in tmp dirs; no model calls, no bd/gitleaks/shellcheck. One pre-existing test passes on the base (capture); the three that call `restore` fail there because its first argument changes from a slot Pool to the repository path.",
+  "solution_subject": "Isolate case trials in their own repository so they cannot see other trials or later commits",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "3 failed, 1 passed",
+    "solution_exit": "0",
+    "solution_summary": "4 passed"
+  }
+}

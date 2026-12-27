@@ -1,0 +1,39 @@
+{
+  "slug": "falsified-is-terminal",
+  "repo": "yoselabs/yosefactory",
+  "base": "7729e9b28e885ec0bddcc20c9e07d67fc1c19696",
+  "solution": "b804b9a326fe62d41bf11724cdf19545d6a58d9d",
+  "task": "A backlog item that reaches the state `falsified` is a closed record that points forward at its successor, exactly like `duplicate`, yet the protocol still treats it as non-terminal. Make `falsified` a terminal item state. After that, `item.terminal` is true for it; the events that are legal only from a non-terminal state (cancelled, duplicate, abandoned, priority_set, frame_amended) are refused with the usual \"illegal from terminal state\" error; a `note` is still accepted; and the board projection closes the item's thread with resolution `falsified`. Keep the item-format spec text in step.",
+  "kind": "feature (protocol rule change)",
+  "size": {
+    "files": 5,
+    "lines_added": 69,
+    "lines_removed": 6
+  },
+  "size_class": "tiny",
+  "size_source_only": {
+    "files": 1,
+    "lines_added": 2,
+    "lines_removed": 2
+  },
+  "size_tests_only": {
+    "files": 3,
+    "lines_added": 64,
+    "lines_removed": 1
+  },
+  "hidden_tests": [
+    "tests/board/test_projection.py",
+    "tests/protocol/test_backlog_fold.py",
+    "tests/protocol/test_backlog_round_trip.py"
+  ],
+  "check_command": "uv run --frozen pytest -p no:cacheprovider tests/board/test_projection.py tests/protocol/test_backlog_fold.py tests/protocol/test_backlog_round_trip.py",
+  "setup_notes": "Older codebase (yosefactory v1, Aug 2026 layout: src/yosefactory/{protocol,runtime,executor,board}). Python 3.11+, `uv sync --frozen` installs from PyPI (claude-agent-sdk, fastmcp, pytest); nothing is called at test time. No network, model, docker or gh needed by these tests. The source change is two lines; the rest of the commit is spec text and tests. test_backlog_round_trip.py reads the fixture backlog/fixtures/falsified-round-trip/itm-0007.jsonl, which already exists on the base.",
+  "solution_subject": "protocol: add falsified to TERMINAL (ADR-0022)",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "9 failed, 39 passed",
+    "solution_exit": "0",
+    "solution_summary": "48 passed"
+  }
+}

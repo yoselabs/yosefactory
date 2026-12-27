@@ -1,0 +1,63 @@
+case: seven-runtime-defects
+base: 4ed617decf1e0aab1827fde489a7fc1c811b909f
+solution: 4d5d04f315c83f54fbf7130b9f1a78e81f1d0629
+hidden tests applied to base: tests/test_agent.py, tests/test_executors.py, tests/test_runner.py, tests/test_verify.py
+command (run from the checkout root, PATH has the uv 0.14 wrapper, UV_PROJECT_ENVIRONMENT=/tmp/ve-seven-runtime-defects-<side>):
+  uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider tests/test_agent.py tests/test_executors.py tests/test_runner.py tests/test_verify.py
+result: base exit=1 (8 failed, 14 passed); solution exit=0 (22 passed)
+verdict: VALIDATED fail-then-pass
+output below is the last 30 lines of each real run, unedited.
+
+##### base = 4ed617decf1e0aab1827fde489a7fc1c811b909f + hidden tests from solution
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_agent.py tests/test_executors.py tests/test_runner.py tests/test_verify.py
+
+    def test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback(tmp_path: Path) -> None:
+        """The producer-to-reader check: whatever spelling gate-runner writes for a failed step, the report must name it."""
+        folder, root = tmp_path / "logs", tmp_path / "root"
+        folder.mkdir()
+        root.mkdir()
+        (folder / "lint.log").write_text("E501 line too long\n", encoding="utf-8")
+        run = RunLog(folder, root, "r1", tmp_path, ["just", "check"], "just check")
+        run.plan(["lint", "test"], {}, {})
+        run.mark("lint", "FAIL", 2)
+        run.mark("test", "pass", 3)
+        run.finish("FAIL (exit 1)")
+        result = read_summary((folder / "summary.json").read_text(encoding="utf-8"))
+>       assert [s.name for s in result.failed] == ["lint"]
+E       AssertionError: assert [] == ['lint']
+E         
+E         Right contains one more item: 'lint'
+E         Use -v to get more diff
+
+tests/test_verify.py:88: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_agent.py::test_the_prompt_carries_only_the_outputs_of_the_nodes_it_depends_on
+FAILED tests/test_agent.py::test_a_long_failure_keeps_its_state_and_reason_and_loses_the_middle_of_the_text
+FAILED tests/test_agent.py::test_the_budget_cap_reaches_the_cli - TypeError: ...
+FAILED tests/test_executors.py::test_a_placeholder_written_in_the_task_is_not_filled_in_again
+FAILED tests/test_runner.py::test_attempts_two_and_three_of_a_node_are_journaled_apart_so_a_resume_runs_the_missing_one
+FAILED tests/test_runner.py::test_a_retry_does_not_carry_the_outputs_of_the_nodes_it_goes_back_over
+FAILED tests/test_runner.py::test_the_failed_node_is_the_one_that_stopped_the_run_and_empty_when_a_retry_recovered
+FAILED tests/test_verify.py::test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback
+========================= 8 failed, 14 passed in 3.43s =========================
+exit=1 wall=5s
+##### sol = 4d5d04f315c83f54fbf7130b9f1a78e81f1d0629
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_agent.py tests/test_executors.py tests/test_runner.py tests/test_verify.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/w/wt/seven-runtime-defects-sol
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, platformdirs-4.14.9, xdist-3.8.0, timeout-2.4.0, anyio-4.16.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: signal
+timeout func_only: False
+collected 22 items
+
+tests/test_agent.py ......                                               [ 27%]
+tests/test_executors.py .                                                [ 31%]
+tests/test_runner.py ..........                                          [ 77%]
+tests/test_verify.py .....                                               [100%]
+
+============================== 22 passed in 3.48s ==============================
+exit=0 wall=5s

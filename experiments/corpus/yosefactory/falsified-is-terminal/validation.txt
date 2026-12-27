@@ -1,0 +1,60 @@
+case: falsified-is-terminal
+base: 7729e9b28e885ec0bddcc20c9e07d67fc1c19696
+solution: b804b9a326fe62d41bf11724cdf19545d6a58d9d
+hidden tests applied to base: tests/board/test_projection.py, tests/protocol/test_backlog_fold.py, tests/protocol/test_backlog_round_trip.py
+command (run from the checkout root, PATH has the uv 0.14 wrapper, UV_PROJECT_ENVIRONMENT=/tmp/ve-falsified-is-terminal-<side>):
+  uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider tests/board/test_projection.py tests/protocol/test_backlog_fold.py tests/protocol/test_backlog_round_trip.py
+result: base exit=1 (9 failed, 39 passed); solution exit=0 (48 passed)
+verdict: VALIDATED fail-then-pass
+output below is the last 30 lines of each real run, unedited.
+
+##### base = 7729e9b28e885ec0bddcc20c9e07d67fc1c19696 + hidden tests from solution
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/board/test_projection.py tests/protocol/test_backlog_fold.py tests/protocol/test_backlog_round_trip.py
+        item = fold(CREATED, CLAIMED, STARTED, FALSIFIED, note)
+    
+        assert item.state == "falsified"
+>       assert item.terminal is True
+E       AssertionError: assert False is True
+E        +  where False = FoldedLog(id='itm-test', state='falsified', records=({'event_id': 'e1', 'ts': '2026-08-14T09:00:00Z', 'actor': 'denis'...,), patterns={}, types={}), 'note': Rule(from_states='<any>', to=None, required=(('body',),), patterns={}, types={})})).terminal
+
+tests/protocol/test_backlog_fold.py:186: AssertionError
+______________________ test_falsified_item_stays_readable ______________________
+
+    def test_falsified_item_stays_readable() -> None:
+        item = backlog.load(FIXTURES / "itm-0007.jsonl")
+    
+        assert item.state == "falsified"
+>       assert item.terminal is True
+E       AssertionError: assert False is True
+E        +  where False = FoldedLog(id='itm-0007', state='falsified', records=({'event_id': '01-created', 'ts': '2026-08-14T09:02:00Z', 'actor':...,), patterns={}, types={}), 'note': Rule(from_states='<any>', to=None, required=(('body',),), patterns={}, types={})})).terminal
+
+tests/protocol/test_backlog_round_trip.py:19: AssertionError
+=========================== short test summary info ============================
+FAILED tests/board/test_projection.py::test_falsified_item_is_closed - Assert...
+FAILED tests/protocol/test_backlog_fold.py::test_a_falsified_item_is_terminal
+FAILED tests/protocol/test_backlog_fold.py::test_events_from_any_non_terminal_are_illegal_once_falsified[event0]
+FAILED tests/protocol/test_backlog_fold.py::test_events_from_any_non_terminal_are_illegal_once_falsified[event1]
+FAILED tests/protocol/test_backlog_fold.py::test_events_from_any_non_terminal_are_illegal_once_falsified[event2]
+FAILED tests/protocol/test_backlog_fold.py::test_events_from_any_non_terminal_are_illegal_once_falsified[event3]
+FAILED tests/protocol/test_backlog_fold.py::test_events_from_any_non_terminal_are_illegal_once_falsified[event4]
+FAILED tests/protocol/test_backlog_fold.py::test_a_note_is_still_legal_after_falsified
+FAILED tests/protocol/test_backlog_round_trip.py::test_falsified_item_stays_readable
+========================= 9 failed, 39 passed in 0.36s =========================
+exit=1 wall=2s
+##### sol = b804b9a326fe62d41bf11724cdf19545d6a58d9d
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/board/test_projection.py tests/protocol/test_backlog_fold.py tests/protocol/test_backlog_round_trip.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/w/wt/falsified-is-terminal-sol
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 48 items
+
+tests/board/test_projection.py .....                                     [ 10%]
+tests/protocol/test_backlog_fold.py .................................... [ 85%]
+..                                                                       [ 89%]
+tests/protocol/test_backlog_round_trip.py .....                          [100%]
+
+============================== 48 passed in 0.23s ==============================
+exit=0 wall=1s

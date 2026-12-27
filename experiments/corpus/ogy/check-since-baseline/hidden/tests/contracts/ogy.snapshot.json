@@ -1,0 +1,836 @@
+{
+  "http": [
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Answer a displayed decision or ordered review batch atomically (reply is merged here).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "description": "explicit answer speaker; omission records the agent",
+            "enum": [
+              "owner",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "decision": {
+            "description": "the decision to answer",
+            "type": "string"
+          },
+          "delegated": {
+            "description": "displayed grant event permitting an agent answer",
+            "type": "string"
+          },
+          "directory": {
+            "description": "the directory of entries to answer in",
+            "format": "path",
+            "type": "string"
+          },
+          "file": {
+            "description": "YAML/JSON ordered choices: decision, option, optional fills, said, condition and note",
+            "format": "path",
+            "type": "string"
+          },
+          "fills": {
+            "description": "YAML/JSON fill-name mapping for a single choice",
+            "type": "string"
+          },
+          "note": {
+            "description": "hedge or qualification for a single choice",
+            "type": "string"
+          },
+          "option": {
+            "description": "the option to choose",
+            "type": "string"
+          },
+          "pending": {
+            "description": "record a conditional choice without activating effects",
+            "type": "boolean"
+          },
+          "said": {
+            "default": "",
+            "description": "live paraphrase; required for each choice here or in --file",
+            "type": "string"
+          },
+          "seen": {
+            "description": "display fingerprint printed by review or focused show",
+            "type": "string"
+          },
+          "where": {
+            "default": "unknown",
+            "description": "session identity, or explicit unknown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory",
+          "seen"
+        ],
+        "type": "object"
+      },
+      "name": "answer",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Check a directory of v3 entries: findings and the work that remains. Exit 0 clean, 1 findings.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "description": "the directory of entries to check",
+            "format": "path",
+            "type": "string"
+          },
+          "ready": {
+            "description": "claim readiness of this flow and its dependencies (flow/id)",
+            "type": "string"
+          },
+          "since": {
+            "description": "report only findings this revision did not have; older ones are counted as backlog",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory"
+        ],
+        "type": "object"
+      },
+      "name": "check",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Search words or stable ids across live and removed entries and recorded answers.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "description": "the directory of entries to search",
+            "format": "path",
+            "type": "string"
+          },
+          "words": {
+            "description": "every word must occur (any case) in the entry's text or address, or in the answer",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "directory",
+          "words"
+        ],
+        "type": "object"
+      },
+      "name": "find",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Validate and atomically save a candidate batch; with preview, validate it and save nothing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "description": "the directory of entries to write",
+            "format": "path",
+            "type": "string"
+          },
+          "file": {
+            "description": "YAML or JSON batch file",
+            "format": "path",
+            "type": "string"
+          },
+          "preview": {
+            "description": "preview only; save no files",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "directory",
+          "file"
+        ],
+        "type": "object"
+      },
+      "name": "put",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Display unanswered or reopened questions and their fingerprint; store nothing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "description": "include settled questions",
+            "type": "boolean"
+          },
+          "cards": {
+            "description": "review exactly these cards (decision/id), in this order",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "directory": {
+            "description": "the directory of entries to review; default: current directory",
+            "format": "path",
+            "type": "string"
+          },
+          "fills": {
+            "description": "YAML/JSON decision-to-fill-name mappings; review the bound values before answering",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "review",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Print one v3 entry, or a builder view of the snapshot.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "entry, impact and schema target (a directory for a directory-only view); see view",
+            "type": "string"
+          },
+          "against": {
+            "description": "with view diff: the earlier revision to compare with",
+            "type": "string"
+          },
+          "directory": {
+            "description": "the directory of entries; default: current directory",
+            "format": "path",
+            "type": "string"
+          },
+          "view": {
+            "default": "entry",
+            "description": "entry: print one entry; context: constitution, glossary and work counts (target: directory); schema: generated schema of one kind or `all`; impact: reasons and reverse impact of an entry; diff: entries and answers added, removed or changed since `against` (target: directory); readback: every recorded answer with its paraphrase, speaker, delegation and note (target: directory)",
+            "enum": [
+              "entry",
+              "context",
+              "schema",
+              "impact",
+              "diff",
+              "readback"
+            ],
+            "type": "string"
+          },
+          "where": {
+            "description": "with view readback: only answers recorded in this session text",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "show",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    }
+  ],
+  "stdio": [
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Answer a displayed decision or ordered review batch atomically (reply is merged here).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "description": "explicit answer speaker; omission records the agent",
+            "enum": [
+              "owner",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "decision": {
+            "description": "the decision to answer",
+            "type": "string"
+          },
+          "delegated": {
+            "description": "displayed grant event permitting an agent answer",
+            "type": "string"
+          },
+          "directory": {
+            "description": "the directory of entries to answer in",
+            "format": "path",
+            "type": "string"
+          },
+          "file": {
+            "description": "YAML/JSON ordered choices: decision, option, optional fills, said, condition and note",
+            "format": "path",
+            "type": "string"
+          },
+          "fills": {
+            "description": "YAML/JSON fill-name mapping for a single choice",
+            "type": "string"
+          },
+          "note": {
+            "description": "hedge or qualification for a single choice",
+            "type": "string"
+          },
+          "option": {
+            "description": "the option to choose",
+            "type": "string"
+          },
+          "pending": {
+            "description": "record a conditional choice without activating effects",
+            "type": "boolean"
+          },
+          "repo": {
+            "description": "discover from this directory (symlinks resolved); default: current directory",
+            "format": "path",
+            "title": "Repo",
+            "type": "string"
+          },
+          "rev": {
+            "description": "read this repository revision; default: working copy (.)",
+            "title": "Rev",
+            "type": "string"
+          },
+          "said": {
+            "default": "",
+            "description": "live paraphrase; required for each choice here or in --file",
+            "type": "string"
+          },
+          "seen": {
+            "description": "display fingerprint printed by review or focused show",
+            "type": "string"
+          },
+          "where": {
+            "default": "unknown",
+            "description": "session identity, or explicit unknown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory",
+          "seen"
+        ],
+        "type": "object"
+      },
+      "name": "answer",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Check a directory of v3 entries: findings and the work that remains. Exit 0 clean, 1 findings.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "description": "the directory of entries to check",
+            "format": "path",
+            "type": "string"
+          },
+          "ready": {
+            "description": "claim readiness of this flow and its dependencies (flow/id)",
+            "type": "string"
+          },
+          "repo": {
+            "description": "discover from this directory (symlinks resolved); default: current directory",
+            "format": "path",
+            "title": "Repo",
+            "type": "string"
+          },
+          "rev": {
+            "description": "read this repository revision; default: working copy (.)",
+            "title": "Rev",
+            "type": "string"
+          },
+          "since": {
+            "description": "report only findings this revision did not have; older ones are counted as backlog",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory"
+        ],
+        "type": "object"
+      },
+      "name": "check",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Search words or stable ids across live and removed entries and recorded answers.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "description": "the directory of entries to search",
+            "format": "path",
+            "type": "string"
+          },
+          "repo": {
+            "description": "discover from this directory (symlinks resolved); default: current directory",
+            "format": "path",
+            "title": "Repo",
+            "type": "string"
+          },
+          "rev": {
+            "description": "read this repository revision; default: working copy (.)",
+            "title": "Rev",
+            "type": "string"
+          },
+          "words": {
+            "description": "every word must occur (any case) in the entry's text or address, or in the answer",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "directory",
+          "words"
+        ],
+        "type": "object"
+      },
+      "name": "find",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Validate and atomically save a candidate batch; with preview, validate it and save nothing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "description": "the directory of entries to write",
+            "format": "path",
+            "type": "string"
+          },
+          "file": {
+            "description": "YAML or JSON batch file",
+            "format": "path",
+            "type": "string"
+          },
+          "preview": {
+            "description": "preview only; save no files",
+            "type": "boolean"
+          },
+          "repo": {
+            "description": "discover from this directory (symlinks resolved); default: current directory",
+            "format": "path",
+            "title": "Repo",
+            "type": "string"
+          },
+          "rev": {
+            "description": "read this repository revision; default: working copy (.)",
+            "title": "Rev",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory",
+          "file"
+        ],
+        "type": "object"
+      },
+      "name": "put",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Display unanswered or reopened questions and their fingerprint; store nothing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "description": "include settled questions",
+            "type": "boolean"
+          },
+          "cards": {
+            "description": "review exactly these cards (decision/id), in this order",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "directory": {
+            "description": "the directory of entries to review; default: current directory",
+            "format": "path",
+            "type": "string"
+          },
+          "fills": {
+            "description": "YAML/JSON decision-to-fill-name mappings; review the bound values before answering",
+            "type": "string"
+          },
+          "repo": {
+            "description": "discover from this directory (symlinks resolved); default: current directory",
+            "format": "path",
+            "title": "Repo",
+            "type": "string"
+          },
+          "rev": {
+            "description": "read this repository revision; default: working copy (.)",
+            "title": "Rev",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "review",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Print one v3 entry, or a builder view of the snapshot.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "entry, impact and schema target (a directory for a directory-only view); see view",
+            "type": "string"
+          },
+          "against": {
+            "description": "with view diff: the earlier revision to compare with",
+            "type": "string"
+          },
+          "directory": {
+            "description": "the directory of entries; default: current directory",
+            "format": "path",
+            "type": "string"
+          },
+          "repo": {
+            "description": "discover from this directory (symlinks resolved); default: current directory",
+            "format": "path",
+            "title": "Repo",
+            "type": "string"
+          },
+          "rev": {
+            "description": "read this repository revision; default: working copy (.)",
+            "title": "Rev",
+            "type": "string"
+          },
+          "view": {
+            "default": "entry",
+            "description": "entry: print one entry; context: constitution, glossary and work counts (target: directory); schema: generated schema of one kind or `all`; impact: reasons and reverse impact of an entry; diff: entries and answers added, removed or changed since `against` (target: directory); readback: every recorded answer with its paraphrase, speaker, delegation and note (target: directory)",
+            "enum": [
+              "entry",
+              "context",
+              "schema",
+              "impact",
+              "diff",
+              "readback"
+            ],
+            "type": "string"
+          },
+          "where": {
+            "description": "with view readback: only answers recorded in this session text",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "show",
+      "outputSchema": {
+        "description": "`output` is what the verb prints, `exit_code` how it ended (0 clean, 1 findings; a refusal is an error, not an outcome).\n\nThe CLI prints `output` as it is and exits with `exit_code`; MCP and the API send both fields. It is the one return type whose\nschema MCP advertises, because an agent reads the code.",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "output"
+        ],
+        "type": "object"
+      }
+    }
+  ]
+}

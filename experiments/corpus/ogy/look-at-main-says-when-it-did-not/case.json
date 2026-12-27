@@ -1,0 +1,38 @@
+{
+  "slug": "look-at-main-says-when-it-did-not",
+  "repo": "yoselabs/ogy",
+  "base": "bb1e5d6371a7212c62d66fa30a12adf9fd9f9b23",
+  "solution": "59293d1b0d01ef64a8340437d207cf7ab3775bbe",
+  "task": "Before `ogy answer` saves and when `ogy put` creates a decision, ogy looks at the remote's main branch (src/ogy/write/look_at_main.py). It sometimes reports nothing although it did not really look, or misses what main holds. Fix these: (1) with several remotes it must ask the remote the current branch tracks (else the only one, else `origin`) and print `looked at <remote>/<branch>; other remotes were not checked`; (2) when the base folder does not exist on main it prints `could not look at main: <branch> has no folder <path>; only this copy was checked`, and for an unreadable history file on main `could not look at main: damaged file on <branch>: <path>; only this copy was checked`; (3) an answer main already holds is found (exit 3, nothing saved) also when both sides renamed the decision to different new ids, and the line names who answered by their recorded name (`by <name> at <time>`), not always `owner`; (4) in a shallow clone the refusal's advice becomes `git fetch --unshallow <remote> && git fetch <remote> && git merge <remote>/<branch>`; (5) `put` creating a decision whose id main already uses for a different question prints `<branch> already uses <address> for another question: <its question>`.",
+  "kind": "bug fix (several defects in one feature, Git remotes)",
+  "size": {
+    "files": 3,
+    "lines_added": 175,
+    "lines_removed": 34
+  },
+  "size_class": "medium",
+  "size_source_only": {
+    "files": 2,
+    "lines_added": 86,
+    "lines_removed": 28
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 89,
+    "lines_removed": 6
+  },
+  "hidden_tests": [
+    "tests/write/test_v3_look_at_main.py"
+  ],
+  "check_command": "uv run --frozen --no-sync pytest tests/write/test_v3_look_at_main.py -q --basetemp=\"$(mktemp -d)/bt\"",
+  "setup_notes": "Python 3.15 (pyproject: requires-python >=3.15), uv >= 0.13 (validated with uv 0.14.0, CPython 3.15.3, Linux). In the checkout run `uv sync --frozen` first: it installs the commit's own uv.lock; the shelf packages come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache (about 15 s warm). Tests use real git in temp dirs only; no network at test time, no model calls, no bd/gitleaks/shellcheck/bats. Keep the `--basetemp` in the check command: the repo sets tmp_path_retention_count = 0, and two pytest runs by one user that share /tmp/pytest-of-<user> delete each other's folders (seen here as 46 spurious FileNotFoundError errors). Five numbered points instead of 2-6 plain sentences: the commit fixes seven test-visible defects at once and the tests assert the exact lines, so the task quotes them. 7 of 14 tests pass on the base. Every remote is a bare repository on disk (file paths, main branch named `trunk`); the 'unreachable' case points origin at a path that does not exist. About 25 s per side. The base commit is the parent bb1e5d63, a merge commit.",
+  "test_coupling": "high on wording: seven exact output lines; no coupling to internals beyond helpers that exist on the base",
+  "solution_subject": "fix: ogy says so whenever it did not really look at main (evals: untested)",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "7 failed, 7 passed",
+    "solution_exit": "0",
+    "solution_summary": "14 passed"
+  }
+}
