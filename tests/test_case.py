@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from yosefactory.case import DriftError, capture, load, restore
-from yosefactory.slots import Pool
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,8 +50,6 @@ def test_capture_pins_the_commit_and_the_same_inputs_give_the_same_id(repo: Path
 
 def test_restore_twice_starts_from_the_same_commit_and_bootstraps_once(repo: Path, tmp_path: Path) -> None:
     case = capture(repo, "main", "fix the bug", root=tmp_path / "cases")
-    pool = Pool(repo, ENV)
-    pool.ensure(1, case.base)
     _commit(repo, "v2")  # the repo moves on between trials
     calls: list[tuple[str, ...]] = []
 
@@ -60,25 +57,42 @@ def test_restore_twice_starts_from_the_same_commit_and_bootstraps_once(repo: Pat
         calls.append(argv)
         return OK
 
-    with_trials = []
+    seen = []
     for _ in range(2):
-        lease, trial = restore(pool, case, label="trial", root=tmp_path / "cases", run=run)
-        with_trials.append((_git(lease.path, "rev-parse", "HEAD"), trial))
-        (lease.path / "scratch.txt").write_text("x", encoding="utf-8")  # a run leaves work behind
+        lease, trial = restore(repo, case, label="trial", root=tmp_path / "cases", run=run)
+        seen.append((_git(lease.path, "rev-parse", "HEAD"), trial))
+        (lease.path / "scratch.txt").write_text("x", encoding="utf-8")  # a run leaves output behind
         lease.release()
-        (lease.path / "scratch.txt").unlink()
-    assert [head for head, _ in with_trials] == [case.base, case.base]
-    assert [t.number for _, t in with_trials] == [1, 2]
-    assert [t.bootstrapped for _, t in with_trials] == [True, False]
+    assert [head for head, _ in seen] == [case.base, case.base]
+    assert [t.number for _, t in seen] == [1, 2]
+    assert [t.bootstrapped for _, t in seen] == [True, False]
     assert len(calls) == 1
+
+
+def test_a_trial_cannot_reach_other_trials_or_later_commits(repo: Path, tmp_path: Path) -> None:
+    case = capture(repo, "main", "fix the bug", root=tmp_path / "cases")
+    later = _commit(repo, "v2")  # the real solution lands after the case
+    _git(repo, "branch", "solution", later)
+    first, _ = restore(repo, case, label="a", root=tmp_path / "cases", run=lambda *_: OK)
+    (first.path / "x.txt").write_text("x", encoding="utf-8")
+    _git(first.path, "add", ".")
+    _git(first.path, "commit", "-qm", "trial a work")
+    _git(first.path, "branch", "trial-a")
+    first.release()
+    second, _ = restore(repo, case, label="b", root=tmp_path / "cases", run=lambda *_: OK)
+    try:
+        assert _git(second.path, "for-each-ref") == ""
+        assert _git(second.path, "rev-list", "--all") == case.base
+        assert not (second.path / "x.txt").exists()
+        assert subprocess.run(("git", "cat-file", "-e", later), cwd=second.path, check=False).returncode != 0
+    finally:
+        second.release()
 
 
 def test_restore_refuses_a_case_whose_environment_inputs_changed(repo: Path, tmp_path: Path) -> None:
     case = capture(repo, "main", "fix the bug", root=tmp_path / "cases")
     drifted = type(case)(case.id, case.base, case.task, "0" * 64, case.inputs)
-    pool = Pool(repo, ENV)
-    pool.ensure(1, case.base)
     with pytest.raises(DriftError):
-        restore(pool, drifted, label="trial", root=tmp_path / "cases", run=lambda *_: OK)
-    lease, _ = restore(pool, case, label="trial", root=tmp_path / "cases", run=lambda *_: OK)  # the slot was released
+        restore(repo, drifted, label="trial", root=tmp_path / "cases", run=lambda *_: OK)
+    lease, _ = restore(repo, case, label="trial", root=tmp_path / "cases", run=lambda *_: OK)  # the lease was released
     lease.release()

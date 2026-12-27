@@ -14,18 +14,21 @@ import subprocess
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
+from any_lease import Leases
+
 from yosefactory.bootstrap import INPUTS, fingerprint, prepare
+from yosefactory.slots import Lease, NoFreeSlotError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
     from yosefactory.bootstrap import Run
-    from yosefactory.slots import Lease, Pool
 
 __all__ = ["Case", "DriftError", "Trial", "capture", "load", "restore"]
 
 CASES = "cases"
+SLOTS = 4  # checkouts a case keeps; a trial takes the first free one
 
 
 class DriftError(Exception):
@@ -83,21 +86,48 @@ def load(case_id: str, *, root: Path) -> Case:
     return Case(data["id"], data["base"], data["task"], data["env"], tuple(data["inputs"]))
 
 
-def restore(pool: Pool, case: Case, *, label: str, root: Path, run: Run | None = None, git: Git = _git) -> tuple[Lease, Trial]:
-    """Lease a clean slot at the case's commit and prepare it; raise ``DriftError`` (slot released) if it does not match the case.
+def restore(repo: Path, case: Case, *, label: str, root: Path, run: Run | None = None, git: Git = _git) -> tuple[Lease, Trial]:
+    """Lease this case's own checkout, put it on the case's commit and prepare it; ``DriftError`` (lease released) if it differs.
 
-    Ignored files a slot keeps between runs (installed packages, caches) are not part of the check: the environment is pinned by the
-    digest of the bootstrap inputs, so a lock file change is caught and a stale cache is not.
+    A trial's checkout is a separate repository holding only the case's commit and what led to it, never a worktree of ``repo``: a
+    worktree shares branches and objects with the real repository, so an agent could read other trials' work or the later solution.
+    The checkout is kept between trials of the same case so installed packages stay; ignored files are not part of the check (the
+    environment is pinned by the digest of the bootstrap inputs). Untracked output and stray refs are cleared on each restore, so
+    collect a trial's result before releasing its lease.
     """
-    lease = pool.acquire(case.base, label=label)
-    try:
-        _check(case, lease.path, git)
-        ran = prepare(lease, inputs=case.inputs) if run is None else prepare(lease, run=run, inputs=case.inputs)
-        trial = _record(root / case.id, Trial(case.id, 0, lease.name, ran))
-    except BaseException:
-        lease.release()
-        raise
-    return lease, trial
+    folder = root / case.id
+    leases = Leases(folder / "leases")
+    for n in range(1, SLOTS + 1):
+        name = f"slot-{n}"
+        held = leases.try_claim(f"case/{case.id}/{name}", label=label)
+        if held is None:
+            continue
+        lease = Lease(name, folder / "slots" / name, held)
+        try:
+            _isolate(repo, case, lease.path, git)
+            _check(case, lease.path, git)
+            ran = prepare(lease, inputs=case.inputs) if run is None else prepare(lease, run=run, inputs=case.inputs)
+            trial = _record(folder, Trial(case.id, 0, lease.name, ran))
+        except BaseException:
+            lease.release()
+            raise
+        return lease, trial
+    raise NoFreeSlotError(())
+
+
+def _isolate(repo: Path, case: Case, path: Path, git: Git) -> None:
+    """Make ``path`` a repository with exactly the case's commit (and its ancestors) checked out, no other ref, no reflog."""
+    if not (path / ".git").exists():
+        path.mkdir(parents=True, exist_ok=True)
+        git(("init", "-q"), path)
+    git(("fetch", "-q", "--no-tags", "--no-write-fetch-head", str(repo), case.base), path)
+    git(("checkout", "-q", "--detach", "-f", case.base), path)
+    git(("reset", "-q", "--hard", case.base), path)
+    git(("clean", "-q", "-fd"), path)  # untracked output goes, ignored files (installed packages) stay
+    for ref in git(("for-each-ref", "--format=%(refname)"), path).split():
+        git(("update-ref", "-d", ref), path)
+    git(("reflog", "expire", "--expire=now", "--all"), path)
+    git(("gc", "-q", "--prune=now"), path)
 
 
 def _check(case: Case, path: Path, git: Git) -> None:
