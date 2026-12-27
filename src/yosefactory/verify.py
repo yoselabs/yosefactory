@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,14 +39,16 @@ class GateResult:
     state: str
     seconds: float
     steps: tuple[StepResult, ...]
+    exit_code: int | None = None
 
     @property
     def ok(self) -> bool:
-        return self.state == "ok"
+        """Green needs an ok summary, no failed step, and exit 0: ``check-extra`` runs after the summarized steps."""
+        return self.state == "ok" and not self.failed and self.exit_code in {None, 0}
 
     @property
     def failed(self) -> tuple[StepResult, ...]:
-        return tuple(step for step in self.steps if step.status == "fail")
+        return tuple(step for step in self.steps if step.status.lower() == "fail")  # gate-runner writes FAIL
 
 
 def read_summary(text: str) -> GateResult:
@@ -65,6 +68,8 @@ def read_summary(text: str) -> GateResult:
 def failure_report(result: GateResult, *, lines: int = _TAIL) -> str:
     """What a failed gate tells the next attempt: each failed step, why, and the tail of its log."""
     parts: list[str] = []
+    if result.exit_code not in {None, 0} and result.state == "ok" and not result.failed:
+        parts.append(f"## gate: exit {result.exit_code} after an ok summary (a check outside the summarized steps failed)")
     for step in result.failed:
         tail = ""
         if step.log:
@@ -85,17 +90,29 @@ def _gate_dir(repo: Path) -> Path:
     return Path(out) / "gate-logs"
 
 
+def _snapshot(repo: Path) -> str:
+    """HEAD plus a hash of the tracked changes: what a gate run is a verdict on."""
+    head = subprocess.run(("git", "rev-parse", "HEAD"), cwd=repo, check=False, capture_output=True, text=True).stdout.strip()
+    diff = subprocess.run(("git", "diff", "HEAD"), cwd=repo, check=False, capture_output=True).stdout
+    return f"{head}:{hashlib.sha256(diff).hexdigest()}"
+
+
 def verify(repo: Path, *, spawn: Callable[[tuple[str, ...], Path], int] = _spawn) -> GateResult:
     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
 
     A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
-    never read as this one. The exit code is not the verdict; a gate that left no result is a :class:`VerifyError`.
+    never read as this one. Green needs exit 0 (``check-extra`` runs after the summary).
+    A gate with no new result, or one that ran while HEAD or the tracked files changed, is a :class:`VerifyError`.
     """
     gate_dir = _gate_dir(repo)
     summary = gate_dir / "summary.json"
     before = summary.stat().st_mtime_ns if summary.exists() else 0
-    spawn(GATE, repo)
+    snapshot = _snapshot(repo)
+    code = spawn(GATE, repo)
+    if _snapshot(repo) != snapshot:
+        message = "the tree changed while the gate ran; its result is not for the code being verified"
+        raise VerifyError(message)
     if not summary.exists() or summary.stat().st_mtime_ns == before:
         message = f"the gate left no new summary in {gate_dir}"
         raise VerifyError(message)
-    return read_summary(summary.read_text(encoding="utf-8"))
+    return replace(read_summary(summary.read_text(encoding="utf-8")), exit_code=code)
