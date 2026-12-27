@@ -87,3 +87,24 @@ def test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback(
     result = read_summary((folder / "summary.json").read_text(encoding="utf-8"))
     assert [s.name for s in result.failed] == ["lint"]
     assert "E501 line too long" in failure_report(result)
+
+
+def test_an_ok_summary_with_a_failing_exit_code_is_not_green(tmp_path: Path) -> None:
+    """check-extra runs after the summarized steps: ok summary, then a non-zero exit, must be rejected."""
+    repo = _repo(tmp_path)
+    gate_dir = repo / ".git" / "gate-logs"
+    gate_dir.mkdir()
+
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+        steps = {"lint": {"step": "lint", "status": "pass", "why": "ran", "seconds": 1, "log": ""}}
+        (gate_dir / "summary.json").write_text(json.dumps({"run": "r1", "state": "ok", "seconds": 1, "steps": steps}), encoding="utf-8")
+        return 1
+
+    result = verify(repo, spawn=spawn)
+    assert not result.ok
+    assert "exit 1" in failure_report(result)
+
+
+def test_an_ok_state_with_a_failed_step_is_not_green() -> None:
+    steps = {"t": {"step": "t", "status": "FAIL", "why": "x", "seconds": 1, "log": ""}}
+    assert not read_summary(json.dumps({"run": "r", "state": "ok", "seconds": 1, "steps": steps})).ok
