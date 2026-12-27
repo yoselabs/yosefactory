@@ -374,3 +374,145 @@ def test_the_trials_of_a_case_are_listed_for_comparison(tmp_path: Path) -> None:
         1000.0,
     )
     assert (b["outcome"], b["failedAt"], [s["state"] for s in b["stages"]]) == ("failed", "Verify", ["ok", "failed"])
+
+
+def test_the_loops_status_file_is_passed_through_and_only_launch_rows_make_capacity_lanes(tmp_path: Path) -> None:
+    run = FakeRun(tmp_path, "r")
+    run.start("t", "slot-1")
+    run.usage("claude", "sonnet")
+    run.usage("", "", kind="run", state="done")
+    status = tmp_path / ".yose" / "loop" / "status.json"
+    status.parent.mkdir()
+    status.write_text(json.dumps({"tripped": "", "tickets": [{"ticket": "yef.1", "state": "running", "run_id": "r"}]}), encoding="utf-8")
+    model = ReadModel(tmp_path, ledger=tmp_path / ".yose" / "usage.jsonl")
+    model.refresh()
+    snap = model.snapshot()
+    assert snap["loop"]["tickets"][0]["ticket"] == "yef.1"  # type: ignore[index]
+    assert [lane["id"] for lane in snap["lanes"]] == ["claude"]  # type: ignore[union-attr]
+    assert ReadModel(tmp_path / "empty").snapshot()["loop"] is None
+
+
+def _finished(repo: Path, run: str, clock: Clock, plan: dict[str, object]) -> None:
+    done = FakeRun(repo, run, clock=clock)
+    done.start("t", "slot-2", steps=["fix", "check"], plan=plan)
+    done.node_start("fix")
+    done.tokens("fix", input_=1000, cached=0, output=10)
+    done.node_end("fix")
+    done.finish()
+    done.release()
+
+
+def test_a_run_line_says_where_the_run_is_and_has_a_usual_only_with_enough_history(tmp_path: Path) -> None:
+    clock = Clock()
+    plan: dict[str, object] = {"name": "bugfix", "version": 3, "digest": "abc"}
+    for n in range(4):
+        _finished(tmp_path, f"old-{n}", clock, plan)
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("fix the bug", "slot-1", steps=["fix", "check", "publish"], plan=plan)
+    run.node_start("fix")
+    run.tokens("fix", input_=500, cached=0, output=5)
+    run.node_end("fix")
+    run.node_start("check")
+    run.node_end("check", ok=False)
+    run.node_start("fix", 2)
+    model = _model(tmp_path)
+    model.refresh()
+    line = _by(model.snapshot(clock.now + 5)["runLines"])["r"]
+    assert line["workflow"] == {
+        "name": "bugfix",
+        "version": 3,
+        "isDefault": False,
+        "hash": "abc",
+        "stages": [{"id": "fix", "label": "Fix"}, {"id": "check", "label": "Check"}, {"id": "publish", "label": "Publish"}],
+    }
+    position = line["position"]
+    assert isinstance(position, dict)
+    assert (position["stop"], position["stage"], position["attempt"], position["wentBack"], position["done"]) == (
+        "stage",
+        "fix",
+        2,
+        1,
+        ["fix"],
+    )
+    used = line["stagesUsed"]
+    assert isinstance(used, list)
+    assert [(u["stage"], u["attempt"], u["state"]) for u in used] == [("fix", 1, "ok"), ("check", 1, "failed"), ("fix", 2, "running")]
+    assert (line["freshTokens"], line["slot"], line["warnings"]) == (500, "slot-1", [])
+    assert "baseline" not in line  # four finished runs of this version: too few, so no usual is sent
+    assert "expectedEndAt" not in line
+
+    _finished(tmp_path, "old-4", clock, plan)
+    _finished(tmp_path, "other", clock, {"name": "bugfix", "version": 4, "digest": "def"})  # another version never counts
+    model.refresh()
+    line = _by(model.snapshot(clock.now + 5)["runLines"])["r"]
+    usual = line["baseline"]
+    assert isinstance(usual, dict)
+    assert (usual["basis"], usual["n"], usual["fromVersion"]) == ("version", 5, 3)
+    assert usual["run"]["freshTokens"] == {"p50": 1000, "p90": 1000}
+    assert set(usual["run"]["activeSec"]) == {"p50", "p90"}
+    assert "expectedEndAt" in line
+
+
+def test_a_step_off_the_branch_the_run_took_is_skipped_not_passed(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1", steps=["triage", "small", "big"])
+    run.node_start("triage")
+    run.node_end("triage")
+    run._event("node", node="small", attempt=0, state="skipped")
+    run.node_start("big")
+    model = _model(tmp_path)
+    model.refresh()
+    snap = model.snapshot(clock.now + 1)
+    assert [(s["id"], s["state"]) for s in snap["stages"]["r"]] == [("triage", "done"), ("small", "skipped"), ("big", "running")]  # type: ignore[index]
+    line = _by(snap["runLines"])["r"]
+    assert [(u["stage"], u["state"]) for u in line["stagesUsed"]] == [("triage", "ok"), ("small", "skipped"), ("big", "running")]  # type: ignore[union-attr]
+    assert line["position"]["stage"] == "big"  # type: ignore[index]
+
+
+def _warnings(run: str) -> dict[str, object]:
+    warning = {"id": f"{run}:slow", "code": "slow", "level": "warn", "run": run, "node": "fix", "at": T0, "title": "Slow", "detail": "d"}
+    return {
+        "at": T0,
+        "warnings": [warning, {"id": "pre:disk", "code": "disk", "level": "notice", "run": "", "title": "Disk"}],
+        "by_run": {run: [warning]},
+    }
+
+
+def test_warnings_pass_through_as_they_came_and_the_owners_word_marks_them(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1", steps=["fix"])
+    run.node_start("fix")
+    found = _warnings("r")
+
+    def scan(_now: float) -> dict[str, object]:
+        return found
+
+    model = _model(tmp_path, warnings=scan)
+    inbox = Inbox(tmp_path)
+    model.refresh()
+    snap = model.snapshot(clock.now)
+    assert snap["warnings"] == found["warnings"]
+    assert _by(snap["runLines"])["r"]["warnings"] == ["r:slow"]
+
+    with pytest.raises(IntentError) as gone:
+        inbox.submit({"kind": "dismiss_warning", "id": "nope"}, model)
+    assert gone.value.status == 404
+    with pytest.raises(IntentError) as odd:
+        inbox.submit({"kind": "confirm_warning", "id": "r:slow", "action": "park"}, model)
+    assert odd.value.status == 400
+
+    inbox.submit({"kind": "dismiss_warning", "id": "pre:disk"}, model)  # a preflight warning belongs to no run
+    inbox.submit({"kind": "confirm_warning", "id": "r:slow", "action": "stop"}, model)
+    model.refresh()
+    snap = model.snapshot(clock.now)
+    marked = _by(snap["warnings"])
+    assert marked["pre:disk"]["dismissed"]["verdict"] == "expected"  # type: ignore[index]
+    assert (marked["r:slow"]["dismissed"]["verdict"], marked["r:slow"]["dismissed"]["action"]) == ("real", "stop")  # type: ignore[index]
+    states = {(i["kind"], i["state"]) for i in snap["intents"]}  # type: ignore[union-attr]
+    assert states == {
+        ("dismiss_warning", "applied"),
+        ("confirm_warning", "applied"),
+        ("stop", "pending"),
+    }  # the stop still waits for the runner

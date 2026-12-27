@@ -47,14 +47,33 @@ class RunRecord:
     def _write(self, type_: str, **fields: object) -> None:
         append_line(self._path, {"at": self._clock(), "type": type_, **fields})
 
-    def start(self, *, task: str, workflow: str, base: str, budget_usd: float | None, steps: Sequence[str] = (), version: str = "") -> None:
+    def start(
+        self,
+        *,
+        task: str,
+        workflow: str,
+        base: str,
+        budget_usd: float | None,
+        steps: Sequence[str] = (),
+        version: str = "",
+        plan: Mapping[str, object] | None = None,
+    ) -> None:
         """Called when ``yose run`` starts or resumes the run. Running it again is the retry the owner asked for.
 
         ``steps`` are the plan's node ids in order: what a view needs to draw the stages that have not run yet. ``version`` is the
-        workflow's version id (name, version number and the digest of the file, its prompts and its scripts).
+        workflow's version id (name, version number and the digest of the file, its prompts and its scripts); ``plan`` is the
+        workflow's own name, version and digest.
         """
         self._write(
-            "run", state="start", task=task, workflow=workflow, base=base, budget_usd=budget_usd, steps=list(steps), version=version
+            "run",
+            state="start",
+            task=task,
+            workflow=workflow,
+            base=base,
+            budget_usd=budget_usd,
+            steps=list(steps),
+            version=version,
+            plan=dict(plan or {}),
         )
         for intent in self.inbox.pending(self.run):
             if intent.kind == "retry":

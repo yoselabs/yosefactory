@@ -379,6 +379,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
     claim = setup.fence.take(run_id, "yose")  # only after the live check: sooner would cut a live run of this id off from its journal
     record = RunRecord(setup.root, run_id)  # the run's own account of itself in its event file, which the UI server reads
     steps = [step.node.id for step in setup.plan.steps]
+    plan_ref = {"name": setup.plan.name, "version": setup.plan.version, "digest": setup.plan.digest}
     started = partial(
         record.start,
         task=task,
@@ -387,6 +388,7 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         budget_usd=budget_usd,
         steps=steps,
         version=flow.version_id(setup.plan),
+        plan=plan_ref,
     )
     await asyncio.to_thread(started)
     session = await asyncio.to_thread(learn.Session, setup.root, Path(setup.workflow).stem, task, run_id)  # the run's history row

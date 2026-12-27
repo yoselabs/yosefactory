@@ -29,7 +29,7 @@ from yosefactory.serve.model import ReadModel, SlotRow, Thresholds
 from yosefactory.serve.web import Config, serve
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from any_lease import Held
 
@@ -55,9 +55,16 @@ class FakeRun:
         asyncio.run(self._journal.append(entry, guard=lambda: None))
 
     def start(
-        self, task: str, slot: str, *, budget_usd: float | None = None, workflow: str = "workflows/fake.yaml", steps: Sequence[str] = ()
+        self,
+        task: str,
+        slot: str,
+        *,
+        budget_usd: float | None = None,
+        workflow: str = "workflows/fake.yaml",
+        steps: Sequence[str] = (),
+        plan: Mapping[str, object] | None = None,
     ) -> None:
-        self.record.start(task=task, workflow=workflow, base="origin/main", budget_usd=budget_usd, steps=steps)
+        self.record.start(task=task, workflow=workflow, base="origin/main", budget_usd=budget_usd, steps=steps, plan=plan)
         self._held = Leases(self.repo / ".yose" / "leases").try_claim(f"slot/{slot}", label=self.run)
         self._entry(SLOT_NODE, slot)
 

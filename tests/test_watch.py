@@ -399,9 +399,11 @@ def test_missing_programs_are_named() -> None:
     plan = _plan("bugfix.yaml")
     found = preflight(plan, which=lambda exe: None if exe == "just" else "/bin/x", now=T0)
     assert {(w.code, w.observed) for w in found} == {("missing_tool", "just")}
-    assert len(found) == 2  # install and checks both run it, once per node
+    assert len(found) == 1  # only checks runs it: install is a named step since the workflows took their new form
 
-    routes = Routes(licenses=(License("claude", "claude", {"mid": Choice("sonnet")}), License("codex", "codex", {"mid": Choice("gpt-5")})))
+    routes = Routes(
+        licenses=(License("claude", "claude", {"mid": (Choice("sonnet"),)}), License("codex", "codex", {"mid": (Choice("gpt-5"),)}))
+    )
     some = preflight(plan, routes=routes, which=lambda exe: None if exe == "codex" else "/bin/x", now=T0)
     assert [(w.code, w.level) for w in some] == [("missing_tool", "notice")]
     none = preflight(plan, routes=routes, which=lambda exe: None if exe in ("codex", "claude") else "/bin/x", now=T0)
@@ -409,7 +411,9 @@ def test_missing_programs_are_named() -> None:
 
 
 def _routes() -> Routes:
-    return Routes(licenses=(License("claude", "claude", {"mid": Choice("sonnet")}), License("codex", "codex", {"mid": Choice("gpt-5")})))
+    return Routes(
+        licenses=(License("claude", "claude", {"mid": (Choice("sonnet"),)}), License("codex", "codex", {"mid": (Choice("gpt-5"),)}))
+    )
 
 
 def _spent(license_: str, until: float) -> dict[str, object]:
@@ -475,4 +479,6 @@ def test_a_torn_last_line_and_an_empty_repo_do_not_break_the_scan(tmp_path: Path
 
 
 def test_usage_ledger_import_is_the_real_one() -> None:
-    assert usage.blocked([_spent("claude", T0 + 100)], T0, 1800) == {"claude": T0 + 100}
+    assert usage.blocked([_spent("claude", T0 + 100)], T0, 1800) == {
+        "claude/m": T0 + 100
+    }  # a model's own window closes the model, not the whole license
