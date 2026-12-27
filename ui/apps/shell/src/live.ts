@@ -61,7 +61,7 @@ export async function sendIntent(body: { run: string; kind: "answer" | "approve"
 }
 
 /** A warning as the warnings thread sends it (yosefactory PR 61), in the shape the briefing draws. Ours pass through unchanged. */
-interface ServerWarning { id: string; code: string; level: "notice" | "warn"; run: string; node?: string; at: number; title: string; detail?: string; observed?: number; expected?: number; unit?: string }
+interface ServerWarning { id: string; code: string; level: "notice" | "warn"; run: string; node?: string; at: number; title: string; detail?: string; observed?: number; expected?: number; unit?: string; dismissed?: { at: number; verdict: "expected" | "real" } }
 const UNIT: Record<string, "tokens" | "usd" | "sec" | "attempts" | "pct" | "count"> = { times: "count", usd: "usd", seconds: "sec", tokens: "tokens", attempts: "attempts", percent: "pct" };
 const KIND: Record<string, string> = {
   repeat: "retry_loop", fail_streak: "retry_loop", tries: "retry_loop", retry_blind: "preflight",
@@ -77,7 +77,7 @@ export function normalizeWarnings(ws: unknown): Warning[] | undefined {
     return {
       id: x.id, kind: !x.run && x.code === "quota" ? "preflight" : KIND[x.code] ?? x.code, severity: x.level === "warn" ? "bad" : "warn", scope: x.run ? "run" : "factory", run: x.run || undefined, stage: x.node, since: x.at,
       value: x.observed, usual: x.expected, unit: x.unit ? UNIT[x.unit] : undefined, text: x.title, score: x.level === "warn" ? 2 : 1,
-      evidence: x.detail ? [{ label: x.detail, run: x.run || undefined, stage: x.node }] : [], actions: x.run && x.level === "warn" ? ["stop"] : [],
+      evidence: x.detail ? [{ label: x.detail, run: x.run || undefined, stage: x.node }] : [], actions: x.run && x.level === "warn" ? ["stop"] : [], dismissed: x.dismissed ? { at: x.dismissed.at, value: x.observed, verdict: x.dismissed.verdict } : undefined,
     };
   });
 }
