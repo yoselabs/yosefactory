@@ -6,7 +6,11 @@ import { project, type RunCard } from "@yose/contract";
 import { transcript, type Transcript } from "@yose/transcript";
 import "@yose/transcript/src/transcript.css";
 import { useEffect, useRef, useState } from "react";
-import { cards, journal } from "./fixture";
+import { cost } from "@yose/cost";
+import "@yose/cost/src/cost.css";
+import { hold } from "@yose/hold";
+import "@yose/hold/src/hold.css";
+import { cards, costs, journal, questions } from "./fixture";
 
 const LANES = [
   { id: "ready", title: "Ready", color: "#7f8799" },
@@ -84,6 +88,28 @@ function Cubes() {
   );
 }
 
+function Hold() {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let state = questions;
+    const h = hold(el.current!, {
+      questions: state,
+      // The inbox sends an intent; this demo plays the runner by confirming it straight away.
+      onAnswer: (q, answer) => {
+        state = state.map((x) => (x.id === q.id ? { ...x, answer } : x));
+        h.update(state);
+      },
+    });
+  }, []);
+  return <section className="box single"><h2>Owner hold</h2><div ref={el} /></section>;
+}
+
+function Cost() {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => { cost(el.current!, costs); }, []);
+  return <section className="box single"><h2>Cost</h2><div ref={el} /></section>;
+}
+
 export function App() {
   return (
     <>
@@ -91,12 +117,14 @@ export function App() {
       <Tabs.Root className="tabs" defaultValue="board">
         <Tabs.List className="tablist">
           <Tabs.Tab className="tab" value="board">Board</Tabs.Tab>
-          <Tabs.Tab className="tab" value="hold" disabled>Owner hold (later)</Tabs.Tab>
-          <Tabs.Tab className="tab" value="cost" disabled>Cost (later)</Tabs.Tab>
+          <Tabs.Tab className="tab" value="hold">Owner hold</Tabs.Tab>
+          <Tabs.Tab className="tab" value="cost">Cost</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel className="panel" value="board">
           <Cubes />
         </Tabs.Panel>
+        <Tabs.Panel className="panel" value="hold"><Hold /></Tabs.Panel>
+        <Tabs.Panel className="panel" value="cost"><Cost /></Tabs.Panel>
       </Tabs.Root>
     </>
   );

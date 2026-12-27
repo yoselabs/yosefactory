@@ -49,6 +49,19 @@ export function project(entries: JournalEntry[]): TranscriptEvent[] {
   return out;
 }
 
+/** One durable owner question (block 10). Answering emits an intent back to the runner; the UI never resolves it alone. */
+export interface HoldQuestion { id: string; run: string; prompt: string; options: string[]; answer?: string }
+
+/** Spend of one run against its ceiling. spent is null when usage is unknown: shown as unknown, never as 0. */
+export interface CostRow { run: string; spent: number | null; budgetUsd?: number }
+
+export function totalSpent(rows: CostRow[]): { known: number; unknown: number } {
+  let known = 0;
+  let unknown = 0;
+  for (const r of rows) { if (r.spent === null) unknown++; else known += r.spent; }
+  return { known, unknown };
+}
+
 /** Lane from run state: failed/stuck go to hold (needs the owner), done to done. */
 export function laneOf(state: RunState, hasGateNode = false): Lane {
   return state === "done" ? "done" : state === "failed" || state === "stuck" || state === "hold" ? "hold" : hasGateNode ? "gate" : "run";

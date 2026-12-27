@@ -1,0 +1,6 @@
+.yh{padding:8px;display:flex;flex-direction:column;gap:8px;overflow:auto;font:13px/1.4 system-ui,sans-serif;color:var(--yose-fg,#d7dae0)}
+.yh-item{border:1px solid var(--yose-line,#262b38);border-left:3px solid var(--yose-err,#f7768e);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:4px}
+.yh-meta{color:var(--yose-mut,#7f8799);font:11px ui-monospace,Menlo,monospace}
+.yh-answer{color:var(--yose-ok,#9ece6a)}
+.yh-row{display:flex;gap:6px;flex-wrap:wrap}
+.yh-row button,.yh-row input{background:var(--yose-bg,#0f1115);color:inherit;border:1px solid var(--yose-line,#262b38);border-radius:4px;padding:2px 8px;font:inherit}

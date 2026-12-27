@@ -1,4 +1,4 @@
-import { SLOT_NODE, type JournalEntry, type RunCard } from "@yose/contract";
+import { SLOT_NODE, type CostRow, type HoldQuestion, type JournalEntry, type RunCard } from "@yose/contract";
 
 /** A recorded run in the runner's journal shape (PR 40). Replaced by a live feed once the runner serves events. */
 const fp = (stage: string) => ({ stage, version: "v1", input: "d" });
@@ -11,6 +11,19 @@ export const journal: JournalEntry[] = [
   { run: "T-101", fingerprint: fp("gate"), value: bad("FAIL arch: required check skipped"), at: 3 },
   { run: "T-101", fingerprint: fp("implement"), value: ok("re-ran arch check"), at: 4 },
   { run: "T-101", fingerprint: fp("gate"), value: ok("ruff ok\npyright ok\npytest: 212 passed"), at: 5 },
+];
+
+export const questions: HoldQuestion[] = [
+  { id: "Q-1", run: "T-104", prompt: "Which sandbox profile should the worker run under?", options: ["strict", "network-off", "loose"] },
+  { id: "Q-2", run: "T-102", prompt: "Gate failed twice with the same error. Retry or stop?", options: ["retry", "stop"] },
+];
+
+export const costs: CostRow[] = [
+  { run: "T-101", spent: 0.42, budgetUsd: 2 },
+  { run: "T-102", spent: 1.1, budgetUsd: 1 },
+  { run: "T-103", spent: null },
+  { run: "T-104", spent: 0.31, budgetUsd: 2 },
+  { run: "T-099", spent: 2.76, budgetUsd: 3 },
 ];
 
 export const cards: RunCard[] = [

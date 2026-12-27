@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { laneOf, project, SLOT_NODE } from "./index";
+import { laneOf, project, SLOT_NODE, totalSpent } from "./index";
+
+test("totalSpent keeps unknown usage apart from zero", () => {
+  expect(totalSpent([{ run: "a", spent: 1.5 }, { run: "b", spent: null }, { run: "c", spent: 0 }])).toEqual({ known: 1.5, unknown: 1 });
+});
 
 const fp = (stage: string) => ({ stage, version: "v", input: "x" });
 test("project orders by time, counts attempts, marks failure", () => {

@@ -8,6 +8,8 @@
     "@base-ui/react": "^1.9.0",
     "@yose/board": "workspace:*",
     "@yose/contract": "workspace:*",
+    "@yose/cost": "workspace:*",
+    "@yose/hold": "workspace:*",
     "@yose/transcript": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
