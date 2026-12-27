@@ -18,6 +18,7 @@ from sqlite_journal import SqliteJournal
 from yosefactory import usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
+from yosefactory.case import CasePool, capture, load as load_case, next_number, run_id as case_run_id, save_result
 from yosefactory.events import EventLog
 from yosefactory.executors import shell
 from yosefactory.place import Place, load as load_place
@@ -35,7 +36,13 @@ if TYPE_CHECKING:
 
 __all__ = ["ALIASES", "app"]
 
-ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "plan"), "gate_verify": ("gate", "verify")}
+ALIASES = {
+    "case_capture": ("case", "capture"),
+    "case_run": ("case", "run"),
+    "slot_status": ("slot", "status"),
+    "workflow_plan": ("workflow", "plan"),
+    "gate_verify": ("gate", "verify"),
+}
 
 type Plain = dict[str, object]
 
@@ -83,6 +90,32 @@ class Verbs:
         """
         setup = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
         return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
+
+    @verbs.write(destructive=False, idempotent=True, open_world=False, title="Freeze a task as a re-runnable case")
+    def case_capture(self, repo: str, task: str, ref: str = "origin/main") -> Plain:
+        """Freeze ``task`` at the commit ``ref`` points to now, with a digest of the files bootstrap reads; returns the case id."""
+        root = Path(repo).resolve()
+        out: Plain = {**asdict(capture(root, ref, task, root=root / ".yose" / "cases"))}
+        return out
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a frozen case (one trial)")
+    async def case_run(self, case: str, workflow: str, repo: str, *, trial: int = 0, budget_usd: float | None = None) -> Plain:
+        """Run ``workflow`` on a captured case in its own isolated checkout: the same commit, task text and environment every time.
+
+        Each call is a new numbered trial with its own run id; pass ``trial`` to resume a trial that died. The result is written next
+        to the trial record under ``.yose/cases/<case>/trials``. A trial is a run like any other: same place, routes, usage ledger
+        and event file (named by its run id).
+        """
+        cases = Path(repo).resolve() / ".yose" / "cases"
+        frozen = await asyncio.to_thread(load_case, case, root=cases)
+        number = trial or next_number(cases, frozen)
+        rid = case_run_id(frozen, number)
+        setup = await asyncio.to_thread(_setup, workflow, repo, rid, frozen.base, fetch=False)
+        pool = CasePool(setup.root, frozen, root=cases, number=number)
+        result = await _run(setup, pool, task=frozen.task, run_id=rid, base=frozen.base, budget_usd=budget_usd)
+        out: Plain = {"case": frozen.id, "trial": number, "run_id": rid, **result}
+        save_result(cases, frozen, number, out)
+        return out
 
 
 @dataclass(frozen=True, slots=True)
