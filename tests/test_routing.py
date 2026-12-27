@@ -134,5 +134,5 @@ def test_routes_are_the_owners_file_and_name_no_path_and_no_unknown_sandbox(tmp_
         with pytest.raises(ValueError, match="bare program name"):
             load_routes(file)
     file.write_text('[[license]]\nname = "x"\nharness = "shell"\n[license.models]\nmid = { model = "m" }\n', encoding="utf-8")
-    with pytest.raises(ValueError, match="harness claude or codex"):
+    with pytest.raises(ValueError, match="harness one of"):
         load_routes(file)
