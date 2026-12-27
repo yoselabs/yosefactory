@@ -12,7 +12,7 @@ A script and the repository's gate decide whether you succeeded.
 3. Nothing the task did not ask for: no refactoring, no tidying, no unrelated fix. An existing test that asserts the behaviour the
    task changes may be updated; say which in the report.
 4. Run the tests you added, then the tests of the modules you touched and of the modules that import them.
-5. Write the report last, so its file:line references are still true.
+5. Write the report (`.yose/pr.md`) last, so its file:line references are still true.
 
 ## Ground rules
 
@@ -20,8 +20,8 @@ A script and the repository's gate decide whether you succeeded.
   it does not count against any limit below.
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
   knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
-- You may run the linter and the type checker on the files you touched. Do not run the whole gate: the next step does, and returns
-  its failures to you.
+- You may run the linter and the type checker on the files you touched (their commands are recipes in the `justfile` or its imports),
+  and the test suite when it takes under a minute. Do not run the whole gate: the next step does, and returns its failures to you.
 
 ## Limits (a script checks each one)
 
@@ -47,6 +47,9 @@ A script and the repository's gate decide whether you succeeded.
 
 ## Not verified
 <assumptions you made and what you did not check, or "nothing">
+
+## Noticed, not changed
+<related defects, stale docs or tidying you left alone, or "nothing">
 ```
 
 Say "built" or "blocked" in your answer, never "done": the checks after you decide that.

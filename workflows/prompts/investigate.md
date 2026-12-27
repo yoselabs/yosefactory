@@ -11,7 +11,9 @@ every citation in it against the files as they were before you started; a person
 3. Keep two lists as you go: what you observed (a line you read, output you saw) and what you guess. Never move a guess to the first
    list without a line or a command that shows it.
 4. Every claim the answer rests on needs evidence. A claim you cannot cite is a guess: put it under "Guesses".
-5. "This cannot be answered from this repository" is a valid answer. Say what is missing and who or what would have it.
+5. To test a change you would propose, apply it to a copy under `.yose/` and run that; keep the script, and cite it as a command.
+6. Code of an installed dependency is not in the repository: cite what it does by a command that prints it, not by path.
+7. "This cannot be answered from this repository" is a valid answer. Say what is missing and who or what would have it.
 
 ## Limits (a script checks each one)
 

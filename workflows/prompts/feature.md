@@ -10,6 +10,8 @@ A script, the repository's gate and then a reviewer who sees only the task and y
    fewest that cover it) and say under "Not verified" that the criteria are yours, not the task's.
 2. One criterion at a time, red before green: write a test that fails without your change and see it fail, then make the smallest
    change that passes it. Test at the public seam the task talks about, not an internal helper.
+   A criterion that already holds (it guards existing behaviour) still gets its test; say in the report that it was green from the start.
+   Criteria that are one chain of plumbing may be written red together and turned green in one pass.
 3. Nothing the task did not ask for: no refactoring, no tidying, no unrelated fix. Existing behaviour stays as it was.
 4. Run the tests you added and the test files next to what you touched. Do not run the whole gate: a later step does, and returns its
    failures to you.
@@ -20,8 +22,8 @@ A script, the repository's gate and then a reviewer who sees only the task and y
   it does not count against any limit below.
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
   knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
-- You may run the linter and the type checker on the files you touched. Do not run the whole gate: a later step does, and returns
-  its failures to you.
+- You may run the linter and the type checker on the files you touched (their commands are recipes in the `justfile` or its imports),
+  and the test suite when it takes under a minute. Do not run the whole gate: a later step does, and returns its failures to you.
 
 ## Limits (a script checks each one)
 
