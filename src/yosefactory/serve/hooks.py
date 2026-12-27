@@ -9,7 +9,6 @@ All of it is lines appended to the run's own event file (``.yose/events/<run>.js
 
 from __future__ import annotations
 
-import re
 import threading
 import time
 from dataclasses import replace
@@ -65,8 +64,8 @@ class RunRecord:
             if intent.kind == "stop":  # it arrived during the last node: say so, so it does not wait forever
                 self.inbox.confirm(intent, applied=False, note="the run ended first", at=self._clock())
 
-    def ask(self, question: str, prompt: str, options: Sequence[str] = (), *, kind: str = "question") -> None:
-        self._write("question", id=question, text=prompt, options=list(options), kind=kind)
+    def ask(self, question: str, prompt: str, options: Sequence[str] = (), *, kind: str = "question", node: str = "") -> None:
+        self._write("question", id=question, text=prompt, options=list(options), kind=kind, node=node)
 
     def answer(self, question: str) -> str | None:
         """The owner's answer to ``question`` (``approve`` for an approval), confirmed as it is taken; ``None`` while there is none."""
@@ -83,7 +82,7 @@ class RunRecord:
         out: dict[str, tuple[str, str | None]] = {}
         for line in lines:
             qid = text(line, "id")
-            if line.get("type") == "question" and qid.startswith(f"{node}."):
+            if line.get("type") == "question" and line.get("node") == node:
                 out[qid] = (text(line, "text"), None)
             elif line.get("type") == "intent" and line.get("state") == "applied":
                 intent = intents.get(qid)
@@ -91,11 +90,11 @@ class RunRecord:
                     out[intent.question] = (out[intent.question][0], intent.value or intent.kind)
         return out
 
-    def stop_requested(self) -> bool:
+    def stop_requested(self, note: str = "stopped before the next node") -> bool:
         """True once, when the owner asked to stop: the intent is confirmed here, and the caller must then stop."""
         asked = [i for i in self.inbox.pending(self.run) if i.kind == "stop"]
         for intent in asked:
-            self.inbox.confirm(intent, note="stopped before the next node", at=self._clock())
+            self.inbox.confirm(intent, note=note, at=self._clock())
         return bool(asked)
 
 
@@ -106,19 +105,21 @@ def stoppable(executors: Mapping[str, Executor], record: RunRecord, *, poll_s: f
     writing), the attempt is not journaled, and the run ends as ``stopped``. Running it again with the same id resumes it.
     """
 
+    owed = threading.Event()  # a stop that arrived as a node was finishing: its work is kept, the run stops before the next
+
     def wrap(inner: Executor) -> Executor:
         def run(node: Node, ctx: Context) -> Outcome:
-            if record.stop_requested():
+            if owed.is_set() or record.stop_requested():
                 record.end("stopped", node.id)
                 raise StoppedError(node.id)
-            done, stopped = threading.Event(), threading.Event()
+            done, killed = threading.Event(), threading.Event()
 
             def watch() -> None:
                 while not done.wait(poll_s):
-                    if record.stop_requested():
-                        stopped.set()
-                        writers.stop(ctx.slot)
-                        return
+                    if owed.is_set() or record.stop_requested("stopped while the node ran"):
+                        owed.set()
+                        if writers.stop(ctx.slot):  # again on every poll: a node may start its next process after the first kill
+                            killed.set()
 
             watcher = threading.Thread(target=watch, daemon=True)
             watcher.start()
@@ -127,7 +128,7 @@ def stoppable(executors: Mapping[str, Executor], record: RunRecord, *, poll_s: f
             finally:
                 done.set()
                 watcher.join()
-            if stopped.is_set():
+            if killed.is_set():
                 record.end("stopped", node.id)
                 raise StoppedError(node.id)
             return outcome
@@ -137,8 +138,7 @@ def stoppable(executors: Mapping[str, Executor], record: RunRecord, *, poll_s: f
     return {name: wrap(inner) for name, inner in executors.items()}
 
 
-_ASK = re.compile(r"^ASK-OWNER:[ \t]*(.+)$", re.MULTILINE)
-_OPTIONS = re.compile(r"^OPTIONS:[ \t]*(.+)$", re.MULTILINE)
+_ASK, _OPTIONS = "ASK-OWNER:", "OPTIONS:"
 _RECHECK_S = 24 * 3600.0
 ASK_HINT = (
     "If you cannot go on without a decision only the owner can make, end your reply with one line `ASK-OWNER: <the question>` "
@@ -165,14 +165,23 @@ def asking(executors: Mapping[str, Executor], record: RunRecord, *, clock: Calla
                 return Outcome(ok=False, output="waiting for the owner's answer", wait_until=clock() + _RECHECK_S)
             said = "".join(f"\nThe owner was asked: {prompt}\nThe owner answered: {answer}" for prompt, answer in asked.values())
             outcome = inner(node, replace(ctx, feedback=(ctx.feedback + said).strip()) if said else ctx)
-            found = _ASK.search(outcome.output) if outcome.wait_until is None else None
-            if found is None:
+            question, choices = _parse(outcome.output) if outcome.ok and outcome.wait_until is None else ("", [])
+            if not question:
                 return outcome
-            options = _OPTIONS.search(outcome.output)
-            choices = [o.strip() for o in options.group(1).split("|") if o.strip()] if options else []
-            record.ask(f"{node.id}.{len(asked) + 1}", found.group(1).strip(), choices)
+            record.ask(f"{node.id}#{len(asked) + 1}", question, choices, node=node.id)
             return Outcome(ok=False, output=outcome.output, wait_until=clock() + _RECHECK_S)
 
         return run
 
     return {name: wrap(inner) for name, inner in executors.items()}
+
+
+def _parse(output: str) -> tuple[str, list[str]]:
+    """The question a reply ends with, and its options. Only the closing lines count: a reply that quotes the marker is no question."""
+    lines = [line.strip() for line in output.strip().splitlines() if line.strip()][-2:]
+    choices: list[str] = []
+    if lines and lines[-1].startswith(_OPTIONS):
+        choices = [o.strip() for o in lines.pop()[len(_OPTIONS) :].split("|") if o.strip()]
+    if lines and lines[-1].startswith(_ASK):
+        return lines[-1][len(_ASK) :].strip(), choices
+    return "", []

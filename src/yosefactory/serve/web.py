@@ -116,6 +116,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, config: Config) -> None:
         self.config = config
         self.hub = Hub(config.model, config.interval)
+        self.launched: dict[str, float] = {}  # run -> when this server last started it: two asks close together are one start
         super().__init__(("127.0.0.1", config.port), Handler)
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -277,11 +278,14 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(refused.status, str(refused))
             return
         # a retry asked again after a while is launched again: the first launch may have died before it could say so
-        due = new or time.time() - intent.at > _RELAUNCH_AFTER_S
+        last = self.server.launched.get(intent.run, 0.0)
+        due = time.time() - last > _RELAUNCH_AFTER_S and (new or time.time() - intent.at > _RELAUNCH_AFTER_S)
         launched = False
         resumes = intent.kind == "retry" or not config.model.live(intent.run)  # an answer to a run that stopped to wait
         if resumes and config.launch is not None and due:
             launched = config.launch(intent)
+            if launched:
+                self.server.launched[intent.run] = time.time()
         self.server.hub.refresh()
         self._json(202, {"id": intent.id, "state": "pending", "new": new, "launched": launched})
 

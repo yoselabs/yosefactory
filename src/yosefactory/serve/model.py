@@ -129,7 +129,8 @@ class ReadModel:
 
     def live(self, run: str) -> bool:
         with self._lock:
-            return self._state(self._runs[run], self._holders()) in ("running", "hold") if run in self._runs else False
+            fold = self._runs.get(run)  # a run its runner ended as waiting holds no process: it is not live
+            return fold is not None and not fold.result and self._state(fold, self._holders()) in ("running", "hold")
 
     def events(self, run: str, offset: int) -> Row:
         """New event lines of one run from a byte offset: the answer ``ui/tools/follow.py`` gives, so the same page follows it."""
@@ -234,8 +235,9 @@ class ReadModel:
                     "acceptance": [],
                 }
                 statuses[fold.run] = fold.status()
-                stages[fold.run], states[fold.run] = views.stages(fold, state, now), state
-                if (waiting := views.wait(fold, state, self._license(fold.run))) is not None:
+                asks = bool(self._open(fold))
+                stages[fold.run], states[fold.run] = views.stages(fold, state, now, asks=asks), state
+                if not asks and (waiting := views.wait(fold, state, self._license(fold.run))) is not None:
                     waits.append(waiting)
                 runs[fold.run] = {
                     "state": state,
