@@ -57,6 +57,12 @@ class Slots(Protocol):
 
     def park(self, lease: Lease, label: str, why: str) -> str: ...
 
+    def shelve(self, lease: Lease, label: str) -> str: ...
+
+    def resume(self, name: str, base: str, *, label: str) -> Lease: ...
+
+    def settled(self, label: str) -> None: ...
+
 
 class UnsupportedError(Exception):
     """The plan uses something the runner does not run yet; nothing was started."""
@@ -148,7 +154,9 @@ async def run_plan(
         shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
         result = await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
         if result.state == "waiting":
-            return result  # it comes back for its slot at ``wake_at``: what it left stays where it is
+            # It may wait for hours and comes back in whatever slot is free then: its work is saved first, the slot is free meanwhile.
+            pool.shelve(lease, run_id)
+            return result
         # The run has ended and will not come back for what it left: park it on a branch, so the slot is free for the next run.
         return replace(result, parked=pool.park(lease, run_id, result.state))
 
@@ -184,17 +192,18 @@ async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, 
 async def recorded_slot(journal: Journal, run_id: str) -> str | None:
     """The slot the journal holds for ``run_id``, or None for a run that never leased one."""
     fp = fingerprint(SLOT_NODE, "", run_id)
-    return next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+    held = [entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp]
+    return held[-1] if held else None  # the last one: a run that waited may have come back in another slot
 
 
 async def _lease(pool: Slots, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
     """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
     recorded = await recorded_slot(journal, run_id)
-    if recorded is not None:
-        return pool.reacquire(recorded, label=run_id)
-    lease = pool.acquire(base, label=run_id)
+    lease = pool.acquire(base, label=run_id) if recorded is None else pool.resume(recorded, base, label=run_id)
     try:
-        await journal.append(Entry(run_id, fingerprint(SLOT_NODE, "", run_id), lease.name, time.time()), guard=guard)
+        if lease.name != recorded:
+            await journal.append(Entry(run_id, fingerprint(SLOT_NODE, "", run_id), lease.name, time.time()), guard=guard)
+        pool.settled(run_id)  # only now: a kill before the slot is recorded must find the saved work again
     except BaseException:
         lease.release()
         raise

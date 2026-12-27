@@ -106,7 +106,6 @@ def repo(tmp_path: Path) -> Path:
 # --- 1. a run that waits for quota loses its slot to the next run, and can then never be resumed ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 async def test_a_waiting_run_still_has_its_slot_when_it_wakes(repo: Path, tmp_path: Path) -> None:
     """A run in state ``waiting`` (no license had quota) is told to come back at ``wake_at``: another run started meanwhile
     must take another slot, so the waiting run can go on. Today its clean slot reads free, the next run takes it (the first

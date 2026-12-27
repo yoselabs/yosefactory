@@ -154,7 +154,6 @@ def test_a_launch_that_began_before_a_refusal_does_not_reopen_the_license_when_i
 # -- 2. a run that waits ---------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 async def test_a_waiting_run_can_come_back_after_another_run_used_the_pool(tmp_path: Path) -> None:
     """A run that stops as ``waiting`` gives its lease back. With a clean slot the next run takes it, and the waiting run can never
     be resumed (its recorded slot has another owner): the nodes it already paid for are lost with it."""
@@ -178,7 +177,6 @@ async def test_a_waiting_run_can_come_back_after_another_run_used_the_pool(tmp_p
     assert await go("run-1") == "done"  # before: SlotReusedError, for ever
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 async def test_a_waiting_runs_slot_is_not_offered_to_a_person_as_leftovers_to_delete(tmp_path: Path) -> None:
     """With uncommitted work the waiting run's slot reads ``blocked``: no other run can start, and ``slot status`` hands the owner a
     prompt to "decide what to keep, commit or delete" in a slot that a live run will come back to."""
