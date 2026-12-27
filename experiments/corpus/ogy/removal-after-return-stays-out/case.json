@@ -1,0 +1,38 @@
+{
+  "slug": "removal-after-return-stays-out",
+  "repo": "yoselabs/ogy",
+  "base": "1b8dfa5486daf12760dc66972212c026d22a1f2e",
+  "solution": "9b0810eaf0f88d55d9f1bad6e2cb839cf87e7215",
+  "task": "A decision has options a, b and c: b creates an entry (through its `sets`), c removes that entry (sets it to null). The owner answers b, then a (the entry goes), then b again (the entry comes back; `ogy show <decision> <base> --view impact` says it 'brings it back'). If the entry is then removed for good, either by answering c or by a `put` batch that withdraws it with `withdraw: {reason, set_by: <the decision>}`, the next answer to that decision is refused with a 'history resurrects retired identity' finding and the base stops accepting answers. Expected: after the permanent removal every later answer (a or b) is accepted, the base loads with no errors, and the entry stays out. An earlier legitimate return must not be voided by a later permanent removal.",
+  "kind": "bug fix (history validation)",
+  "size": {
+    "files": 3,
+    "lines_added": 49,
+    "lines_removed": 6
+  },
+  "size_class": "small",
+  "size_source_only": {
+    "files": 2,
+    "lines_added": 10,
+    "lines_removed": 4
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 39,
+    "lines_removed": 2
+  },
+  "hidden_tests": [
+    "tests/write/test_v3_switches.py"
+  ],
+  "check_command": "uv run --frozen --no-sync pytest tests/write/test_v3_switches.py -q --basetemp=\"$(mktemp -d)/bt\"",
+  "setup_notes": "Python 3.15 (pyproject: requires-python >=3.15), uv >= 0.13 (validated with uv 0.14.0, CPython 3.15.3, Linux). In the checkout run `uv sync --frozen` first: it installs the commit's own uv.lock; the shelf packages come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache (about 15 s warm). Tests use real git in temp dirs only; no network at test time, no model calls, no bd/gitleaks/shellcheck/bats. Keep the `--basetemp` in the check command: the repo sets tmp_path_retention_count = 0, and two pytest runs by one user that share /tmp/pytest-of-<user> delete each other's folders (seen here as 46 spurious FileNotFoundError errors). Slowest case: the whole test file takes about 70 s on either side (42 tests; 2 new parametrized tests fail on the base, 40 pass). The two new tests are `test_what_came_back_can_still_be_removed_for_good[null]` and `[set_by]`; selecting only them was not tried. The commit also edits one older test in the same file to pass `--where`; that test passes on the base too. Needs understanding of the event-history model (losses, returns, retirements) in src/ogy/events.",
+  "test_coupling": "low: drives the base through ogy's own helpers that exist on the base (save_batch, load, tests' `choose`); asserts behaviour, one phrase ('brings it back') that the base already prints",
+  "solution_subject": "fix: a permanent removal does not void an earlier return (evals: untested)",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "2 failed, 40 passed",
+    "solution_exit": "0",
+    "solution_summary": "42 passed"
+  }
+}

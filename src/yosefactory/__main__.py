@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import signal
 import sys
 
+from yosefactory import writers
 from yosefactory.app import ALIASES, app
 
 
@@ -15,5 +17,18 @@ async def _main(argv: list[str]) -> int:
     return await (await app.cli(aliases=ALIASES)).run(argv)
 
 
-if __name__ == "__main__":
+def _stop(signum: int, _frame: object) -> None:
+    """Told to stop: kill what the nodes started first, so nothing goes on writing in a slot nobody holds."""
+    writers.stop_mine()
+    sys.exit(128 + signum)
+
+
+def main() -> None:
+    """The ``yose`` command."""
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGHUP, _stop)
     sys.exit(asyncio.run(_main(sys.argv[1:])))
+
+
+if __name__ == "__main__":
+    main()

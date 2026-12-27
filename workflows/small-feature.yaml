@@ -1,0 +1,62 @@
+# New behaviour with listed acceptance criteria: every criterion names a test that exists, the gate is green, and a fresh reviewer
+# answers two questions about the diff. The reviewer is advisory: its verdict is printed in the pull request and never blocks it.
+schema: factory.workflow/2
+name: small-feature
+version: 1
+defaults:
+  model: sonnet
+  timeout_s: 1800
+nodes:
+  - id: install
+    kind: tool
+    exec: python
+    call: yosefactory.steps:install
+    timeout_s: 1200
+  - id: seal
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, "{home}/checks/seal.sh", "{run}"]
+  - id: implement
+    kind: agent
+    prompt: prompts/feature.md
+    depends_on: [seal]
+  - id: accept
+    kind: gate
+    exec: shell
+    depends_on: [implement]
+    argv: [bash, "{home}/checks/accept.sh", "400", justfile, .config, .github]
+    timeout_s: 600
+    retry: {max: 2, goto: implement}
+  - id: checks
+    kind: gate
+    exec: shell
+    depends_on: [accept]
+    argv: [just, check]
+    timeout_s: 3000
+    retry: {max: 2, goto: implement}
+  - id: pack
+    kind: tool
+    exec: shell
+    depends_on: [checks]
+    argv: [bash, "{home}/checks/pack.sh"]
+  - id: review
+    kind: agent
+    prompt: prompts/review.md
+    depends_on: [pack]
+  - id: review_check
+    kind: gate
+    exec: shell
+    depends_on: [review]
+    argv: [bash, "{home}/checks/review.sh"]
+    retry: {max: 1, goto: review}
+  - id: publish
+    kind: tool
+    exec: shell
+    depends_on: [review_check]
+    argv: [bash, "{home}/checks/publish.sh", "{run}", small-feature, main]
+  - id: findings
+    kind: tool
+    exec: shell
+    argv: [bash, "{home}/checks/findings.sh"]
+    final: true

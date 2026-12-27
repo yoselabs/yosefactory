@@ -1,0 +1,60 @@
+case: verify-green-needs-exit-zero
+base: 4d5d04f315c83f54fbf7130b9f1a78e81f1d0629
+solution: b7d10e725b8edae02dd038f022bf78f20edfada7
+hidden tests applied to base: tests/test_verify.py
+command (run from the checkout root, PATH has the uv 0.14 wrapper, UV_PROJECT_ENVIRONMENT=/tmp/ve-verify-green-needs-exit-zero-<side>):
+  uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider tests/test_verify.py
+result: base exit=1 (2 failed, 5 passed); solution exit=0 (7 passed)
+verdict: VALIDATED fail-then-pass
+output below is the last 30 lines of each real run, unedited.
+
+##### base = 4d5d04f315c83f54fbf7130b9f1a78e81f1d0629 + hidden tests from solution
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_verify.py
+        gate_dir = repo / ".git" / "gate-logs"
+        gate_dir.mkdir()
+    
+        def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+            steps = {"lint": {"step": "lint", "status": "pass", "why": "ran", "seconds": 1, "log": ""}}
+            (gate_dir / "summary.json").write_text(json.dumps({"run": "r1", "state": "ok", "seconds": 1, "steps": steps}), encoding="utf-8")
+            return 1
+    
+        result = verify(repo, spawn=spawn)
+>       assert not result.ok
+E       AssertionError: assert not True
+E        +  where True = GateResult(run='r1', state='ok', seconds=1.0, steps=(StepResult(name='lint', status='pass', why='ran', seconds=1.0, log=''),)).ok
+
+tests/test_verify.py:104: AssertionError
+_______________ test_an_ok_state_with_a_failed_step_is_not_green _______________
+
+    def test_an_ok_state_with_a_failed_step_is_not_green() -> None:
+        steps = {"t": {"step": "t", "status": "FAIL", "why": "x", "seconds": 1, "log": ""}}
+>       assert not read_summary(json.dumps({"run": "r", "state": "ok", "seconds": 1, "steps": steps})).ok
+E       assert not True
+E        +  where True = GateResult(run='r', state='ok', seconds=1.0, steps=(StepResult(name='t', status='FAIL', why='x', seconds=1.0, log=''),)).ok
+E        +    where GateResult(run='r', state='ok', seconds=1.0, steps=(StepResult(name='t', status='FAIL', why='x', seconds=1.0, log=''),)) = read_summary('{"run": "r", "state": "ok", "seconds": 1, "steps": {"t": {"step": "t", "status": "FAIL", "why": "x", "seconds": 1, "log": ""}}}')
+E        +      where '{"run": "r", "state": "ok", "seconds": 1, "steps": {"t": {"step": "t", "status": "FAIL", "why": "x", "seconds": 1, "log": ""}}}' = <function dumps at 0x7f05efd81b20>({'run': 'r', 'state': 'ok', 'seconds': 1, 'steps': {'t': {'step': 't', 'status': 'FAIL', 'why': 'x', 'seconds': 1, ...}}})
+E        +        where <function dumps at 0x7f05efd81b20> = json.dumps
+
+tests/test_verify.py:110: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_verify.py::test_an_ok_summary_with_a_failing_exit_code_is_not_green
+FAILED tests/test_verify.py::test_an_ok_state_with_a_failed_step_is_not_green
+========================= 2 failed, 5 passed in 0.33s ==========================
+exit=1 wall=2s
+##### sol = b7d10e725b8edae02dd038f022bf78f20edfada7
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_verify.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/w/wt/verify-green-needs-exit-zero-sol
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, platformdirs-4.14.9, xdist-3.8.0, timeout-2.4.0, anyio-4.16.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: signal
+timeout func_only: False
+collected 7 items
+
+tests/test_verify.py .......                                             [100%]
+
+============================== 7 passed in 0.21s ===============================
+exit=0 wall=1s

@@ -27,7 +27,7 @@ Every change passes its own tests, so the gate would be green on all of them.
 15 changes were used to tune the prompt (`dev`), 30 were held back (`holdout`:
 21 defective, 9 clean). The split keeps changes from one source commit on one
 side. The prompt was frozen (`harness/prompt_v2_final.md`, the same text as
-`workflows/prompts/review.md`) before any reviewer saw a held-back change.
+`workflows/prompts/advisory-review.md`) before any reviewer saw a held-back change.
 
 ## Designs compared
 
@@ -138,7 +138,7 @@ overwritten; v2's are in `results/raw/S1_v2`.
 
 1. Keep the review as an optional, advisory step: one reviewer, read-only,
    given the ticket and the author's claim. That is what
-   `yosefactory.review:review` and `workflows/reviewed-change.yaml` do.
+   `yosefactory.steps:review` and `workflows/reviewed-change.yaml` do.
 2. Do not let its verdict block a run yet. One to four alarms in nine clean
    changes would stall too many good runs.
 3. Use the strongest model the quota allows for this step. It cost no more

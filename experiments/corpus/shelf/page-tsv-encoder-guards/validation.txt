@@ -1,0 +1,74 @@
+Validation of page-tsv-encoder-guards (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 7 failed, 3 passed in 0.38s | exit=1 wall=2s
+        solution = 10 passed in 0.28s | exit=0 wall=1s
+repeat 2: base = 7 failed, 3 passed in 0.35s | exit=1 wall=2s ; solution = 10 passed in 0.30s | exit=0 wall=1s
+repeat 3: base = 7 failed, 3 passed in 0.32s | exit=1 wall=1s ; solution = 10 passed in 0.40s | exit=0 wall=2s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     7537486329af1356719864a86ed74c56d3fe5bb2
+solution: a6b3b594c3cc17f6c183dcdc8ff9b52dea05ede8
+hidden_tests: packages/page-tsv/tests/test_envelope_guards.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/page-tsv/src:$PWD/packages/lean-wire/src python -m pytest -c /dev/null --rootdir packages/page-tsv --confcutdir packages/page-tsv -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/page-tsv/tests/test_envelope_guards.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/page-tsv/src:$PWD/packages/lean-wire/src python -m pytest -c /dev/null --rootdir packages/page-tsv --confcutdir packages/page-tsv -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/page-tsv/tests/test_envelope_guards.py
+    def test_the_page_dict_entrypoint_unions_its_columns_too() -> None:
+        """Same rule on the page path — `items` is a table like any other.
+    
+        `encode_page_tsv_dict` is what a result middleware hits: by the time it runs
+        the generic item type is gone, so columns are row-derived and every word of
+        `_derive_columns`'s reasoning applies unchanged.
+        """
+        payload = {"items": [{"code": "quiet"}, {"code": "loud", "severity": "critical"}]}
+        out = json.loads(encode_page_tsv_dict(payload))
+    
+>       assert out["items"].split("\n")[0] == "code\tseverity"
+E       AssertionError: assert 'code' == 'code\tseverity'
+E         
+E         - code	severity
+E         + code
+
+packages/page-tsv/tests/test_envelope_guards.py:160: AssertionError
+______________ test_the_page_type_fallback_unions_its_columns_too ______________
+
+    def test_the_page_type_fallback_unions_its_columns_too() -> None:
+        """The other row-derived path: `Page[T]` whose `T` is not a resolvable model.
+    
+        `_item_columns` prefers the declared item type — already a superset, already
+        safe. It falls back to reading the items themselves for `Page[Any]` and bare
+        `Page`, and that fallback had the identical first-row deletion bug.
+        """
+        page: Page[Any] = Page(items=[{"code": "quiet"}, {"code": "loud", "severity": "critical"}])
+        out = json.loads(encode_page_tsv(page))
+    
+>       assert out["items"].split("\n")[0] == "code\tseverity"
+E       AssertionError: assert 'code' == 'code\tseverity'
+E         
+E         - code	severity
+E         + code
+
+packages/page-tsv/tests/test_envelope_guards.py:173: AssertionError
+=========================== short test summary info ============================
+FAILED packages/page-tsv/tests/test_envelope_guards.py::test_a_field_the_model_pruned_stays_pruned
+FAILED packages/page-tsv/tests/test_envelope_guards.py::test_a_pre_encoded_tsv_string_is_not_blanked
+FAILED packages/page-tsv/tests/test_envelope_guards.py::test_one_untabulatable_field_does_not_void_the_whole_envelope
+FAILED packages/page-tsv/tests/test_envelope_guards.py::test_columns_are_the_union_of_every_row_not_just_the_first
+FAILED packages/page-tsv/tests/test_envelope_guards.py::test_union_preserves_first_seen_order_across_rows
+FAILED packages/page-tsv/tests/test_envelope_guards.py::test_the_page_dict_entrypoint_unions_its_columns_too
+FAILED packages/page-tsv/tests/test_envelope_guards.py::test_the_page_type_fallback_unions_its_columns_too
+7 failed, 3 passed in 0.38s
+exit=1 wall=2s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/page-tsv/src:$PWD/packages/lean-wire/src python -m pytest -c /dev/null --rootdir packages/page-tsv --confcutdir packages/page-tsv -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/page-tsv/tests/test_envelope_guards.py
+..........                                                               [100%]
+10 passed in 0.28s
+exit=0 wall=1s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     7 failed, 3 passed in 0.30s
+solution: 10 passed in 0.24s

@@ -1,0 +1,66 @@
+# A change that must not alter behaviour. What "the same" means is recorded on the untouched tree before the agent starts (baseline)
+# and compared after it (preserve): same tests, same results, same public names and signatures. See checks/baseline.sh, preserve.sh.
+schema: factory.workflow/2
+name: refactor
+version: 1
+defaults:
+  model: sonnet
+  timeout_s: 1800
+nodes:
+  - id: install
+    kind: tool
+    exec: python
+    call: yosefactory.steps:install
+    timeout_s: 1200
+  - id: seal
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, "{home}/checks/seal.sh", "{run}"]
+  - id: baseline
+    kind: tool
+    exec: shell
+    depends_on: [seal]
+    argv: [bash, "{home}/checks/baseline.sh", tests]
+    timeout_s: 1200
+  - id: refactor
+    kind: agent
+    prompt: prompts/refactor.md
+    depends_on: [baseline]
+  - id: preserve
+    kind: gate
+    exec: shell
+    depends_on: [refactor]
+    argv:
+      - bash
+      - "{home}/checks/preserve.sh"
+      - "400"
+      - tests
+      - "--"
+      - justfile
+      - .config
+      - .github
+      - pyproject.toml
+      - conftest.py
+      - pytest.ini
+      - tox.ini
+      - setup.cfg
+    timeout_s: 1200
+    retry: {max: 2, goto: refactor}
+  - id: checks
+    kind: gate
+    exec: shell
+    depends_on: [preserve]
+    argv: [just, check]
+    timeout_s: 3000
+    retry: {max: 2, goto: refactor}
+  - id: publish
+    kind: tool
+    exec: shell
+    depends_on: [checks]
+    argv: [bash, "{home}/checks/publish.sh", "{run}", refactor, main]
+  - id: findings
+    kind: tool
+    exec: shell
+    argv: [bash, "{home}/checks/findings.sh"]
+    final: true

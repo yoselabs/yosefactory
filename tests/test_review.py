@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 
 from any_workflow import compile_plan, load
 
-from yosefactory.executors import python
 from yosefactory.review import PROMPT, packet, parse, review, summary
 from yosefactory.runner import Context
+from yosefactory.steps import named
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,7 +35,7 @@ nodes:
   - id: review
     kind: tool
     exec: python
-    call: yosefactory.review:review
+    call: yosefactory.steps:review
     depends_on: [implement, checks]
     timeout_s: 60
 """
@@ -180,7 +180,7 @@ def test_the_node_is_ok_when_the_review_asks_for_changes_and_the_verdict_is_writ
 ) -> None:
     slot = _slot(tmp_path)
     _fake_claude(tmp_path, monkeypatch, f"```json\n{json.dumps(CHANGES)}\n```")
-    outcome = python(_node(), _ctx(slot))  # through the executor the app registers for `exec: python`
+    outcome = named(_node(), _ctx(slot))  # through the executor the app registers for `exec: python`
     assert outcome.ok
     assert outcome.output.startswith("review: request_changes (advisory): One defect.\n- major a.py:3")
     assert _written(slot) == {"run": "run-1", "node": "review", "model": "sonnet", **CHANGES}
@@ -226,4 +226,4 @@ def test_a_slot_that_is_not_a_git_checkout_makes_the_review_unavailable_not_the_
 def test_the_example_workflow_compiles_with_the_review_after_the_gate() -> None:
     plan = compile_plan(load((PROMPT.parents[1] / "reviewed-change.yaml").read_text(encoding="utf-8")))
     assert [s.node.id for s in plan.steps][-2:] == ["checks", "review"]
-    assert plan.steps[-1].node.call == "yosefactory.review:review"
+    assert plan.steps[-1].node.call == "yosefactory.steps:review"

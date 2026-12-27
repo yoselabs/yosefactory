@@ -1,0 +1,38 @@
+{
+  "slug": "readonly-record-no-recopy",
+  "repo": "yoselabs/ogy",
+  "base": "f672ac69e3b96b89fc06ac6f49f842d611ce988b",
+  "solution": "ffc51aaabba07e2f35860092a54f12c48703cbee",
+  "task": "Profiling `ogy show` on a large base shows about a third of the time in `deepcopy` inside `ogy.entries.records.Record`: a read-only record (`Record(data, readonly=True)`) deep-copies on every scalar read and again for every child it builds. Make a read-only record copy its data once on the way in and after that copy nothing when scalars are read (`text`, `flag`, `value` of a scalar) or children are built (`child`, `records`). Handing a container out with `value(...)` still copies it, exactly once. A child must still be unable to change its parent: changing what `.data`, `record_data(child)` or `value(...)` handed out leaves the parent as it was, and `write` on a child of a read-only record raises `TypeError`. Output of every command stays byte-identical.",
+  "kind": "bug fix (performance: needless deep copies)",
+  "size": {
+    "files": 2,
+    "lines_added": 83,
+    "lines_removed": 12
+  },
+  "size_class": "small",
+  "size_source_only": {
+    "files": 1,
+    "lines_added": 29,
+    "lines_removed": 12
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 54,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/entries/test_record_copies.py"
+  ],
+  "check_command": "uv run --frozen --no-sync pytest tests/entries/test_record_copies.py -q --basetemp=\"$(mktemp -d)/bt\"",
+  "setup_notes": "Python 3.15 (pyproject: requires-python >=3.15), uv >= 0.13 (validated with uv 0.14.0, CPython 3.15.3, Linux). In the checkout run `uv sync --frozen` first: it installs the commit's own uv.lock; the shelf packages come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache (about 15 s warm). Tests use real git in temp dirs only; no network at test time, no model calls, no bd/gitleaks/shellcheck/bats. Keep the `--basetemp` in the check command: the repo sets tmp_path_retention_count = 0, and two pytest runs by one user that share /tmp/pytest-of-<user> delete each other's folders (seen here as 46 spurious FileNotFoundError errors). The hidden test counts copies by replacing the module attribute `ogy.entries.records.deepcopy` (already imported there on the base) with a counting wrapper. A solution that copies through another name (copy.copy, a hand-written copier) is not measured by it; the task text therefore states the copy counts. 2 of the 3 tests already pass on the base (isolation was not broken; they guard it).",
+  "test_coupling": "medium: the test observes copies through the module-level name `deepcopy` in ogy.entries.records",
+  "solution_subject": "fix: a read-only record shares its store with its children instead of copying it again (evals: untested)",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "1 failed, 2 passed",
+    "solution_exit": "0",
+    "solution_summary": "3 passed"
+  }
+}

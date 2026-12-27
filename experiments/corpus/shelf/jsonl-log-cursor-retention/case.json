@@ -1,0 +1,43 @@
+{
+  "slug": "jsonl-log-cursor-retention",
+  "repo": "yoselabs/shelf",
+  "package": "jsonl-log",
+  "base": "57720d92b344d4ab9d937412bdb13ee79fbf3d5d",
+  "solution": "629935b1349d4b8f3eccc0c0812b06937cde06b5",
+  "solution_subject": "feat(jsonl-log): v0.2.0 — age retention, multi-process-safe append, byte-cursor reader with torn-line wait",
+  "solution_date": "2026-10-27",
+  "task": "Extend jsonl-log for a log that several processes write and a reader follows. (1) Appends must be safe across processes: lines from concurrent writers never interleave, however long, and a writer whose file another process rotated away carries on in a new file; add `JsonlLog.append_at(line)`, which appends like `append` and returns the byte offset where the line starts. (2) Retention by age: `JsonlLog.open(path, max_age=seconds)` deletes rotated files nobody wrote to for that long, at open, at each rotation and on `prune()`; a module function `expire(paths, max_age)` applies the same rule to any files. (3) A byte-cursor reader in a new module `jsonl_log.cursor`, with a `Jsonl(path)` class for logs of JSON objects: read from an offset and get the entries with their byte spans plus the cursor after them, or take the last n entries. A last line without its newline is still being written: it is not returned and the cursor waits at its start. A complete line the decoder refuses is skipped and passed, an offset past the end of the file restarts at 0, and a missing file gives no entries and the same cursor. The existing API stays as it is.",
+  "interface": "`JsonlLog.open(path, max_age: float | None = None, ...)`; `JsonlLog.append_at(line: bytes) -> int`; `JsonlLog.prune(now: float | None = None) -> list[Path]` (the files deleted; [] without max_age); `jsonl_log.expire(paths, max_age) -> list[Path]` (a missing file is skipped). In `jsonl_log.cursor`: `CHUNK` (int, the read chunk size, 64 KiB in the real change; the tests need it below about 120 KB), `Entry(start, end, data)`, `read_from(path, decode, offset=0, limit=None) -> (list[Entry], cursor)`, `tail(path, decode, n, before=None) -> list[Entry]` (oldest first; `decode(bytes) -> T` refuses a line with ValueError). `jsonl_log.Jsonl(path)` (also exported from the package root): `append(obj: dict) -> int` (offset; the line is plain UTF-8 JSON), `size() -> int`, `read_from(offset=0, limit=None)`, `tail(n, before=None)`; a line that is not a JSON object is skipped. One hidden test pins layout: the append code lives in `jsonl_log/_append.py`, opens the file with `os.O_APPEND`, and neither it nor `__init__.py` contains `O_TRUNC`, `write_text`, `write_bytes` or an `open(` in a write/update mode.",
+  "kind": "feature",
+  "difficulty_guess": "hard",
+  "size": {
+    "files": 9,
+    "lines_added": 313,
+    "lines_removed": 43,
+    "class": "large",
+    "source_only": {
+      "files": 4,
+      "lines_added": 278,
+      "lines_removed": 31
+    },
+    "hidden_tests": {
+      "files": 4,
+      "lines_added": 343,
+      "lines_removed": 8
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/jsonl-log/tests/features/tail_and_retention.feature",
+    "packages/jsonl-log/tests/test_cursor.py",
+    "packages/jsonl-log/tests/test_jsonl_log.py",
+    "packages/jsonl-log/tests/test_tail_and_retention_features.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/jsonl-log/src python -m pytest -c /dev/null --rootdir packages/jsonl-log --confcutdir packages/jsonl-log -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/jsonl-log/tests/test_cursor.py packages/jsonl-log/tests/test_jsonl_log.py packages/jsonl-log/tests/test_tail_and_retention_features.py",
+  "expected": {
+    "base": "3 errors in 0.23s | exit=2 wall=2s",
+    "solution": "34 passed in 0.49s | exit=0 wall=1s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins (tools.blueprint_fitness, test budget, filterwarnings=error) that need the full `uv sync` toolchain and differ across history. Validated with pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0 on Linux x86_64. Install: `uv pip install pytest pytest-asyncio pytest-bdd`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). Caveat: the hidden tests pin solution layout (`_append.py`, `os.O_APPEND`, `cursor.CHUNK`), so a correct solution with another layout fails unless the `interface` text is given to the solver. One scenario starts 4 real writer processes with `python -c` (they inherit PYTHONPATH). All 3 modified test modules fail at import on base.",
+  "validated": true
+}

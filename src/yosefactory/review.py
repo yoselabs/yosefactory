@@ -1,7 +1,7 @@
 """The advisory review step: one read-only Claude run reads the change after the gate and leaves a verdict for the person who merges.
 
 The node is ok whatever the review says. A reviewer that fails, times out or answers with no readable verdict is recorded as
-``unavailable``, never as an approval. The prompt is ``workflows/prompts/review.md`` of this checkout, read at each run.
+``unavailable``, never as an approval. The prompt is ``workflows/prompts/advisory-review.md`` of this checkout, read at each run.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 __all__ = ["MODEL", "PROMPT", "packet", "parse", "review", "summary"]
 
-PROMPT = Path(__file__).resolve().parents[2] / "workflows" / "prompts" / "review.md"
+PROMPT = Path(__file__).resolve().parents[2] / "workflows" / "prompts" / "advisory-review.md"
 MODEL = "sonnet"
 RUNS = Path(".yose") / "runs"
 _KEEP = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR")

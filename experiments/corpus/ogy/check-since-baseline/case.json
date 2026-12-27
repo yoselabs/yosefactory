@@ -1,0 +1,40 @@
+{
+  "slug": "check-since-baseline",
+  "repo": "yoselabs/ogy",
+  "base": "1bf5c48c181dc701acb06d21217219329d3096b2",
+  "solution": "2d1b8019c62cc17b76a4e5a9be76aea9e0a5e4cc",
+  "task": "Add a baseline to `ogy check`: `ogy check <base> --since <revision>` reports only the findings that the base did not already have at that Git revision. Findings the revision already had are not printed; they are counted in one line that reads `backlog since <first 7 characters of the revision>` and says they are `not shown`; the computed work is still printed. Exit 1 when there is a new blocking finding, 0 otherwise; a finding fixed since the revision is not reported. An unknown revision is a usage refusal (exit 2, the revision named on stderr), and `--since` together with `--ready` is refused (exit 2, the message names `--since`). Without `--since` nothing changes.",
+  "kind": "feature (CLI flag)",
+  "size": {
+    "files": 5,
+    "lines_added": 110,
+    "lines_removed": 7
+  },
+  "size_class": "small",
+  "size_source_only": {
+    "files": 1,
+    "lines_added": 28,
+    "lines_removed": 5
+  },
+  "size_tests_only": {
+    "files": 3,
+    "lines_added": 81,
+    "lines_removed": 1
+  },
+  "hidden_tests": [
+    "tests/adapters/test_v3_cli_check_since.py",
+    "tests/contracts/ogy.snapshot.json",
+    "tests/golden/v3-help/check.txt"
+  ],
+  "check_command": "uv run --frozen --no-sync pytest tests/adapters/test_v3_cli_check_since.py -q --basetemp=\"$(mktemp -d)/bt\"",
+  "setup_notes": "Python 3.15 (pyproject: requires-python >=3.15), uv >= 0.13 (validated with uv 0.14.0, CPython 3.15.3, Linux). In the checkout run `uv sync --frozen` first: it installs the commit's own uv.lock; the shelf packages come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache (about 15 s warm). Tests use real git in temp dirs only; no network at test time, no model calls, no bd/gitleaks/shellcheck/bats. Keep the `--basetemp` in the check command: the repo sets tmp_path_retention_count = 0, and two pytest runs by one user that share /tmp/pytest-of-<user> delete each other's folders (seen here as 46 spurious FileNotFoundError errors). hidden/ also holds the two golden files the commit changed (the CLI contract snapshot and the help text of `check`) so a wider check can run tests/adapters and tests/contracts against them; the recorded check runs only the new test file, because the goldens pin exact help wording. 3 of the 6 tests pass on the base (no flag: unchanged; the two refusals already exit 2 because argparse rejects the unknown flag and echoes it). The feature is 28 added lines in one file because a loader for an earlier snapshot already exists for `show --view diff`.",
+  "test_coupling": "low: flag name, exit codes and the two phrases `backlog since <rev7>` / `not shown`, all stated in the task",
+  "solution_subject": "feat: check --since baseline (evals: untested)",
+  "validated": true,
+  "validation": {
+    "base_exit": "1",
+    "base_summary": "3 failed, 3 passed",
+    "solution_exit": "0",
+    "solution_summary": "6 passed"
+  }
+}
