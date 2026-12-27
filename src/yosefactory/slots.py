@@ -98,15 +98,50 @@ class Pool:
         self._leases = Leases(repo / _LEASES)
 
     def ensure(self, count: int, base: str) -> tuple[str, ...]:
-        """Make slots ``slot-1`` .. ``slot-<count>`` at ``base`` where they do not exist; returns every slot name."""
+        """Make slots ``slot-1`` .. ``slot-<count>`` at ``base`` where they do not exist; returns every slot name.
+
+        A slot git lost track of is healed: a folder that is gone is added again, and a folder whose checkout record is
+        gone is attached to a new one with its files untouched, so what differs from ``base`` blocks it like any leftover.
+        """
         self._repo.exclude_locally([".yose/"])
         names = tuple(f"slot-{n}" for n in range(1, count + 1))
         for name in names:
             path = self._root / name
-            if not path.exists():
-                self._root.mkdir(parents=True, exist_ok=True)
+            if self._is_checkout(path):
+                continue
+            self._root.mkdir(parents=True, exist_ok=True)
+            self._repo.prune_worktrees()  # a registration whose folder is gone refuses the add
+            if path.is_dir() and any(path.iterdir()):
+                self._reattach(path, base)
+            else:
                 self._repo.add_worktree(path, base)
         return names
+
+    def _is_checkout(self, path: Path) -> bool:
+        """Whether ``path`` is its own checkout. Without a valid ``.git`` git answers for the repository around the slot."""
+        if not path.is_dir():
+            return False
+        top = self._git(path, "rev-parse", "--show-toplevel")
+        return top.returncode == 0 and Path(top.stdout.strip()).resolve() == path.resolve()
+
+    def _reattach(self, path: Path, base: str) -> None:
+        """Give the files in ``path`` a checkout record at ``base`` without touching them: nothing is deleted or rewritten.
+
+        A ``.git`` that is a folder is not ours to replace; the slot is left as it is for a person to look at.
+        """
+        pointer = path / ".git"
+        if pointer.is_dir():
+            return
+        spare = self._root / f".heal-{path.name}"
+        self._git(self._repo_path, "worktree", "add", "-q", "--detach", "--no-checkout", "--", str(spare), base, check=True)
+        (spare / ".git").replace(pointer)  # the stale pointer names a record that no longer exists
+        spare.rmdir()
+        self._git(self._repo_path, "worktree", "repair", str(path), check=True)
+        self._git(path, "reset", "-q", check=True)  # index at the base, files as found: the difference reads as leftovers
+        self._repo.invalidate()
+
+    def _git(self, cwd: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(("git", *args), cwd=cwd, check=check, capture_output=True, text=True, env=dict(self._ambient))
 
     def status(self) -> tuple[SlotStatus, ...]:
         """Every slot as it is now: leased, blocked (with files), or free. A blocked slot reads free again once it is clean."""
