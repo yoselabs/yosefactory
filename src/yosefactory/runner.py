@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from any_pipeline import Entry, Journal, fingerprint
 
-from yosefactory import flow
+from yosefactory import flow, writers
 from yosefactory.place import Place
 
 if TYPE_CHECKING:
@@ -240,6 +240,7 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
+            guard()  # fenced out since the last node: stop before a launch that could not be recorded, in a slot no longer ours
             outcome = await _execute(
                 executors[node.exec],
                 node,
@@ -287,7 +288,14 @@ async def _execute(executor: Executor, node: Node, ctx: Context) -> Outcome:
     events = ctx.events
     if events:
         events.write("node", node=node.id, attempt=ctx.attempt, state="start")
-    outcome = await asyncio.to_thread(executor, node, ctx)
+    try:
+        outcome = await asyncio.to_thread(executor, node, ctx)
+    except asyncio.CancelledError:
+        # The thread cannot be cancelled; what it launched can be stopped, and then the thread returns by itself.
+        writers.stop(ctx.slot)
+        if events:
+            events.write("node", node=node.id, attempt=ctx.attempt, state="end", ok=False, cancelled=True)
+        raise
     if events and outcome.wait_until is not None:
         events.write("node", node=node.id, attempt=ctx.attempt, state="waiting", until=outcome.wait_until)
     elif events:

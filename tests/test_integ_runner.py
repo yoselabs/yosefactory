@@ -198,7 +198,6 @@ async def test_a_waiting_runs_slot_is_not_offered_to_a_person_as_leftovers_to_de
 # -- 3. the runner and its node thread -------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 async def test_cancelling_a_run_stops_the_agent_it_launched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The run task is cancelled (the MCP client went away, Ctrl-C in ``asyncio.run``): the node's thread is not told, the lease is
     released, and the agent keeps running (and spending) in a slot nobody holds until its own timeout."""
@@ -242,7 +241,6 @@ async def test_cancelling_a_run_stops_the_agent_it_launched(tmp_path: Path, monk
                 os.killpg(group, signal.SIGKILL)
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 async def test_a_runner_that_lost_its_fence_does_not_launch_the_next_node(tmp_path: Path) -> None:
     """The guard is only checked when a node is journaled, after it ran. A runner that was fenced out between two nodes still runs
     the whole next node (a paid launch, in a slot it no longer owns) and only then finds it may not record it."""

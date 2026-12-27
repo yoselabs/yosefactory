@@ -4,7 +4,7 @@ schema: factory.workflow/2
 name: small-feature
 version: 1
 defaults:
-  model: sonnet
+  model: tier:mid  # a tier, not a model: routing picks the license and model, and waits when a quota window is closed
   timeout_s: 1800
 nodes:
   - id: install
