@@ -62,7 +62,7 @@ export async function sendIntent(body: { run: string; kind: "answer" | "approve"
 
 /** A warning as the warnings thread sends it (yosefactory PR 61), in the shape the briefing draws. Ours pass through unchanged. */
 interface ServerWarning { id: string; code: string; level: "notice" | "warn"; run: string; node?: string; at: number; title: string; detail?: string; observed?: number; expected?: number; unit?: string; dismissed?: { at: number; verdict: "expected" | "real" } }
-const UNIT: Record<string, "tokens" | "usd" | "sec" | "attempts" | "pct" | "count"> = { times: "count", usd: "usd", seconds: "sec", tokens: "tokens", attempts: "attempts", percent: "pct" };
+const UNIT: Record<string, "tokens" | "usd" | "sec" | "attempts" | "pct" | "count"> = { times: "count", usd: "usd", seconds: "sec", tokens: "tokens", attempts: "attempts", percent: "pct", commands: "count" };
 const KIND: Record<string, string> = {
   repeat: "retry_loop", fail_streak: "retry_loop", tries: "retry_loop", retry_blind: "preflight",
   tool_hung: "stuck", node_time: "stuck", dead_agent: "stuck", time_vs_usual: "slow",

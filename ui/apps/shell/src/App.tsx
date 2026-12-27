@@ -11,7 +11,7 @@ import { dayFromSnapshot } from "./dayLive";
 import { rankWarnings, ACTION_LABEL, warningIcon, type HoldQuestion, type RunLine, type Warning, type WarningAction } from "@yose/contract";
 import { floor } from "@yose/floor";
 import "@yose/floor/src/floor.css";
-import { compare, type Compare } from "@yose/compare";
+import { compare, makeDiffs, type Compare, type Trial } from "@yose/compare";
 import "@yose/compare/src/compare.css";
 import type { Stage as StageT } from "@yose/stages";
 import { RunFollow, floorCounts, health, needsYou, type EventLine, project, seenStore, summary, type JournalEntry, type RunCard, type RunControl, type Ticket } from "@yose/contract";
@@ -222,7 +222,7 @@ function RunHeader({ run, warnings, now, onWarning, focus }: { run: RunLine; war
       <div ref={el} />
       {mine.map((w) => (
         <div key={w.id} className="run-warn" data-bad={w.severity === "bad"} data-dismissed={!!w.dismissed} data-focus={focus === w.id}>
-          <span>{warningIcon(w.kind)} {w.text}</span>
+          <span title={w.evidence[0]?.label}>{warningIcon(w.kind)} {w.text}</span>
           {w.dismissed ? <em>dismissed as {w.dismissed.verdict}</em> : <>
             <button className="btn" onClick={() => onWarning(w, "expected")}>✓ Expected</button>
             {w.actions[0] && <button className="btn" onClick={() => onWarning(w, "real", w.actions[0])}>{ACTION_LABEL[w.actions[0]]}</button>}
@@ -234,7 +234,7 @@ function RunHeader({ run, warnings, now, onWarning, focus }: { run: RunLine; war
   );
 }
 
-function BriefingView({ day, needs, onOpen, onWarning, onAnswer, goto, notify }: { day: Day; needs: HoldQuestion[]; onOpen: (id: string, f?: Focus) => void; onAnswer: (q: HoldQuestion, a: string) => void; goto: (v: string) => void; notify: Notify } & WarnApi) {
+function BriefingView({ day, needs, onOpen, onWarning, onAnswer, goto, notify, live }: { day: Day; needs: HoldQuestion[]; onOpen: (id: string, f?: Focus) => void; onAnswer: (q: HoldQuestion, a: string) => void; goto: (v: string) => void; notify: Notify; live: boolean } & WarnApi) {
   const el = useRef<HTMLDivElement>(null);
   const cube = useRef<ReturnType<typeof briefing> | null>(null);
   const cb = useRef({ onOpen, onWarning, onAnswer });
@@ -244,7 +244,7 @@ function BriefingView({ day, needs, onOpen, onWarning, onAnswer, goto, notify }:
       onOpen: (id, f) => cb.current.onOpen(id, f),
       onWarning: (w, v, a) => cb.current.onWarning(w, v, a),
       onAnswer: (q, a) => cb.current.onAnswer(q, a),
-      onUndo: (pr) => notify(`Undo requested for #${pr}.`),
+      onUndo: live ? undefined : (pr) => notify(`Undo requested for #${pr}.`),
       onFloor: () => goto("floor"),
       onTrials: () => goto("trials"),
       sinceLabel: new Date(day.lastSeen * 1000).toTimeString().slice(0, 5),
@@ -276,8 +276,17 @@ function TimelineView({ day, onOpen, data }: { day: Day; onOpen: (id: string, f?
   );
 }
 
-function Trials({ day, notify }: { day: Day; notify: Notify }) {
+function Trials({ day, notify, data }: { day: Day; notify: Notify; data: Data }) {
   const [comparing, setComparing] = useState(true);
+  if (data.live) {
+    const c = data.cases?.find((x) => x.trials.length >= 2);
+    return (
+      <section className="box single">
+        <h2>Trials</h2>
+        {c ? <TrialPair title={c.title} caseId={c.caseId} a={c.trials[0]} b={c.trials[1]} notify={notify} /> : <p className="run-quiet">No trials yet. When a case has run under two workflow versions, the two runs are compared here.</p>}
+      </section>
+    );
+  }
   return (
     <section className="box single">
       <h2>Trials</h2>
@@ -288,8 +297,17 @@ function Trials({ day, notify }: { day: Day; notify: Notify }) {
   );
 }
 
+function TrialPair({ title, caseId, a, b, notify }: { title: string; caseId: string; a: Trial; b: Trial; notify: Notify }) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let data: Compare = { caseId, title, a, b, diffs: makeDiffs(a, b) };
+    const c = compare(el.current!, data, { onPick: (id) => { data = { ...data, winner: id === "" ? undefined : id === a.id ? "a" : "b" }; c.update(data); }, onOpen: (id) => notify(`Run ${id}`) });
+  }, [caseId, a.id, b.id]);
+  return <div ref={el} />;
+}
+
 /** The views plus the drawer, which is the only place for one ticket's detail. */
-function Workspace({ view, pick, notify, data, day, needs, onWarning, onAnswer, goto }: { view: string; pick?: string; notify: Notify; data: Data; day: Day; needs: HoldQuestion[]; onAnswer: (q: HoldQuestion, a: string) => void; goto: (v: string) => void } & WarnApi) {
+function Workspace({ view, pick, notify, data, day, needs, landNeeds, onWarning, onAnswer, goto }: { view: string; pick?: string; notify: Notify; data: Data; day: Day; needs: HoldQuestion[]; landNeeds: (HoldQuestion & { url?: string })[]; onAnswer: (q: HoldQuestion, a: string) => void; goto: (v: string) => void } & WarnApi) {
   const [selected, setSelected] = useState<RunCard | undefined>();
   const [run, setRun] = useState<RunLine | undefined>();
   const [focus, setFocus] = useState<string>();
@@ -335,15 +353,16 @@ function Workspace({ view, pick, notify, data, day, needs, onWarning, onAnswer, 
   return (
     <div className="split" data-open={open} style={width ? ({ "--drawer": `${width}px` } as React.CSSProperties) : undefined}>
       <div className="main">
-        {view === "briefing" && <BriefingView day={day} needs={needs} onOpen={openRun} onAnswer={onAnswer} goto={goto} notify={notify} {...wrapped} />}
+        {view === "briefing" && landNeeds.length > 0 && <section className="box single land-needs"><h2>Waiting for you on GitHub</h2>{landNeeds.map((q) => <div key={q.id} className="land-need">👀 {q.prompt} {q.url && <a href={q.url} target="_blank" rel="noopener noreferrer">Open the pull request →</a>}</div>)}</section>}
+        {view === "briefing" && <BriefingView day={day} needs={needs} onOpen={openRun} onAnswer={onAnswer} goto={goto} notify={notify} live={data.live} {...wrapped} />}
         {view === "floor" && <TimelineView day={day} onOpen={openRun} data={data} />}
-        {view === "trials" && <Trials day={day} notify={notify} />}
+        {view === "trials" && <Trials day={day} notify={notify} data={data} />}
       </div>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
       {open && selected && (
       <section className="box drawer">
         <div className="grip" onPointerDown={drag} onDoubleClick={() => { setWidth(0); localStorage.removeItem("yose-drawer"); }} title="drag to resize, double-click to reset" />
-        <h2>{selected.id} <span className="ttl">{selected.title}</span><span className="grow" />{(selected.lane === "run" || selected.lane === "gate") && <TicketMenu card={selected} onControl={(c) => (data.live && (c.kind === "stop" || c.kind === "retry") ? void sendIntent({ run: c.ticket, kind: c.kind }).then(notify) : ctl(c))} onCompare={() => { setOpen(false); goto("trials"); }} />}<button className="btn" onClick={() => setOpen(false)} aria-label="close">✕</button></h2>
+        <h2>{selected.id} <span className="ttl">{selected.title}</span><span className="grow" />{(selected.lane === "run" || selected.lane === "gate" || selected.lane === "hold") && <TicketMenu card={selected} onControl={(c) => (data.live && (c.kind === "stop" || c.kind === "retry") ? void sendIntent({ run: c.ticket, kind: c.kind }).then(notify) : ctl(c))} onCompare={data.live ? undefined : () => { setOpen(false); goto("trials"); }} serverMode={data.live} />}<button className="btn" onClick={() => setOpen(false)} aria-label="close">✕</button></h2>
         {run && <RunHeader run={run} warnings={warnings} now={now} focus={focus} onWarning={onWarning} />}
         <div className={run && !data.live ? "lean" : undefined}><TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} newSince={lastSeen} live={data.live} ticketData={data.tickets[selected.id]} stageData={data.stages?.[selected.id]} /></div>
       </section>
@@ -353,18 +372,19 @@ function Workspace({ view, pick, notify, data, day, needs, onWarning, onAnswer, 
 }
 
 /** The ticket's less common actions, behind one menu so the drawer stays calm. They send intents; nothing changes until the runner reports it. */
-function TicketMenu({ card, onControl, onCompare }: { card: RunCard; onControl: (c: RunControl) => void; onCompare: () => void }) {
+function TicketMenu({ card, onControl, onCompare, serverMode }: { card: RunCard; onControl: (c: RunControl) => void; onCompare?: () => void; serverMode?: boolean }) {
   const [steer, setSteer] = useState("");
-  const live = card.lane === "run" || card.lane === "gate";
+  const real = !!serverMode; // a real server takes only stop and retry; nothing else is offered
+  const live = card.lane === "run" || card.lane === "gate" || card.lane === "hold";
   return (
     <details className="menu">
       <summary className="btn" aria-label="more actions">⋯</summary>
       <div className="menu-pop">
-        {live && <button className="btn" onClick={() => onControl({ kind: "park", ticket: card.id })} title="Pause this run and free its slot">Park</button>}
+        {live && !real && <button className="btn" onClick={() => onControl({ kind: "park", ticket: card.id })} title="Pause this run and free its slot">Park</button>}
         {live && <button className="btn" onClick={() => { if (window.confirm(`Stop ${card.id}? The agent ends and the slot is released.`)) onControl({ kind: "stop", ticket: card.id }); }}>Stop</button>}
-        {live && <input className="steer" value={steer} placeholder="Tell the agent…" aria-label="tell the agent" onChange={(e) => setSteer(e.target.value)}
+        {live && !real && <input className="steer" value={steer} placeholder="Tell the agent…" aria-label="tell the agent" onChange={(e) => setSteer(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && steer.trim()) { onControl({ kind: "steer", ticket: card.id, text: steer.trim() }); setSteer(""); } }} />}
-        {<button className="btn" onClick={onCompare} title="Same ticket, two workflows, side by side">Compare trials</button>}
+        {onCompare && <button className="btn" onClick={onCompare} title="Same ticket, two workflows, side by side">Compare trials</button>}
       </div>
     </details>
   );
@@ -479,8 +499,9 @@ export function App() {
   const base = data.live ? dayFromSnapshot(data, Date.now() / 1000) : demo;
   const day: Day = { ...base, warnings: base.warnings.map((w) => (dismissed[w.id] ? { ...w, dismissed: dismissed[w.id] } : w)) };
   const sampleQuestions = data.live ? data.questions : [{ id: "q-641", run: "shf-641", prompt: "Filter by status only, or by status and label?", options: ["Status only", "Both"], since: demo.now - 42 * 60 }, ...data.questions.slice(1)];
-  const needs = needsYou(sampleQuestions.map((q) => (answers[q.id] ? { ...q, answer: answers[q.id] } : q)), data.live ? data.needRuns : [], Date.now() / 1000).filter((q) => q.kind !== "stuck");
+  const needs = needsYou(sampleQuestions.map((q) => (answers[q.id] ? { ...q, answer: answers[q.id] } : q)), data.live ? data.needRuns : [], Date.now() / 1000).filter((q) => q.kind !== "stuck" && !q.id.startsWith("land-"));
   const off = rankWarnings(day.warnings).length;
+  const landNeeds = data.questions.filter((q) => q.id.startsWith("land-")) as (HoldQuestion & { url?: string })[];
 
   function onAnswer(q: HoldQuestion, answer: string) {
     if (data.live) { void sendIntent({ run: q.run, kind: q.kind === "gate" ? "approve" : "answer", question: q.id, value: answer }).then(notify); return; }
@@ -498,11 +519,11 @@ export function App() {
     <>
       <header>
         Yose factory
-        <Alive data={data} day={data.live ? undefined : day} />
+        <Alive data={data} day={day} />
         <span className="hdr-counts">
           <button className="btn need" onClick={() => setTop("briefing")} title="Things waiting for you">🙋 {needs.length} need you</button>
           <button className="btn off" onClick={() => setTop("briefing")} title="Runs that may be wasting time or tokens">👀 {off} look off</button>
-          <span className="hdr-spend" title="Spent today · fresh tokens">{day.today.costUsd === null ? "$?" : `$${day.today.costUsd.toFixed(2)}`}{day.today.freshTokens ? ` · ${day.today.freshTokens >= 1e6 ? (day.today.freshTokens / 1e6).toFixed(1) + "M" : Math.round(day.today.freshTokens / 1e3) + "k"}` : ""}</span>
+          <span className="hdr-spend" title="Spent today · fresh tokens">{day.today.costUsd === null ? "" : `$${day.today.costUsd.toFixed(2)}`}{day.today.freshTokens ? ` · ${day.today.freshTokens >= 1e6 ? (day.today.freshTokens / 1e6).toFixed(1) + "M" : Math.round(day.today.freshTokens / 1e3) + "k"}` : ""}</span>
         </span>
       </header>
       <Tabs.Root className="tabs" value={top} onValueChange={(v) => setTop(String(v))}>
@@ -511,7 +532,7 @@ export function App() {
           <Tabs.Tab className="tab" value="floor">🏭 Floor</Tabs.Tab>
           <Tabs.Tab className="tab" value="trials">🧪 Trials</Tabs.Tab>
         </Tabs.List>
-        <Workspace view={top} pick={pick} notify={notify} data={data} day={day} needs={needs} onWarning={onWarning} onAnswer={onAnswer} goto={setTop} />
+        <Workspace view={top} pick={pick} notify={notify} data={data} day={day} needs={needs} landNeeds={landNeeds} onWarning={onWarning} onAnswer={onAnswer} goto={setTop} />
       </Tabs.Root>
       {toast && <div className="toast" role="status">{toast}</div>}
     </>

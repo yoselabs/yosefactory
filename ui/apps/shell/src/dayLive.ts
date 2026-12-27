@@ -22,6 +22,6 @@ export function dayFromSnapshot(d: Snapshot & { runLines?: RunLine[]; warnings?:
     sentBack: items.filter((i) => i.state === "sent_back").map((i) => ({ pr: i.pr, id: i.ticket ?? String(i.pr), reason: i.detail ?? "sent back" })),
     slots: d.slots.map((s) => ({ id: s.id, name: s.name, mode: "pool" as const, idleWhy: s.idleWhy })),
     plans: d.lanes.map((l) => ({ id: l.id, name: l.name, icon: icon(l), pct: l.windowPct, weekPct: l.weekPct ?? null, resetsAt: l.resetsAt })),
-    today: { costUsd: d.costs.length ? costSum : null, freshTokens: null },
+    today: { costUsd: d.costs.some((r) => r.spent !== null) ? costSum : null, freshTokens: runs.some((r) => r.freshTokens !== null) ? runs.reduce((a, r) => a + (r.freshTokens ?? 0), 0) : null },
   };
 }

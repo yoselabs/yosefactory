@@ -166,7 +166,8 @@ export function sentence(c: DayCounts, sinceLabel?: string): string {
   if (c.waitingQuota) p.push(`${c.waitingQuota} 💤${c.wakeAt ? ` until ${new Date(c.wakeAt * 1000).toTimeString().slice(0, 5)}` : ""}`);
   if (c.queued) p.push(`${c.queued} ⏳`);
   if (c.landed || c.sentBack) p.push(`${sinceLabel ? `since ${sinceLabel}: ` : ""}${[c.landed ? `${c.landed} ✅` : "", c.sentBack ? `${c.sentBack} ↩` : ""].filter(Boolean).join(", ")}`);
-  if (c.costUsd !== null || c.freshTokens !== null) p.push(`${fmtUsd(c.costUsd)} · ${fmtFresh(c.freshTokens)}`);
+  const spent = [c.costUsd !== null ? fmtUsd(c.costUsd) : "", c.freshTokens !== null ? fmtFresh(c.freshTokens) : ""].filter(Boolean).join(" · ");
+  if (spent) p.push(spent);
   if (!c.needs && !c.off) p.push("all quiet");
   return p.join(" · ");
 }
