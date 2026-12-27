@@ -19,7 +19,7 @@ CLAUDE = f"""\
 #!{sys.executable}
 import json, pathlib, sys
 prompt = sys.stdin.read() + " ".join(sys.argv)
-scope = {{"prompt": prompt, "again": "The previous attempt failed" in prompt, "answer": "built"}}
+scope = {{"prompt": prompt, "again": "## The previous attempt failed" in prompt, "answer": "built"}}
 exec((pathlib.Path.home() / "agent.py").read_text(), scope)
 print(json.dumps({{"type": "result", "result": scope["answer"], "session_id": "s1", "is_error": False, "num_turns": 1,
                   "usage": {{"input_tokens": 1, "output_tokens": 1}}}}))
@@ -28,6 +28,7 @@ UV = """\
 #!/bin/sh
 # `uv run just check` is the gate: run every test and leave the summary blueprint would. Anything else runs as given.
 shift
+export PYTHONDONTWRITEBYTECODE=1  # a same-second, same-size edit must not be judged by a stale cache
 if [ "$1 $2" = "just check" ]; then
   dir="$(git rev-parse --absolute-git-dir)/gate-logs"; mkdir -p "$dir"
   if python -m pytest -q -p no:cacheprovider >"$dir/tests.log" 2>&1; then state=ok status=pass; else state=failed status=FAIL; fi
@@ -62,7 +63,7 @@ class World:
     def git(self, cwd: Path, *args: str) -> str:
         return subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True, text=True, env=self.env).stdout.strip()
 
-    def run(self, workflow: str, agent: str, *, task: str = "add(2, 3) returns -1") -> dict[str, object]:
+    def run(self, workflow: str, agent: str, *, task: str = "add(2, 3) returns -1", run_id: str = "run-1") -> dict[str, object]:
         """Run a shipped workflow with ``agent`` (Python source) as every agent step; the run's result as ``yose run`` prints it."""
         (self.home / "agent.py").write_text(agent, encoding="utf-8")
         argv = (
@@ -75,8 +76,8 @@ class World:
             "--repo",
             str(self.repo),
         )
-        done = subprocess.run((*argv, "--task", task, "--run-id", "run-1"), env=self.env, check=False, capture_output=True, text=True)
-        if done.returncode not in {0, 1}:  # 1 is a run that ended failed or stuck: its result is still on stdout
+        done = subprocess.run((*argv, "--task", task, "--run-id", run_id), env=self.env, check=False, capture_output=True, text=True)
+        if done.returncode not in {0, 1, 75}:  # 1 is a run that ended failed or stuck, 75 one that waits: the result is still on stdout
             raise RuntimeError(done.stderr)
         result: dict[str, object] = json.loads(done.stdout)
         return result

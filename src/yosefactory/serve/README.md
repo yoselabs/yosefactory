@@ -13,7 +13,8 @@ intent log. Standard library only.
 | board cards, run state, slot of a run | `.yose/journal.sqlite` (read-only, by row id) and the run's event file | runner |
 | transcript, status line, tokens, cost | `.yose/events/<run>.jsonl` | runner, executors |
 | floor (slots: running, stuck, held, free, look) | the slot pool's own status (leases, leftovers) | runner |
-| capacity lanes | `.yose/usage.jsonl` | agent executor |
+| capacity lanes | the owner's usage ledger (`usage.ledger_path`, outside the repository) | agent executor |
+| the always-on loop's rows (`loop`) | `.yose/loop/status.json` | loop |
 | ticket | a tracker adapter; until one exists `.yose/tickets/<run>.json`, else the run's task | tracker |
 | needs you: questions | `question` lines in the event file | runner |
 | needs you: stuck, failed gate | silence since the last line; the run's own verdict | derived |

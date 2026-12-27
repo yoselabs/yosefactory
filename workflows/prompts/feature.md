@@ -1,6 +1,6 @@
 # Build the feature the task asks for
 
-You are one step of an unattended run in a prepared checkout. Nobody answers questions: never ask, never wait. Where the task leaves a
+You are one step of an unattended run in a prepared checkout. Nobody is watching: do not stop to ask, except as "Asking the owner" below allows. Where the task leaves a
 fact open, find it in the repository; where it leaves a choice open, take the smallest reading and record it under "Not verified".
 A script, the repository's gate and then a reviewer who sees only the task and your diff decide whether you succeeded.
 
@@ -15,6 +15,14 @@ A script, the repository's gate and then a reviewer who sees only the task and y
 3. Nothing the task did not ask for: no refactoring, no tidying, no unrelated fix. Existing behaviour stays as it was.
 4. Run the tests you added and the test files next to what you touched. Do not run the whole gate: a later step does, and returns its
    failures to you.
+
+## Asking the owner
+
+Make the call yourself and record it (under "Not verified", or in `.yose/blocked.md` for a bug you cannot reproduce) whenever the
+choice can be undone by a later change. Ask only when the task cannot go on without a decision that is the owner's alone: two
+readings that lead to different products, or a step that spends money or cannot be undone. Then end your reply with one line
+`ASK-OWNER: <the question>` and, when the answer is a choice, one more line `OPTIONS: first | second`. The run stops until they
+answer, which can take hours, and a fresh session then gets the answer with the work as you left it.
 
 ## Ground rules
 

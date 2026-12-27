@@ -1,0 +1,83 @@
+# One entry for a shaped ticket: its `type:` line picks the path. A bug goes the bugfix way (a failing test first, then the fix);
+# anything else goes the direct way. Both paths join at publish. The branch is the `when` of the first step of each path: the
+# steps after it are skipped with it. Each path has its own gate step, because a red gate goes back to that path's own agent step.
+schema: factory.workflow/2
+name: auto
+version: 1
+defaults:
+  model: sonnet
+  timeout_s: 1800
+nodes:
+  - id: install
+    kind: tool
+    exec: python
+    call: yosefactory.steps:install
+    timeout_s: 1200
+  - id: seal
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, "{home}/checks/seal.sh", "{run}"]
+  - id: type
+    kind: tool
+    exec: python
+    call: yosefactory.steps:task_type
+    depends_on: [seal]
+  - id: reproduce
+    kind: agent
+    prompt: prompts/reproduce.md
+    depends_on: [type]
+    when: type == bug
+  - id: red
+    kind: gate
+    exec: shell
+    depends_on: [reproduce]
+    argv: [bash, "{home}/checks/red.sh", tests]
+    timeout_s: 600
+    retry: {max: 2, goto: reproduce}
+  - id: fix
+    kind: agent
+    prompt: prompts/fix.md
+    depends_on: [red]
+  - id: proof
+    kind: gate
+    exec: shell
+    depends_on: [fix]
+    argv: [bash, "{home}/checks/proof.sh", "200", tests, justfile, .config, pyproject.toml, .github]
+    timeout_s: 600
+    retry: {max: 2, goto: fix}
+  - id: checks_fix
+    kind: gate
+    exec: python
+    call: yosefactory.steps:gate
+    depends_on: [proof]
+    timeout_s: 3000
+    retry: {max: 2, goto: fix}
+  - id: implement
+    kind: agent
+    prompt: prompts/implement.md
+    depends_on: [type]
+    when: type != bug
+  - id: scope
+    kind: gate
+    exec: shell
+    depends_on: [implement]
+    argv: [bash, "{home}/checks/scope.sh", "400", justfile, .config, .github]
+    retry: {max: 2, goto: implement}
+  - id: checks_change
+    kind: gate
+    exec: python
+    call: yosefactory.steps:gate
+    depends_on: [scope]
+    timeout_s: 3000
+    retry: {max: 2, goto: implement}
+  - id: publish
+    kind: tool
+    exec: shell
+    depends_on: [checks_fix, checks_change]
+    argv: [bash, "{home}/checks/publish.sh", "{run}", auto, main]
+  - id: findings
+    kind: tool
+    exec: shell
+    argv: [bash, "{home}/checks/findings.sh"]
+    final: true

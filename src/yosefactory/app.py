@@ -20,7 +20,7 @@ import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory import history, learn, lessons, mlflow_export, usage
+from yosefactory import flow, history, learn, lessons, mlflow_export, usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.case import Case, CasePool, capture, next_number, save_result
@@ -40,6 +40,7 @@ from yosefactory.serve.hooks import RunRecord, StoppedError, asking, stoppable
 from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
 from yosefactory.shape import load as load_record
 from yosefactory.slots import Blocked, NoFreeSlotError, Pool
+from yosefactory.steps import ask_owner, named, preflight
 from yosefactory.verify import VerifyError, failure_report, verify
 
 if TYPE_CHECKING:
@@ -91,9 +92,14 @@ class Verbs:
 
     @verbs.read(open_world=False, title="Workflow plan (dry run)")
     def workflow_plan(self, file: str) -> Plain:
-        """Load a workflow file and print the plan it compiles to, with its digest; nothing runs."""
-        plan = any_workflow.compile_plan(any_workflow.load(Path(file).read_text(encoding="utf-8")))
-        return {"digest": plan.digest, "steps": [s.node.id for s in plan.steps], "text": plan.render()}
+        """Load a workflow file and print the plan it compiles to; nothing runs.
+
+        ``digest`` covers the file, the prompts it names and the script folders its commands use; ``version`` is the id a run records.
+        """
+        plan = flow.pinned(
+            any_workflow.compile_plan(any_workflow.load(Path(file).read_text(encoding="utf-8"))), Path(file).resolve().parent
+        )
+        return {"digest": plan.digest, "version": flow.version_id(plan), "steps": [s.node.id for s in plan.steps], "text": plan.render()}
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Run the repo's gate through blueprint")
     def gate_verify(self, repo: str = ".") -> Plain:
@@ -346,12 +352,14 @@ class _Setup:
 def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:
     root = Path(repo).resolve()
     state = root / ".yose"
-    plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
+    home = Path(workflow).resolve().parent
+    plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8"))), home)
     pool = Pool(root, dict(os.environ))
     if fetch:
         subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
         pool.ensure(wanted_slots(root), base)
     place = load_place(root, PLACE_REF)
+    preflight(plan, place, root)
     routes_file = routes_path(os.environ)  # the owner's, outside every repository: a slot must not name the next run's program
     routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
     ledger = usage.ledger_path(root, os.environ)
@@ -365,7 +373,7 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
         ledger=ledger,
         state=state,
         place=place,
-        home=Path(workflow).resolve().parent,
+        home=home,
         workflow=str(Path(workflow).resolve()),
     )
 
@@ -422,7 +430,18 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
     claim = setup.fence.take(run_id, "yose")  # only after the live check: sooner would cut a live run of this id off from its journal
     record = RunRecord(setup.root, run_id)  # the run's own account of itself in its event file, which the UI server reads
     steps = [step.node.id for step in setup.plan.steps]
-    await asyncio.to_thread(partial(record.start, task=task, workflow=setup.workflow, base=base, budget_usd=budget_usd, steps=steps))
+    plan_ref = {"name": setup.plan.name, "version": setup.plan.version, "digest": setup.plan.digest}
+    started = partial(
+        record.start,
+        task=task,
+        workflow=setup.workflow,
+        base=base,
+        budget_usd=budget_usd,
+        steps=steps,
+        version=flow.version_id(setup.plan),
+        plan=plan_ref,
+    )
+    await asyncio.to_thread(started)
     session = await asyncio.to_thread(learn.Session, setup.root, Path(setup.workflow).stem, task, run_id)  # the run's history row
     try:
         result = await run_plan(
@@ -433,7 +452,10 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
             base=base,
             journal=setup.journal,
             guard=lambda: setup.fence.check(claim),
-            executors=stoppable(session.wrap({"shell": _judged(setup.ledger), **asking({"prompt": setup.prompt}, record)}), record),
+            executors=stoppable(
+                session.wrap({"shell": _judged(setup.ledger), "python": named, **asking({"prompt": setup.prompt, "": ask_owner}, record)}),
+                record,
+            ),
             budget_usd=budget_usd,
             events=EventLog(setup.state / "events" / f"{run_id}.jsonl"),
             place=setup.place,
@@ -459,6 +481,8 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
         "waiting_on": waiting_on,
         "parked": result.parked,
         "outputs": dict(result.outputs),
+        "skipped": list(result.skipped),
+        "workflow": flow.version_id(setup.plan),
     }
 
 

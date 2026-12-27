@@ -9,8 +9,8 @@ defaults:
 nodes:
   - id: install
     kind: tool
-    exec: shell
-    argv: [just, install]
+    exec: python
+    call: yosefactory.steps:install
     timeout_s: 1200
   - id: seal
     kind: tool

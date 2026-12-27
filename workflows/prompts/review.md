@@ -12,8 +12,9 @@ change and nobody acts on it before a person reads it. A script checks the shape
 
 ## Answer exactly these two questions
 
-a. Does each criterion have a test that would fail without the change? Read each named test: one that passes on the old code, asserts
-   nothing about the criterion, or only checks that code runs, does not count.
+a. Does each criterion have a test that would fail without the change, for the criterion's own reason? Read each named test: one that
+   passes on the old code, asserts nothing about the criterion, only checks that code runs, or fails on the old code only because a
+   name or argument did not exist yet, does not count.
 b. Did behaviour change outside what the task asked? Look for an existing function, default, output or error that now acts differently,
    and for an added thing the task has no line for.
 
@@ -26,13 +27,18 @@ alternative design. If neither question turns something up, the list is empty: a
 - Each has evidence: a file in the checkout and a line in it, and in `problem` the task line or criterion id it is measured against,
   quoted, then what the code does instead. A finding you cannot point at a line for is not a finding.
 - `blocker`: a criterion with no test that would fail without the change, or behaviour changed that the task did not ask for.
+  "Without the change" means on the base commit named in "Output of pack". A criterion that only says old behaviour stays (nothing happens when an
+  option is left out) cannot have such a test: that is not a blocker; note it as `minor` only if nothing guards it at all.
   `minor`: true and within the two questions, but nobody would be hurt by merging it.
 - The verdict is `fail` when there is at least one blocker, otherwise `pass`.
 
 ## Limits (a script checks each one)
 
-- Do not edit, create or delete any file except `.yose/review.json`. Do not commit. You may run tests to answer question a; if you
-  revert a hunk to see a test fail, put the file back exactly.
+- Do not edit, create or delete any tracked file, and leave no new file outside `.yose/` (the run's scratch folder, which git
+  ignores). Do not commit. You may run tests to answer question a. To see a test
+  fail without the change, do not touch the checkout: unpack the parent into the scratch folder
+  (`mkdir -p .yose/before && git archive <base> | tar -x -C .yose/before`, the base id being in "Output of pack"), copy the new tests over it and run them there.
+- Do not read `.yose/pr.md`: it is the author's own account, and you judge the diff, not the account.
 - `tree` is the tree id on the last line of "Output of pack" below, copied unchanged.
 
 ## Leave behind
@@ -45,6 +51,3 @@ alternative design. If neither question turns something up, the list is empty: a
 ```
 
 Say "reviewed" in your answer and the verdict, nothing more: the pull request carries the rest.
-
-The shape (assigned questions, findings quoted against the task, never merged or reranked) follows the `code-review` skill of
-[mattpocock/skills](https://github.com/mattpocock/skills), cut down for a run with nobody to ask.
