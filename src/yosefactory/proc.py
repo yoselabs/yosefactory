@@ -24,9 +24,7 @@ def run(argv: Sequence[str], cwd: Path, *, env: Mapping[str, str] | None = None,
     reason as its output. Bytes that are not UTF-8 are replaced, never raised.
     """
     try:
-        child = subprocess.Popen(  # noqa: S603 - the workflow's own command
-            tuple(argv), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True
-        )
+        child = subprocess.Popen(tuple(argv), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as exc:
         return 127, f"{argv[0]}: cannot be started ({exc})"
     try:

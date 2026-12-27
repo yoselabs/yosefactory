@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 __all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "recorded_slot", "run_plan"]
 
 _CAPPED = 4000
+_HEAD = 500
 SLOT_NODE = "__slot__"
 
 
@@ -171,4 +172,9 @@ async def _loop(
 
 def _feedback(node: Node, output: str) -> str:
     mode = node.retry.feedback if node.retry else "none"
-    return "" if mode == "none" else output if mode == "full" else output[-_CAPPED:]
+    if mode == "none":
+        return ""
+    if mode == "full" or len(output) <= _CAPPED:
+        return output
+    cut = f"\n[... {len(output) - _CAPPED} characters cut ...]\n"  # the start names what failed, the end holds the last error
+    return output[:_HEAD] + cut + output[-(_CAPPED - _HEAD) :]

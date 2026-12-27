@@ -64,7 +64,6 @@ def _gate_script(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
 
 
 @pytest.mark.parametrize("ending", ["interrupted", "busy", "killed"])
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_red_gate_with_no_failed_step_still_reports_why(tmp_path: Path, ending: str) -> None:
     """gate-runner ends `interrupted`, `busy` or (killed) `running` with no FAIL step: the report must not be empty."""
     folder, root = tmp_path / "logs", tmp_path / "root"
@@ -82,7 +81,6 @@ def test_a_red_gate_with_no_failed_step_still_reports_why(tmp_path: Path, ending
     assert failure_report(result).strip(), f"a gate that ended {result.state!r} gives the retried node no feedback at all"
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_failed_gate_node_never_has_an_empty_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Outcome(ok=False, output="") drops the 'previous attempt failed' section of the next prompt and reads as 'same failure'."""
     repo = _repo(tmp_path / "repo")
@@ -95,7 +93,6 @@ def test_a_failed_gate_node_never_has_an_empty_output(tmp_path: Path, monkeypatc
     assert outcome.output.strip()
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_gate_that_fails_before_its_steps_is_a_failed_node_not_a_crash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`just check` runs gate-start and beads-lint before `steps`: a failure there leaves no summary and must fail the node, not raise."""
     repo = _repo(tmp_path / "repo")
@@ -108,7 +105,6 @@ def test_a_gate_that_fails_before_its_steps_is_a_failed_node_not_a_crash(tmp_pat
     assert "exit 2" in outcome.output or "bd is not installed" in outcome.output
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_gate_that_changes_a_tracked_file_is_a_failed_node_not_a_crash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A repo gate that formats or regenerates a tracked file must come back as feedback, not as a traceback that ends the run."""
     repo = _repo(tmp_path / "repo")
@@ -124,7 +120,6 @@ def test_a_gate_that_changes_a_tracked_file_is_a_failed_node_not_a_crash(tmp_pat
 # --- green or red for something that was not this gate, on this tree --------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_an_untracked_file_that_changes_under_the_gate_is_noticed(tmp_path: Path) -> None:
     """New source files an agent added are untracked: `git diff HEAD` does not see them, so the snapshot must."""
     repo = _repo(tmp_path / "repo")
@@ -176,14 +171,12 @@ def test_the_gate_result_is_found_where_gate_runner_writes_it(tmp_path: Path, mo
 
 
 @pytest.mark.parametrize("status", ["stop", "running", "pending"])
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_an_ok_state_with_a_step_that_judged_nothing_is_not_green(status: str) -> None:
     """Only `fail` is read as not-green; gate-runner also writes stop, running and pending, none of which is a pass."""
     result = read_summary(_summary("ok", {"lint": ("pass", ""), "test": (status, "")}))
     assert not result.ok
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_summary_alone_is_never_green() -> None:
     """exit_code None counts as exit 0, and a summary with no steps counts as verified."""
     assert not read_summary(_summary("ok", {})).ok
@@ -193,7 +186,6 @@ def test_a_summary_alone_is_never_green() -> None:
 # --- the gate process itself -------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_the_gate_writes_nothing_to_our_stdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     """stdout is the MCP server's JSON-RPC stream and the CLI's JSON result: the gate's own output must not go there."""
     repo = _repo(tmp_path / "repo")
@@ -205,7 +197,6 @@ def test_the_gate_writes_nothing_to_our_stdout(tmp_path: Path, monkeypatch: pyte
     assert "GATE-CHATTER" not in capfd.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_gate_node_honours_its_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """node.timeout_s is ignored for a gate: a gate queued behind another (no `--wait`) holds the run and the slot for good."""
     repo = _repo(tmp_path / "repo")
@@ -255,7 +246,6 @@ def test_a_node_of_kind_gate_is_run_as_the_gate(tmp_path: Path, monkeypatch: pyt
 # --- the failure report ------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_the_failure_report_is_bounded_in_characters(tmp_path: Path) -> None:
     """40 lines but no character bound: one long line (minified output, a data dump) goes whole into the journal and the prompt."""
     log = tmp_path / "test.log"
@@ -265,7 +255,6 @@ def test_the_failure_report_is_bounded_in_characters(tmp_path: Path) -> None:
     assert len(report) < 50_000
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_capped_feedback_names_every_failed_step(tmp_path: Path) -> None:
     """The runner keeps the last 4000 characters of the report: with two failed steps the first one's name and log are cut away."""
     steps = {}
@@ -280,7 +269,6 @@ def test_capped_feedback_names_every_failed_step(tmp_path: Path) -> None:
     assert "test" in feedback
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_relative_log_path_is_read_from_the_repo_not_the_process_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The log path comes from the summary and is opened as given: relative to wherever the factory process happens to run."""
     repo = _repo(tmp_path / "repo")

@@ -9,6 +9,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from yosefactory import proc
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -16,10 +18,18 @@ __all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "read_su
 
 GATE = ("uv", "run", "just", "check")
 _TAIL = 40
+_STEP_CHARS = 3000
+_GREEN = frozenset({"pass", "skipped"})
+
+type Spawn = Callable[[tuple[str, ...], Path], int]
 
 
 class VerifyError(Exception):
-    """The gate left no readable result for this run."""
+    """The gate left no readable result for this run; ``output`` is the tail of what the gate itself printed."""
+
+    def __init__(self, message: str, output: str = "") -> None:
+        super().__init__(message)
+        self.output = output
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,22 +43,33 @@ class StepResult:
 
 @dataclass(frozen=True, slots=True)
 class GateResult:
-    """One gate run as blueprint recorded it: ``state`` is its verdict, ``steps`` are in the order blueprint listed them."""
+    """One gate run as blueprint recorded it: ``state`` is its verdict, ``steps`` are in the order blueprint listed them.
+
+    ``exit_code`` is the gate command's own; a summary read without it is never green. ``output`` is the tail of what the
+    gate printed, kept for a red gate that names no failed step.
+    """
 
     run: str
     state: str
     seconds: float
     steps: tuple[StepResult, ...]
     exit_code: int | None = None
+    output: str = ""
 
     @property
     def ok(self) -> bool:
-        """Green needs an ok summary, no failed step, and exit 0: ``check-extra`` runs after the summarized steps."""
-        return self.state == "ok" and not self.failed and self.exit_code in {None, 0}
+        """Green needs an ok summary, at least one step, every step passed or skipped, and exit 0 (``check-extra`` runs after
+        the summarized steps). A step left running, pending or stopped judged nothing, so it is not green."""
+        return self.state == "ok" and bool(self.steps) and not self.unjudged and not self.failed and self.exit_code == 0
 
     @property
     def failed(self) -> tuple[StepResult, ...]:
         return tuple(step for step in self.steps if step.status.lower() == "fail")  # gate-runner writes FAIL
+
+    @property
+    def unjudged(self) -> tuple[StepResult, ...]:
+        """Steps that neither passed nor failed: running, pending or stopped when the gate ended."""
+        return tuple(step for step in self.steps if step.status.lower() not in _GREEN | {"fail"})
 
 
 def read_summary(text: str) -> GateResult:
@@ -65,24 +86,35 @@ def read_summary(text: str) -> GateResult:
         raise VerifyError(message) from exc
 
 
-def failure_report(result: GateResult, *, lines: int = _TAIL) -> str:
-    """What a failed gate tells the next attempt: each failed step, why, and the tail of its log."""
-    parts: list[str] = []
-    if result.exit_code not in {None, 0} and result.state == "ok" and not result.failed:
-        parts.append(f"## gate: exit {result.exit_code} after an ok summary (a check outside the summarized steps failed)")
+def failure_report(result: GateResult, *, lines: int = _TAIL, chars: int = _STEP_CHARS) -> str:
+    """What a gate that is not green tells the next attempt; empty only for a green gate.
+
+    The first line names the verdict and every failed step, so a reader that keeps only the start still knows what failed.
+    Then each failed step with why and the tail of its log, at most ``lines`` lines and ``chars`` characters each. A red gate
+    with no failed step (interrupted, busy, killed, stopped early) gets the tail of the gate's own output instead.
+    """
+    if result.ok:
+        return ""
+    head = f"## gate: {result.state}, exit {result.exit_code}"
+    if result.failed:
+        head += "; failed: " + ", ".join(step.name for step in result.failed)
+    if result.unjudged:
+        head += "; not judged: " + ", ".join(f"{step.name} ({step.status})" for step in result.unjudged)
+    if result.state == "ok" and not result.failed and not result.unjudged and result.exit_code not in {None, 0}:
+        head += " after an ok summary (a check outside the summarized steps failed)"
+    parts = [head]
     for step in result.failed:
         tail = ""
         if step.log:
             try:
-                tail = "\n".join(Path(step.log).read_text(encoding="utf-8", errors="replace").splitlines()[-lines:])
+                text = Path(step.log).read_text(encoding="utf-8", errors="replace")
+                tail = "\n".join(text.splitlines()[-lines:])[-chars:]
             except OSError:
                 tail = "(log unreadable)"
         parts.append(f"## {step.name}: {step.status} ({step.why})\n{tail}".rstrip())
+    if not result.failed and result.output.strip():
+        parts.append(result.output.strip()[-chars:])
     return "\n\n".join(parts)
-
-
-def _spawn(argv: tuple[str, ...], cwd: Path) -> int:
-    return subprocess.run(argv, cwd=cwd, check=False).returncode
 
 
 def _gate_dir(repo: Path) -> Path:
@@ -90,29 +122,48 @@ def _gate_dir(repo: Path) -> Path:
     return Path(out) / "gate-logs"
 
 
-def _snapshot(repo: Path) -> str:
-    """HEAD plus a hash of the tracked changes: what a gate run is a verdict on."""
-    head = subprocess.run(("git", "rev-parse", "HEAD"), cwd=repo, check=False, capture_output=True, text=True).stdout.strip()
-    diff = subprocess.run(("git", "diff", "HEAD"), cwd=repo, check=False, capture_output=True).stdout
-    return f"{head}:{hashlib.sha256(diff).hexdigest()}"
+def _git(repo: Path, *args: str) -> bytes:
+    return subprocess.run(("git", *args), cwd=repo, check=False, capture_output=True).stdout
 
 
-def verify(repo: Path, *, spawn: Callable[[tuple[str, ...], Path], int] = _spawn) -> GateResult:
+def _snapshot(repo: Path) -> dict[str, str]:
+    """What a gate run is a verdict on: HEAD and the content of every file that differs from it, untracked ones included."""
+    listed = _git(repo, "ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard")
+    staged = _git(repo, "diff", "--cached", "--name-only", "-z")
+    state = {"HEAD": _git(repo, "rev-parse", "HEAD").decode().strip()}
+    for raw in sorted(set((listed + staged).split(b"\0")) - {b""}):
+        name = raw.decode("utf-8", errors="surrogateescape")
+        path = repo / name
+        state[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "gone"
+    return state
+
+
+def verify(repo: Path, *, spawn: Spawn | None = None, timeout: float | None = None) -> GateResult:
     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
 
     A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
-    never read as this one. Green needs exit 0 (``check-extra`` runs after the summary).
-    A gate with no new result, or one that ran while HEAD or the tracked files changed, is a :class:`VerifyError`.
+    never read as this one. Green needs exit 0 (``check-extra`` runs after the summary). What the gate prints is captured,
+    never passed to this process's stdout (the MCP stream, the command line's JSON). A gate with no new result, one that
+    ran past ``timeout`` seconds (its process group is killed), or one that ran while HEAD or a changed or untracked file
+    moved is a :class:`VerifyError` naming the cause. ``spawn`` replaces the real gate command in tests.
     """
     gate_dir = _gate_dir(repo)
     summary = gate_dir / "summary.json"
     before = summary.stat().st_mtime_ns if summary.exists() else 0
     snapshot = _snapshot(repo)
-    code = spawn(GATE, repo)
-    if _snapshot(repo) != snapshot:
-        message = "the tree changed while the gate ran; its result is not for the code being verified"
-        raise VerifyError(message)
+    code, output = (spawn(GATE, repo), "") if spawn is not None else proc.run(GATE, repo, timeout=timeout)
+    output = output[-_STEP_CHARS:]
+    if code is None:
+        message = f"the gate ran past its {timeout:g}s limit and was stopped"
+        raise VerifyError(message, output)
+    after = _snapshot(repo)
+    if after != snapshot:
+        moved = sorted(name for name in snapshot.keys() | after.keys() if snapshot.get(name) != after.get(name))
+        message = f"the tree changed while the gate ran ({', '.join(moved)}); its result is not for the code being verified"
+        raise VerifyError(message, output)
     if not summary.exists() or summary.stat().st_mtime_ns == before:
-        message = f"the gate left no new summary in {gate_dir}"
-        raise VerifyError(message)
-    return replace(read_summary(summary.read_text(encoding="utf-8")), exit_code=code)
+        message = f"the gate left no new summary in {gate_dir} (exit {code})"
+        raise VerifyError(message, output)
+    result = read_summary(summary.read_text(encoding="utf-8"))
+    steps = tuple(replace(step, log=str(repo / step.log)) if step.log else step for step in result.steps)  # absolute paths stay as they are
+    return replace(result, steps=steps, exit_code=code, output=output)
