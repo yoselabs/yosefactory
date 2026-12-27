@@ -36,7 +36,8 @@ FACTORY = (
     "*/yosefactory/github.py",
     "*/yosefactory/verify.py",
 )
-#: Where tests live: a test file removed, or left with fewer lines than it had, is the owner's to decide.
+#: Where tests live: a change to a test that exists is the owner's to decide, since the tests are what judges the change.
+#: A new test file lands.
 TESTS = ("tests/*", "test/*")
 _MAX_LINES = 600
 _BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*")
@@ -67,8 +68,8 @@ class Policy:
             lines += change.added + change.deleted
             if protected(change.path) or _matches(change.path, (*FACTORY, *self.ask)):
                 reasons.append(f"{change.path}: a path the owner decides")
-            elif _matches(change.path, (*TESTS, *self.tests)) and (change.kind == "D" or change.deleted > change.added):
-                reasons.append(f"{change.path}: a test {'removed' if change.kind == 'D' else 'made shorter'}")
+            elif change.kind != "A" and _matches(change.path, (*TESTS, *self.tests)):
+                reasons.append(f"{change.path}: an existing test {'removed' if change.kind == 'D' else 'changed'}")
             elif change.kind != "D" and change.added == change.deleted == 0:
                 reasons.append(f"{change.path}: no countable lines (binary, empty or a mode change)")
         if lines > self.max_lines:

@@ -216,7 +216,7 @@ class Verbs:
         uri = mlflow_export.store_uri(root, store)
         return {"trials": len(rows), "store": uri, **mlflow_export.export(rows, store=uri, experiment=experiment)}
 
-    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land a pull request on the owner's behalf", surfaces=("cli",))
+    @verbs.write(destructive=True, idempotent=False, open_world=True, title="Land a pull request on the owner's behalf", surfaces=("cli",))
     async def land_pr(self, pr: int, head: str, repo: str = ".") -> Plain:
         """Merge pull request ``pr`` into its target if its head is still ``head`` and the repo's policy allows it.
 
@@ -228,7 +228,7 @@ class Verbs:
         """
         return _plain(await asyncio.to_thread(_lander(repo).land, pr, head))
 
-    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Land ready pull requests as one batch", surfaces=("cli",))
+    @verbs.write(destructive=True, idempotent=False, open_world=True, title="Land ready pull requests as one batch", surfaces=("cli",))
     async def land_batch(self, prs: str, repo: str = ".") -> list[Plain]:
         """Land several pull requests with one run of the gate: ``prs`` is ``number=head,number=head`` in landing order.
 
@@ -238,7 +238,7 @@ class Verbs:
         requests = [(int(number), head) for number, _, head in (item.strip().partition("=") for item in prs.split(",") if item.strip())]
         return [_plain(done) for done in await asyncio.to_thread(_lander(repo).land_many, requests)]
 
-    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Undo a landed commit with a revert", surfaces=("cli",))
+    @verbs.write(destructive=True, idempotent=False, open_world=True, title="Undo a landed commit with a revert", surfaces=("cli",))
     async def land_undo(self, sha: str, repo: str = ".") -> Plain:
         """Revert the commit ``sha`` (full id) that this factory landed: the revert must pass the gate and is a fast-forward."""
         return _plain(await asyncio.to_thread(_lander(repo).undo, sha))

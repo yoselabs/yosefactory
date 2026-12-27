@@ -199,11 +199,12 @@ def test_paths_that_decide_the_verdict_are_held_and_a_policy_can_only_add_to_the
 
 def test_a_removed_or_shortened_test_a_binary_file_and_a_large_change_are_held(world: World) -> None:
     policy = parse(ON.encode())
-    assert policy.holds([Change("tests/test_core.py", "M", 2, 80)]) == ("tests/test_core.py: a test made shorter",)
-    assert policy.holds([Change("tests/test_core.py", "M", 80, 2), Change("src/a.py", "M", 1, 30)]) == ()
+    assert policy.holds([Change("tests/test_core.py", "M", 2, 80)]) == ("tests/test_core.py: an existing test changed",)
+    assert policy.holds([Change("tests/test_core.py", "M", 5, 5)]) == ("tests/test_core.py: an existing test changed",)  # rewritten
+    assert policy.holds([Change("tests/test_new.py", "A", 80, 0), Change("src/a.py", "M", 1, 30)]) == ()
     assert policy.holds([Change("payload.bin", "A", 0, 0)]) == ("payload.bin: no countable lines (binary, empty or a mode change)",)
     removed = world.branch("drops-a-test", {"tests/test_a.txt": None})
-    assert world.lander().land(removed.number, removed.head_sha).reasons == ("tests/test_a.txt: a test removed",)
+    assert world.lander().land(removed.number, removed.head_sha).reasons == ("tests/test_a.txt: an existing test removed",)
     large = world.branch("large", {"notes.txt": "x\n" * 601})
     assert world.lander().land(large.number, large.head_sha).reasons == ("601 changed lines, over the limit of 600",)
     added = world.branch("adds-a-test", {"tests/test_b.txt": "b\n"})
@@ -502,6 +503,44 @@ def test_one_place_whatever_the_transport() -> None:
     assert len({place(url) for url in same}) == 1
     assert place("https://github.com/evil/yosefactory") != place(same[0])
     assert place("ssh://git@host:2222/a/b.git") == "host:2222/a/b"
+
+
+def test_undo_refuses_a_commit_inside_a_pull_request_that_carries_the_trailer_by_hand(world: World) -> None:
+    _git(world.dev, "checkout", "-q", "-B", "b", "origin/main")
+    world.write({"b.n": "1\n"})
+    _git(world.dev, "add", "-A")
+    _git(world.dev, "commit", "-qm", "b\n\nLanded-by: yose land")
+    _git(world.dev, "push", "-q", "-f", "origin", "b")
+    _git(world.dev, "checkout", "-q", "main")
+    pr = world.github.open("b")
+    landed = world.lander().land(pr.number, pr.head_sha)
+    assert world.lander().undo(pr.head_sha).state == "rejected"  # the author's commit, not the landing's merge
+    assert world.lander().undo(landed.sha).state == "landed"
+
+
+def test_a_landing_is_on_record_whatever_the_audit_mark_and_the_comment_do(world: World) -> None:
+    def gone(*_args: object) -> None:
+        missing = "gh"
+        raise FileNotFoundError(missing)
+
+    world.github.status = gone  # type: ignore[method-assign]
+    world.github.comment = gone  # type: ignore[method-assign]
+    pr = world.branch("b", {"b.n": "1\n"})
+    done = world.lander().land(pr.number, pr.head_sha)
+    assert (done.state, world.main()) == ("landed", done.sha)
+    assert json.loads((world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8"))["state"] == "landed"
+
+
+def test_gh_is_not_pointed_elsewhere_by_the_callers_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = tmp_path / "bin" / "gh"
+    fake.parent.mkdir()
+    fake.write_text('#!/bin/sh\necho "repo=${GH_REPO} host=${GH_HOST}" >&2\nexit 1\n', encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{ENV['PATH']}")
+    monkeypatch.setenv("GH_REPO", "stranger/elsewhere")
+    monkeypatch.setenv("GH_HOST", "evil.example")
+    with pytest.raises(GitHubError, match=r"repo= host=$"):
+        GhCli(tmp_path).pull(1)
 
 
 def test_undo_is_off_without_a_policy(tmp_path: Path) -> None:
