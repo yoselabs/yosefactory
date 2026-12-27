@@ -107,7 +107,6 @@ async def _run(
     )
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_gate_that_passed_before_keeps_its_own_retries(tmp_path: Path) -> None:
     """L1: attempts count visits, so a gate re-visited (green) because a later gate went back has no retry left when it first fails."""
     script = Script(review=["", "", "review red"], check=["check red 1", "check red 2"])
@@ -115,7 +114,6 @@ async def test_a_gate_that_passed_before_keeps_its_own_retries(tmp_path: Path) -
     assert (result.state, result.failed_node) == ("done", "")  # review failed once and has max: 2
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_the_same_failure_with_a_pass_in_between_is_not_two_in_a_row(tmp_path: Path) -> None:
     """L7: last_failure is never cleared on a pass, so the same report after a green visit stops the run as stuck."""
     text = TWO_GATES.replace("retry: {max: 2, goto: edit}}\n  - {id: check", "retry: {max: 5, goto: edit}}\n  - {id: check")

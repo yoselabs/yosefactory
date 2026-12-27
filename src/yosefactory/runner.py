@@ -131,6 +131,7 @@ async def _loop(
     outputs: dict[str, str] = {}
     ran: list[tuple[str, int, bool]] = []
     attempts: dict[str, int] = {}
+    failures: dict[str, int] = {}
     last_failure: dict[str, str] = {}
     feedback, failure_state, failed_node = "", "", ""
     i = 0
@@ -151,11 +152,13 @@ async def _loop(
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
+            last_failure.pop(node.id, None)  # "the same failure twice in a row" ends at a pass
             outputs[node.id] = outcome.output
             feedback = ""
             i += 1
             continue
-        if step.back_to and attempt < step.max_tries:
+        failures[node.id] = failures.get(node.id, 0) + 1  # a retry is spent by a failure, not by a visit another node's retry caused
+        if step.back_to and failures[node.id] < step.max_tries:
             if last_failure.get(node.id) == outcome.output and node.retry and node.retry.stop_if_same:
                 failure_state, failed_node = failure_state or "stuck", failed_node or node.id
             else:
