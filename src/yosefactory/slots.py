@@ -124,7 +124,7 @@ class Pool:
         """Whether ``path`` is its own checkout. Without a valid ``.git`` git answers for the repository around the slot."""
         if not path.is_dir():
             return False
-        top = self._git(path, "rev-parse", "--show-toplevel")
+        top = self._probe(path, "rev-parse", "--show-toplevel")
         return top.returncode == 0 and Path(top.stdout.strip()).resolve() == path.resolve()
 
     def _reattach(self, path: Path, base: str) -> None:
@@ -136,14 +136,14 @@ class Pool:
         if pointer.is_dir():
             return
         spare = self._root / f".heal-{path.name}"
-        self._git(self._repo_path, "worktree", "add", "-q", "--detach", "--no-checkout", "--", str(spare), base, check=True)
+        self._probe(self._repo_path, "worktree", "add", "-q", "--detach", "--no-checkout", "--", str(spare), base, check=True)
         (spare / ".git").replace(pointer)  # the stale pointer names a record that no longer exists
         spare.rmdir()
-        self._git(self._repo_path, "worktree", "repair", str(path), check=True)
-        self._git(path, "reset", "-q", check=True)  # index at the base, files as found: the difference reads as leftovers
+        self._probe(self._repo_path, "worktree", "repair", str(path), check=True)
+        self._probe(path, "reset", "-q", check=True)  # index at the base, files as found: the difference reads as leftovers
         self._repo.invalidate()
 
-    def _git(self, cwd: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+    def _probe(self, cwd: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
         return subprocess.run(("git", *args), cwd=cwd, check=check, capture_output=True, text=True, env=dict(self._ambient))
 
     def status(self) -> tuple[SlotStatus, ...]:

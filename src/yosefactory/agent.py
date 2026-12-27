@@ -65,14 +65,6 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
     memory: list[usage.Row] = []
 
     def execute(node: Node, ctx: Context) -> Outcome:
-        outcome = _execute(node, ctx)
-        if node.role == ADVISORY and not outcome.ok and outcome.wait_until is None:
-            # An advisory agent (the reviewer) never stops the run: its failure is recorded as its output and the next check
-            # decides what to print. Waiting for quota still waits: nothing was tried yet.
-            return Outcome(ok=True, output=f"advisory step failed, no findings: {outcome.output}")
-        return outcome
-
-    def _execute(node: Node, ctx: Context) -> Outcome:
         env = env_for("agent", os.environ)
         try:
             prompt = compose(node, ctx)
@@ -99,6 +91,19 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
             if row["exhaustion"] == "none" or pinned is not None or report.state == "done":
                 return _outcome(report)  # work that finished is kept, even when its last request was the one that closed the license
         return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
+
+    return _advisory(execute)
+
+
+def _advisory(run: Executor) -> Executor:
+    """An advisory agent (the reviewer) never stops the run: its failure is recorded as its output and the next check decides
+    what to print. Waiting for quota still waits: nothing was tried yet."""
+
+    def execute(node: Node, ctx: Context) -> Outcome:
+        outcome = run(node, ctx)
+        if node.role == ADVISORY and not outcome.ok and outcome.wait_until is None:
+            return Outcome(ok=True, output=f"advisory step failed, no findings: {outcome.output}")
+        return outcome
 
     return execute
 
