@@ -82,7 +82,7 @@ ignore = ["ANN401", "ISC001", "PLR0913", "PLR2004", "S603", "S607", "TRY003"]
 "tests/**" = ["ANN", "ARG", "S101", "S104", "S105", "S106", "PLR2004", "PLR0915", "PYI034", "TRY300", "TRY301", "FBT001", "SLF", "INP", "T201"]
 
 # Stand-alone helper scripts for the UI (run with python, not imported).
-"ui/tools/**" = ["INP001", "T201", "E501"]
+"ui/tools/**" = ["INP001", "T201", "E501", "PTH123", "SIM105", "RUF100"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]
