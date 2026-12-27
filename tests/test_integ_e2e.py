@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from yosefactory.usage import ledger_path
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -123,7 +125,7 @@ class World:
         self.root, self.repo, self.ctl = root, root / "repo", root / "ctl"
         real_uv = shutil.which("uv") or "/usr/bin/false"
         subprocess.run(("bash", "-c", MK, "mk", str(root), str(slots), sys.executable, real_uv), check=True, capture_output=True)
-        self.env = {**os.environ, "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+        self.env = {**os.environ, "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", "XDG_STATE_HOME": str(root / "state")}
         self._started: list[subprocess.Popen[str]] = []
 
     def argv(self, run_id: str, workflow: str = "direct", task: str = "Add a mul(a, b) function to calc.py") -> list[str]:
@@ -173,7 +175,9 @@ class World:
             time.sleep(0.05)
 
     def usage(self) -> list[dict[str, object]]:
-        return [json.loads(line) for line in (self.repo / ".yose" / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        """The agent rows of the ledger; gate and run rows are left out."""
+        rows = [json.loads(line) for line in ledger_path(self.repo, self.env).read_text(encoding="utf-8").splitlines()]
+        return [row for row in rows if row.get("kind") not in {"gate", "run"}]
 
     def events(self, run_id: str) -> list[dict[str, object]]:
         return [json.loads(line) for line in (self.repo / ".yose" / "events" / f"{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -223,7 +227,6 @@ def _typed(done: subprocess.CompletedProcess[str]) -> None:
 # What works today: kept green so a later change that breaks the whole path is seen.
 
 
-@pytest.mark.xfail(strict=False, reason="changed by the latest combine and not rechecked before the deadline")
 def test_direct_ends_in_a_pushed_branch_and_one_draft_pr(world: World) -> None:
     done = world.run("d1")
     result = json.loads(done.stdout)
@@ -235,7 +238,6 @@ def test_direct_ends_in_a_pushed_branch_and_one_draft_pr(world: World) -> None:
     assert sum(_number(e["cost_usd"]) for e in world.events("d1") if e["type"] == "end") == 0.25  # the event file and the ledger agree
 
 
-@pytest.mark.xfail(strict=False, reason="changed by the latest combine and not rechecked before the deadline")
 def test_bugfix_ends_in_red_then_green_commits_and_one_draft_pr(world: World) -> None:
     done = world.run("b1", "bugfix")
     result = json.loads(done.stdout)
@@ -256,7 +258,6 @@ def test_bugfix_ends_in_red_then_green_commits_and_one_draft_pr(world: World) ->
     assert [r["node"] for r in world.usage()] == ["reproduce", "fix"]
 
 
-@pytest.mark.xfail(strict=False, reason="changed by the latest combine and not rechecked before the deadline")
 def test_a_gate_red_twice_then_green_still_publishes(world: World) -> None:
     world.knob("gate_fail", 2)
     result = json.loads(world.run("g1").stdout)
