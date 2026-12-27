@@ -39,10 +39,16 @@ def _printed(stdout: str) -> dict[str, object] | None:
 
 
 def _result(launch: object, code: int, stdout: str, log: str, events: Path | None = None) -> dict[str, object]:
-    printed = _printed(stdout) if code == 0 else None
+    # 0 done, 1 failed or stuck, 75 waiting: the run answered. 2 is a refusal: it never started.
+    printed = _printed(stdout) if code in {0, 1, 2, 75} else None
+    kind = ""
+    if printed is not None and printed.get("state") == "refused":
+        kind = str(printed.get("kind", ""))  # the refusal's own name for itself, not any text that quotes one
+        log = f"{printed.get('reason', '')}\n{log}"
+        printed = None
     if printed is None or not isinstance(printed.get("state"), str):
-        last = log.strip().rsplit("\n", 1)[-1]  # the exception that ended it, not any text that quotes one
-        state = "no_slot" if "NoFreeSlotError" in last else "error"
+        last = log.strip().rsplit("\n", 1)[-1]  # a launch that died before it could answer: the exception that ended it
+        state = "no_slot" if kind in {"NoFreeSlotError", "SlotReusedError"} or "NoFreeSlotError" in last else "error"
         return {"launch": launch, "state": state, "detail": f"yose run exited {code}: {log[-_TAIL:]}".strip()}
     failed = str(printed.get("failed_node") or "")
     outputs = printed.get("outputs")

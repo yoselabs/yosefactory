@@ -35,11 +35,11 @@ from yosefactory.onboard import OnboardVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes, routes_path
-from yosefactory.runner import check_run_id, recorded_slot, run_plan
+from yosefactory.runner import RunChangedError, UnsupportedError, check_run_id, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StoppedError, asking, stoppable
 from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
 from yosefactory.shape import load as load_record
-from yosefactory.slots import Blocked, Pool
+from yosefactory.slots import Blocked, NoFreeSlotError, Pool
 from yosefactory.steps import ask_owner, named, preflight
 from yosefactory.verify import VerifyError, failure_report, verify
 
@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from yosefactory.runner import Context, Executor, Outcome, Slots
     from yosefactory.shape import Review
 
-__all__ = ["ALIASES", "RunLiveError", "app"]
+__all__ = ["ALIASES", "RunLiveError", "app", "exit_for"]
 
 ALIASES = {
     "case_capture": ("case", "capture"),
@@ -73,6 +73,8 @@ ALIASES = {
 PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run started from another base cannot pick a looser one
 
 type Plain = dict[str, object]
+
+_EX_TEMPFAIL = 75  # as sysexits.h: not done, and running the same command again later is the way on
 
 
 class Verbs:
@@ -154,15 +156,21 @@ class Verbs:
         the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
-        check_run_id(run_id)  # before anything is named after it: the fence, the journal, the event file
-        if not base or base.startswith("-"):
-            message = f"base {base!r} is not a git revision"
-            raise ValueError(message)
-        setup = await asyncio.to_thread(_setup, workflow, repo, base)
-        slot = await recorded_slot(setup.journal, run_id)
-        if slot is not None and setup.pool.held(slot):
-            raise RunLiveError(run_id, slot)
-        return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
+        try:
+            check_run_id(run_id)  # before anything is named after it: the fence, the journal, the event file
+            if not base or base.startswith("-"):
+                message = f"base {base!r} is not a git revision"
+                raise ValueError(message)
+            setup = await asyncio.to_thread(_setup, workflow, repo, base)
+            slot = await recorded_slot(setup.journal, run_id)
+            if slot is not None and setup.pool.held(slot):
+                raise RunLiveError(run_id, slot)
+        except (*_NOT_STARTED, *_BAD_START) as exc:
+            return _refused(exc)
+        try:
+            return await _run(setup, setup.pool, task=task, run_id=run_id, base=base, budget_usd=budget_usd)
+        except _NOT_STARTED as exc:  # each is raised before the first node runs
+            return _refused(exc)
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Freeze a task as a re-runnable case")
     def case_capture(self, repo: str, task: str, ref: str = "origin/main") -> Plain:
@@ -179,11 +187,17 @@ class Verbs:
         to the trial record under ``.yose/cases/<case>/trials``. A trial is a run like any other: same place, routes, usage ledger
         and event file (named by its run id).
         """
-        cases, frozen, number = await asyncio.to_thread(_open_case, repo, case, trial)
-        rid = case_run_id(frozen, number)
-        setup = await asyncio.to_thread(_setup, workflow, repo, frozen.base, fetch=False)
-        pool = CasePool(setup.root, frozen, root=cases, number=number)
-        result = await _run(setup, pool, task=frozen.task, run_id=rid, base=frozen.base, budget_usd=budget_usd)
+        try:
+            cases, frozen, number = await asyncio.to_thread(_open_case, repo, case, trial)
+            rid = case_run_id(frozen, number)
+            setup = await asyncio.to_thread(_setup, workflow, repo, frozen.base, fetch=False)
+            pool = CasePool(setup.root, frozen, root=cases, number=number)
+        except (*_NOT_STARTED, *_BAD_START) as exc:
+            return _refused(exc)
+        try:
+            result = await _run(setup, pool, task=frozen.task, run_id=rid, base=frozen.base, budget_usd=budget_usd)
+        except _NOT_STARTED as exc:
+            return _refused(exc)
         out: Plain = {"case": frozen.id, "trial": number, "run_id": rid, **result}
         save_result(cases, frozen, number, out)
         return out
@@ -272,6 +286,38 @@ def _open_case(repo: str, case: str, trial: int) -> tuple[Path, Case, int]:
     return cases, frozen, trial or next_number(cases, frozen)
 
 
+def _refused(exc: BaseException) -> Plain:
+    """A run that was not started, as a result a caller can read: state ``refused``, the reason in words, and its kind.
+
+    A refusal is an answer, not a crash: over MCP an exception reaches the caller as a trace id only, and "no free slot",
+    "this run is live" and a bug would all look the same.
+    """
+    reason = str(exc) or type(exc).__name__
+    if isinstance(exc, NoFreeSlotError) and exc.blocked:
+        reason += ": " + "; ".join(f"{b.name} holds {', '.join(b.files[:3])}" for b in exc.blocked)
+    if isinstance(exc, subprocess.CalledProcessError):
+        reason = f"{shlex.join(str(a) for a in exc.cmd)} exited {exc.returncode}"
+    return {
+        "state": "refused",
+        "reason": reason,
+        "kind": type(exc).__name__,
+        "ran": [],
+        "failed_node": "",
+        "wake_at": None,
+        "parked": "",
+        "outputs": {},
+    }
+
+
+def exit_for(name: str, value: object) -> int:
+    """The command line's exit code for a verb's value: 0 for a run that ended done, 1 for failed or stuck, 2 for refused,
+    75 (try again later) for waiting."""
+    if name not in ("run", "case_run") or not isinstance(value, dict):
+        return 0
+    state = value.get("state")
+    return 0 if state == "done" else _EX_TEMPFAIL if state == "waiting" else 2 if state == "refused" else 1
+
+
 class RunLiveError(Exception):
     """A run with this id holds its slot right now; starting it again would do nothing but stop it."""
 
@@ -279,6 +325,11 @@ class RunLiveError(Exception):
         super().__init__(f"run {run_id} is running in {slot}; wait for it to end or stop it before resuming")
         self.run_id = run_id
         self.slot = slot
+
+
+# Raised before the first node of a run: nothing was started. The second group is an operator's mistake at the start.
+_NOT_STARTED = (NoFreeSlotError, RunLiveError, RunChangedError, UnsupportedError)
+_BAD_START = (ValueError, OSError, subprocess.CalledProcessError, any_workflow.WorkflowError, git_porcelain.GitError)
 
 
 @dataclass(frozen=True, slots=True)
