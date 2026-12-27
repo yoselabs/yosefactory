@@ -1,0 +1,64 @@
+Case check-output-order-stable (yoselabs/ogy)
+base     P = 75562e7a8ccd46eafd6d8a96d08e35d7c560139f
+solution C = 2afde2bf4f0d0b56e948e0f318e476687978642d
+Method: git worktree at P, `git checkout C -- <hidden files>` (only the files listed in case.json hidden_tests), `uv sync --frozen`,
+then the check command; the same command in a clean worktree at C. uv 0.14.0, CPython 3.15.3, Linux. Output below is the real output;
+the per-test tracebacks of the base run are cut where marked, nothing else is edited.
+
+===== BASE (P + hidden tests): expected FAIL =====
+$ git rev-parse HEAD
+75562e7a8ccd46eafd6d8a96d08e35d7c560139f
+$ git status --short
+M  tests/adapters/test_v3_cli_check.py
+$ uv run --frozen --no-sync pytest tests/adapters/test_v3_cli_check.py -q --basetemp="$(mktemp -d)/bt"
+........F                                                                [100%]
+=================================== FAILURES ===================================
+______________ test_check_prints_the_same_bytes_in_every_process _______________
+
+tmp_path = PosixPath('/tmp/tmp.my1dgjdVzn/bt/test_check_prints_the_same_byt0')
+
+    def test_check_prints_the_same_bytes_in_every_process(tmp_path):
+        """Each process hashes strings its own way; the order of the lines must not come from that."""
+        snapshot = shop()
+        snapshot.add(Record({"kind": "area", "id": "shop", "area": "shop", "says": "Placing animals in homes."}))
+        snapshot.add(Record({"kind": "pain", "id": "waits", "area": "shop", "says": "Animals wait."}))
+        for number in range(8):
+            question = {"kind": "decision", "id": f"q-{number}", "area": "shop", "because": ["pain/waits"]}
+            question |= {"says": f"Question {number}?", "options": [{"id": "yes"}]}
+            snapshot.add(Record(question))
+            record_answer(snapshot, f"decision/q-{number}", "yes", identity=f"answer-{number}")
+        root = tmp_path / "entries"
+        persist_snapshot(root, snapshot)
+        command = [sys.executable, "-m", "ogy", "check", str(root)]
+        runs = [capture(command, env={**os.environ, "PYTHONHASHSEED": seed}, timeout=60) for seed in ("1", "2", "3")]
+        assert runs[0].out.count(b"settled on this snapshot") >= 8, runs[0].err_text
+>       assert len({(done.exit, done.out) for done in runs}) == 1
+E       AssertionError: assert 3 == 1
+E        +  where 3 = len({(0, b'# snapshot: . | format: ogy-v3\nC4a decision/policy supply a known reason | category: structure | snapshot: . |...arameter/hold: hole | C4a.known-reason because | agent research: Recover the reason; propose any remaining choice.\n')})
+
+tests/adapters/test_v3_cli_check.py:89: AssertionError
+=========================== short test summary info ============================
+FAILED tests/adapters/test_v3_cli_check.py::test_check_prints_the_same_bytes_in_every_process
+1 failed, 8 passed in 3.31s
+ogy-test-time: tests wall 3.431s, cpu user 3.020s sys 0.270s
+
+real	0m4.929s
+user	0m4.283s
+sys	0m0.393s
+exit=1
+
+===== SOLUTION (C): expected PASS =====
+$ git rev-parse HEAD
+2afde2bf4f0d0b56e948e0f318e476687978642d
+$ git status --short
+$ uv run --frozen --no-sync pytest tests/adapters/test_v3_cli_check.py -q --basetemp="$(mktemp -d)/bt"
+.........                                                                [100%]
+9 passed in 3.63s
+ogy-test-time: tests wall 3.736s, cpu user 3.260s sys 0.320s
+
+real	0m5.435s
+user	0m4.693s
+sys	0m0.433s
+exit=0
+
+RESULT: base exit 1 (1 failed, 8 passed); solution exit 0 (9 passed).

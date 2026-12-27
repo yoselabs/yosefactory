@@ -1,0 +1,60 @@
+case: isolate-case-trials
+base: a28f9f90234e297b3d0b1aa8cbdae2297f4f0e1d
+solution: 1229b5f8713d36a8e717fd466934a6c7ed116d16
+hidden tests applied to base: tests/test_case.py
+command (run from the checkout root, PATH has the uv 0.14 wrapper, UV_PROJECT_ENVIRONMENT=/tmp/ve-isolate-case-trials-<side>):
+  uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider tests/test_case.py
+result: base exit=1 (3 failed, 1 passed); solution exit=0 (4 passed)
+verdict: VALIDATED fail-then-pass
+output below is the last 30 lines of each real run, unedited.
+
+##### base = a28f9f90234e297b3d0b1aa8cbdae2297f4f0e1d + hidden tests from solution
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_case.py
+        drifted = type(case)(case.id, case.base, case.task, "0" * 64, case.inputs)
+        with pytest.raises(DriftError):
+>           restore(repo, drifted, label="trial", root=tmp_path / "cases", run=lambda *_: OK)
+
+tests/test_case.py:96: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+pool = PosixPath('/tmp/pytest-of-root/pytest-48/test_restore_refuses_a_case_wh0/repo')
+case = Case(id='da84bf693ef3', base='023b304c202600eb8d748604dc8a61e41a733aed', task='fix the bug', env='0000000000000000000000000000000000000000000000000000000000000000', inputs=('uv.lock', 'justfile'))
+label = 'trial'
+root = PosixPath('/tmp/pytest-of-root/pytest-48/test_restore_refuses_a_case_wh0/cases')
+run = <function test_restore_refuses_a_case_whose_environment_inputs_changed.<locals>.<lambda> at 0x7ff39e4496c0>
+git = <function _git at 0x7ff39e4bee80>
+
+    def restore(pool: Pool, case: Case, *, label: str, root: Path, run: Run | None = None, git: Git = _git) -> tuple[Lease, Trial]:
+        """Lease a clean slot at the case's commit and prepare it; raise ``DriftError`` (slot released) if it does not match the case.
+    
+        Ignored files a slot keeps between runs (installed packages, caches) are not part of the check: the environment is pinned by the
+        digest of the bootstrap inputs, so a lock file change is caught and a stale cache is not.
+        """
+>       lease = pool.acquire(case.base, label=label)
+                ^^^^^^^^^^^^
+E       AttributeError: 'PosixPath' object has no attribute 'acquire'
+
+src/yosefactory/case.py:92: AttributeError
+=========================== short test summary info ============================
+FAILED tests/test_case.py::test_restore_twice_starts_from_the_same_commit_and_bootstraps_once
+FAILED tests/test_case.py::test_a_trial_cannot_reach_other_trials_or_later_commits
+FAILED tests/test_case.py::test_restore_refuses_a_case_whose_environment_inputs_changed
+========================= 3 failed, 1 passed in 1.15s ==========================
+exit=1 wall=3s
+##### sol = 1229b5f8713d36a8e717fd466934a6c7ed116d16
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_case.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/w/wt/isolate-case-trials-sol
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, platformdirs-4.14.9, xdist-3.8.0, timeout-2.4.0, anyio-4.16.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: signal
+timeout func_only: False
+collected 4 items
+
+tests/test_case.py ....                                                  [100%]
+
+============================== 4 passed in 2.15s ===============================
+exit=0 wall=4s

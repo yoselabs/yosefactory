@@ -1,0 +1,38 @@
+{
+  "slug": "base-yml-reading-to-documents",
+  "repo": "yoselabs/ogy",
+  "base": "6f94bb5e8a686b539a953d6e9ac4e92c6d6aeb32",
+  "solution": "e9c27a2bd2465de9f4a65dffe7685fb4240783d4",
+  "task": "`src/ogy/storage/snapshot.py` both loads a snapshot and reads the envelope file `base.yml`. Move the reading of `base.yml` out of it: `read_context` (and the helpers only it uses) now lives in `ogy.storage.documents` and is imported from there; `ogy.storage.snapshot` no longer defines it. Behaviour does not change: every CLI test stays green and the import-layer contracts in pyproject.toml still hold.",
+  "kind": "refactor (move a function between modules)",
+  "size": {
+    "files": 4,
+    "lines_added": 41,
+    "lines_removed": 37
+  },
+  "size_class": "small",
+  "size_source_only": {
+    "files": 3,
+    "lines_added": 39,
+    "lines_removed": 36
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 2,
+    "lines_removed": 1
+  },
+  "hidden_tests": [
+    "tests/adapters/test_v3_cli.py"
+  ],
+  "check_command": "uv run --frozen --no-sync pytest tests/adapters/test_v3_cli.py -q --basetemp=\"$(mktemp -d)/bt\"",
+  "setup_notes": "Python 3.15 (pyproject: requires-python >=3.15), uv >= 0.13 (validated with uv 0.14.0, CPython 3.15.3, Linux). In the checkout run `uv sync --frozen` first: it installs the commit's own uv.lock; the shelf packages come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache (about 15 s warm). Tests use real git in temp dirs only; no network at test time, no model calls, no bd/gitleaks/shellcheck/bats. Keep the `--basetemp` in the check command: the repo sets tmp_path_retention_count = 0, and two pytest runs by one user that share /tmp/pytest-of-<user> delete each other's folders (seen here as 46 spurious FileNotFoundError errors). Weakest case, kept for the 'refactor' kind. The only test change is one import line, so on the base the hidden file fails at collection (ImportError, 0 tests run) and on the solution all 95 tests of the file pass (about 50 s): the check proves the function moved and the CLI still works, not that the move is clean. The task has to name the destination, which is most of the solution. The base commit is the parent 6f94bb5e, a merge commit.",
+  "test_coupling": "by construction: the check is the new import path",
+  "solution_subject": "refactor: base.yml reading moves to storage/documents (ogy-9x9wu slice 5) (evals: untested)",
+  "validated": true,
+  "validation": {
+    "base_exit": "2",
+    "base_summary": "1 error",
+    "solution_exit": "0",
+    "solution_summary": "95 passed"
+  }
+}

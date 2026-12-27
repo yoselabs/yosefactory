@@ -1,0 +1,74 @@
+Validation of git-porcelain-commit-paths-moved-ignored (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 2 failed, 21 passed in 9.68s | exit=1 wall=11s
+        solution = 23 passed in 11.67s | exit=0 wall=13s
+repeat 2: base = 2 failed, 21 passed in 10.46s | exit=1 wall=11s ; solution = 23 passed in 12.14s | exit=0 wall=13s
+repeat 3: base = 2 failed, 21 passed in 10.69s | exit=1 wall=11s ; solution = 23 passed in 11.73s | exit=0 wall=13s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     7fcf5dfc7e7be01c365066a02d862f1f124ad32a
+solution: ade6fa928cdc0ede85843f914d7929eff6c5701d
+hidden_tests: packages/git-porcelain/tests/test_history.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/git-porcelain/src python -m pytest -c /dev/null --rootdir packages/git-porcelain --confcutdir packages/git-porcelain -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/git-porcelain/tests/test_history.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/git-porcelain/src python -m pytest -c /dev/null --rootdir packages/git-porcelain --confcutdir packages/git-porcelain -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/git-porcelain/tests/test_history.py
+        _seed(repo)
+        (repo / ".gitignore").write_text("*.distilled.md\n", encoding="utf-8")
+        (repo / "a.md").write_text("a\n", encoding="utf-8")
+        (repo / "a.distilled.md").write_text("derived\n", encoding="utf-8")
+    
+>       sha = git.commit_paths(repo, ["a.md", "a.distilled.md"], "write", author=ROBIN, committer=BOT)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+packages/git-porcelain/tests/test_history.py:333: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+packages/git-porcelain/src/git_porcelain/history.py:99: in commit_paths
+    run_git(repo, "add", "-A", "--", *specs)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+vault = PosixPath('/tmp/pytest-of-root/pytest-0/test_commit_paths_skips_an_ign0/repo')
+check = True, env = None, timeout = None
+args = ('add', '-A', '--', ':(literal)a.md', ':(literal)a.distilled.md')
+
+    def run_git(
+        vault: Path,
+        *args: str,
+        check: bool = True,
+        env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> str:
+        """Run ``git -C <vault> <args>`` fail-loud; return stdout.
+    
+        ``env`` adds variables for this call only (an author identity, say). ``timeout``
+        bounds a network call; running out raises a retryable :class:`GitError`.
+        """
+        proc = _run(vault, args, env, timeout)
+        if check and proc.returncode != 0:
+            msg = f"git {args[0] if args else ''} exited {proc.returncode}: {proc.stderr.strip()[:300]}"
+>           raise GitError(msg, retryable=False)
+E           git_porcelain.errors.GitError: git add exited 1: The following paths are ignored by one of your .gitignore files:
+E           a.distilled.md
+E           hint: Use -f if you really want to add them.
+E           hint: Turn this message off by running
+E           hint: "git config advice.addIgnoredFile false"
+
+packages/git-porcelain/src/git_porcelain/porcelain.py:68: GitError
+=========================== short test summary info ============================
+FAILED packages/git-porcelain/tests/test_history.py::test_commit_paths_stages_a_moved_directory_by_its_old_and_new_path
+FAILED packages/git-porcelain/tests/test_history.py::test_commit_paths_skips_an_ignored_path_it_was_handed
+2 failed, 21 passed in 9.68s
+exit=1 wall=11s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/git-porcelain/src python -m pytest -c /dev/null --rootdir packages/git-porcelain --confcutdir packages/git-porcelain -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/git-porcelain/tests/test_history.py
+.......................                                                  [100%]
+23 passed in 11.67s
+exit=0 wall=13s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     2 failed, 21 passed in 9.63s
+solution: 23 passed in 11.32s

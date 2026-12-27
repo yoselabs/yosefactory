@@ -1,0 +1,45 @@
+Validation of verb-cli-choice-flags-of (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 1 error in 0.27s | exit=2 wall=2s
+        solution = 9 passed in 0.27s | exit=0 wall=2s
+repeat 2: base = 1 error in 0.32s | exit=2 wall=2s ; solution = 9 passed in 0.24s | exit=0 wall=1s
+repeat 3: base = 1 error in 0.32s | exit=2 wall=1s ; solution = 9 passed in 0.24s | exit=0 wall=2s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     7728b4678cad0375ac9c7bf6cc176010b9c1e5f8
+solution: 1e4ee8aa8609f4d01f3f35b62f375285b79714cb
+hidden_tests: packages/verb-cli/tests/test_verbs.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/verb-cli/src python -m pytest -c /dev/null --rootdir packages/verb-cli --confcutdir packages/verb-cli -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/verb-cli/tests/test_verbs.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/verb-cli/src python -m pytest -c /dev/null --rootdir packages/verb-cli --confcutdir packages/verb-cli -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/verb-cli/tests/test_verbs.py
+
+==================================== ERRORS ====================================
+_____________________ ERROR collecting tests/test_verbs.py _____________________
+ImportError while importing test module '/tmp/w/wt-base/packages/verb-cli/tests/test_verbs.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/verb-cli/tests/test_verbs.py:11: in <module>
+    from verb_cli import POSITIONAL, VerbCli, VerbCliError, choice_flags_of, flags_of
+E   ImportError: cannot import name 'choice_flags_of' from 'verb_cli' (/tmp/w/wt-base/packages/verb-cli/src/verb_cli/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/verb-cli/tests/test_verbs.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.27s
+exit=2 wall=2s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/verb-cli/src python -m pytest -c /dev/null --rootdir packages/verb-cli --confcutdir packages/verb-cli -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/verb-cli/tests/test_verbs.py
+.........                                                                [100%]
+9 passed in 0.27s
+exit=0 wall=2s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     1 error in 0.40s (collection: ImportError)
+solution: 9 passed in 0.22s

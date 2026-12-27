@@ -1,0 +1,40 @@
+{
+  "slug": "llm-wobble-optional-tolerance",
+  "repo": "yoselabs/shelf",
+  "package": "llm-wobble",
+  "base": "617c2365566fe22ea29a16473c602a508586e565",
+  "solution": "735d03be89b6a82a0960e4dd572c9299d8e1c000",
+  "solution_subject": "feat(llm-wobble): OPTIONAL tolerance — an absent optional field is not a wobble",
+  "solution_date": "2026-07-27",
+  "task": "Callers of `llm_wobble.parse_with_policy` cannot say that a field is genuinely optional. Declaring it with the DEFAULT tolerance substitutes the default, but logs an `llm_wobble` warning and lists the field in `recovered_fields` on every healthy call, so the log key fires all the time and detects nothing. Add a tolerance for 'absent is normal': an absent (or null) field gets `policy.default` like DEFAULT does, but no wobble event is logged and the field is not reported as recovered; a value that is present is never overwritten. The existing tolerances keep their exact behaviour.",
+  "interface": "New enum member `WobbleTolerance.OPTIONAL`, used as `WobblePolicy(WobbleTolerance.OPTIONAL, default=...)`.",
+  "kind": "feature",
+  "difficulty_guess": "easy",
+  "size": {
+    "files": 8,
+    "lines_added": 48,
+    "lines_removed": 11,
+    "class": "small",
+    "source_only": {
+      "files": 1,
+      "lines_added": 21,
+      "lines_removed": 3
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 44,
+      "lines_removed": 0
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/llm-wobble/tests/test_llm_wobble.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/llm-wobble/src python -m pytest -c /dev/null --rootdir packages/llm-wobble --confcutdir packages/llm-wobble -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/llm-wobble/tests/test_llm_wobble.py",
+  "expected": {
+    "base": "4 failed, 26 passed in 0.10s | exit=1 wall=1s",
+    "solution": "30 passed in 0.05s | exit=0 wall=2s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins (tools.blueprint_fitness, test budget, filterwarnings=error) that need the full `uv sync` toolchain and differ across history. Validated with pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0 on Linux x86_64. Install: `uv pip install pytest pytest-asyncio`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}
