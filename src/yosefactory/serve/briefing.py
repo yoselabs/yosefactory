@@ -1,4 +1,4 @@
-"""The briefing: one ``RunLine`` per run (``ui/packages/contract/src/briefing.ts``), and the owner's word on warnings.
+"""The briefing: one ``RunLine`` per run (``ui/src/packages/contract/src/briefing.ts``), and the owner's word on warnings.
 
 Everything in a run line is folded from the run's own files. The baseline is what finished runs of the same workflow name and
 version used; with fewer than :data:`MIN_HISTORY` of them there is none, and none is sent: a usual is never invented.

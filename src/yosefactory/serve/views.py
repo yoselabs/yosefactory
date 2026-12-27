@@ -1,6 +1,6 @@
 """Views folded from runs for the UI's newer cubes: the stage stepper, quota waits and the comparison of a case's trials.
 
-Shapes are the UI's own (``ui/packages/stages``, ``contract/waiting.ts``, ``ui/packages/compare``); every value is derived from a
+Shapes are the UI's own (``ui/src/packages/stages``, ``contract/waiting.ts``, ``ui/src/packages/compare``); every value is derived from a
 :class:`RunFold` or from the files the case commands write under ``.yose/cases``.
 """
 

@@ -2,9 +2,10 @@
 # source <run> <the owner's message>: store the message byte for byte as docs/intake/<run>/source.txt before any agent runs,
 # keep a copy with the receipts so a later edit shows, and put the shaping skill where the agent can read it.
 set -euo pipefail
-NODE=source
+export NODE=source
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
-run="$1" kept="docs/intake/$1" skill="$(dirname "$0")/../../skills/yose-shape"
+kept="docs/intake/$1" skill="$(dirname "$0")/../../skills/yose-shape"
 [ -n "$2" ] || die "the message is empty: there is nothing to shape"
 mkdir -p "$kept" .yose
 printf '%s' "$2" >"$kept/source.txt"

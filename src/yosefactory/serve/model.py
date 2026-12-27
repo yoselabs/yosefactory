@@ -1,7 +1,7 @@
 """The read model: every file the runner writes, folded into the one snapshot the UI draws.
 
 ``refresh`` reads forward in the journal, the event files, the usage ledger and the intent log, and asks the slot pool what is
-leased now. ``snapshot`` is a pure function of that state and the clock. The shapes are the UI contract's (``ui/packages/contract``):
+leased now. ``snapshot`` is a pure function of that state and the clock. The shapes are the UI contract's (``ui/src/packages/contract``):
 ``RunCard``, ``FloorSlot``, ``CapacityLane``, ``HoldQuestion``, ``RunNeed``, ``CostRow``, ``Ticket``, ``RunStatus``.
 """
 

@@ -1,4 +1,4 @@
-# rendered by `blueprint gate render` sha256=10adfc2e94259540: never edit
+# rendered by `blueprint gate render` sha256=61fbcb07f64f0033: never edit
 # Rendered by `blueprint gate render` -- never edit. The body of the `ui` module: `ui/mod.just` imports it and holds the
 # repo's own recipes for the folder (a recipe of the same name there replaces one here only through a declared override).
 # The node stack: each step runs the tool whose config the folder commits (Biome, tsc, knip, dependency-cruiser,
@@ -40,7 +40,46 @@ install:
     echo "$$" > "$lock/pid"
     [ -d "$root/node_modules" ] || pnpm install --frozen-lockfile
 
+# Biome over the folder (format and lint), warnings failing too.
+[group('gate')]
+lint: install
+    pnpm exec biome ci --error-on-warnings .
+
+# tsc over the folder, nothing emitted.
+[group('gate')]
+types: install
+    pnpm exec tsc --noEmit
+
+# knip: no unused or unlisted dependency, no unused export.
+[group('gate')]
+deps: install
+    pnpm exec knip
+
+# dependency-cruiser: the layering rules of the folder's config.
+[group('gate')]
+arch: install
+    pnpm exec depcruise src --config .dependency-cruiser.cjs
+
+# vitest, headless, run once: the test files the change reaches (`vitest related`, no coverage), every one when it cannot tell.
+[group('gate')]
+test: install
+    uv run python -I -m blueprint.node_test --coverage
+
 # No locked dependency has a known vulnerability at or above the floor, except those .config/dep-audit/node.toml allows.
 [group('gate')]
 dep-audit:
     uv run python -I -m blueprint.node_audit --repo ..
+
+# vite build: the app, into the folder the Vite config names (the developer's recipe when the build is committed).
+[group('gate')]
+build: install
+    pnpm exec vite build
+
+# Rebuild into a temp folder and diff it against the committed build folder: a stale build fails the gate, not a deploy.
+[group('gate')]
+[script]
+build-check: install
+    built="$(mktemp -d)"
+    trap 'rm -rf "$built"' EXIT
+    pnpm exec vite build --outDir "$built" --emptyOutDir --logLevel error
+    diff -r "$built" 'built' >/dev/null || { echo "build-check: stale build -- run just ui::build" >&2; exit 1; }

@@ -1,6 +1,6 @@
 # serve: the local server behind the factory UI
 
-    python -m yosefactory.serve <repo> [--port 8765] [--ui ui/apps/shell/dist] [--allow-launch]
+    python -m yosefactory.serve <repo> [--port 8765] [--ui ui/src/apps/shell/dist] [--allow-launch]
     python -m yosefactory.serve.fake /tmp/demo        # three fake runs at once, served, no model and no cost
 
 One process on the loopback address. It reads the files the runner writes and serves one read model; it writes one file, the
@@ -74,7 +74,7 @@ minute per held pull request.
     GET /events                     the newest run's events (or ?run=): the follow page of PR 41 works against it unchanged
     GET /api/session                {token} for the write
 
-The snapshot's keys are the contract's shapes (`ui/packages/contract`), named as the shell's sample data names them: `cards`
+The snapshot's keys are the contract's shapes (`ui/src/packages/contract`), named as the shell's sample data names them: `cards`
 (`RunCard`), `slots` (`FloorSlot`), `queue`, `lanes` (`CapacityLane`), `questions` (`HoldQuestion`), `needRuns` (`RunNeed`),
 `costs` (`CostRow`), `tickets` and `statuses` by run id (`Ticket`, `RunStatus`), `stages` by run id (`Stage[]` of the stepper),
 `waitingRuns` (`QuotaWait` plus `run`), `landing` (`LandingState`; items carry `url` when GitHub was asked) and `cases`

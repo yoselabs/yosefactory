@@ -1,0 +1,36 @@
+{
+  "name": "@yose/shell",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config ../../../vite.config.ts",
+    "build": "vite build --config ../../../vite.config.ts",
+    "typecheck": "tsc -p .",
+    "test": "echo no shell tests yet"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@yose/board": "workspace:*",
+    "@yose/briefing": "workspace:*",
+    "@yose/capacity": "workspace:*",
+    "@yose/compare": "workspace:*",
+    "@yose/contract": "workspace:*",
+    "@yose/cost": "workspace:*",
+    "@yose/floor": "workspace:*",
+    "@yose/hold": "workspace:*",
+    "@yose/landing": "workspace:*",
+    "@yose/stages": "workspace:*",
+    "@yose/status": "workspace:*",
+    "@yose/ticket": "workspace:*",
+    "@yose/timeline": "workspace:*",
+    "@yose/transcript": "workspace:*",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  }
+}

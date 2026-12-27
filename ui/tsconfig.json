@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true, "noEmit": true },
+  "include": ["src/packages/*/src", "src/apps/*/src"]
+}

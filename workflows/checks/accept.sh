@@ -2,7 +2,8 @@
 # accept <max changed lines> <frozen path>...: every acceptance criterion names a test that exists, the change has code and tests,
 # and it is small, reported and leaves what judges it alone. Then it is committed. Whether the tests pass is the gate's job, next.
 set -euo pipefail
-NODE=accept
+export NODE=accept
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"
 rm -f .yose/review.json .yose/diff.patch # a review of an earlier commit says nothing about this one
@@ -40,7 +41,7 @@ out="$(printf '%s\n' "$out" | sed -E 's/ in [0-9.]+s( \([0-9:]+\))?//')"
 [ "$code" -eq 0 ] || die "a test named in .yose/accept.json does not exist (pytest --collect-only exit $code); name tests that are there" "$out"
 touched="$(changed "$base")"
 [ -n "$(printf '%s\n' "$touched" | under tests)" ] || die "no file under tests/ was changed: a feature comes with its tests"
-[ -n "$(printf '%s\n' "$touched" | grep -v '^tests/')" ] || die "only tests/ was changed: the behaviour itself is missing"
+{ [ -n "$touched" ] && grep -qv '^tests/' <<<"$touched"; } || die "only tests/ was changed: the behaviour itself is missing"
 scope "$base" "$@"
 git diff --cached --quiet HEAD || git commit -q -m "$(title)" -m "Made by yose run."
 give verified "$(git rev-parse HEAD)"

@@ -85,3 +85,22 @@ repos:
     pass_filenames: false
     # The whole gate before code leaves the machine; per-commit hooks stay fast (format, lint).
     stages: [pre-push]
+- repo: https://github.com/koalaman/shellcheck-precommit
+  rev: v0.11.0
+  hooks:
+  - id: shellcheck
+- repo: local
+  hooks:
+  - id: shfmt
+    name: shfmt
+    entry: shfmt -d
+    language: system
+    files: \.sh$
+  - id: biome
+    name: biome (ui)
+    # Format and lint over the staged UI files, the same Biome the gate runs (`biome ci`).
+    entry: pnpm --dir ui exec biome check --staged --no-errors-on-unmatched
+    language: system
+    files: ^ui/
+    pass_filenames: false
+    stages: [pre-commit]

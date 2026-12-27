@@ -19,3 +19,7 @@ dist/
 .beads.gate.lock*
 .claude/worktrees/
 .worktrees/
+
+# UI tooling output
+ui/coverage/
+ui/.node-install.lock/

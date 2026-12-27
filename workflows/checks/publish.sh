@@ -2,7 +2,8 @@
 # publish <run> <workflow> <base branch> [no-gate]: push the verified commit and open one draft pull request; run again, it finds the same one.
 # The worker never pushes: only this step does, and only the commit the checks passed on.
 set -euo pipefail
-NODE=publish
+export NODE=publish
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 run="$1" workflow="$2" into="$3"
 [ -z "$(git status --porcelain)" ] || die "the tree changed after it was verified" "$(git status --porcelain)"
@@ -20,6 +21,7 @@ if url="$(gh pr view "yose/$run" --json url --jq .url 2>/dev/null)" && [ -n "$ur
     note pass "$url"
     finish "$url"
 fi
+# shellcheck disable=SC2016 # the backticks are literal Markdown in the pull request body
 {
     tail -n +2 .yose/pr.md
     printf '\n## Receipts\n\n| what | commit |\n|---|---|\n| base | %s |\n' "$base"

@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "root": ".." },
+  // ui/built is the generated single-file build the server ships: not source.
+  "files": { "includes": ["**", "!built", "!**/dist", "!**/node_modules", "!pnpm-lock.yaml"] },
+  "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 160 },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      // The recommended rules stay on. These four are tuned for this code base, each for one reason:
+      "style": {
+        // The cubes are DOM code over a root they just built: `querySelector(".x")!` after the template is the idiom, mostly in tests.
+        "noNonNullAssertion": "off"
+      },
+      "complexity": {
+        // `!important` appears only where a state attribute must beat a component's own display rule (`[hidden]`, the drawer's lean mode).
+        "noImportantStyles": "off"
+      },
+      "correctness": {
+        // The cubes are created once per mount and fed through `update`; their effects deliberately list no props (callbacks go through refs).
+        "useExhaustiveDependencies": "off"
+      }
+    }
+  },
+  "overrides": [
+    // Cascade order in the stylesheets is chosen by hand (state rules after their component), not by specificity.
+    { "includes": ["**/*.css"], "linter": { "rules": { "style": { "noDescendingSpecificity": "off" } } } }
+  ],
+  "assist": { "actions": { "source": { "organizeImports": "on" } } }
+}

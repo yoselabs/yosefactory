@@ -1,6 +1,6 @@
 """``python -m yosefactory.serve <repo>``: the local server behind the factory UI.
 
-    python -m yosefactory.serve . [--port 8765] [--ui ui/apps/shell/dist] [--quiet 60] [--stuck 180] [--allow-launch]
+    python -m yosefactory.serve . [--port 8765] [--ui ui/built] [--quiet 60] [--stuck 180] [--allow-launch]
 
 ``--allow-launch`` lets a retry from the UI start ``yose run`` again; without it a retry stays pending until the run is started
 by hand. Stop the server with Ctrl-C.
@@ -22,7 +22,7 @@ from yosefactory.serve.web import Config, serve
 
 
 def _built_ui() -> Path | None:
-    """The UI build that ships in this repo (ui/built, made by ``ui/tools/build_single.py``), when running from a checkout."""
+    """The UI build that ships in this repo (ui/built, from ``pnpm --dir ui build``), when running from a checkout."""
     built = Path(__file__).resolve().parents[3] / "ui" / "built"
     return built if (built / "index.html").exists() else None
 

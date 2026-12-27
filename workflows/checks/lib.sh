@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by the check scripts; sourced, never run. A script sets NODE first.
 # Receipts (what was proven, on which commit) are kept by the runner, not in a file: a check prints them (`give`, `finish`), the runner
 # journals them outside the slot and hands them to every later check in YOSE_RECEIPTS (`receipt`). The worker is never told and has
@@ -70,7 +71,10 @@ die() {
 }
 
 # changed <commit>: every path that differs from the commit, untracked files included.
-changed() { { git diff --name-only "$1"; git ls-files --others --exclude-standard; } | sort -u; }
+changed() { {
+    git diff --name-only "$1"
+    git ls-files --others --exclude-standard
+} | sort -u; }
 
 # under <path>...: keep the lines of stdin that are one of the paths or inside one.
 under() {
@@ -81,10 +85,11 @@ under() {
 
 # run_tests <file of pytest ids>: sets $out (timings removed, so the same failure reads the same twice) and $code.
 run_tests() {
-    local ids
-    mapfile -t ids < <(grep -v '^[[:space:]]*$' "$1")
+    local wanted
+    mapfile -t wanted < <(grep -v '^[[:space:]]*$' "$1")
     set +e
-    out="$(uv run pytest -q -p no:cacheprovider -- "${ids[@]}" 2>&1)"
+    out="$(uv run pytest -q -p no:cacheprovider -- "${wanted[@]}" 2>&1)"
+    # shellcheck disable=SC2034 # read by the script that sourced this file
     code=$?
     set -e
     out="$(printf '%s\n' "$out" | sed -E 's/ in [0-9.]+s( \([0-9:]+\))?//')"

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # report <run> <max words>: nothing in the tree changed and the report's citations hold at the base commit. Then the report alone is committed.
 set -euo pipefail
-NODE=report_check
+export NODE=report_check
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
-run="$1" max="$2" base="$(receipt base)" kept="docs/investigations/$1.md"
+max="$2" base="$(receipt base)" kept="docs/investigations/$1.md"
 # Back to the base whatever was committed since (by the worker, or by this script on an earlier visit), so everything shows as a change.
 git cat-file -e "$base^{commit}" 2>/dev/null || die "the recorded base commit $base is not in this repository"
 git reset -q "$base"
