@@ -223,12 +223,18 @@ def test_codex_direct_means_no_sandbox_and_no_approval_prompts(play: Run, kind: 
     assert 'approval_policy="never"' in seen.argv
 
 
+# macOS itself adds this one to every process it starts (the text encoding CoreFoundation should assume); it is not passed
+# on by the factory and holds no secret. Named exactly, on macOS only: nothing wider is let through.
+_SYSTEM = ("__CF_USER_TEXT_ENCODING",) if sys.platform == "darwin" else ()
+
+
 def test_the_worker_gets_no_secret_beyond_the_allow_list(play: Run, kind: str) -> None:
     _, seen = play("answer")
     env = seen.call["env"]
     assert isinstance(env, dict)
     assert not [name for name in SECRETS if name in env]
-    extra = sorted(name for name in env if name not in ALLOWED and name not in adapter(kind).keep and not name.startswith(OWN[kind]))
+    known = {*ALLOWED, *adapter(kind).keep, *_SYSTEM}
+    extra = sorted(name for name in env if name not in known and not name.startswith(OWN[kind]))
     assert not extra, extra  # beyond the allow-list only what the CLI's own launch sets for itself
 
 

@@ -7,12 +7,14 @@ starts and forgotten when it ends; a group that is still there marks the slot as
 
 from __future__ import annotations
 
+import calendar
 import contextlib
 import functools
 import os
 import re
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 __all__ = ["alive", "forget", "note", "stop", "stop_mine"]
@@ -24,13 +26,32 @@ def _file(slot: Path) -> Path:
     return slot.parent / f"{slot.name}.writers"
 
 
-def _born(pid: int) -> str:
-    """When ``pid`` started, as ps prints it; empty when there is no such process, or no ps. Tells a group from a later reuse of its id."""
+# ps prints a start time in the caller's time zone, and on macOS in the caller's language too. A row is noted by one process
+# and read by another (the runner, then the loop or a later run), whose environments differ: both ask in the same fixed terms.
+_FIXED = {"LC_ALL": "C", "LANG": "C", "TZ": "UTC"}
+_LSTART = "%a %b %d %H:%M:%S %Y"
+
+
+def _ask(*argv: str) -> str:
+    """What ``argv`` prints, asked in fixed terms; empty when it cannot be run."""
     try:
-        done = subprocess.run(("ps", "-o", "lstart=", "-p", str(pid)), check=False, capture_output=True, text=True)
+        return subprocess.run(argv, check=False, capture_output=True, text=True, env={**os.environ, **_FIXED}).stdout
     except OSError:
         return ""
-    return done.stdout.strip()
+
+
+def _born(pid: int) -> str:
+    """When ``pid`` started, in seconds since 1970 as ps reports it; empty when there is no such process, or no ps.
+
+    Tells a group from a later reuse of its id. Text ps prints in a form this cannot read is kept as it is, without spaces.
+    """
+    text = " ".join(_ask("ps", "-o", "lstart=", "-p", str(pid)).split())
+    if not text:
+        return ""
+    try:
+        return str(calendar.timegm(time.strptime(text, _LSTART)))
+    except ValueError:
+        return text.replace(" ", "_")
 
 
 @functools.cache
@@ -43,11 +64,7 @@ def _boot() -> str:
         return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip() or "-"
     except OSError:
         pass
-    try:
-        done = subprocess.run(("sysctl", "-n", "kern.boottime"), check=False, capture_output=True, text=True)
-    except OSError:
-        return "-"
-    found = re.search(r"sec = (\d+)", done.stdout)
+    found = re.search(r"sec = (\d+)", _ask("sysctl", "-n", "kern.boottime"))
     return found.group(1) if found else "-"
 
 
@@ -88,7 +105,9 @@ def alive(slot: Path) -> tuple[int, ...]:
         except PermissionError:
             continue  # another user's group took the id
         now = _born(pgid)
-        if not now or now == born:  # the leader is gone but members remain, or it is the same leader
+        # The leader is gone but members remain, or it is the same leader. A row from before start times were noted in
+        # fixed terms cannot be compared: the group counts as alive until its id is gone, the side that keeps the slot safe.
+        if not now or now == born or not born.isdigit():
             out.append(pgid)
     return tuple(out)
 
