@@ -59,11 +59,24 @@ class Verbs:
         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
-    async def run(self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main") -> Plain:
-        """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died."""
+    async def run(
+        self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main", *, budget_usd: float | None = None
+    ) -> Plain:
+        """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
+
+        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
+        """
         plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
         result = await run_plan(
-            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell, "prompt": agent}
+            plan,
+            task=task,
+            run_id=run_id,
+            pool=pool,
+            base=base,
+            journal=journal,
+            guard=guard,
+            executors={"shell": shell, "prompt": agent},
+            budget_usd=budget_usd,
         )
         return {
             "state": result.state,

@@ -47,6 +47,7 @@ class Context:
     feedback: str
     attempt: int
     run: str
+    budget_usd: float | None = None
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -54,7 +55,8 @@ type Executor = Callable[[Node, Context], Outcome]
 
 @dataclass(frozen=True, slots=True)
 class RunResult:
-    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row)."""
+    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row).
+    ``failed_node`` is the node that stopped the run; it is empty when every failure was retried away."""
 
     state: str
     ran: tuple[tuple[str, int, bool], ...]  # (node id, attempt, ok), in order, journal hits excluded
@@ -72,8 +74,12 @@ async def run_plan(
     journal: Journal,
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
+    budget_usd: float | None = None,
 ) -> RunResult:
-    """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends."""
+    """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends.
+
+    ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap.
+    """
     for step in plan.steps:
         if step.node.when or step.node.foreach:
             message = f"node {step.node.id}: when/foreach are not run yet"
@@ -82,7 +88,9 @@ async def run_plan(
             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
             raise UnsupportedError(message)
     with await _lease(pool, base, run_id, journal, guard) as lease:
-        return await _loop(plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors)
+        return await _loop(
+            plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd
+        )
 
 
 async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
@@ -109,6 +117,7 @@ async def _loop(
     journal: Journal,
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
+    budget_usd: float | None,
 ) -> RunResult:
     kept = {e.fingerprint: e for e in await journal.read(run_id)}
     steps = plan.steps
@@ -127,12 +136,12 @@ async def _loop(
             continue
         attempt = attempts.get(node.id, 0) + 1
         attempts[node.id] = attempt
-        fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt_input": attempt > 1})
+        fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
         entry = kept.get(fp)
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id))
+            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd))
             await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
@@ -140,17 +149,17 @@ async def _loop(
             feedback = ""
             i += 1
             continue
-        failed_node = failed_node or node.id
         if step.back_to and attempt < step.max_tries:
             if last_failure.get(node.id) == outcome.output and node.retry and node.retry.stop_if_same:
-                failure_state = "stuck"
+                failure_state, failed_node = failure_state or "stuck", failed_node or node.id
             else:
                 last_failure[node.id] = outcome.output
                 feedback = _feedback(node, outcome.output)
                 i = index_of[step.back_to]
+                outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
                 continue
         else:
-            failure_state = failure_state or "failed"
+            failure_state, failed_node = failure_state or "failed", failed_node or node.id
         i += 1
     return RunResult(failure_state or "done", tuple(ran), outputs, failed_node)
 
