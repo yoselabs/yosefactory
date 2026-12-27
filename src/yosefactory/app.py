@@ -166,9 +166,9 @@ class Verbs:
                 message = f"base {base!r} is not a git revision"
                 raise ValueError(message)
             # The run's own lock before git is touched: of two starts of one run id, one goes on and the other is told so.
-            mine, journal = await asyncio.to_thread(_claim, repo, run_id)
+            mine, where = await asyncio.to_thread(_claim, repo, run_id)
             if mine is None:
-                raise RunLiveError(run_id, await recorded_slot(journal, run_id) or "")
+                raise RunLiveError(run_id, where)
             setup = await asyncio.to_thread(_setup, workflow, repo, base)
             slot = await recorded_slot(setup.journal, run_id)
             if slot is not None and setup.pool.held(slot):
@@ -372,10 +372,15 @@ class _Setup:
     workflow: str = ""
 
 
-def _claim(repo: str, run_id: str) -> tuple[Held | None, SqliteJournal]:
-    """The run's lock (``None``: another process runs it) and the journal that says where it runs."""
-    root = Path(repo).resolve()
-    return Pool(root, dict(os.environ)).claim_run(run_id), SqliteJournal(root / ".yose" / "journal.sqlite")
+def _claim(repo: str, run_id: str) -> tuple[Held | None, str]:
+    """The run's lock, or ``None`` and the slot it runs in when another process holds it.
+
+    Only the lock and the slots' own notes are read: the journal is the going run's, and a second opener at the moment it is
+    made can break the first.
+    """
+    pool = Pool(Path(repo).resolve(), dict(os.environ))
+    mine = pool.claim_run(run_id)
+    return mine, "" if mine is not None else pool.slot_of(run_id)
 
 
 def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:

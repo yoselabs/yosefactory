@@ -155,6 +155,11 @@ class Pool:
         # Not ``run/<id>``: that key is the loop's, held by the process that starts this one.
         return self._leases.try_claim(f"runner/{run_id}", label=str(os.getpid()))
 
+    def slot_of(self, run_id: str) -> str:
+        """The slot a living runner holds for ``run_id``, by the slots' own notes; "" when none says so (it has not leased yet)."""
+        names = sorted(p.name for p in self._root.glob("slot-*") if p.is_dir())
+        return next((name for name in names if self._last(name) == run_id and self.held(name)), "")
+
     def _forget(self, path: Path) -> None:
         """Drop git's record of the slot at ``path`` when its folder is gone. Only this one path: a missing checkout that is
         not the factory's slot is somebody else's to clear, and a locked one stays (git refuses, and so does the add)."""
