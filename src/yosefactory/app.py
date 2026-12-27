@@ -31,7 +31,7 @@ from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes
-from yosefactory.runner import recorded_slot, run_plan
+from yosefactory.runner import check_run_id, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StoppedError, asking, stoppable
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import VerifyError, failure_report, verify
@@ -100,6 +100,10 @@ class Verbs:
         ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
+        check_run_id(run_id)  # before anything is named after it: the fence, the journal, the event file
+        if not base or base.startswith("-"):
+            message = f"base {base!r} is not a git revision"
+            raise ValueError(message)
         setup = await asyncio.to_thread(_setup, workflow, repo, base)
         slot = await recorded_slot(setup.journal, run_id)
         if slot is not None and setup.pool.held(slot):
@@ -251,16 +255,21 @@ async def _run(setup: _Setup, pool: Slots, *, task: str, run_id: str, base: str,
             home=setup.home,
         )
     except StoppedError as stopped:
-        return {"state": "stopped", "ran": [], "failed_node": str(stopped), "wake_at": None, "outputs": {}}
+        return {"state": "stopped", "ran": [], "failed_node": str(stopped), "wake_at": None, "parked": "", "outputs": {}}
     except Exception:
         await asyncio.to_thread(record.end, "failed")  # no verdict from the plan: say so, so no view shows it as running
         raise
     await asyncio.to_thread(record.end, result.state, result.failed_node)
+    waiting_on = None
+    if result.state == "waiting":  # for whoever starts runs: an owner wait ends with an answer, a quota wait at wake_at
+        asked = await asyncio.to_thread(record.asked, result.failed_node)
+        waiting_on = "owner" if any(answer is None for _, answer in asked.values()) else "quota"
     return {
         "state": result.state,
         "ran": [list(r) for r in result.ran],
         "failed_node": result.failed_node,
         "wake_at": result.wake_at,
+        "waiting_on": waiting_on,
         "parked": result.parked,
         "outputs": dict(result.outputs),
     }

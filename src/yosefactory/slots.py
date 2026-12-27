@@ -85,12 +85,15 @@ class Lease:
 
 
 class Pool:
-    """The slots of one repository. ``ambient`` is the environment git starts from, read once by the caller."""
+    """The slots of one repository. ``ambient`` is the environment git starts from, read once by the caller.
+
+    Git runs hardened (no hook, no fsmonitor): an agent in a slot can write the config and hooks the slots share.
+    """
 
     def __init__(self, repo: Path, ambient: Mapping[str, str], *, root: Path | None = None) -> None:
         self._repo_path = repo
-        self._ambient = ambient
-        self._repo = git_porcelain.RealRepo(repo, ambient=ambient)
+        self._ambient = {**ambient, **git_porcelain.hardened_env(ambient)}
+        self._repo = git_porcelain.RealRepo(repo, ambient=self._ambient)
         self._root = root if root is not None else repo / SLOTS
         self._leases = Leases(repo / _LEASES)
 

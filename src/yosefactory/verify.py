@@ -10,6 +10,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import git_porcelain
+
 from yosefactory import proc
 from yosefactory.place import env_for
 
@@ -107,7 +109,9 @@ def failure_report(result: GateResult, *, lines: int = _TAIL, chars: int = _STEP
     parts = [head]
     for step in result.failed:
         tail = ""
-        if step.log:
+        if step.log and Path(step.log).is_symlink():
+            tail = "(log is a link, not read)"
+        elif step.log:
             try:
                 text = Path(step.log).read_text(encoding="utf-8", errors="replace")
                 tail = "\n".join(text.splitlines()[-lines:])[-chars:]
@@ -119,13 +123,23 @@ def failure_report(result: GateResult, *, lines: int = _TAIL, chars: int = _STEP
     return "\n\n".join(parts)
 
 
+def _git(repo: Path, *args: str, check: bool = False) -> bytes:
+    """git as the factory runs it in a checkout an agent wrote in: no hook and no fsmonitor from that checkout's config."""
+    env = {**os.environ, **git_porcelain.hardened_env(os.environ)}
+    return subprocess.run(("git", *args), cwd=repo, env=env, check=check, capture_output=True).stdout
+
+
 def _gate_dir(repo: Path) -> Path:
-    out = subprocess.run(("git", "rev-parse", "--absolute-git-dir"), cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
-    return Path(out) / "gate-logs"
+    return Path(_git(repo, "rev-parse", "--absolute-git-dir", check=True).decode().strip()) / "gate-logs"
 
 
-def _git(repo: Path, *args: str) -> bytes:
-    return subprocess.run(("git", *args), cwd=repo, check=False, capture_output=True).stdout
+def _confined(step: StepResult, folder: Path) -> StepResult:
+    """The step with its log kept only when it is a regular file, not a link, inside ``folder``: the gate's own code names the log,
+    and what is read from it goes into prompts and reports."""
+    path = Path(step.log)
+    if not step.log or (not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(folder.resolve())):
+        return step
+    return replace(step, log="", why=f"{step.why} (log outside the gate folder, not read)".strip())
 
 
 def _snapshot(repo: Path) -> dict[str, str]:
@@ -150,7 +164,8 @@ def verify(repo: Path, *, spawn: Spawn | None = None, timeout: float | None = No
     moved is a :class:`VerifyError` naming the cause. ``spawn`` replaces the real gate command in tests;
     ``slot`` notes the gate as a writer of that slot while it runs.
 
-    The gate gets the ``check`` environment (no credentials, no ssh agent), not the caller's.
+    A step's log is kept only when it is a regular file inside the gate's own folder. The gate gets the ``check``
+    environment (no credentials, no ssh agent), not the caller's.
     """
     gate_dir = _gate_dir(repo)
     summary = gate_dir / "summary.json"
@@ -173,4 +188,4 @@ def verify(repo: Path, *, spawn: Spawn | None = None, timeout: float | None = No
         raise VerifyError(message, output)
     result = read_summary(summary.read_text(encoding="utf-8"))
     steps = tuple(replace(step, log=str(repo / step.log)) if step.log else step for step in result.steps)  # absolute paths stay as they are
-    return replace(result, steps=steps, exit_code=code, output=output)
+    return replace(result, steps=tuple(_confined(step, gate_dir) for step in steps), exit_code=code, output=output)
