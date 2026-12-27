@@ -1219,6 +1219,14 @@ wheels = [
 ]
 
 [[package]]
+name = "launchd-agent"
+version = "0.3.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Flaunchd-agent&tag=any-workflow-v0.1.0#759ff76b98dc4d10479eee6c5920fda5df71623b" }
+dependencies = [
+    { name = "child-env" },
+]
+
+[[package]]
 name = "license-expression"
 version = "30.4.4"
 source = { registry = "https://pypi.org/simple" }
@@ -2564,7 +2572,9 @@ dependencies = [
     { name = "any-workflow" },
     { name = "child-env" },
     { name = "git-porcelain" },
+    { name = "launchd-agent" },
     { name = "sqlite-journal" },
+    { name = "stream-proc" },
     { name = "verbs" },
 ]
 
@@ -2596,7 +2606,9 @@ requires-dist = [
     { name = "any-workflow", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fany-workflow&tag=any-workflow-v0.1.0" },
     { name = "child-env", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fchild-env&tag=any-workflow-v0.1.0" },
     { name = "git-porcelain", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fgit-porcelain&tag=any-workflow-v0.1.0" },
+    { name = "launchd-agent", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Flaunchd-agent&tag=any-workflow-v0.1.0" },
     { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fsqlite-journal&tag=any-workflow-v0.1.0" },
+    { name = "stream-proc", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fstream-proc&tag=any-workflow-v0.1.0" },
     { name = "verbs", git = "https://github.com/yoselabs/shelf?subdirectory=packages%2Fverbs&tag=any-workflow-v0.1.0" },
 ]
 

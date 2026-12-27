@@ -1,0 +1,40 @@
+# A question, not a change: one agent session answers the task from the repository, then a script checks the report it cannot argue with:
+# no file changed, the fixed headings, and every `path:line` it cites exists at the base commit with the quoted text there.
+# No `just check` gate (no code changed) and no model judge: whether the answer is right is for the person who reads the draft PR.
+schema: factory.workflow/2
+name: investigation
+version: 1
+defaults:
+  model: sonnet
+  timeout_s: 1800
+nodes:
+  - id: install
+    kind: tool
+    exec: shell
+    argv: [just, install]
+    timeout_s: 1200
+  - id: seal
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, "{home}/checks/seal.sh", "{run}"]
+  - id: investigate
+    kind: agent
+    prompt: prompts/investigate.md
+    depends_on: [seal]
+  - id: report_check
+    kind: gate
+    exec: shell
+    depends_on: [investigate]
+    argv: [bash, "{home}/checks/report.sh", "{run}", "800"]
+    retry: {max: 2, goto: investigate}
+  - id: publish
+    kind: tool
+    exec: shell
+    depends_on: [report_check]
+    argv: [bash, "{home}/checks/publish.sh", "{run}", investigation, main]
+  - id: findings
+    kind: tool
+    exec: shell
+    argv: [bash, "{home}/checks/findings.sh"]
+    final: true

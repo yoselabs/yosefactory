@@ -374,3 +374,19 @@ def test_the_trials_of_a_case_are_listed_for_comparison(tmp_path: Path) -> None:
         1000.0,
     )
     assert (b["outcome"], b["failedAt"], [s["state"] for s in b["stages"]]) == ("failed", "Verify", ["ok", "failed"])
+
+
+def test_the_loops_status_file_is_passed_through_and_only_launch_rows_make_capacity_lanes(tmp_path: Path) -> None:
+    run = FakeRun(tmp_path, "r")
+    run.start("t", "slot-1")
+    run.usage("claude", "sonnet")
+    run.usage("", "", kind="run", state="done")
+    status = tmp_path / ".yose" / "loop" / "status.json"
+    status.parent.mkdir()
+    status.write_text(json.dumps({"tripped": "", "tickets": [{"ticket": "yef.1", "state": "running", "run_id": "r"}]}), encoding="utf-8")
+    model = ReadModel(tmp_path, ledger=tmp_path / ".yose" / "usage.jsonl")
+    model.refresh()
+    snap = model.snapshot()
+    assert snap["loop"]["tickets"][0]["ticket"] == "yef.1"  # type: ignore[index]
+    assert [lane["id"] for lane in snap["lanes"]] == ["claude"]  # type: ignore[union-attr]
+    assert ReadModel(tmp_path / "empty").snapshot()["loop"] is None

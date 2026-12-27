@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import TYPE_CHECKING
 
 from any_workflow import compile_plan, load
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     import pytest
     from any_workflow import Node
 
+SOON = int(time.time()) + 3600  # a reset the ledger believes: within a plan window from now
 WORKFLOW = """\
 schema: factory.workflow/2
 name: w
@@ -131,9 +133,7 @@ def test_a_sandbox_place_reaches_the_cli_as_settings_and_the_agent_gets_no_ssh_a
     assert "ssh=\n" in text
 
 
-LIMIT = json.dumps(
-    {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 4_000_000_000}}
-)
+LIMIT = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": SOON}})
 REFUSED = json.dumps({"type": "result", "result": "session limit reached", "session_id": "s1", "is_error": True, "num_turns": 0})
 USED = json.dumps(
     {
@@ -148,8 +148,8 @@ USED = json.dumps(
 )
 TWO = Routes(
     licenses=(
-        License("first", "claude", {"mid": Choice("sonnet", "medium")}),
-        License("second", "claude", {"mid": Choice("other")}, exe="claude2"),
+        License("first", "claude", {"mid": (Choice("sonnet", "medium"),)}),
+        License("second", "claude", {"mid": (Choice("other"),)}, exe="claude2"),
     )
 )
 
@@ -178,7 +178,7 @@ def test_an_exhausted_license_hands_the_node_to_the_next_and_stays_closed(tmp_pa
     execute = routed(TWO, ledger)
     assert execute(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
     first, second = usage.read(ledger)
-    assert (first["license"], first["exhaustion"], first["window"], first["resets_at"]) == ("first", "window_exhausted", "five_hour", 4e9)
+    assert (first["license"], first["exhaustion"], first["window"], first["resets_at"]) == ("first", "window_exhausted", "five_hour", SOON)
     assert (second["license"], second["state"]) == ("second", "done")
     assert "first is exhausted" in str(second["why"])
     assert routed(TWO, ledger)(_node(), Context("t", tmp_path / "slot", {}, "", 1, "run-2")).ok  # a new process reads the ledger
@@ -189,7 +189,7 @@ def test_with_no_license_open_the_node_asks_to_wait_until_the_reset(tmp_path: Pa
     _fake_claude(tmp_path, f"echo '{LIMIT}'; echo '{REFUSED}'; exit 1", monkeypatch)
     outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
     assert not outcome.ok
-    assert outcome.wait_until == 4e9
+    assert outcome.wait_until == SOON
     assert "waiting for quota" in outcome.output
 
 
@@ -207,7 +207,7 @@ def test_a_codex_license_runs_codex_exec_with_its_model_effort_and_sandbox(tmp_p
     )
     exe.chmod(0o755)
     monkeypatch.setenv("HOME", str(tmp_path))
-    routes = Routes(licenses=(License("codex", "codex", {"mid": Choice("gpt-mid", "medium")}),))
+    routes = Routes(licenses=(License("codex", "codex", {"mid": (Choice("gpt-mid", "medium"),)}),))
     outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
     assert outcome.ok
     assert "did it" in outcome.output
@@ -223,3 +223,46 @@ def test_a_codex_license_runs_codex_exec_with_its_model_effort_and_sandbox(tmp_p
         20,
         7,
     )
+
+
+CREDITS = json.dumps(
+    {
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "allowed", "rateLimitType": "five_hour", "resetsAt": SOON, "isUsingOverage": True},
+    }
+)
+
+
+def test_a_license_without_credits_is_stopped_when_the_plan_starts_billing_them(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = tmp_path / ".yose" / usage.LEDGER
+    _fake_claude(tmp_path, f"echo '{CREDITS}'; sleep 50; echo '{RESULT}'", monkeypatch)
+    _second_claude(tmp_path, f"echo '{RESULT}'")
+    assert routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
+    first, second = usage.read(ledger)
+    assert (first["license"], first["exhaustion"], first["on_credits"], first["resets_at"]) == ("first", "usage_credits", True, SOON)
+    assert first["state"] != "done"
+    assert float(str(first["seconds"])) < 30  # stopped at the report, not at the end of the turn
+    assert second["license"] == "second"
+    assert usage.blocked(usage.read(ledger), time.time(), 1800) == {"first": SOON}
+
+
+def test_a_license_that_allows_credits_runs_on_and_the_row_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = tmp_path / ".yose" / usage.LEDGER
+    paid = Routes(licenses=(License("first", "claude", {"mid": (Choice("sonnet"),)}, credits=True),))
+    _fake_claude(tmp_path, f"echo '{CREDITS}'; echo '{RESULT}'", monkeypatch)
+    assert routed(paid, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
+    (row,) = usage.read(ledger)
+    assert (row["state"], row["exhaustion"], row["on_credits"]) == ("done", "none", True)
+    assert usage.report([row], 1.0)[0]["on_credits"] == 1
+
+
+def test_a_refusal_whose_reset_is_already_over_is_not_launched_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    count = tmp_path / "count"
+    over = LIMIT.replace(str(SOON), "1")
+    _fake_claude(tmp_path, f"echo x >> {count}; echo '{over}'; echo '{REFUSED}'; exit 1", monkeypatch)
+    one = Routes(licenses=(License("first", "claude", {"mid": (Choice("sonnet"),)}),), retry_unknown_s=600)
+    outcome = routed(one, tmp_path / "state" / usage.LEDGER, clock=lambda: 1000.0)(
+        _node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")
+    )
+    assert outcome.wait_until == 1600.0
+    assert len(count.read_text(encoding="utf-8").splitlines()) == 1

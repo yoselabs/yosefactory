@@ -61,6 +61,7 @@ class ReadModel:
     slots: Slots = no_slots
     tracker: Tracker | None = None
     pulls: landing.Pulls | None = None
+    ledger: Path | None = None  # the usage ledger; the owner keeps it outside the repository (usage.ledger_path)
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)
@@ -83,14 +84,15 @@ class ReadModel:
         with self._lock:
             if self._journal is None:
                 self._journal = JournalTail(self._dir / "journal.sqlite")
-                self._usage_tail = JsonlTail(self._dir / "usage.jsonl")
+                self._usage_tail = JsonlTail(self.ledger or self._dir / "usage.jsonl")
                 self._intent_tail = JsonlTail(self._dir / "intents.jsonl")
                 self._land_tail = JsonlTail(self._dir / "land.jsonl")
             for row in self._journal.poll():
                 self._fold(row.run).journal(row)
             self._events()
             if self._usage_tail is not None:
-                self._usage = _grown(self._usage, self._usage_tail)
+                grown = _grown(self._usage, self._usage_tail)  # gate and run rows are other readers' business
+                self._usage = [row for row in grown if row.get("kind", "launch") == "launch"]
             if self._intent_tail is not None:
                 self._intents = _grown(self._intents, self._intent_tail)
             if self._land_tail is not None:
@@ -264,6 +266,7 @@ class ReadModel:
                 "waitingRuns": waits,
                 "landing": self._landing or {"enabled": False, "target": "main", "items": []},
                 "cases": views.cases(self._dir / "cases", self._runs, states),
+                "loop": views.loop(self._dir / "loop" / "status.json"),
             }
 
     def _card(self, fold: RunFold, state: str, title: str, holders: dict[str, str]) -> Row:

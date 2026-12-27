@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["cases", "stages", "trial", "wait"]
+__all__ = ["cases", "loop", "stages", "trial", "wait"]
 
 
 def _label(node: str) -> str:
@@ -113,6 +113,13 @@ def cases(root: Path, runs: Mapping[str, RunFold], states: Mapping[str, str]) ->
             title = text(frozen, "task").strip().splitlines()[0][:80] if text(frozen, "task").strip() else folder.parent.name
             out.append({"caseId": folder.parent.name, "title": title, "trials": trials})
     return out
+
+
+def loop(path: Path) -> Row | None:
+    """The always-on loop's own status file (``{tripped, tickets: [...]}``, written with an atomic rename), as it is; ``None``
+    when no loop has run here."""
+    found = _json(path)
+    return found if isinstance(found.get("tickets"), list) else None
 
 
 def _json(path: Path) -> Row:
