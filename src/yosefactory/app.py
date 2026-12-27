@@ -56,6 +56,8 @@ ALIASES = {
     "land_undo": ("land", "undo"),
 }
 
+PLACE_REF = "origin/main"  # the place is the project's, not the run's: a run started from another base cannot pick a looser one
+
 type Plain = dict[str, object]
 
 
@@ -96,7 +98,7 @@ class Verbs:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Agents run where the repo's
-        ``yose.toml`` at ``base`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
+        ``yose.toml`` on ``origin/main`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
         ``<repo>/.yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
         """
@@ -218,7 +220,7 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
     if fetch:
         subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
         pool.ensure(wanted_slots(root), base)
-    place = load_place(root, base)
+    place = load_place(root, PLACE_REF)
     routes = load_routes(state / "routes.toml") if (state / "routes.toml").is_file() else DEFAULT
     return _Setup(
         root=root,
