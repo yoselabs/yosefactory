@@ -112,7 +112,6 @@ def _reap(proc: subprocess.Popen[str]) -> None:
 # --- 1. slot reuse destroys committed, unpushed work ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_dead_runs_unpushed_commit_survives_the_next_lease_of_its_slot(repo: Path) -> None:
     """A run that committed on yose/<run> and died before push keeps its commit when another run leases the slot."""
     pool = Pool(repo, ENV)
@@ -124,7 +123,6 @@ def test_a_dead_runs_unpushed_commit_survives_the_next_lease_of_its_slot(repo: P
     assert _git(repo, "rev-parse", "yose/run-1") == work  # today: reset --hard moved the branch back to main
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_fresh_lease_is_not_left_on_the_previous_runs_branch(repo: Path) -> None:
     """A fresh lease starts detached at the base (or on its own branch), never on the branch an earlier run made."""
     pool = Pool(repo, ENV)
@@ -139,7 +137,6 @@ def test_a_fresh_lease_is_not_left_on_the_previous_runs_branch(repo: Path) -> No
 # --- 2. a resume takes a slot that is no longer its own ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_resume_does_not_continue_in_a_slot_another_run_has_reset(repo: Path, tmp_path: Path) -> None:
     """A resumed run whose slot was leased and reset by another run must refuse, not replay 'change done' on the other run's tree."""
     pool = Pool(repo, ENV)
@@ -282,7 +279,6 @@ async def test_starting_a_run_id_that_is_still_running_does_not_stop_the_live_ru
 # --- 5. a failed reset leaks the slot lock ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_lease_that_fails_to_reset_gives_the_slot_back(repo: Path) -> None:
     """When moving the slot to the base fails (a base that does not resolve), the lock taken for it is released."""
     pool = Pool(repo, ENV)

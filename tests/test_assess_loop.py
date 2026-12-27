@@ -205,7 +205,6 @@ async def test_asking_to_resume_a_run_that_is_still_alive_does_not_kill_it(tmp_p
     assert result.state == "done"  # and the run that holds the slot goes on
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_resumed_run_does_not_work_on_a_slot_another_run_has_reset(tmp_path: Path) -> None:
     """L3/L5: a died run that left its slot clean frees it; another run resets it, and the resume trusts the journal on that tree."""
     journal, pool = MemoryJournal(), _pool(tmp_path)
