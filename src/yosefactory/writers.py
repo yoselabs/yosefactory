@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import calendar
 import contextlib
-import functools
 import os
 import re
 import signal
@@ -54,28 +53,49 @@ def _born(pid: int) -> str:
         return text.replace(" ", "_")
 
 
-@functools.cache
+_BOOT_ID = Path("/proc/sys/kernel/random/boot_id")  # Linux
+_SYSCTL = ("/usr/sbin/sysctl", "/sbin/sysctl", "sysctl")  # macOS keeps it in /usr/sbin, which a narrowed PATH leaves out
+_UNKNOWN = "?"
+_boot_known: list[str] = []  # the answer once there is one: a lookup that failed is asked again, never remembered
+
+
 def _boot() -> str:
     """What names this start of the machine, without a space: a row noted before a restart must never match a process after it.
 
-    Linux's boot id, else the boot time macOS reports, else ``-``: then rows are told apart by start time alone.
+    Linux's boot id, else the boot time macOS reports, else ``?`` (not known now). Nothing here depends on PATH.
     """
+    if _boot_known:
+        return _boot_known[0]
+    found = ""
     try:
-        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip() or "-"
+        found = _BOOT_ID.read_text(encoding="utf-8").strip()
     except OSError:
-        pass
-    found = re.search(r"sec = (\d+)", _ask("sysctl", "-n", "kern.boottime"))
-    return found.group(1) if found else "-"
+        for program in _SYSCTL:
+            seen = re.search(r"sec = (\d+)", _ask(program, "-n", "kern.boottime"))
+            if seen:
+                found = seen.group(1)
+                break
+    if not found:
+        return _UNKNOWN
+    _boot_known.append(found)
+    return found
 
 
 def _read(slot: Path) -> list[tuple[int, str]]:
-    """The rows noted since this boot. A row of another boot, or of the older format without a boot, is left out and so dropped."""
+    """The rows that may be of this boot. A row of another known boot, or of the oldest format without one, is left out and so
+    dropped. When this boot or the row's is not known, the row is kept: its process may be alive, and a slot is never taken
+    for free on a guess (``alive`` still tells a reused id by its start time)."""
     try:
         lines = _file(slot).read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
+    now = _boot()
     rows = [(pid, *rest.partition(" ")) for pid, _, rest in (line.partition(" ") for line in lines)]
-    return [(int(pid), born) for pid, boot, _, born in rows if pid.isdigit() and boot == _boot()]
+    return [(int(pid), born) for pid, boot, sep, born in rows if pid.isdigit() and sep and _same_boot(boot, now)]
+
+
+def _same_boot(noted: str, now: str) -> bool:
+    return noted == now or _UNKNOWN in (noted, now) or noted == "-"  # "-" is how an earlier version wrote "not known"
 
 
 def _write(slot: Path, rows: list[tuple[int, str]]) -> None:
