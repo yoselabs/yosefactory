@@ -16,3 +16,9 @@ and, on macOS, `install` / `uninstall` (a login item that launchd keeps alive) a
 `<repo>/.yose/loop.toml`. Tickets come from `<repo>/.yose/tickets.json` until shelf any-tracker's dispatch is tagged.
 Start reading at `src/yosefactory/loop/supervisor.py`.
 - Adding a repository: `yose onboard --repo <path or URL>`; guide in [docs/onboarding.md](docs/onboarding.md).
+## Comparing workflow versions in MLflow (optional)
+
+`yose experiment_export --repo <repo>` logs finished trials (cases under `.yose/cases`) to a local MLflow SQLite store,
+`<repo>/.yose/mlflow.db`: workflow version (plan digest), model, case, pass, tokens, cost, wall time. Install with
+`uv sync --extra mlflow`; view with `MLFLOW_DISABLE_TELEMETRY=1 mlflow server --backend-store-uri sqlite:///<repo>/.yose/mlflow.db`.
+It is a viewer only: the winner rule stays in the factory. Everything is local, no hosted service or account.
