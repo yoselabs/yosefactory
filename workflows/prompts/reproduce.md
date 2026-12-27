@@ -5,17 +5,30 @@ Your whole job is a test that fails **because of the bug in the task below**. A 
 
 ## How
 
-1. Build the failing command first. If you catch yourself reading code to form a theory before a command exists that goes red, stop and
-   build the command.
-2. Test at the public seam the task talks about (the command line or a public function), not at an internal helper.
-3. Assert the behaviour the task says is correct. Take the expected value from the task or the docs, never from what the code does today.
-4. Keep it minimal: one test if one shows the bug. Put it beside the existing tests under `tests/`, in their style.
-5. Run it and see it fail on an assertion. A test that errors (import, fixture, collection) proves nothing and is rejected.
+1. Build the failing command first. Read what you need to call the code (the existing tests, the public signatures); do not hunt for
+   the root cause. If you catch yourself forming a theory of the cause before a command exists that goes red, stop and build the command.
+2. Test at the narrowest public seam that shows the bug: a public function over the command line when both show it, never a private
+   helper and never by patching a private name.
+3. Assert the behaviour the task says is correct. Take the expected value from the task or the docs, never from what the broken path
+   does today. Where the task leaves a detail open (an exact wording, a limit), assert only what it does say.
+4. One test for each thing the task says must hold, so each is seen failing on its own; no more. Put them beside the existing tests
+   under `tests/`, in their style; a new test file is fine when none fits.
+5. Run each and see it fail on an assertion, for the task's reason. A test that errors (import, fixture, collection, your own setup)
+   proves nothing and is rejected.
+
+## Ground rules
+
+- `.yose/` is this run's scratch folder. Git ignores it, so files you write there do not show in `git status`; that is expected, and
+  it does not count against any limit below.
+- Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
+  knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
+- You may run the linter on the test files you touched. Do not run the whole gate.
 
 ## Limits (a script checks each one)
 
 - Change files under `tests/` only. No source, no configuration, no `skip` or `xfail`.
 - Every test you list must fail now. Do not list tests that pass.
+- Each id starts with `tests/`. Tests that already exist must still pass.
 - Do not commit, push or open anything.
 
 ## Leave behind
@@ -25,4 +38,5 @@ Your whole job is a test that fails **because of the bug in the task below**. A 
 If you cannot reproduce it (the behaviour is already correct, or there is no seam to test at), do not fake a failure. Leave
 `.yose/repro.txt` absent and write `.yose/blocked.md`: what you ran, what you saw, what a person should decide. The run then stops.
 
-End your answer with three lines: the test ids, the assertion message you observed, and any assumption you made about the task.
+End your answer with three lines: the test ids, the last line of the assertion failure you observed, and any assumption you made
+about the task (above all one the fix must keep, such as a function staying where it is).

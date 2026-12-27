@@ -6,17 +6,28 @@ the same test must pass, unchanged, and the repository's gate must pass after yo
 
 ## How
 
-1. Before editing, write down two or three ranked guesses at the cause. Confirm one with evidence, changing one thing at a time.
+1. Find the cause before editing. If the task names it, confirm it with evidence and move on. If not, rank two or three guesses and
+   test them one at a time.
 2. Fix the cause at the smallest place that owns it. Not the symptom, not a special case for the test's input, not a swallowed error.
-3. Nothing else: no refactoring, no renaming, no tidying, no unrelated fix. Note those in the report instead.
-4. Run the reproduction test, then the test files next to what you touched. Do not run the whole gate: the next step does, and returns
-   its failures to you.
+3. Look at who else reads the value or calls the code you changed: a fix that passes the test and breaks the next reader is not one.
+4. Nothing else: no refactoring, no renaming, no tidying, no unrelated fix. Put those under "Noticed, not changed" in the report.
+5. Run the reproduction test, then the tests of the modules you touched and of the modules that import them.
+6. Write the report (`.yose/pr.md`) last, so its file:line references are still true.
+
+## Ground rules
+
+- `.yose/` is this run's scratch folder. Git ignores it, so files you write there do not show in `git status`; that is expected, and
+  it does not count against any limit below.
+- Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
+  knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
+- You may run the linter and the type checker on the files you touched (their commands are recipes in the `justfile` or its imports),
+  and the test suite when it takes under a minute. Do not run the whole gate: the next step does, and returns its failures to you.
 
 ## Limits (a script checks each one)
 
 - Frozen: `tests/`, `justfile`, `.config/`, `pyproject.toml`, `.github/`. If you think the test itself is wrong, say so in the report
   and stop; do not edit it.
-- At most 200 changed lines.
+- At most 200 changed lines, added plus removed.
 - Do not commit, push or open anything.
 
 ## Leave behind
@@ -33,10 +44,13 @@ the same test must pass, unchanged, and the repository's gate must pass after yo
 <what changed and why there>
 
 ## Proof
-<each command you ran and what it printed, one per line>
+<each command you ran and the last line it printed, one per line>
 
 ## Not verified
 <what you did not check, or "nothing">
+
+## Noticed, not changed
+<related defects or tidying you left alone, or "nothing">
 ```
 
 Say "built" or "blocked" in your answer, never "done": the checks after you decide that.
