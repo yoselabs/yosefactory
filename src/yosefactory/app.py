@@ -6,6 +6,7 @@ import asyncio
 import os
 import subprocess
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,7 @@ from yosefactory.agent import agent
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.executors import shell
 from yosefactory.runner import run_plan
+from yosefactory.serve.hooks import RunRecord, StoppedError, stoppable
 from yosefactory.slots import Blocked, Pool
 from yosefactory.verify import failure_report, verify
 
@@ -67,23 +69,37 @@ class Verbs:
         ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap.
         """
         plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
-        result = await run_plan(
-            plan,
-            task=task,
-            run_id=run_id,
-            pool=pool,
-            base=base,
-            journal=journal,
-            guard=guard,
-            executors={"shell": shell, "prompt": agent},
-            budget_usd=budget_usd,
-        )
+        record, workflow_path = await asyncio.to_thread(_record, workflow, repo, run_id)
+        await asyncio.to_thread(partial(record.start, task=task, workflow=workflow_path, base=base, budget_usd=budget_usd))
+        try:
+            result = await run_plan(
+                plan,
+                task=task,
+                run_id=run_id,
+                pool=pool,
+                base=base,
+                journal=journal,
+                guard=guard,
+                executors=stoppable({"shell": shell, "prompt": agent}, record),
+                budget_usd=budget_usd,
+            )
+        except StoppedError as stopped:
+            return {"state": "stopped", "ran": [], "failed_node": str(stopped), "outputs": {}}
+        except Exception:
+            record.end("failed")  # the run ended without a verdict from the plan: say so, so no view shows it as running
+            raise
+        record.end(result.state, result.failed_node)
         return {
             "state": result.state,
             "ran": [list(r) for r in result.ran],
             "failed_node": result.failed_node,
             "outputs": dict(result.outputs),
         }
+
+
+def _record(workflow: str, repo: str, run_id: str) -> tuple[RunRecord, str]:
+    """The run's own account of itself in its event file, which the UI server reads, and the workflow's full path for it."""
+    return RunRecord(Path(repo).resolve(), run_id), str(Path(workflow).resolve())
 
 
 def _setup(workflow: str, repo: str, run_id: str, base: str) -> tuple[Plan, Pool, SqliteJournal, Callable[[], None]]:

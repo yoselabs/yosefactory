@@ -1,0 +1,210 @@
+"""One run folded from its event lines and journal entries into what the UI contract shows.
+
+The token and command arithmetic follows ``RunFollow`` in ``ui/packages/contract`` line for line, so the board and the
+single-run view agree. A figure no line reported stays ``None``: unknown is never drawn as zero.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from yosefactory.serve.sources import Row, num, text
+
+if TYPE_CHECKING:
+    from yosefactory.serve.sources import JournalRow
+
+__all__ = ["SLOT_NODE", "Question", "RunFold"]
+
+SLOT_NODE = "__slot__"
+_FAILURES_KEPT = 50
+
+
+@dataclass(slots=True)
+class Question:
+    """A question the runner asked the owner. It is answered only once the runner confirms an intent for it."""
+
+    id: str
+    prompt: str
+    options: list[str]
+    kind: str
+    since: float
+
+
+def _add(total: float | None, more: float | None) -> float | None:
+    return total if more is None else (total or 0.0) + more
+
+
+def _unknown(*keys: str) -> dict[str, float | None]:
+    return dict.fromkeys(keys)
+
+
+@dataclass(slots=True)
+class RunFold:
+    run: str
+    # the run record: what `yose run` was asked, and how the runner said it ended
+    task: str = ""
+    workflow: str = ""
+    base: str = ""
+    budget_usd: float | None = None
+    result: str = ""  # done | failed | stuck | stopped, "" while the runner has not said
+    failed_node: str = ""
+    ended_at: float | None = None
+    # the journal
+    slot: str = ""
+    slot_at: float | None = None
+    attempts: dict[str, int] = field(default_factory=dict)
+    last_failed: tuple[str, float] | None = None  # (node, at) of the newest failed entry, cleared by a later pass
+    # the event file
+    started_at: float | None = None
+    last_at: float | None = None
+    model: str = ""
+    cost_usd: float | None = None
+    node: str = ""  # the node in flight
+    attempt: int = 0
+    node_since: float | None = None
+    running: tuple[str, float] | None = None  # the command in flight and when it began
+    commands: int = 0
+    failed: int = 0
+    failures: list[Row] = field(default_factory=list)
+    recent: list[bool] = field(default_factory=list)
+    tokens: dict[str, float | None] = field(default_factory=lambda: _unknown("input", "output", "cacheRead", "cacheCreate"))
+    context: dict[str, float | None] = field(default_factory=lambda: _unknown("used", "max"))
+    compactions: float | None = None
+    questions: dict[str, Question] = field(default_factory=dict)
+    acks: dict[str, tuple[str, str]] = field(default_factory=dict)  # intent id -> (applied | rejected, note)
+    _counted: set[str] = field(default_factory=set)
+
+    def journal(self, row: JournalRow) -> None:
+        self._seen(row.at)
+        if row.stage == SLOT_NODE:
+            self.slot, self.slot_at = row.value, row.at
+            return
+        self.attempts[row.stage] = self.attempts.get(row.stage, 0) + 1
+        self.last_failed = None if '"ok": true' in row.value[:16] else (row.stage, row.at)
+
+    def event(self, line: Row) -> None:
+        at = num(line, "at")
+        if at is not None:
+            self._seen(at)
+        handler = _HANDLERS.get(text(line, "type"))
+        if handler is not None:
+            handler(self, line, at or 0.0)
+
+    def _seen(self, at: float) -> None:
+        self.started_at = at if self.started_at is None else min(self.started_at, at)
+        self.last_at = at if self.last_at is None else max(self.last_at, at)
+
+    def _run(self, line: Row, at: float) -> None:
+        if line.get("state") == "start":
+            self.task, self.workflow = text(line, "task") or self.task, text(line, "workflow") or self.workflow
+            self.base = text(line, "base") or self.base
+            self.budget_usd = num(line, "budget_usd")
+            self.result, self.failed_node, self.ended_at = "", "", None  # a resumed run is running again
+        else:
+            self.result, self.failed_node, self.ended_at = text(line, "result") or "failed", text(line, "failed_node"), at
+            self.node, self.running = "", None
+
+    def _node(self, line: Row, at: float) -> None:
+        if line.get("state") == "start":
+            attempt = num(line, "attempt")
+            self.node, self.attempt, self.node_since = text(line, "node"), int(attempt or 0), at
+        else:
+            self.node, self.running = "", None
+
+    def _agent(self, line: Row, _at: float) -> None:
+        if line.get("type") == "start":
+            self.model = text(line, "model") or self.model
+            return
+        self.running = None
+        self.cost_usd = _add(self.cost_usd, num(line, "cost_usd"))
+
+    def _tool(self, line: Row, at: float) -> None:
+        what = text(line, "text")
+        key = text(line, "id") or f"{text(line, 'node')}:{line.get('attempt')}:{what}"
+        if key not in self._counted:
+            self._counted.add(key)
+            self.commands += 1
+        if not line.get("done"):
+            self.running = (what, at)
+            return
+        if self.running and self.running[0] == what:
+            self.running = None
+        ok = line.get("ok") is not False
+        self.recent = [*self.recent[-4:], ok]
+        if not ok:
+            self.failed += 1
+            failure: Row = {"text": what, "at": at}
+            if (code := num(line, "exit")) is not None:
+                failure["exit"] = int(code)
+            self.failures = [*self.failures[-(_FAILURES_KEPT - 1) :], failure]
+
+    def _tokens(self, line: Row, _at: float) -> None:
+        cached, written, total = num(line, "cached"), num(line, "cache_write"), num(line, "input")
+        fresh = None if total is None else max(0.0, total - (cached or 0.0) - (written or 0.0))
+        self.tokens = {
+            "input": _add(self.tokens["input"], fresh),
+            "output": _add(self.tokens["output"], num(line, "output")),
+            "cacheRead": _add(self.tokens["cacheRead"], cached),
+            "cacheCreate": _add(self.tokens["cacheCreate"], written),
+        }
+        if (used := num(line, "context")) is not None:
+            self.context["used"] = used
+        if (window := num(line, "window")) is not None:
+            self.context["max"] = window
+        if (count := num(line, "compactions")) is not None:
+            self.compactions = count
+
+    def _question(self, line: Row, at: float) -> None:
+        if not (qid := text(line, "id")):
+            return
+        options = line.get("options")
+        self.questions[qid] = Question(
+            qid,
+            text(line, "text"),
+            [str(o) for o in options] if isinstance(options, list) else [],
+            text(line, "kind") or "question",
+            at,
+        )
+
+    def _intent(self, line: Row, _at: float) -> None:
+        if (iid := text(line, "id")) and (state := text(line, "state")) in ("applied", "rejected"):
+            self.acks[iid] = (state, text(line, "note"))
+
+    def status(self) -> Row:
+        """The contract's ``RunStatus``."""
+        started = self.started_at or 0.0
+        out: Row = {
+            "harness": "?",
+            "model": self.model or "?",
+            "startedAt": started,
+            "lastEventAt": self.last_at or started,
+            "turns": {"last": None, "median": None},
+            "tokens": dict(self.tokens),
+            "commands": {
+                "total": self.commands,
+                "failed": self.failed,
+                "recentFailed": sum(1 for ok in self.recent if not ok),
+                "failures": list(self.failures),
+            },
+            "costUsd": self.cost_usd,
+            "compactions": self.compactions,
+            "context": dict(self.context),
+        }
+        if self.running:
+            out["running"] = {"text": self.running[0], "startedAt": self.running[1]}
+        if self.budget_usd is not None:
+            out["budgetUsd"] = self.budget_usd
+        return out
+
+
+_HANDLERS = {
+    "run": RunFold._run,  # noqa: SLF001
+    "node": RunFold._node,  # noqa: SLF001
+    "start": RunFold._agent,  # noqa: SLF001
+    "end": RunFold._agent,  # noqa: SLF001
+    "tool": RunFold._tool,  # noqa: SLF001
+    "tokens": RunFold._tokens,  # noqa: SLF001
+    "question": RunFold._question,  # noqa: SLF001
+    "intent": RunFold._intent,  # noqa: SLF001
+}
