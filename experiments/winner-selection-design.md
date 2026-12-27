@@ -74,29 +74,57 @@ Script (standard library, run 2026-12-27):
 ```python
 from math import comb, exp, log, sqrt
 from statistics import NormalDist
-MIX = {0.0: 37 / 79, 1.0: 14 / 79}                 # never-pass and always-pass shares (deep-dive J2, 79 tasks)
-MIX[(0.367 - 14 / 79) / (28 / 79)] = 28 / 79       # flip cases: pass chance set so that pass@1 = 36.7%
-def b(n, k, p): return comb(n, k) * p**k * (1 - p) ** (n - k)
-def sign_p(w, l):                                  # two-sided exact sign test = exact McNemar
+
+MIX = {0.0: 37 / 79, 1.0: 14 / 79}  # never-pass and always-pass shares (deep-dive J2, 79 tasks)
+MIX[(0.367 - 14 / 79) / (28 / 79)] = 28 / 79  # flip cases: pass chance set so that pass@1 = 36.7%
+
+
+def b(n, k, p):
+    return comb(n, k) * p**k * (1 - p) ** (n - k)
+
+
+def sign_p(w, l):  # two-sided exact sign test = exact McNemar
     return min(1.0, 2 * sum(comb(w + l, i) for i in range(max(w, l), w + l + 1)) / 2 ** (w + l))
-def case(u, r):                                    # P(case favours B), P(favours A), true pass difference
+
+
+def case(u, r):  # P(case favours B), P(favours A), true pass difference
     win = loss = diff = 0.0
     for pa, share in MIX.items():
-        pb = min(1.0, max(0.0, pa + u)); diff += share * (pb - pa)
+        pb = min(1.0, max(0.0, pa + u))
+        diff += share * (pb - pa)
         for x in range(r + 1):
             for y in range(r + 1):
-                pr = share * b(r, x, pa) * b(r, y, pb); win += pr * (y > x); loss += pr * (x > y)
+                pr = share * b(r, x, pa) * b(r, y, pb)
+                win += pr * (y > x)
+                loss += pr * (x > y)
     return win, loss, diff
-def prob(n, u, r, ok):                             # exact chance that (B cases, A cases) satisfies ok
+
+
+def prob(n, u, r, ok):  # exact chance that (B cases, A cases) satisfies ok
     win, loss, diff = case(u, r)
-    return sum(comb(n, w) * comb(n - w, l) * win**w * loss**l * (1 - win - loss) ** (n - w - l)
-               for w in range(n + 1) for l in range(n - w + 1) if ok(w, l)), 100 * diff
+    return sum(
+        comb(n, w) * comb(n - w, l) * win**w * loss**l * (1 - win - loss) ** (n - w - l)
+        for w in range(n + 1)
+        for l in range(n - w + 1)
+        if ok(w, l)
+    ), 100 * diff
+
+
 promote = lambda w, l: w > l and sign_p(w, l) <= 0.05
-print("p-values: 5-0 %.4f, 6-0 %.4f, 7-1 %.4f, 9-1 %.4f, 4-1 %.3f, 4-2 %.3f" % tuple(sign_p(*x) for x in ((5, 0), (6, 0), (7, 1), (9, 1), (4, 1), (4, 2))))
-print("discordance when A = B: %.3f; false promotion on pass, 20x1: %.4f, 20x3: %.4f" % (sum(case(0, 1)[:2]), prob(20, 0, 1, promote)[0], prob(20, 0, 3, promote)[0]))
+print(
+    "p-values: 5-0 %.4f, 6-0 %.4f, 7-1 %.4f, 9-1 %.4f, 4-1 %.3f, 4-2 %.3f"
+    % tuple(sign_p(*x) for x in ((5, 0), (6, 0), (7, 1), (9, 1), (4, 1), (4, 2)))
+)
+print(
+    "discordance when A = B: %.3f; false promotion on pass, 20x1: %.4f, 20x3: %.4f"
+    % (sum(case(0, 1)[:2]), prob(20, 0, 1, promote)[0], prob(20, 0, 3, promote)[0])
+)
 designs = ((15, 1), (20, 1), (25, 1), (20, 3), (20, 5), (60, 1))
 for u in (0.12, 0.24, 0.37):
-    print(f"true gain {prob(20, u, 1, promote)[1]:.1f} pt, chance to promote: " + ", ".join(f"{n}x{r} {prob(n, u, r, promote)[0]:.2f}" for n, r in designs))
+    print(
+        f"true gain {prob(20, u, 1, promote)[1]:.1f} pt, chance to promote: "
+        + ", ".join(f"{n}x{r} {prob(n, u, r, promote)[0]:.2f}" for n, r in designs)
+    )
 for n, r in designs:
     d = next(prob(n, s / 1000, r, promote)[1] for s in range(1, 999) if prob(n, s / 1000, r, promote)[0] >= 0.8)
     runs = 2 * n * r + 10
@@ -106,7 +134,10 @@ for u in (-0.10, -0.20, -0.30):
     print(f"loss guard, 20x1: a challenger truly {-d:.1f} pt worse passes it with probability {g:.2f}")
 print("zero A-only cases in 20 bounds the true loss rate at %.1f%%" % (100 * (1 - 0.05 ** (1 / 20))))
 sd, z = sqrt(2) * log(1.34), NormalDist().inv_cdf(0.95) + NormalDist().inv_cdf(0.80)
-print("cost: detectable saving at 80% power with m both-pass cases: " + ", ".join(f"m={m}: {100 * (1 - exp(-z * sd / sqrt(m))):.0f}%" for m in (5, 8, 10, 15, 20)))
+print(
+    "cost: detectable saving at 80% power with m both-pass cases: "
+    + ", ".join(f"m={m}: {100 * (1 - exp(-z * sd / sqrt(m))):.0f}%" for m in (5, 8, 10, 15, 20))
+)
 print("expected both-pass cases, 20x1, A = B: %.1f" % (20 * sum(s * p * p for p, s in MIX.items())))
 print("worked example cost: ratio %.2f, upper bound %.2f" % (exp(-0.30), exp(-0.30 + 1.860 * 0.35 / sqrt(9))))
 ```

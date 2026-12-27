@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from yosefactory.usage import ledger_path
+
 WORKFLOW = Path(__file__).parent.parent / "workflows" / "direct.yaml"
 TASK = "add(2, 3) returns -1"
 RUN = "ticket-1"
@@ -150,11 +152,18 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     assert _git(origin, env, "rev-parse", "refs/pull/1/head") == head
     assert _git(origin, env, "show", "main:calc.py").endswith("a - b")  # published, not merged yet
 
-    # Usage: every agent launch is a ledger row, and the usage verb sums them.
-    rows = [row for row in _lines(repo / ".yose" / "usage.jsonl") if row["run"] == RUN]
-    assert [(row["node"], row["state"]) for row in rows][-1] == ("implement", "done")
-    assert rows[-1]["cost_usd"] == 0.02
-    assert rows[-1]["output"] == 30
+    # Usage: every agent launch, gate verdict and run end is a ledger row, and the usage verb sums the launches.
+    # The ledger is the owner's, outside the repository, where no slot can write it.
+    rows = [row for row in _lines(ledger_path(repo, env)) if row["run"] == RUN]
+    launches = [row for row in rows if row.get("kind", "launch") == "launch"]
+    assert (launches[-1]["node"], launches[-1]["state"], launches[-1]["cost_usd"], launches[-1]["output"]) == (
+        "implement",
+        "done",
+        0.02,
+        30,
+    )
+    assert [(row["node"], row["ok"]) for row in rows if row.get("kind") == "gate"] == [("scope", True), ("checks", True)]
+    assert [row["state"] for row in rows if row.get("kind") == "run"] == ["done"]
     usage = _result(_yose(world, "usage"))
     assert isinstance(usage, list)
     assert sum(line["done"] for line in usage) == 1
