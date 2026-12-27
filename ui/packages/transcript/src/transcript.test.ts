@@ -111,10 +111,12 @@ test("focus mode folds the previous call to a one-line summary when the next one
   t.push({ type: "tool", text: "pytest", ok: false, ms: 12000 });
   t.push({ type: "result", text: "FAILED" });
   const lines = [...el.querySelectorAll<HTMLElement>(".yt-ln")];
-  expect(lines[0].querySelector(".yt-end")!.textContent).toBe(" ✓ 300ms");
+  expect(lines[0].querySelector(".yt-ms")!.textContent).toBe("300ms");
+  expect(lines[0].querySelector(".yt-ok")!.textContent).toBe("✅");
   expect(lines[0].querySelector(".yt-sum")!.textContent).toBe(" · 2 lines");
   expect(lines[1].hidden && lines[2].hidden).toBe(true);
-  expect(lines[3].querySelector(".yt-end")!.textContent).toBe(" ✗ 12s");
+  expect(lines[3].querySelector(".yt-ms")!.textContent).toBe("12s");
+  expect(lines[3].querySelector(".yt-ok")!.textContent).toBe("❌");
   expect(lines[4].hidden).toBe(false); // the live call keeps its output
   lines[0].click();
   expect(lines[1].hidden).toBe(false);
@@ -131,7 +133,8 @@ test("a running call gets its end time later, by id; heavy calls are flagged and
   expect(el.querySelectorAll(".yt-tool")).toHaveLength(1);
   const line = el.querySelector<HTMLElement>(".yt-tool")!;
   expect(line.classList.contains("yt-heavy")).toBe(true);
-  expect(line.querySelector(".yt-end")!.textContent).toBe(" ✓ 1m 35s · $0.12");
+  expect(line.querySelector(".yt-ms")!.textContent).toBe("1m 35s");
+  expect(line.querySelector(".yt-usd")!.textContent).toBe("0.12");
   const d = line.querySelector<HTMLElement>(".yt-detail")!;
   expect(d.hidden).toBe(true);
   line.querySelector<HTMLElement>(".yt-end")!.click();

@@ -97,28 +97,36 @@ export function status(root: HTMLElement, initial: RunStatus, opts: StatusOption
     warn.type = "button";
     if (ps.length) {
       warn.dataset.severity = ps.some((p) => p.severity === "bad") ? "bad" : "warn";
-      warn.textContent = `⚠ ${ps.length} ${ps.length === 1 ? "problem" : "problems"}`;
+      warn.textContent = `⚠ ${ps.length}`;
+      warn.title = `${ps.length} ${ps.length === 1 ? "problem" : "problems"}: click to list`;
       warn.setAttribute("aria-expanded", String(showProblems));
       warn.onclick = () => { showProblems = !showProblems; render(); };
     } else {
-      warn.textContent = "✓ no problems";
+      warn.textContent = "✓";
+      warn.title = "no problems";
       warn.disabled = true;
     }
     top.append(warn);
 
-    // 2. the quiet line
+    // 2. the glyph line: an emoji and a number each, exact values in the tooltip; unknown reads ?
     const meta = el("div", "ys-meta");
+    const chip = (glyph: string, text: string, title: string, cls = "ys-chip"): HTMLElement => {
+      const c = el("span", cls, `${glyph} ${text}`);
+      c.title = title;
+      return c;
+    };
+    const t0 = s.tokens;
+    const act = s.activeSec !== undefined ? s.activeSec : now - s.startedAt;
     meta.append(
-      el("span", undefined, `${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`),
-      meter("Context", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`),
-      el("span", undefined, `${usd(s.costUsd)} spent`),
-      (() => {
-        const t = el("span", undefined, s.activeSec !== undefined ? `active ${fmtDuration(s.activeSec)}` : `running ${fmtDuration(now - s.startedAt)}`);
-        t.title = `started ${fmtDuration(now - s.startedAt)} ago${s.activeSec !== undefined ? `; ${fmtDuration(s.activeSec)} of it the agent was working` : ""}`;
-        return t;
-      })(),
+      chip("🤖", `${s.model} · ${s.harness}`, `${s.harness} · ${s.model}${s.license ? ` · ${s.license}` : ""}`),
+      meter("🧠", contextShare(s.context), `context window: ${s.context.used ?? "?"} of ${s.context.max ?? "?"} tokens`),
+      chip("🗜", String(s.compactions), `compacted ${s.compactions} time${s.compactions === 1 ? "" : "s"}`),
+      chip("♻", pct(cacheRatio(t0)), `cached input: read ${t0.cacheRead ?? "?"}, written ${t0.cacheCreate ?? "?"}, fresh ${t0.input ?? "?"}`),
+      chip("💲", usd(s.costUsd).slice(1), `this run ${usd(s.costUsd)}${s.sessionCostUsd !== undefined ? `, whole session ${usd(s.sessionCostUsd)}` : ""}`),
+      chip("⏱", fmtDuration(act), `started ${fmtDuration(now - s.startedAt)} ago${s.activeSec !== undefined ? `; ${fmtDuration(s.activeSec)} of it the agent was working` : ""}`),
     );
-    const more = el("button", "ys-more", details ? "less ▴" : "all numbers ▾");
+    const more = el("button", "ys-more", details ? "▴" : "▾");
+    more.title = "every number";
     more.type = "button";
     more.setAttribute("aria-expanded", String(details));
     more.onclick = () => { details = !details; render(); };

@@ -78,7 +78,7 @@ export function fmtMs(ms: number): string {
 }
 
 const CLS = { user: "u", assistant: "a", tool: "tool", result: "res", error: "err", system: "sys", subagent: "sub" } as const;
-const PRE = { user: "› ", assistant: "", tool: "", result: "", error: "❌ ", system: "· ", subagent: "" } as const;
+const PRE = { user: "👤 ", assistant: "", tool: "", result: "", error: "❌ ", system: "· ", subagent: "" } as const;
 
 interface Group { root: HTMLElement; head: HTMLElement; body: HTMLElement; title: string }
 /** The output of one tool call: its lines, which of them the cap hides, and the marker that opens them. */
@@ -142,12 +142,23 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
   function endBadge(s: HTMLElement, ev: TranscriptEvent): void {
     s.querySelector(".yt-end")?.remove();
     if (ev.ok === undefined && ev.ms === undefined) return;
+    s.querySelector(".yt-live")?.remove();
     const r = document.createElement("button");
     r.type = "button";
     r.className = "yt-end";
     r.dataset.ok = String(ev.ok !== false);
     if (ev.ms !== undefined && ev.ms >= heavyMs) { r.dataset.heavy = "1"; s.classList.add("yt-heavy"); }
-    r.textContent = ` ${ev.ok === false ? "✗" : "✓"}${ev.ms !== undefined ? ` ${fmtMs(ev.ms)}` : ""}${typeof ev.cost === "number" && ev.cost >= 0.05 ? ` · $${ev.cost.toFixed(2)}` : ""}`; // cost only when it is worth a look
+    const ms = document.createElement("span");
+    ms.className = "yt-ms";
+    ms.textContent = ev.ms !== undefined ? fmtMs(ev.ms) : "";
+    ms.style.setProperty("--heat", String(ev.ms === undefined ? 0 : Math.min(1, ev.ms / heavyMs)));
+    const usd = document.createElement("span");
+    usd.className = "yt-usd";
+    usd.textContent = typeof ev.cost === "number" && ev.cost >= 0.01 ? ev.cost.toFixed(2) : ""; // blank below a cent: no "0.00" noise
+    const ok = document.createElement("span");
+    ok.className = "yt-ok";
+    ok.textContent = ev.ok === false ? "❌" : "✅";
+    r.append(ms, usd, ok);
     r.title = "details";
     r.setAttribute("aria-label", "show details of this command");
     r.onclick = (e) => {
@@ -182,6 +193,10 @@ export function transcript(el: HTMLElement, { max = 500, ellipsisAt = 80, head =
     label.textContent = short;
     label.title = full;
     s.append(icon, label);
+    const run = document.createElement("span");
+    run.className = "yt-live";
+    run.textContent = "⏳";
+    s.append(run);
     if (short !== full.replace(/\s+/g, " ").trim()) {
       const more = document.createElement("button");
       more.type = "button";

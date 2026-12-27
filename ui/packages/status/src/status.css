@@ -29,3 +29,6 @@
 .ys-grid dt{color:var(--yose-mut,#7f8799)}
 .ys-grid dd{margin:0}
 @media(prefers-reduced-motion:reduce){.ys-dot{animation:none !important}}
+.ys-chip{white-space:nowrap}
+.ys-meta{gap:14px;font-variant-numeric:tabular-nums}
+.ys-meter i{width:46px}

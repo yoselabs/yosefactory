@@ -119,8 +119,8 @@ function Cubes({ pick }: { pick?: string }) {
   }, [mode]);
 
   return (
-    <div className="split">
-      <section className="box">
+    <div className="split" data-wide={tab === "exec"}>
+      <section className="box board-box">
         <h2>
           Board
           <select className="btn" value={mode} onChange={(e) => setMode(e.target.value)} aria-label="board layout">
@@ -131,7 +131,7 @@ function Cubes({ pick }: { pick?: string }) {
         <div ref={kb} />
       </section>
       <section className="box">
-        <h2>{selected.id}</h2>
+        <h2>{selected.id}{tab === "exec" && <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setTab("work")}>← board</button>}</h2>
         <TicketView key={selected.id} card={selected} tab={tab} onTab={setTab} />
       </section>
     </div>
