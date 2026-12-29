@@ -49,23 +49,23 @@ dev = [
 ]
 
 [tool.uv.sources]
-any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-agent", tag = "any-workflow-v0.1.0" }
-child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/child-env", tag = "any-workflow-v0.1.0" }
-any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-lease", tag = "any-workflow-v0.1.0" }
-any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-workflow", tag = "any-workflow-v0.1.0" }
-verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/verbs", tag = "any-workflow-v0.1.0" }
-any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-pipeline", tag = "any-workflow-v0.1.0" }
-any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-json-doc", rev = "cb9429f836fff35caf066c92f8b29e41f8f72b59" }
-any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-fence", tag = "any-workflow-v0.1.0" }
-factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/factory-ui", rev = "cb9429f836fff35caf066c92f8b29e41f8f72b59" }
-any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-repo-detect", rev = "cb9429f836fff35caf066c92f8b29e41f8f72b59" }
-any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/any-test-results", rev = "cb9429f836fff35caf066c92f8b29e41f8f72b59" }
-git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/git-porcelain", tag = "any-workflow-v0.1.0" }
-stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/stream-proc", tag = "any-workflow-v0.1.0" }
-sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/sqlite-journal", tag = "any-workflow-v0.1.0" }
-blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "any-workflow-v0.1.0" }
-gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "any-workflow-v0.1.0" }
-gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner", tag = "any-workflow-v0.1.0" }
+any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-agent", tag = "any-agent-v0.44.0" }
+child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/child-env", tag = "any-agent-v0.44.0" }
+any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-lease", tag = "any-agent-v0.44.0" }
+any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-workflow", tag = "any-agent-v0.44.0" }
+verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/verbs", tag = "any-agent-v0.44.0" }
+any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-pipeline", tag = "any-agent-v0.44.0" }
+any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-json-doc", tag = "any-agent-v0.44.0" }
+any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-fence", tag = "any-agent-v0.44.0" }
+factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/factory-ui", tag = "any-agent-v0.44.0" }
+any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-repo-detect", tag = "any-agent-v0.44.0" }
+any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-test-results", tag = "any-agent-v0.44.0" }
+git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/git-porcelain", tag = "any-agent-v0.44.0" }
+stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/stream-proc", tag = "any-agent-v0.44.0" }
+sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/sqlite-journal", tag = "any-agent-v0.44.0" }
+blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/blueprint", tag = "any-agent-v0.44.0" }
+gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner-python", tag = "any-agent-v0.44.0" }
+gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner", tag = "any-agent-v0.44.0" }
 
 [build-system]
 requires = ["hatchling"]
@@ -75,7 +75,6 @@ build-backend = "hatchling.build"
 packages = ["src/yosefactory"]
 
 [tool.uv]
-override-dependencies = ["atomic-io @ git+https://github.com/yoselabs/shelf@cb9429f836fff35caf066c92f8b29e41f8f72b59#subdirectory=packages/atomic-io", "content-digest @ git+https://github.com/yoselabs/shelf@cb9429f836fff35caf066c92f8b29e41f8f72b59#subdirectory=packages/content-digest", "process-lock @ git+https://github.com/yoselabs/shelf@cb9429f836fff35caf066c92f8b29e41f8f72b59#subdirectory=packages/process-lock", "stream-proc @ git+https://github.com/yoselabs/shelf@cb9429f836fff35caf066c92f8b29e41f8f72b59#subdirectory=packages/stream-proc"]
 required-version = ">=0.13.0"
 
 [tool.ruff]

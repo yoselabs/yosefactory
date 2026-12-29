@@ -30,19 +30,9 @@ OWN = {
     "opencode": ("OPENCODE_", "XDG_", "SHELL", "LC_", "MISE_", "UV_CACHE"),
     "pi": ("PI_", "LC_"),
 }
-PIN = "the pinned any-agent 0.40.0 has no ContextUsage (0.42.0 has): "
 # A signal the CLI gives and any-agent drops: strict, so the day shelf closes the gap the test turns red and the entry is deleted.
 GAPS: dict[tuple[str, str], str] = {
-    ("context", "codex"): PIN + "Codex context is the rollout's last_token_usage.input_tokens",
-    ("window", "claude"): PIN + "Claude's modelUsage.contextWindow is not kept",
-    ("window", "codex"): PIN + "the rollout's info.model_context_window is not kept",
     ("window", "pi"): "pi.py: the window is on Pi's model object (RPC get_state, --list-models); no probe reads it (pi.md G3)",
-    ("compactions", "claude"): PIN + "system/compact_boundary is not counted",
-    ("compactions", "codex"): PIN + "the rollout's compacted line is not counted",
-    ("compactions", "pi"): "pi.py: compaction_start/compaction_end become Unknown, so nothing is counted (pi.md G2)",
-    ("resets", "codex"): "quota.py: rate_limit() looks for a window named like rate_limit_reached_type, so no reset time (codex.md G7)",
-    ("spendcap", "codex"): "vendors/openai.py: the spend-cap messages of protocol/src/error.rs are no credit words (codex.md G9)",
-    ("login", "pi"): "vendors: Pi's own 'No API key found for <provider>.' is no login word; it classifies as worker_failed",
     ("refusal", "opencode"): "opencode.py: ContentFilterError / step_finish reason content-filter is not told apart (opencode.md G16)",
     ("refusal", "pi"): "pi.py: rawStopReason is dropped, so a refusal is a plain error (pi.md G7)",
 }
