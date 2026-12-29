@@ -215,15 +215,18 @@ class Verbs:
         return out
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Export finished trials to a local MLflow (optional)")
-    def experiment_export(self, repo: str = ".", store: str = mlflow_export.DEFAULT_STORE, experiment: str = "yose") -> Plain:
+    def experiment_export(
+        self, repo: str = ".", store: str = mlflow_export.DEFAULT_STORE, experiment: str = "yose", runs: str = ""
+    ) -> Plain:
         """Log every finished trial under ``.yose/cases`` to a local MLflow store, one MLflow run per trial, to compare workflow versions.
 
         Needs the ``mlflow`` extra (``uv sync --extra mlflow``); the factory works without it.
         ``store`` is a local SQLite URI (default ``<repo>/.yose/mlflow.db``), no server, no telemetry.
+        ``runs`` instead reads a folder of ``<arm>-<slug>/{run.json,score.json}`` made by the experiment scorer.
         View with ``mlflow server --backend-store-uri <store>``.
         """
         root = Path(repo).resolve()
-        rows = mlflow_export.collect(root)
+        rows = mlflow_export.collect_runs(Path(runs).resolve()) if runs else mlflow_export.collect(root)
         uri = mlflow_export.store_uri(root, store)
         return {"trials": len(rows), "store": uri, **mlflow_export.export(rows, store=uri, experiment=experiment)}
 

@@ -47,6 +47,7 @@ class TrialRow:
     scored: bool  # a score file said so, not just the run's state
     models: tuple[str, ...]
     licenses: tuple[str, ...]
+    clis: tuple[str, ...]  # agent CLI versions the ledger saw
     launches: int
     input: int | None
     cached: int | None
@@ -58,7 +59,8 @@ class TrialRow:
     failed_node: str
     base: str
     task_sha: str
-    params: dict[str, str] = field(default_factory=dict)
+    lines: int | None = None  # changed lines, when the run recorded them
+    params: dict[str, str] = field(default_factory=dict)  # extra params, logged as they are
 
 
 def workflow_version(path: Path) -> str:
@@ -88,6 +90,58 @@ def collect(repo: Path, *, versions: Mapping[str, str] | None = None) -> list[Tr
     return rows
 
 
+def collect_runs(runs: Path, *, versions: Mapping[str, str] | None = None) -> list[TrialRow]:
+    """One row per ``<runs>/<arm>-<slug>/`` folder holding ``run.json`` and ``score.json`` (the experiment scorer's layout).
+
+    The verdict is ``score.json``'s ``hidden.pass``. The arm names the workflow; ``versions`` maps an arm to a version id, else the
+    version is ``<arm>@<first 7 of arms/../PR48-head.txt>`` when that file sits next to ``runs``, else the arm name. These runs carry
+    no usage, so tokens and cost are unknown (never zero); wall time is the run's ``total_seconds``.
+    """
+    head = runs.parent / "arms" / "PR48-head.txt"
+    tag = head.read_text(encoding="utf-8").split()[0][:7] if head.is_file() and head.read_text(encoding="utf-8").strip() else ""
+    rows: list[TrialRow] = []
+    for run_file in sorted(runs.glob("*/run.json")):
+        run = json.loads(run_file.read_text(encoding="utf-8"))
+        score_file = run_file.with_name("score.json")
+        score = json.loads(score_file.read_text(encoding="utf-8")) if score_file.is_file() else {}
+        verdict = _verdict(score)
+        arm = str(run.get("arm", UNKNOWN))
+        seconds, lines = run.get("total_seconds"), run.get("changed_lines")
+        rows.append(
+            TrialRow(
+                run_id=str(run.get("trial", run_file.parent.name)),
+                case=f"{run.get('repo', '')}/{run.get('slug', '')}",
+                trial=1,
+                workflow=arm,
+                workflow_version=(versions or {}).get(arm) or (f"{arm}@{tag}" if tag else arm),
+                state=str(run.get("state", "")),
+                scored=verdict is not None,
+                passed=None if verdict is None else bool(verdict),
+                models=(),
+                licenses=(),
+                clis=(),
+                launches=0,
+                input=None,
+                cached=None,
+                output=None,
+                cost_usd=None,
+                wall_s=float(seconds) if isinstance(seconds, (int, float)) else None,
+                started_at=None,
+                agent_s=None,
+                failed_node=str(run.get("failed_node") or ""),
+                base=str(run.get("base", "")),
+                task_sha="",
+                lines=int(lines) if isinstance(lines, (int, float)) else None,
+                params={
+                    "failure_cause": str(run.get("failure_cause") or ""),
+                    "stage_isolation": str(run.get("stage_isolation")),
+                    "gate_ok": str(run.get("gate_ok")),
+                },
+            )
+        )
+    return rows
+
+
 def _row(
     state: Path, ledger: list[usage.Row], case: dict[str, object], result: dict[str, object], *, file: Path, versions: Mapping[str, str]
 ) -> TrialRow:
@@ -96,9 +150,12 @@ def _row(
     mine = [r for r in ledger if r.get("run") == run_id]
     path = str(start.get("workflow") or "") if start else ""
     name = Path(path).name if path else UNKNOWN
-    version = versions.get(path) or versions.get(name) or (workflow_version(Path(path)) if path else UNKNOWN)
+    recorded = str((start or {}).get("version") or "")  # the library's id (<name>@<n>+<hex>), once runs record it
+    if not recorded and "@" in str(result.get("workflow", "")):
+        recorded = str(result["workflow"])
+    version = versions.get(path) or versions.get(name) or recorded or (workflow_version(Path(path)) if path else UNKNOWN)
     score_file = file.with_name(file.name.replace(".result.json", ".score.json"))
-    verdict = json.loads(score_file.read_text(encoding="utf-8")).get("pass") if score_file.is_file() else None
+    verdict = _verdict(json.loads(score_file.read_text(encoding="utf-8"))) if score_file.is_file() else None
     passed = bool(verdict) if verdict is not None else (str(result.get("state")) == "done" if result.get("state") else None)
     counts = {key: _sum(mine, key) for key in (*_COUNTS, "cost_usd")}
     began, ended = _at(start), _at(end)
@@ -114,6 +171,7 @@ def _row(
         scored=verdict is not None,
         models=tuple(sorted({str(r.get("model")) for r in mine if r.get("model")})),
         licenses=tuple(sorted({str(r.get("license")) for r in mine if r.get("license")})),
+        clis=tuple(sorted({str(r.get("cli")) for r in mine if r.get("cli")})),
         launches=len(mine),
         input=_int(counts["input"]),
         cached=_int(counts["cached"]),
@@ -126,6 +184,12 @@ def _row(
         base=str(case["base"]),
         task_sha=hashlib.sha256(str(case["task"]).encode()).hexdigest()[:12],
     )
+
+
+def _verdict(score: dict[str, object]) -> object:
+    """``{"pass": bool}``, or the scorer's ``{"hidden": {"pass": bool, ...}}``."""
+    hidden = score.get("hidden")
+    return hidden.get("pass") if isinstance(hidden, dict) else score.get("pass")
 
 
 def _at(line: dict[str, object] | None) -> float | None:
@@ -188,7 +252,7 @@ def export(rows: list[TrialRow], *, store: str = DEFAULT_STORE, experiment: str 
             run_id, updated = old[0].info.run_id, updated + 1
         else:
             run_id, made = (
-                client.create_run(exp_id, run_name=f"{row.workflow_version[:8]} {row.case} t{row.trial:03d}").info.run_id,
+                client.create_run(exp_id, run_name=f"{row.workflow_version[-8:]} {row.case} t{row.trial:03d}").info.run_id,
                 made + 1,
             )
         _log(client, run_id, row)
@@ -209,8 +273,10 @@ def _log(client: object, run_id: str, row: TrialRow) -> None:
         "trial": str(row.trial),
         "model": ",".join(row.models) or UNKNOWN,
         "license": ",".join(row.licenses) or UNKNOWN,
+        "agent_cli": ",".join(row.clis) or UNKNOWN,
         "base": row.base,
         "task_sha": row.task_sha,
+        **row.params,
     }
     metrics = {
         "passed": None if row.passed is None else float(row.passed),
@@ -220,7 +286,8 @@ def _log(client: object, run_id: str, row: TrialRow) -> None:
         "cost_usd": row.cost_usd,
         "wall_s": row.wall_s,
         "agent_s": row.agent_s,
-        "launches": float(row.launches),
+        "launches": float(row.launches) if row.launches else None,
+        "changed_lines": None if row.lines is None else float(row.lines),
     }
     tags = {
         "yose.run_id": row.run_id,

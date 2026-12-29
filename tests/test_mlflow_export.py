@@ -91,3 +91,38 @@ def test_export_makes_runs_and_a_second_export_updates_them(repo: Path, tmp_path
     assert "cost_usd" in runs[0].data.metrics
     assert "cost_usd" not in runs[1].data.metrics
     assert runs[1].data.tags["cost_known"] == "false"
+
+
+def test_a_recorded_workflow_version_id_wins_over_the_digest(repo: Path) -> None:
+    _trial(repo, "c1", 1, workflow=repo / "direct.yaml")
+    result = repo / ".yose" / "cases" / "c1" / "trials" / "001.result.json"
+    data = json.loads(result.read_text(encoding="utf-8"))
+    result.write_text(json.dumps({**data, "workflow": "direct@1+4e5e95950890"}), encoding="utf-8")
+    assert mlflow_export.collect(repo)[0].workflow_version == "direct@1+4e5e95950890"
+
+
+def test_collect_runs_reads_the_scorer_layout_and_leaves_usage_unknown(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    for arm, ok in (("direct", True), ("bugfix", False)):
+        folder = runs / f"{arm}-slug-a"
+        folder.mkdir(parents=True)
+        run = {
+            "trial": f"{arm}-slug-a",
+            "arm": arm,
+            "repo": "shelf",
+            "slug": "slug-a",
+            "state": "done",
+            "total_seconds": 90,
+            "changed_lines": 12,
+        }
+        (folder / "run.json").write_text(json.dumps(run), encoding="utf-8")
+        (folder / "score.json").write_text(json.dumps({"trial": folder.name, "hidden": {"pass": ok}}), encoding="utf-8")
+    direct, bugfix = mlflow_export.collect_runs(runs, versions={"direct": "direct@1+abc"})[::-1]
+    assert (direct.case, direct.workflow_version, direct.passed, direct.wall_s, direct.lines) == (
+        "shelf/slug-a",
+        "direct@1+abc",
+        True,
+        90.0,
+        12,
+    )
+    assert (bugfix.workflow_version, bugfix.passed, bugfix.cost_usd, bugfix.input) == ("bugfix", False, None, None)
