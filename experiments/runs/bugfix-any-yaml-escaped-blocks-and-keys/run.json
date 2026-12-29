@@ -1,0 +1,35 @@
+{
+ "trial": "bugfix-any-yaml-escaped-blocks-and-keys",
+ "arm": "bugfix",
+ "repo": "shelf",
+ "slug": "any-yaml-escaped-blocks-and-keys",
+ "state": "done",
+ "failed_node": null,
+ "failure_cause": "",
+ "stages": [
+  {
+   "name": "reproduce",
+   "attempt": 1,
+   "start_utc": "2026-12-27T13:15:20Z",
+   "seconds": 158,
+   "result": "red ok (39 failing assertions)",
+   "usage": null
+  },
+  {
+   "name": "fix",
+   "attempt": 1,
+   "start_utc": "2026-12-27T13:18:00Z",
+   "seconds": 510,
+   "result": "frozen/scope/repro/gate ok",
+   "usage": null
+  }
+ ],
+ "total_seconds": 690,
+ "stage_isolation": false,
+ "prep_seconds": 6,
+ "base": "6603d283b282511eb3a060c83fb86866d3c79479",
+ "final_commit": "0168cfe",
+ "changed_lines": 317,
+ "gate_ok": true,
+ "notes": "No Agent tool: stages run by conductor itself. Venv lacks any_yaml/blueprint: ran pytest with PYTHONPATH of packages/*/src and -c package pyproject. The gate was run once. final.patch includes repro tests (317 lines); fix alone 161 lines. Did not read forbidden files."
+}

@@ -1,0 +1,1 @@
+{"trial": "bugfix-any-clock-infinite-elapsed", "gate": {"ok": true, "summary": "34 passed in 0.22s"}, "hidden": {"pass": true, "passed": 33, "failed": 0, "errors": 0, "seconds": 2.78, "tail": ".................................                                        [100%]\n33 passed in 0.65s\n"}}

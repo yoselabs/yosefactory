@@ -1,0 +1,24 @@
+proof for slot-bootstrap, 2026-12-27T12:45:30Z. Real output, unedited.
+
+$ time bash prep.sh /tmp/h-yf/proof/slot-bootstrap/base
+ready
+real	0m1.429s
+
+$ bash gate.sh /tmp/h-yf/proof/slot-bootstrap/base   (before any hidden file is copied in)
+{"ok": true, "summary": "8 passed in 3.18s"}
+real	0m4.974s
+
+$ bash score.sh /tmp/h-yf/proof/slot-bootstrap/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 1.27, "tail": "ed 'yosefactory.bootstrap'\n=========================== short test summary info ============================\nERROR tests/test_bootstrap.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.12s ===============================\n"}
+exit=0
+
+$ time bash prep.sh /tmp/h-yf/proof/slot-bootstrap/sol --at solution
+ready
+real	0m1.042s
+
+$ bash score.sh /tmp/h-yf/proof/slot-bootstrap/sol
+{"pass": true, "passed": 3, "failed": 0, "errors": 0, "seconds": 2.75, "tail": "ope=function, asyncio_default_test_loop_scope=function\ntimeout: 900.0s\ntimeout method: signal\ntimeout func_only: False\ncollected 3 items\n\ntests/test_bootstrap.py ...                                              [100%]\n\n============================== 3 passed in 1.02s ===============================\n"}
+exit=0
+
+$ git -C /tmp/h-yf/proof/slot-bootstrap/base log --oneline --all; git -C /tmp/h-yf/proof/slot-bootstrap/base remote
+1563878 base

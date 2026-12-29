@@ -1,0 +1,1 @@
+{"trial": "bugfix-task-spec-linked-files", "gate": {"ok": true, "summary": "47 passed in 18.32s"}, "hidden": {"pass": true, "passed": 15, "failed": 0, "errors": 0, "seconds": 11.72, "tail": "...............                                                          [100%]\n15 passed in 2.50s\n"}}

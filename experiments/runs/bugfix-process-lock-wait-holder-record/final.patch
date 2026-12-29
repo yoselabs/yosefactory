@@ -1,0 +1,470 @@
+diff --git a/packages/process-lock/src/process_lock/__init__.py b/packages/process-lock/src/process_lock/__init__.py
+index 375299e..90ac306 100644
+--- a/packages/process-lock/src/process_lock/__init__.py
++++ b/packages/process-lock/src/process_lock/__init__.py
+@@ -1,10 +1,8 @@
+ """One process owns a path: an exclusive ``flock``, held until the process lets go.
+ 
+-- **Exclusive, non-blocking.** A second process asking for the lock gets
+-  :class:`LockHeldError` at once, with the holder's pid when it wrote one.
+-- **Released by the kernel.** A ``flock`` dies with its holder, ``kill -9`` included, so
+-  there is no stale-lock cleanup and no pid to trust. The pid in the file is a hint for the
+-  message, nothing more.
++- **Exclusive.** A second process gets :class:`LockHeldError` (at the timeout), naming the holder.
++- **Released by the kernel.** A ``flock`` dies with its holder, ``kill -9`` included; a stale
++  JSON record (dead or reused pid) only lets ``acquire`` break a lock an inherited fd keeps.
+ - **Re-entrant within a process.** Taking it twice in one process is two handles on one
+   descriptor, released at the last :meth:`ProcessLock.release`. Not ``lockf``: a POSIX
+   record lock is dropped when *any* descriptor on the file closes, so an unrelated
+@@ -17,25 +15,71 @@ from __future__ import annotations
+ 
+ import contextlib
+ import fcntl
++import json
+ import os
+ import threading
++import time
+ from dataclasses import dataclass, field
++from pathlib import Path
+ from typing import TYPE_CHECKING, Self
+ 
+ if TYPE_CHECKING:
+-    from pathlib import Path
++    from collections.abc import Callable, Mapping
+ 
+-_PID_BYTES = 32
++_RECORD_BYTES = 65536
++_POLL = 0.05
++
++
++def _start_token(pid: int) -> str | None:
++    """An opaque token for when ``pid`` started (Linux ``/proc``), or ``None`` when unknown."""
++    try:
++        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[19]  # field 22: start ticks
++    except (OSError, IndexError):
++        return None
++
++
++@dataclass(frozen=True)
++class Holder:
++    """The record a holder wrote into the lock file."""
++
++    pid: int
++    start: str | None = None
++    created: float = 0.0
++    label: str | None = None
++    meta: dict[str, object] = field(default_factory=dict)
++
++    def is_stale(self) -> bool:
++        """The holder is dead, or its pid was reused by a process started at another time."""
++        if self.pid == os.getpid():
++            return False
++        try:
++            os.kill(self.pid, 0)
++        except ProcessLookupError:
++            return True
++        except OSError:
++            return False
++        now = _start_token(self.pid)
++        return self.start is not None and now is not None and now != self.start
++
++
++@dataclass(frozen=True)
++class Waiting:
++    """What ``on_wait`` is told on each poll."""
++
++    path: Path
++    elapsed: float
++    holder: Holder | None
+ 
+ 
+ class LockHeldError(Exception):
+     """Another process holds the lock on :attr:`path`; :attr:`pid` is its pid when it wrote one."""
+ 
+-    def __init__(self, path: Path, pid: int | None) -> None:
++    def __init__(self, path: Path, pid: int | None, holder: Holder | None = None) -> None:
+         self.path = path
+         self.pid = pid
+-        holder = f"pid {pid}" if pid is not None else "an unknown process"
+-        super().__init__(f"{path} is locked by another process ({holder})")
++        self.holder = holder
++        who = f"pid {pid}" if pid is not None else "an unknown process"
++        super().__init__(f"{path} is locked by another process ({who})")
+ 
+ 
+ @dataclass
+@@ -62,16 +106,41 @@ class ProcessLock:
+     _released: bool = field(default=False, repr=False)
+ 
+     @classmethod
+-    def acquire(cls, path: Path) -> ProcessLock:
+-        """Lock ``path`` for this process, or raise :class:`LockHeldError`."""
+-        key = path.resolve()
+-        with _REGISTRY_LOCK:
+-            entry = _REGISTRY.get(key)
+-            if entry is None:
+-                entry = _Held(fd=_lock(key))
+-                _REGISTRY[key] = entry
+-            entry.count += 1
+-        return cls(path=key)
++    def acquire(  # noqa: PLR0913
++        cls,
++        path: Path,
++        *,
++        timeout: float | None = 0.0,
++        on_wait: Callable[[Waiting], None] | None = None,
++        label: str | None = None,
++        meta: Mapping[str, object] | None = None,
++        reentrant: bool = True,
++        break_stale: bool = True,
++    ) -> ProcessLock:
++        """Lock ``path`` for this process, waiting up to ``timeout`` seconds (``None``: forever).
++
++        Raises :class:`LockHeldError` at the timeout. ``on_wait`` is called on every poll.
++        """
++        key, started = path.resolve(), time.monotonic()
++        while True:
++            with _REGISTRY_LOCK:
++                entry = _REGISTRY.get(key)
++                if entry is not None and reentrant:
++                    entry.count += 1
++                    return cls(path=key)
++                try:
++                    if entry is not None:
++                        raise LockHeldError(key, os.getpid(), holder(key))
++                    entry = _REGISTRY[key] = _Held(fd=_lock(key, label, meta, break_stale=break_stale), count=1)
++                    return cls(path=key)
++                except LockHeldError as exc:
++                    err = exc
++            elapsed = time.monotonic() - started
++            if timeout is not None and elapsed >= timeout:
++                raise err
++            if on_wait is not None:
++                on_wait(Waiting(key, elapsed, err.holder))
++            time.sleep(_POLL if timeout is None else max(0.0, min(_POLL, timeout - elapsed)))
+ 
+     def release(self) -> None:
+         """Give up this handle; the lock goes when the process's last handle does."""
+@@ -94,28 +163,70 @@ class ProcessLock:
+         self.release()
+ 
+ 
+-def _lock(path: Path) -> int:
++def _lock(path: Path, label: str | None, meta: Mapping[str, object] | None, *, break_stale: bool) -> int:
+     path.parent.mkdir(parents=True, exist_ok=True)
+-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
++    while True:
++        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
++        try:
++            try:
++                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
++            except BlockingIOError as exc:
++                rec = _read(os.pread(fd, _RECORD_BYTES, 0))
++                if break_stale and rec is not None and rec.is_stale() and _unlink_if_same(path, fd):
++                    os.close(fd)
++                    continue
++                raise LockHeldError(path, rec.pid if rec else None, rec) from exc
++            if not _same_file(path, fd):  # broken under us: start over
++                os.close(fd)
++                continue
++            record = {"pid": os.getpid(), "start": _start_token(os.getpid()), "created": time.time(), "label": label, "meta": dict(meta or {})}
++            os.ftruncate(fd, 0)
++            os.write(fd, (json.dumps(record) + "\n").encode())
++        except BaseException:
++            with contextlib.suppress(OSError):
++                os.close(fd)
++            raise
++        return fd
++
++
++def _same_file(path: Path, fd: int) -> bool:
++    with contextlib.suppress(OSError):
++        return os.path.samestat(path.stat(), os.fstat(fd))
++    return False
++
++
++def _unlink_if_same(path: Path, fd: int) -> bool:
++    """Remove the lock file we saw, not a fresh one a racing breaker made (a guard flock serialises)."""
++    guard = os.open(path.with_name(path.name + ".break"), os.O_RDWR | os.O_CREAT, 0o600)
+     try:
+-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+-    except BlockingIOError as exc:
+-        holder = _holder(fd)
+-        os.close(fd)
+-        raise LockHeldError(path, holder) from exc
+-    except BaseException:
+-        os.close(fd)
+-        raise
+-    os.ftruncate(fd, 0)
+-    os.write(fd, f"{os.getpid()}\n".encode())
+-    return fd
+-
+-
+-def _holder(fd: int) -> int | None:
+-    """The pid the current holder wrote, when it is readable."""
+-    with contextlib.suppress(OSError, ValueError):
+-        return int(os.pread(fd, _PID_BYTES, 0).decode().strip())
+-    return None
+-
+-
+-__all__ = ["LockHeldError", "ProcessLock", "held"]
++        fcntl.flock(guard, fcntl.LOCK_EX)
++        if _same_file(path, fd):
++            path.unlink()
++        return True
++    finally:
++        os.close(guard)
++
++
++def _read(raw: bytes) -> Holder | None:
++    """Parse a lock file: the JSON record, or the old bare pid; ``None`` when it is neither."""
++    text = raw.decode(errors="replace").strip()
++    if text.isdigit():
++        return Holder(pid=int(text))
++    try:
++        d = json.loads(text)
++        start, label, meta = d.get("start"), d.get("label"), d.get("meta")
++        return Holder(int(d["pid"]), start if isinstance(start, str) else None, float(d.get("created", 0.0)), label if isinstance(label, str) else None, meta if isinstance(meta, dict) else {})
++    except (ValueError, TypeError, KeyError, AttributeError):
++        return None
++
++
++def holder(path: Path) -> Holder | None:
++    """The record in ``path``, read without the lock; ``None`` when absent or unreadable."""
++    try:
++        with path.open("rb") as handle:
++            return _read(handle.read(_RECORD_BYTES))
++    except OSError:
++        return None
++
++
++__all__ = ["Holder", "LockHeldError", "ProcessLock", "Waiting", "held", "holder"]
+diff --git a/packages/process-lock/tests/test_process_lock_wait_record.py b/packages/process-lock/tests/test_process_lock_wait_record.py
+new file mode 100644
+index 0000000..6f608f6
+--- /dev/null
++++ b/packages/process-lock/tests/test_process_lock_wait_record.py
+@@ -0,0 +1,223 @@
++"""Waiting, the holder record, stale break and non-reentrant mode of ``ProcessLock.acquire``."""
++
++from __future__ import annotations
++
++import inspect
++import json
++import os
++import signal
++import subprocess
++import sys
++import textwrap
++import threading
++import time
++from typing import TYPE_CHECKING
++
++import pytest
++import process_lock
++from process_lock import LockHeldError, ProcessLock
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++_HOLDER = textwrap.dedent(
++    """
++    import sys, time
++    from pathlib import Path
++    from process_lock import ProcessLock
++    lock = ProcessLock.acquire(Path(sys.argv[1]))
++    print("READY", flush=True)
++    time.sleep(float(sys.argv[2]))
++    """
++)
++# Takes the lock, hands the flock descriptor to a long-lived child, then waits to be killed.
++_PARENT_WITH_CHILD = textwrap.dedent(
++    """
++    import subprocess, sys, time
++    from pathlib import Path
++    import process_lock
++    from process_lock import ProcessLock
++    path = Path(sys.argv[1])
++    lock = ProcessLock.acquire(path)
++    fd = process_lock._REGISTRY[lock.path].fd
++    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], pass_fds=[fd])
++    print("READY", child.pid, flush=True)
++    time.sleep(60)
++    """
++)
++
++
++def _needs(name: str, *params: str) -> None:
++    """Fail on an assertion (not an AttributeError/TypeError) when the interface is missing."""
++    target = getattr(process_lock, name, None) if name != "acquire" else ProcessLock.acquire
++    assert target is not None, f"process_lock.{name} does not exist"
++    if params:
++        have = inspect.signature(target).parameters
++        missing = [p for p in params if p not in have]
++        assert not missing, f"{name} lacks parameters {missing}"
++
++
++def _spawn(script: str, *args: object) -> subprocess.Popen[str]:
++    proc = subprocess.Popen([sys.executable, "-c", script, *map(str, args)], stdout=subprocess.PIPE, text=True)
++    assert proc.stdout is not None
++    assert proc.stdout.readline().split()[0] == "READY"
++    return proc
++
++
++def _reap(proc: subprocess.Popen[str]) -> None:
++    if proc.poll() is None:
++        proc.kill()
++    proc.wait(timeout=10)
++
++
++def test_acquire_waits_for_a_holder_that_lets_go(tmp_path: Path) -> None:
++    _needs("acquire", "timeout", "on_wait")
++    path = tmp_path / "owner.lock"
++    proc = _spawn(_HOLDER, path, 1.0)
++    seen: list[process_lock.Waiting] = []
++    try:
++        started = time.monotonic()
++        lock = ProcessLock.acquire(path, timeout=15, on_wait=seen.append)
++        waited = time.monotonic() - started
++        lock.release()
++    finally:
++        _reap(proc)
++    assert waited >= 0.5
++    assert seen, "on_wait was never called while waiting"
++    assert all(w.path == path.resolve() for w in seen)
++    assert all(w.holder is not None and w.holder.pid == proc.pid for w in seen)
++    assert [w.elapsed for w in seen] == sorted(w.elapsed for w in seen)
++
++
++def test_timeout_raises_lock_held_error_carrying_the_holder_record(tmp_path: Path) -> None:
++    _needs("acquire", "timeout")
++    path = tmp_path / "owner.lock"
++    proc = _spawn(_HOLDER, path, 30)
++    try:
++        started = time.monotonic()
++        with pytest.raises(LockHeldError) as caught:
++            ProcessLock.acquire(path, timeout=0.6)
++        waited = time.monotonic() - started
++    finally:
++        _reap(proc)
++    assert waited >= 0.5
++    assert caught.value.pid == proc.pid
++    assert caught.value.holder is not None
++    assert caught.value.holder.pid == proc.pid
++
++
++def test_holder_record_is_one_json_object_with_label_and_meta(tmp_path: Path) -> None:
++    _needs("acquire", "label", "meta")
++    path = tmp_path / "owner.lock"
++    before = time.time()
++    with ProcessLock.acquire(path, label="indexer", meta={"job": 7}):
++        record = json.loads(path.read_text(encoding="utf-8"))
++    assert set(record) == {"pid", "start", "created", "label", "meta"}
++    assert record["pid"] == os.getpid()
++    assert record["label"] == "indexer"
++    assert record["meta"] == {"job": 7}
++    assert before - 1 <= record["created"] <= time.time() + 1
++
++
++def test_holder_function_reads_the_record_without_taking_the_lock(tmp_path: Path) -> None:
++    _needs("holder")
++    _needs("Holder")
++    path = tmp_path / "owner.lock"
++    proc = _spawn(_HOLDER, path, 30)
++    try:
++        record = process_lock.holder(path)
++        assert record is not None
++        assert record.pid == proc.pid
++        assert record.start is None or isinstance(record.start, str)
++        assert record.meta == {}
++        assert record.label is None
++        # reading did not take the lock: the other process still holds it
++        with pytest.raises(LockHeldError):
++            ProcessLock.acquire(path)
++    finally:
++        _reap(proc)
++
++
++def test_holder_function_reads_legacy_and_unreadable_files(tmp_path: Path) -> None:
++    _needs("holder")
++    legacy = tmp_path / "legacy.lock"
++    legacy.write_text("4242\n", encoding="utf-8")
++    record = process_lock.holder(legacy)
++    assert record is not None
++    assert record.pid == 4242
++    assert process_lock.holder(tmp_path / "absent.lock") is None
++    junk = tmp_path / "junk.lock"
++    junk.write_text("not a record {", encoding="utf-8")
++    assert process_lock.holder(junk) is None
++
++
++def test_is_stale_for_dead_pid_reused_pid_and_current_process(tmp_path: Path) -> None:
++    _needs("Holder")
++    dead = subprocess.Popen([sys.executable, "-c", "pass"])
++    dead.wait(timeout=10)
++    assert process_lock.Holder(pid=dead.pid).is_stale()
++    # the parent is alive, but not started at the recorded time: a reused pid
++    assert process_lock.Holder(pid=os.getppid(), start="not-its-start-time").is_stale()
++    # a record naming the current process is never stale
++    assert not process_lock.Holder(pid=os.getpid(), start="not-my-start-time").is_stale()
++    with ProcessLock.acquire(tmp_path / "owner.lock"):
++        mine = process_lock.holder(tmp_path / "owner.lock")
++        assert mine is not None
++        assert not mine.is_stale()
++
++
++def test_a_stale_record_held_open_by_a_child_is_broken(tmp_path: Path) -> None:
++    _needs("acquire", "break_stale")
++    path = tmp_path / "owner.lock"
++    proc = _spawn(_PARENT_WITH_CHILD, path)
++    os.kill(proc.pid, signal.SIGKILL)
++    proc.wait(timeout=10)
++    try:
++        with pytest.raises(LockHeldError):  # opted out: the orphaned child still holds the flock
++            ProcessLock.acquire(path, break_stale=False)
++        lock = ProcessLock.acquire(path)  # default: the record is stale, so break it
++        record = process_lock.holder(path)
++        lock.release()
++    finally:
++        subprocess.run(["pkill", "-f", "time.sleep\\(60\\)"], check=False)
++    assert record is not None
++    assert record.pid == os.getpid()
++
++
++def test_a_live_holder_is_not_broken(tmp_path: Path) -> None:
++    _needs("acquire", "break_stale")
++    path = tmp_path / "owner.lock"
++    proc = _spawn(_HOLDER, path, 30)
++    try:
++        with pytest.raises(LockHeldError) as caught:
++            ProcessLock.acquire(path, break_stale=True)
++    finally:
++        _reap(proc)
++    assert caught.value.pid == proc.pid
++
++
++def test_non_reentrant_second_acquire_is_refused_naming_this_process(tmp_path: Path) -> None:
++    _needs("acquire", "reentrant")
++    path = tmp_path / "owner.lock"
++    with ProcessLock.acquire(path):
++        with pytest.raises(LockHeldError) as caught:
++            ProcessLock.acquire(path, reentrant=False)
++        assert caught.value.pid == os.getpid()
++        assert f"pid {os.getpid()}" in str(caught.value)
++        again = ProcessLock.acquire(path)  # the default stays re-entrant
++        again.release()
++
++
++def test_non_reentrant_acquire_succeeds_once_another_thread_releases(tmp_path: Path) -> None:
++    _needs("acquire", "reentrant", "timeout")
++    path = tmp_path / "owner.lock"
++    first = ProcessLock.acquire(path)
++    threading.Timer(0.5, first.release).start()
++    started = time.monotonic()
++    second = ProcessLock.acquire(path, reentrant=False, timeout=10)
++    try:
++        assert time.monotonic() - started >= 0.3
++        assert second.path in process_lock.held()
++    finally:
++        second.release()
++    assert second.path not in process_lock.held()

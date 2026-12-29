@@ -1,0 +1,125 @@
+diff --git a/backlog/README.md b/backlog/README.md
+index 87c6935..8335b18 100644
+--- a/backlog/README.md
++++ b/backlog/README.md
+@@ -19,7 +19,7 @@ from yosefactory.protocol import backlog
+ 
+ item = backlog.load("backlog/items/itm-0007.jsonl")
+ item.state          # 'falsified'
+-item.terminal       # False — terminal is a predicate over five states, not a state
++item.terminal       # True — terminal is a predicate over six states, not a state
+ backlog.frame(item) # goal · method · assumptions (D019)
+ ```
+ 
+diff --git a/openspec/specs/backlog-item-format/spec.md b/openspec/specs/backlog-item-format/spec.md
+index b71944e..1c00426 100644
+--- a/openspec/specs/backlog-item-format/spec.md
++++ b/openspec/specs/backlog-item-format/spec.md
+@@ -58,7 +58,7 @@ Replay order SHALL be deterministic and independent of the order lines happen to
+ 
+ An item SHALL at all times be in exactly one of: `ready`, `claimed`, `doing`, `blocked`, `falsified`, `failed`, `done`, `cancelled`, `duplicate`, `needs_split`, `snoozed`, `poison`, `abandoned`.
+ 
+-`terminal` SHALL be a derived predicate, not a state: an item is terminal when its state is one of `done`, `cancelled`, `poison`, `duplicate`, `abandoned` ([[architecture.md §3]]).
++`terminal` SHALL be a derived predicate, not a state: an item is terminal when its state is one of `done`, `cancelled`, `poison`, `duplicate`, `abandoned`, `falsified` ([[architecture.md §3]]).
+ 
+ No event SHALL be accepted against an item that is already terminal, except `note`.
+ 
+diff --git a/src/yosefactory/protocol/backlog.py b/src/yosefactory/protocol/backlog.py
+index 8e1dce8..cecb984 100644
+--- a/src/yosefactory/protocol/backlog.py
++++ b/src/yosefactory/protocol/backlog.py
+@@ -2,7 +2,7 @@
+ 
+ This module is data plus small readers. The fold lives in `eventlog` and knows nothing about items.
+ 
+-`terminal` is a predicate over five states, never a state of its own — architecture.md §3. If it were
++`terminal` is a predicate over six states, never a state of its own — architecture.md §3. If it were
+ a state, something would have to write it, and every finished item would then have two
+ representations of the same fact.
+ """
+@@ -35,7 +35,7 @@ STATES = frozenset(
+     }
+ )
+ 
+-TERMINAL = frozenset({"done", "cancelled", "poison", "duplicate", "abandoned"})
++TERMINAL = frozenset({"done", "cancelled", "poison", "duplicate", "abandoned", "falsified"})
+ 
+ _AWAITING_KIND = "question|request|item"
+ _ON_TIMEOUT = r"escalate|default:.+|abandon:.+"
+diff --git a/tests/board/test_projection.py b/tests/board/test_projection.py
+index 6308384..4d1599b 100644
+--- a/tests/board/test_projection.py
++++ b/tests/board/test_projection.py
+@@ -56,6 +56,21 @@ def test_terminal_item_is_closed(tmp_path: Path) -> None:
+     assert adapter.threads[refs["itm-done"]].resolution == "done"
+ 
+ 
++def test_falsified_item_is_closed_with_resolution_falsified(tmp_path: Path) -> None:
++    _seed_item(tmp_path, "itm-f")
++    path = tmp_path / turn.ITEMS / "itm-f.jsonl"
++    claim = {"event": "claimed", "owner": "o", "expires_at": "2099-01-01T00:00:00+00:00", "attempt": 1}
++    turn.append(path, backlog.ITEM, claim, actor="o")
++    turn.append(path, backlog.ITEM, {"event": "started"}, actor="o")
++    turn.append(path, backlog.ITEM, {"event": "falsified", "by": "disproven", "successor": "itm-next"}, actor="o")
++    adapter = FakeAdapter()
++
++    refs = project_all(tmp_path, adapter)
++
++    assert adapter.threads[refs["itm-f"]].closed
++    assert adapter.threads[refs["itm-f"]].resolution == "falsified"
++
++
+ def test_reprojection_after_destruction_matches(tmp_path: Path) -> None:
+     """The acid test's own shape, against the fake -- see test_reprojection.py for the live one."""
+     _seed_item(tmp_path, "itm-a")
+diff --git a/tests/protocol/test_backlog_fold.py b/tests/protocol/test_backlog_fold.py
+index 56c1bd7..b2fb418 100644
+--- a/tests/protocol/test_backlog_fold.py
++++ b/tests/protocol/test_backlog_fold.py
+@@ -515,3 +515,46 @@ def test_a_hand_seeded_failed_record_with_the_wrong_retryable_type_fails_the_rea
+ 
+     with pytest.raises(LogError, match=r"retryable is 'true'.*expected"):
+         fold(CREATED, CLAIMED, STARTED, failed)
++
++
++FALSIFIED = {
++    "event_id": "e4",
++    "ts": "2026-08-14T09:05:00Z",
++    "actor": "t1",
++    "event": "falsified",
++    "by": "disproven",
++    "successor": "itm-0002",
++}
++
++
++def test_a_falsified_item_is_terminal() -> None:
++    item = fold(CREATED, CLAIMED, STARTED, FALSIFIED)
++
++    assert item.state == "falsified"
++    assert item.terminal is True
++
++
++@pytest.mark.parametrize("event", ["cancelled", "duplicate", "abandoned", "priority_set", "frame_amended"])
++def test_a_falsified_item_refuses_events_that_need_a_non_terminal_state(event: str) -> None:
++    later = {"event_id": "e5", "ts": "2026-08-14T09:06:00Z", "actor": "denis", "event": event}
++    later.update(
++        {
++            "cancelled": {"reason": "r"},
++            "duplicate": {"survivor": "itm-0003"},
++            "abandoned": {"reason": "r"},
++            "priority_set": {"priority": 1},
++            "frame_amended": {"frame": {"goal": "g", "method": "m", "assumptions": []}},
++        }[event]
++    )
++
++    with pytest.raises(LogError, match="illegal from terminal state 'falsified'"):
++        fold(CREATED, CLAIMED, STARTED, FALSIFIED, later)
++
++
++def test_a_note_is_legal_after_falsified() -> None:
++    note = {"event_id": "e5", "ts": "2026-08-14T09:06:00Z", "actor": "denis", "event": "note", "body": "n"}
++
++    item = fold(CREATED, CLAIMED, STARTED, FALSIFIED, note)
++
++    assert item.state == "falsified"
++    assert item.terminal is True

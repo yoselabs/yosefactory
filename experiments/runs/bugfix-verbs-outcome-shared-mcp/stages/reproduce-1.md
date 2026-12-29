@@ -1,0 +1,1 @@
+Wrote packages/verbs/tests/test_outcome_shared.py (13 tests, all red on assertions: no verbs.Outcome, server/build_server take no shared, no build_cli). Assumption: CLI prints output plus a trailing newline when non-empty.

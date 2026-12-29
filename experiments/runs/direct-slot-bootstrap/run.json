@@ -1,0 +1,4 @@
+{"trial":"direct-slot-bootstrap","arm":"direct","repo":"yosefactory","slug":"slot-bootstrap","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"implement","attempt":1,"start_utc":"12:57:31","seconds":420,"result":"ok","usage":null}],
+"total_seconds":470,"stage_isolation":false,"prep_seconds":47,"base":"1563878aeec47802e2763e22368c9f4bfc5c2bc1","final_commit":"b8325cd51c4c3ad5606d50159db517fd6732cd00","changed_lines":192,"gate_ok":true,
+"notes":"No Agent tool; stages run by conductor. uv run failed (uv version too old), used .venv/bin tools directly. Read nothing forbidden (README/AGENTS.md and slots.py only)."}

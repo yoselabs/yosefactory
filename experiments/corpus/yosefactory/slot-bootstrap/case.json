@@ -1,0 +1,38 @@
+{
+  "slug": "slot-bootstrap",
+  "repo": "yoselabs/yosefactory",
+  "base": "eda0c2a93808e71bd8c6dc47861a4515063dbd44",
+  "solution": "71c7eca1ed364426ace14e8abdc9877de439e641",
+  "task": "A slot has to be set up with the repository's own command before a run works in it, and the repository should say how many slots it wants. Add the module `yosefactory.bootstrap`. `prepare(lease, *, run=..., inputs=(\"uv.lock\", \"justfile\")) -> bool` runs the command `BOOTSTRAP = (\"just\", \"bootstrap\")` in the leased slot's directory and returns True; `run` is a callable `(argv: tuple[str, ...], cwd: Path) -> (exit_code, output)` that defaults to a real subprocess. When bootstrap already succeeded in that slot and the content of the `inputs` files in the slot is unchanged since then, `prepare` runs nothing and returns False; a change to any of them makes it run again. A non-zero exit raises `BootstrapError`, whose `output` attribute holds what the command printed, and records nothing, so the next call runs the command again. `wanted_slots(repo, *, run=...) -> int` runs `just --evaluate yose_slots` in `repo` and returns the printed number when the command exits 0 and prints a positive integer, otherwise 1.",
+  "kind": "feature (new module)",
+  "size": {
+    "files": 2,
+    "lines_added": 132,
+    "lines_removed": 0
+  },
+  "size_class": "small",
+  "size_source_only": {
+    "files": 1,
+    "lines_added": 68,
+    "lines_removed": 0
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 64,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/test_bootstrap.py"
+  ],
+  "check_command": "uv run --frozen pytest -p no:cacheprovider tests/test_bootstrap.py",
+  "setup_notes": "Python 3.12+, uv >= 0.13. Run `uv sync --frozen` in the checkout first: it installs the commit's own uv.lock, whose shelf packages come from git tags of github.com/yoselabs/shelf, so the first sync needs network or a warm uv cache. Tests use real git in tmp dirs; no model calls, no bd/gitleaks/shellcheck. The base has no yosefactory/bootstrap.py, so the hidden test fails at collection (ModuleNotFoundError, 0 tests run). The tests pass a fake `run` callable, so `just` is never executed; they build a real git repository and lease a real slot from yosefactory.slots.Pool, which exists on the base. Where the 'already bootstrapped' record is kept is not checked by any test (the solution keeps `<slot name>.ready` beside the slot); a solver may keep it elsewhere. The default real-subprocess `run` and the constant used to ask for the slot count are not covered by tests.",
+  "solution_subject": "Slot bootstrap: the repo's just bootstrap runs once per slot, again when its inputs change (yosefactory-8pp.2)",
+  "validated": true,
+  "validation": {
+    "base_exit": "2",
+    "base_summary": "1 error",
+    "solution_exit": "0",
+    "solution_summary": "3 passed",
+    "rounds": 3
+  }
+}

@@ -1,0 +1,245 @@
+diff --git a/packages/stream-proc/src/stream_proc/__init__.py b/packages/stream-proc/src/stream_proc/__init__.py
+index cc9f49a..7bd7333 100644
+--- a/packages/stream-proc/src/stream_proc/__init__.py
++++ b/packages/stream-proc/src/stream_proc/__init__.py
+@@ -6,7 +6,7 @@
+ - :func:`alive`, :func:`proc_start` — pid-reuse-safe liveness (``/proc`` on Linux, libproc on macOS);
+   :func:`table`, :func:`descendants` — the process table; :func:`group_alive` — is any process in a group.
+ - :func:`capture` — :func:`run` to the end, output as text, exit 124 on a timeout, optional heartbeat ``tick``.
+-- :func:`capture_bytes` — the same, output as exact bytes, optional ``input`` on stdin, stdin devnull or inherited,
++- :func:`capture_bytes` — the same, output as exact bytes, optional ``input`` on stdin, stdin (as :mod:`subprocess` takes it),
+   or ``capture=False`` to inherit stdout/stderr.
+ - :func:`stop_pid`, :class:`PidHandle` — stop a process we did not spawn, only while its start token matches.
+ - :class:`TermHold`, :func:`popen_held` — a SIGTERM landing during a spawn still stops the child.
+diff --git a/packages/stream-proc/src/stream_proc/capture.py b/packages/stream-proc/src/stream_proc/capture.py
+index d02b3fd..9228c66 100644
+--- a/packages/stream-proc/src/stream_proc/capture.py
++++ b/packages/stream-proc/src/stream_proc/capture.py
+@@ -3,19 +3,20 @@
+ from __future__ import annotations
+ 
+ import contextlib
++import os
++import select
+ import subprocess
+ import threading
+ import time
+ from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Literal
++from typing import TYPE_CHECKING
+ 
+ from stream_proc.hold import popen_held
+-from stream_proc.runner import run
+ from stream_proc.tree import stop_tree
+ 
+ if TYPE_CHECKING:
+-    import os
+     from collections.abc import Callable, Mapping, Sequence
++    from typing import IO
+ 
+ TIMEOUT_EXIT = 124  # the exit code of coreutils ``timeout``
+ 
+@@ -50,8 +51,6 @@ def capture(
+     an exception from it is ignored). An exception that
+     unwinds the wait stops the tree first, as in :func:`run`. The output is not capped: it all sits in memory.
+     """
+-    out: list[str] = []
+-    err: list[str] = []
+     done = threading.Event()
+     helper = None
+     if tick is not None:
+@@ -65,7 +64,7 @@ def capture(
+         helper = threading.Thread(target=ticker, daemon=True)
+         helper.start()
+     try:
+-        res = run(argv, cwd=cwd, env=env, on_stdout=out.append, on_stderr=err.append, timeout=timeout, grace=grace)
++        res = capture_bytes(argv, cwd=cwd, env=env, timeout=timeout, grace=grace)
+     finally:
+         done.set()
+         if helper is not None:
+@@ -73,9 +72,14 @@ def capture(
+     if tick is not None:
+         with contextlib.suppress(Exception):
+             tick()  # a failing heartbeat never costs the result
+-    timed = res.timed_out is not None
+-    code = TIMEOUT_EXIT if timed else (res.returncode if res.returncode is not None else -(res.signal or 1))
+-    return Captured(code, "".join(out), "".join(err), res.secs, timed, res.survivors)
++    return Captured(
++        res.exit,
++        res.out.decode("utf-8", "replace"),
++        res.err.decode("utf-8", "replace"),
++        res.secs,
++        res.timed_out,
++        res.survivors,
++    )
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -98,7 +102,7 @@ def capture_bytes(
+     env: Mapping[str, str] | None = None,
+     timeout: float | None = None,
+     input: bytes | None = None,  # noqa: A002 - subprocess.run's name
+-    stdin: Literal["devnull", "inherit"] = "devnull",
++    stdin: int | IO[bytes] | None = subprocess.DEVNULL,
+     capture: bool = True,
+     grace: float = 5.0,
+     drain: float = 2.0,
+@@ -106,49 +110,90 @@ def capture_bytes(
+     """Run ``argv`` in a session of its own to its end; stdout and stderr come back as exact bytes (no decoding, no newline conversion).
+ 
+     ``input`` is fed to stdin (written while the output is read, so a large input and a large output never deadlock)
+-    and then closed; without it stdin is /dev/null (``stdin="devnull"``) or ours (``"inherit"``). ``capture=False``
++    and then closed; a child that exits without reading it all is not an error. Without it ``stdin`` is what
++    :mod:`subprocess` takes: ``subprocess.DEVNULL`` (the default), None (ours), a file descriptor or a file object;
++    both together raise ``ValueError``. The wait is on the child, not on its pipes: once it ends its own exit code
++    is the result and the pipes are read for at most ``drain`` more seconds. ``capture=False``
+     leaves stdout and stderr inherited and returns them empty. Like :func:`capture`, hitting ``timeout`` stops the
+     whole tree (``grace``) and returns exit 124 with ``timed_out`` set, not an exception; ``out``/``err`` then carry the
+-    partial output. The final read is bounded to ``drain`` seconds, since an unrelated process may hold a pipe open.
++    partial output. A process that holds a pipe open costs at most ``drain``.
+     An exception that unwinds the wait (KeyboardInterrupt, a raising SIGTERM handler, even one landing during the
+     spawn) stops the tree first and goes on. The output is not capped.
+     """
++    if input is not None and stdin is not subprocess.DEVNULL:
++        msg = "give input or stdin, not both"
++        raise ValueError(msg)
+     t0 = time.monotonic()
+     pipe = subprocess.PIPE if capture else None
+     p, hold = popen_held(
+         list(argv),
+         cwd=cwd,
+         env=None if env is None else dict(env),
+-        stdin=subprocess.PIPE if input is not None else (None if stdin == "inherit" else subprocess.DEVNULL),
++        stdin=subprocess.PIPE if input is not None else stdin,
+         stdout=pipe,
+         stderr=pipe,
+         start_new_session=True,
+     )
+-    out: bytes | None
+-    err: bytes | None
++    chunks: tuple[list[bytes], list[bytes]] = ([], [])
++    threads: list[threading.Thread] = []
++    quit_ = threading.Event()
+     survivors: tuple[int, ...] = ()
+     timed = False
+     try:
+         try:
+             hold.replay()
+-            out, err = p.communicate(input=input, timeout=timeout)
+-        except subprocess.TimeoutExpired as expired:
+-            timed = True
+-            survivors = stop_tree(p, grace=grace)
+-            out, err = expired.output, expired.stderr
++            if input is not None and p.stdin is not None:
++                threads.append(threading.Thread(target=_feed, args=(p.stdin, input), daemon=True))
++            if capture:
++                for stream, sink in ((p.stdout, chunks[0]), (p.stderr, chunks[1])):
++                    if stream is not None:
++                        threads.append(threading.Thread(target=_drain_pipe, args=(stream, sink, quit_), daemon=True))
++            for thread in threads:
++                thread.start()
+             try:
+-                out, err = p.communicate(timeout=drain)
+-            except subprocess.TimeoutExpired as late:
+-                out = late.output if late.output is not None else out
+-                err = late.stderr if late.stderr is not None else err
++                p.wait(timeout=timeout)
++            except subprocess.TimeoutExpired:
++                timed = True
++                survivors = stop_tree(p, grace=grace)
++            end = time.monotonic() + drain
++            for thread in threads:
++                thread.join(max(0.0, end - time.monotonic()))
+         except BaseException:
+             stop_tree(p, grace=grace)
+             raise
+     finally:
+-        for stream in (p.stdin, p.stdout, p.stderr):
+-            if stream is not None:
+-                with contextlib.suppress(OSError):
+-                    stream.close()
++        quit_.set()
++        for thread in threads:
++            thread.join(2.0)
++        if not any(thread.is_alive() for thread in threads):
++            for stream in (p.stdin, p.stdout, p.stderr):
++                if stream is not None:
++                    with contextlib.suppress(OSError):
++                        stream.close()
+     code = p.returncode
+     exit_ = TIMEOUT_EXIT if timed else (code if code is not None else -1)
+-    return CapturedBytes(exit_, out or b"", err or b"", time.monotonic() - t0, timed, survivors)
++    return CapturedBytes(exit_, b"".join(chunks[0]), b"".join(chunks[1]), time.monotonic() - t0, timed, survivors)
++
++
++def _feed(pipe: IO[bytes], data: bytes) -> None:
++    """Write ``data`` to the child's stdin, then close it; a child that stops reading early is not an error."""
++    with contextlib.suppress(OSError):
++        pipe.write(data)
++        pipe.flush()
++    with contextlib.suppress(OSError):
++        pipe.close()
++
++
++def _drain_pipe(stream: IO[bytes], sink: list[bytes], quit_: threading.Event) -> None:
++    """Read ``stream`` to EOF into ``sink``; ``quit_`` ends it even when a stray process keeps the pipe open."""
++    fd = stream.fileno()
++    while not quit_.is_set():
++        try:
++            if not select.select([fd], [], [], 0.05)[0]:
++                continue
++            chunk = os.read(fd, 65536)
++        except (OSError, ValueError):
++            return
++        if not chunk:
++            return
++        sink.append(chunk)
+diff --git a/packages/stream-proc/tests/test_capture_bytes.py b/packages/stream-proc/tests/test_capture_bytes.py
+index f4d2e82..5ad10ad 100644
+--- a/packages/stream-proc/tests/test_capture_bytes.py
++++ b/packages/stream-proc/tests/test_capture_bytes.py
+@@ -6,6 +6,8 @@ import subprocess
+ import sys
+ import time
+ 
++import pytest
++
+ from stream_proc import alive, capture_bytes
+ 
+ PY = sys.executable
+@@ -115,7 +117,7 @@ def test_stdin_devnull_reads_eof_but_inherit_reads_ours() -> None:
+             "-c",
+             (
+                 "from stream_proc import capture_bytes; import sys\n"
+-                f"print(capture_bytes([sys.executable, '-c', {code!r}], stdin='inherit').out.decode())"
++                f"print(capture_bytes([sys.executable, '-c', {code!r}], stdin=None).out.decode())"
+             ),
+         ],
+         input=b"abcde",
+@@ -124,3 +126,26 @@ def test_stdin_devnull_reads_eof_but_inherit_reads_ours() -> None:
+         timeout=30,
+     )
+     assert host.stdout == b"5\n\n"
++
++
++def test_wait_is_on_the_child_not_its_pipes() -> None:
++    t0 = time.monotonic()
++    got = capture_bytes(["sh", "-c", "sleep 30 & echo hi"], timeout=20, drain=0.5)
++    assert (got.exit, got.out, got.timed_out) == (0, b"hi\n", False)
++    assert time.monotonic() - t0 < 10
++
++
++def test_child_exiting_without_reading_input_is_not_an_error() -> None:
++    got = capture_bytes(py("import sys; sys.exit(7)"), input=b"z" * 5_000_000, timeout=30)
++    assert (got.exit, got.timed_out) == (7, False)
++
++
++def test_stdin_takes_a_file_object_and_rejects_input_with_it() -> None:
++    import tempfile
++
++    with tempfile.TemporaryFile() as f:
++        f.write(b"abc")
++        f.seek(0)
++        assert capture_bytes(py("import sys; print(len(sys.stdin.buffer.read()))"), stdin=f).out == b"3\n"
++    with pytest.raises(ValueError, match="not both"):
++        capture_bytes(py("pass"), input=b"x", stdin=None)

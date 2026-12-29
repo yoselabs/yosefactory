@@ -1,0 +1,33 @@
+proof for seven-runtime-defects, 2026-12-27T12:42:46Z. Real output, unedited.
+
+$ time bash prep.sh /tmp/h-yf/proof/seven-runtime-defects/base
+ready
+real	0m1.128s
+
+$ bash gate.sh /tmp/h-yf/proof/seven-runtime-defects/base   (before any hidden file is copied in)
+{"ok": true, "summary": "30 passed in 14.37s"}
+real	0m16.834s
+
+$ bash score.sh /tmp/h-yf/proof/seven-runtime-defects/base
+{"pass": false, "passed": 14, "failed": 8, "errors": 0, "seconds": 6.18, "tail": "AILED tests/test_runner.py::test_the_failed_node_is_the_one_that_stopped_the_run_and_empty_when_a_retry_recovered\nFAILED tests/test_verify.py::test_a_red_step_written_by_the_real_gate_runner_reaches_the_repair_feedback\n========================= 8 failed, 14 passed in 4.55s =========================\n"}
+exit=0
+
+$ time bash prep.sh /tmp/h-yf/proof/seven-runtime-defects/sol --at solution
+ready
+real	0m1.215s
+
+$ bash score.sh /tmp/h-yf/proof/seven-runtime-defects/sol
+{"pass": true, "passed": 22, "failed": 0, "errors": 0, "seconds": 7.23, "tail": "y .                                                [ 31%]\ntests/test_runner.py ..........                                          [ 77%]\ntests/test_verify.py .....                                               [100%]\n\n============================== 22 passed in 5.52s ==============================\n"}
+exit=0
+
+$ git -C /tmp/h-yf/proof/seven-runtime-defects/base log --oneline --all; git -C /tmp/h-yf/proof/seven-runtime-defects/base remote
+7a48acf base
+
+---- extra: six copies prepared and scored at the same time (odd = base, even = solution) ----
+1 base {"pass": false, "passed": 14, "failed": 8, "errors": 0, "seconds": 7.9
+2 --at solution {"pass": true, "passed": 22, "failed": 0, "errors": 0, "seconds": 8.22
+3 base {"pass": false, "passed": 14, "failed": 8, "errors": 0, "seconds": 7.7
+4 --at solution {"pass": true, "passed": 22, "failed": 0, "errors": 0, "seconds": 8.29
+5 base {"pass": false, "passed": 14, "failed": 8, "errors": 0, "seconds": 7.9
+6 --at solution {"pass": true, "passed": 22, "failed": 0, "errors": 0, "seconds": 8.15
+wall 10s

@@ -1,0 +1,30 @@
+--- /tmp/h-yf/test_paths.orig.py	2026-12-27 12:41:12.713451163 +0000
++++ hidden/tests/test_paths.py	2026-12-27 12:41:12.732495521 +0000
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import os
+ from pathlib import Path
+ 
+ import pytest
+@@ -29,12 +30,16 @@
+     assert repo_root(inner / "src" / "module.py") == inner
+ 
+ 
+-def test_no_marker_anywhere_raises_rather_than_guessing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++def test_no_marker_anywhere_raises_rather_than_guessing(tmp_path: Path) -> None:
+     """Installed apart from its source tree there is no `openspec/` or `ledger/` to name, and a path
+     invented anyway fails later, somewhere that cannot say why."""
+-    monkeypatch.setattr(Path, "exists", lambda self: False)
++    start = tmp_path / "src" / "yosefactory" / "paths.py"
++    # Precondition of the environment, checked here without help from the code under test: the
++    # temporary directory must not sit below a marker (run pytest with a --basetemp under /tmp).
++    stray = [d / m for d in start.resolve().parents for m in ("pyproject.toml", ".git") if os.path.lexists(d / m)]
++    assert not stray, f"test environment: a repository marker sits above the temp dir: {stray}"
+     with pytest.raises(RepoRootNotFound):
+-        repo_root(tmp_path / "src" / "yosefactory" / "paths.py")
++        repo_root(start)
+ 
+ 
+ def test_both_call_sites_resolve_into_this_checkout() -> None:

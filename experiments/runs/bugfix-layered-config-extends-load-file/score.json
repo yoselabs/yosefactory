@@ -1,0 +1,1 @@
+{"trial": "bugfix-layered-config-extends-load-file", "gate": {"ok": true, "summary": "37 passed in 1.49s"}, "hidden": {"pass": true, "passed": 10, "failed": 0, "errors": 0, "seconds": 10.1, "tail": "..........                                                               [100%]\n10 passed in 2.64s"}}

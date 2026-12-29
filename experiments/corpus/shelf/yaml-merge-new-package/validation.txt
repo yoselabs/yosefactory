@@ -1,0 +1,56 @@
+Validation of yaml-merge-new-package (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 2 errors in 0.25s | exit=2 wall=2s
+        solution = 15 passed in 0.20s | exit=0 wall=1s
+repeat 2: base = 2 errors in 0.19s | exit=2 wall=2s ; solution = 15 passed in 0.14s | exit=0 wall=1s
+repeat 3: base = 2 errors in 0.20s | exit=2 wall=1s ; solution = 15 passed in 0.14s | exit=0 wall=2s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     941ee5b7386e938525b377f34d9a0fab9de45330
+solution: 248d794629f888137df504fa3ed3aec84da123c6
+hidden_tests: packages/yaml-merge/tests/test_boundary_yaml_merge.py packages/yaml-merge/tests/test_yaml_merge.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/yaml-merge/src python -m pytest -c /dev/null --rootdir packages/yaml-merge --confcutdir packages/yaml-merge -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/yaml-merge/tests/test_boundary_yaml_merge.py packages/yaml-merge/tests/test_yaml_merge.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/yaml-merge/src python -m pytest -c /dev/null --rootdir packages/yaml-merge --confcutdir packages/yaml-merge -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/yaml-merge/tests/test_boundary_yaml_merge.py packages/yaml-merge/tests/test_yaml_merge.py
+
+==================================== ERRORS ====================================
+______________ ERROR collecting tests/test_boundary_yaml_merge.py ______________
+ImportError while importing test module '/tmp/w/wt-base/packages/yaml-merge/tests/test_boundary_yaml_merge.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/yaml-merge/tests/test_boundary_yaml_merge.py:12: in <module>
+    import yaml_merge
+E   ModuleNotFoundError: No module named 'yaml_merge'
+__________________ ERROR collecting tests/test_yaml_merge.py ___________________
+ImportError while importing test module '/tmp/w/wt-base/packages/yaml-merge/tests/test_yaml_merge.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/yaml-merge/tests/test_yaml_merge.py:19: in <module>
+    from yaml_merge import merge_into
+E   ModuleNotFoundError: No module named 'yaml_merge'
+=========================== short test summary info ============================
+ERROR packages/yaml-merge/tests/test_boundary_yaml_merge.py
+ERROR packages/yaml-merge/tests/test_yaml_merge.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 2 errors during collection !!!!!!!!!!!!!!!!!!!!
+2 errors in 0.25s
+exit=2 wall=2s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/yaml-merge/src python -m pytest -c /dev/null --rootdir packages/yaml-merge --confcutdir packages/yaml-merge -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/yaml-merge/tests/test_boundary_yaml_merge.py packages/yaml-merge/tests/test_yaml_merge.py
+...............                                                          [100%]
+15 passed in 0.20s
+exit=0 wall=1s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     2 errors in 0.24s (collection: ModuleNotFoundError)
+solution: 15 passed in 0.18s

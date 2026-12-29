@@ -1,0 +1,24 @@
+# proof for verbs-outcome-shared-mcp, run 2026-12-27T13:12:56Z on Linux x86_64, Python 3.12.3, git version 2.43.0
+
+$ bash prep.sh /tmp/h-d/p/verbs-outcome-shared-mcp/base
+ready
+prep seconds: 1.245466013
+$ git -C base log --oneline | wc -l; git -C base status --short | wc -l
+1
+0
+
+$ bash gate.sh /tmp/h-d/p/verbs-outcome-shared-mcp/base
+{"ok": true, "summary": "182 passed, 1 deselected in 6.44s"}
+
+$ bash score.sh /tmp/h-d/p/verbs-outcome-shared-mcp/base
+{"pass": false, "passed": 14, "failed": 9, "errors": 0, "seconds": 3.35, "tail": "_a_reply_exit_code_beats_the_outcome_code\nFAILED packages/verbs/tests/test_verdict_reply.py::test_mcp_answers_the_two_fields_as_structured_content_and_advertises_their_schema\nFAILED packages/verbs/tests/test_verdict_reply.py::test_the_api_replies_with_the_outcome_itself\n9 failed, 14 passed in 2.30s\n"}
+
+$ bash prep.sh /tmp/h-d/p/verbs-outcome-shared-mcp/sol --at solution
+ready
+prep seconds: 1.237005781
+
+$ bash score.sh /tmp/h-d/p/verbs-outcome-shared-mcp/sol
+{"pass": true, "passed": 23, "failed": 0, "errors": 0, "seconds": 3.3, "tail": ".......................                                                  [100%]\n23 passed in 1.95s\n"}
+
+$ bash gate.sh /tmp/h-d/p/verbs-outcome-shared-mcp/sol   (after score: hidden tests are in place)
+{"ok": true, "summary": "205 passed, 1 deselected in 7.27s"}

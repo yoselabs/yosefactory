@@ -1,0 +1,225 @@
+diff --git a/packages/any-lease/src/any_lease/__init__.py b/packages/any-lease/src/any_lease/__init__.py
+index 8ee3492..626cc57 100644
+--- a/packages/any-lease/src/any_lease/__init__.py
++++ b/packages/any-lease/src/any_lease/__init__.py
+@@ -6,6 +6,6 @@ on a key across processes. Waiting is a poll; ``cancel`` and ``timeout`` end it
+ """
+ 
+ from any_lease.leases import Held, HeldAll, LeaseCancelledError, Leases, LeaseTimeoutError, Occupant, Waiting
+-from any_lease.pace import Pacer
++from any_lease.pace import Pacer, PaceStatus
+ 
+-__all__ = ["Held", "HeldAll", "LeaseCancelledError", "LeaseTimeoutError", "Leases", "Occupant", "Pacer", "Waiting"]
++__all__ = ["Held", "HeldAll", "LeaseCancelledError", "LeaseTimeoutError", "Leases", "Occupant", "PaceStatus", "Pacer", "Waiting"]
+diff --git a/packages/any-lease/src/any_lease/pace.py b/packages/any-lease/src/any_lease/pace.py
+index aa354ed..5839109 100644
+--- a/packages/any-lease/src/any_lease/pace.py
++++ b/packages/any-lease/src/any_lease/pace.py
+@@ -6,6 +6,7 @@ import asyncio
+ import fcntl
+ import os
+ import time
++from dataclasses import dataclass
+ from typing import TYPE_CHECKING
+ 
+ from any_lease._keyfile import keyfile
+@@ -15,6 +16,15 @@ if TYPE_CHECKING:
+     from pathlib import Path
+ 
+ 
++@dataclass(frozen=True)
++class PaceStatus:
++    """A read of one key: when :meth:`Pacer.reserve` would place a pass now, and the block that holds it back, if any."""
++
++    next_slot: float
++    blocked_until: float | None
++    reason: str
++
++
+ class Pacer:
+     """Slots reserved under a file lock: ``<root>/<keyfile>.pace`` holds the next wall-clock time a pass is allowed.
+ 
+@@ -23,6 +33,8 @@ class Pacer:
+     for the sleep. ``clock`` is wall time (``time.time``) because processes must agree on it; ``sleep`` and ``asleep`` are
+     injected for tests.
+     A key that is never passed again leaves its small file behind; files are the state, there is nothing to expire.
++    :meth:`penalize` adds ``<root>/<keyfile>.block`` (end time, then the reason), written under the same lock; no slot is
++    handed out before its end.
+     """
+ 
+     def __init__(
+@@ -59,17 +71,78 @@ class Pacer:
+             await self._asleep(delay)
+         return slot
+ 
++    def penalize(self, key: str, seconds: float, *, reason: str = "") -> float:
++        """Block ``key`` until ``max(current block end, now + seconds)`` for every ``Pacer`` on this root; returns that end.
++
++        A shorter penalty never shortens a longer running one; the reason kept is that of the penalty that set the end.
++        """
++        if seconds < 0:
++            msg = f"seconds must not be negative, got {seconds}"
++            raise ValueError(msg)
++        self.root.mkdir(parents=True, exist_ok=True)
++        fd = self._lock(key)
++        try:
++            end = self._clock() + seconds
++            current, _ = _read_block(self._block_path(key))
++            if current is not None and current >= end:
++                return current
++            _write_block(self._block_path(key), end, reason)
++            return end
++        finally:
++            os.close(fd)
++
++    def blocked_until(self, key: str) -> float | None:
++        """The end of the block on ``key``, or ``None`` when it is not blocked or the block has ended."""
++        return self.status(key).blocked_until
++
++    def clear(self, key: str) -> None:
++        """Lift the block on ``key``; booked slots stay booked. Does nothing for a key with no block."""
++        path = self._block_path(key)
++        if not path.exists():
++            return
++        fd = self._lock(key)
++        try:
++            path.unlink(missing_ok=True)
++        finally:
++            os.close(fd)
++
++    def status(self, key: str) -> PaceStatus:
++        """Where ``key`` stands now; books no slot and creates no file."""
++        pace = self.root / f"{keyfile(key)}.pace"
++        fd = -1
++        try:
++            if pace.exists():
++                fd = os.open(pace, os.O_RDWR, 0o600)
++                fcntl.flock(fd, fcntl.LOCK_EX)
++            now = self._clock()
++            nxt = _read(fd) if fd >= 0 else 0.0
++            end, reason = _read_block(self._block_path(key))
++        finally:
++            if fd >= 0:
++                os.close(fd)
++        if end is None or end <= now:
++            return PaceStatus(next_slot=max(now, nxt), blocked_until=None, reason="")
++        return PaceStatus(next_slot=max(now, nxt, end), blocked_until=end, reason=reason)
++
++    def _block_path(self, key: str) -> Path:
++        return self.root / f"{keyfile(key)}.block"
++
++    def _lock(self, key: str) -> int:
++        # A fresh descriptor per call: flock excludes other descriptors, so threads of one process exclude each other too.
++        fd = os.open(self.root / f"{keyfile(key)}.pace", os.O_RDWR | os.O_CREAT, 0o600)
++        fcntl.flock(fd, fcntl.LOCK_EX)
++        return fd
++
+     def _reserve(self, key: str, every: float) -> tuple[float, float]:
+         if every < 0:
+             msg = f"every must not be negative, got {every}"
+             raise ValueError(msg)
+         self.root.mkdir(parents=True, exist_ok=True)
+-        # A fresh descriptor per call: flock excludes other descriptors, so threads of one process exclude each other too.
+-        fd = os.open(self.root / f"{keyfile(key)}.pace", os.O_RDWR | os.O_CREAT, 0o600)
++        fd = self._lock(key)
+         try:
+-            fcntl.flock(fd, fcntl.LOCK_EX)
+             now = self._clock()
+-            slot = max(now, _read(fd))
++            end, _ = _read_block(self._block_path(key))
++            slot = max(now, _read(fd), end or 0.0)
+             data = repr(slot + every).encode()
+             os.pwrite(fd, data, 0)
+             os.ftruncate(fd, len(data))
+@@ -83,3 +156,17 @@ def _read(fd: int) -> float:
+         return float(os.pread(fd, 64, 0))
+     except ValueError:  # empty (new) or torn by a crash mid-write: no earlier pass is known
+         return 0.0
++
++
++def _read_block(path: Path) -> tuple[float | None, str]:
++    try:
++        head, _, reason = path.read_text(encoding="utf-8").partition("\n")
++        return float(head), reason
++    except (OSError, ValueError):  # absent, or torn by a crash mid-write: no block is known
++        return None, ""
++
++
++def _write_block(path: Path, end: float, reason: str) -> None:
++    tmp = path.with_suffix(".block.tmp")  # replaced whole, so a reader never sees half a block
++    tmp.write_text(f"{end!r}\n{reason}", encoding="utf-8")
++    tmp.replace(path)
+diff --git a/packages/any-lease/tests/test_pace.py b/packages/any-lease/tests/test_pace.py
+index 1e60681..5903673 100644
+--- a/packages/any-lease/tests/test_pace.py
++++ b/packages/any-lease/tests/test_pace.py
+@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
+ 
+ import pytest
+ 
+-from any_lease import Pacer
++from any_lease import Pacer, PaceStatus
+ 
+ if TYPE_CHECKING:
+     from pathlib import Path
+@@ -85,3 +85,60 @@ async def test_apace_sleeps_on_the_async_sleep_not_the_blocking_one(tmp_path: Pa
+ def test_a_negative_interval_is_refused(tmp_path: Path) -> None:
+     with pytest.raises(ValueError, match="negative"):
+         Pacer(tmp_path).wait("k", -1.0)
++
++
++def test_a_penalty_holds_every_slot_until_its_end_then_paces_on(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock, sleep=t.sleep)
++    assert pacer.penalize("k", 100.0, reason="banned") == 1100.0
++    assert [pacer.reserve("k", 2.0) for _ in range(2)] == [1100.0, 1102.0]
++    assert pacer.wait("other", 2.0) == 1000.0
++
++
++def test_a_shorter_penalty_keeps_the_longer_one_and_its_reason(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock)
++    pacer.penalize("k", 100.0, reason="long")
++    assert pacer.penalize("k", 10.0, reason="short") == 1100.0
++    assert pacer.status("k").reason == "long"
++    assert pacer.penalize("k", 200.0, reason="longer") == 1200.0
++    assert pacer.status("k").reason == "longer"
++
++
++def test_a_negative_penalty_raises(tmp_path: Path) -> None:
++    with pytest.raises(ValueError, match="negative"):
++        Pacer(tmp_path).penalize("k", -1.0)
++
++
++def test_blocked_until_and_clear_are_seen_by_another_pacer_and_clear_keeps_slots(tmp_path: Path) -> None:
++    t = FakeTime()
++    one, two = Pacer(tmp_path, clock=t.clock), Pacer(tmp_path, clock=t.clock)
++    assert one.blocked_until("k") is None
++    one.reserve("k", 5.0)
++    one.penalize("k", 50.0)
++    assert two.blocked_until("k") == 1050.0
++    two.clear("k")
++    assert one.blocked_until("k") is None
++    assert one.reserve("k", 5.0) == 1005.0
++    t.now = 1200.0
++    one.penalize("k", 1.0)
++    t.now = 1300.0
++    assert one.blocked_until("k") is None
++
++
++def test_clearing_an_unblocked_key_does_nothing(tmp_path: Path) -> None:
++    Pacer(tmp_path).clear("k")
++    assert list(tmp_path.iterdir()) == []
++
++
++def test_status_reads_without_booking_or_creating_files(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path / "root", clock=t.clock)
++    assert pacer.status("k") == PaceStatus(next_slot=1000.0, blocked_until=None, reason="")
++    assert not (tmp_path / "root").exists()
++    pacer.reserve("k", 5.0)
++    pacer.penalize("k", 50.0, reason="why")
++    assert pacer.status("k") == PaceStatus(next_slot=1050.0, blocked_until=1050.0, reason="why")
++    assert pacer.reserve("k", 5.0) == 1050.0
++    with pytest.raises(AttributeError):
++        pacer.status("k").reason = "x"  # type: ignore[misc]

@@ -1,0 +1,34 @@
+diff --git a/packages/any-markdown/src/any_markdown/__init__.py b/packages/any-markdown/src/any_markdown/__init__.py
+index 096b4b3..b94b828 100644
+--- a/packages/any-markdown/src/any_markdown/__init__.py
++++ b/packages/any-markdown/src/any_markdown/__init__.py
+@@ -47,7 +47,8 @@ from any_markdown.sections import ATX_HEADING_RE, Section, clip, find, line_part
+ if TYPE_CHECKING:
+     from collections.abc import Callable, Sequence
+ 
+-WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]*))?\]\]")
++# A second "[[" inside a link ends the match: an unclosed opener must not swallow the next link.
++WIKILINK_RE = re.compile(r"\[\[((?:(?!\[\[)[^\]|])+)(?:\|((?:(?!\[\[)[^\]])*))?\]\]")
+ """The ``[[anchor|name]]`` grammar. Exposed because a caller sometimes holds one
+ authored value rather than a document — see :func:`parse_one` and :func:`anchor_of`,
+ which are usually what that caller wants instead."""
+diff --git a/packages/any-markdown/tests/test_any_markdown.py b/packages/any-markdown/tests/test_any_markdown.py
+index acaf7b4..abe2d1f 100644
+--- a/packages/any-markdown/tests/test_any_markdown.py
++++ b/packages/any-markdown/tests/test_any_markdown.py
+@@ -171,3 +171,15 @@ def test_parse_one_accepts_only_a_whole_wikilink() -> None:
+     assert parse_one("  [[a|B]]  ") == WikiLink(anchor="a", name="B", span=(0, 7), text="[[a|B]]")
+     assert parse_one("prose with [[a]] inside") is None
+     assert parse_one("136") is None
++
++
++_UNCLOSED = "broken [[x|never closed, then [[real|Name]] and [[also]]."
++
++
++def test_a_link_after_an_unclosed_opener_is_still_read() -> None:
++    assert _anchors(_UNCLOSED) == ["real", "also"]
++
++
++def test_rewriting_skips_the_unclosed_opener_and_keeps_its_text() -> None:
++    out = Markdown(_UNCLOSED).replace_wikilinks(lambda link: f"[[{link.anchor}|new]]")
++    assert out.text == "broken [[x|never closed, then [[real|new]] and [[also|new]]."

@@ -1,0 +1,24 @@
+proof for falsified-is-terminal, 2026-12-27T12:40:37Z. Real output, unedited.
+
+$ time bash prep.sh /tmp/h-yf/proof/falsified-is-terminal/base
+ready
+real	0m1.575s
+
+$ bash gate.sh /tmp/h-yf/proof/falsified-is-terminal/base   (before any hidden file is copied in)
+{"ok": true, "summary": "188 passed, 3 deselected in 8.56s"}
+real	0m10.931s
+
+$ bash score.sh /tmp/h-yf/proof/falsified-is-terminal/base
+{"pass": false, "passed": 39, "failed": 9, "errors": 0, "seconds": 1.86, "tail": "on_terminal_are_illegal_once_falsified[event4]\nFAILED tests/protocol/test_backlog_fold.py::test_a_note_is_still_legal_after_falsified\nFAILED tests/protocol/test_backlog_round_trip.py::test_falsified_item_stays_readable\n========================= 9 failed, 39 passed in 0.34s =========================\n"}
+exit=0
+
+$ time bash prep.sh /tmp/h-yf/proof/falsified-is-terminal/sol --at solution
+ready
+real	0m2.057s
+
+$ bash score.sh /tmp/h-yf/proof/falsified-is-terminal/sol
+{"pass": true, "passed": 48, "failed": 0, "errors": 0, "seconds": 2.02, "tail": "cklog_fold.py .................................... [ 85%]\n..                                                                       [ 89%]\ntests/protocol/test_backlog_round_trip.py .....                          [100%]\n\n============================== 48 passed in 0.24s ==============================\n"}
+exit=0
+
+$ git -C /tmp/h-yf/proof/falsified-is-terminal/base log --oneline --all; git -C /tmp/h-yf/proof/falsified-is-terminal/base remote
+226203e base

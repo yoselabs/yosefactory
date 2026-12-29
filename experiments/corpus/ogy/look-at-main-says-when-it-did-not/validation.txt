@@ -1,0 +1,56 @@
+Case look-at-main-says-when-it-did-not (yoselabs/ogy)
+base     P = bb1e5d6371a7212c62d66fa30a12adf9fd9f9b23
+solution C = 59293d1b0d01ef64a8340437d207cf7ab3775bbe
+Method: git worktree at P, `git checkout C -- <hidden files>` (only the files listed in case.json hidden_tests), `uv sync --frozen`,
+then the check command; the same command in a clean worktree at C. uv 0.14.0, CPython 3.15.3, Linux. Output below is the real output;
+the per-test tracebacks of the base run are cut where marked, nothing else is edited.
+
+===== BASE (P + hidden tests): expected FAIL =====
+$ git rev-parse HEAD
+bb1e5d6371a7212c62d66fa30a12adf9fd9f9b23
+$ git status --short
+M  tests/write/test_v3_look_at_main.py
+$ uv run --frozen --no-sync pytest tests/write/test_v3_look_at_main.py -q --basetemp="$(mktemp -d)/bt"
+F......FFFFF.F                                                           [100%]
+=================================== FAILURES ===================================
+__ test_an_answer_main_already_holds_saves_nothing_and_says_who_answered_what __
+
+two = (PosixPath('/tmp/tmp.1KHPB92vV7/bt/test_an_answer_main_already_ho0/mine/entries'), PosixPath('/tmp/tmp.1KHPB92vV7/bt/t...swer_main_already_ho0/theirs/entries'), PosixPath('/tmp/tmp.1KHPB92vV7/bt/test_an_answer_main_already_ho0/remote.git'))
+capsys = <_pytest.capture.CaptureFixture object at 0x7fd3c1fc6ba0>
+
+    def test_an_answer_main_already_holds_saves_nothing_and_says_who_answered_what(two, capsys):
+        """Given main gained an answer to the same decision, when a person answers, then nothing is saved and ogy shows who
+        answered what and asks to fetch and merge. Only the remote-tracking ref moves: no tag, branch or file."""
+        mine, theirs, _ = two
+[... 152 lines of tracebacks cut ...]
+=========================== short test summary info ============================
+FAILED tests/write/test_v3_look_at_main.py::test_an_answer_main_already_holds_saves_nothing_and_says_who_answered_what
+FAILED tests/write/test_v3_look_at_main.py::test_an_answer_main_holds_under_another_new_id_than_ours_is_found
+FAILED tests/write/test_v3_look_at_main.py::test_several_remotes_ask_the_tracked_one_and_say_which
+FAILED tests/write/test_v3_look_at_main.py::test_a_base_folder_main_does_not_have_is_said
+FAILED tests/write/test_v3_look_at_main.py::test_a_damaged_event_on_main_is_named
+FAILED tests/write/test_v3_look_at_main.py::test_a_shallow_clone_is_told_to_fetch_its_history_first
+FAILED tests/write/test_v3_look_at_main.py::test_put_names_a_similar_question_that_only_main_has
+7 failed, 7 passed in 24.00s
+ogy-test-time: tests wall 24.090s, cpu user 18.000s sys 6.930s
+
+real	0m25.623s
+user	0m19.196s
+sys	0m7.106s
+exit=1
+
+===== SOLUTION (C): expected PASS =====
+$ git rev-parse HEAD
+59293d1b0d01ef64a8340437d207cf7ab3775bbe
+$ git status --short
+$ uv run --frozen --no-sync pytest tests/write/test_v3_look_at_main.py -q --basetemp="$(mktemp -d)/bt"
+..............                                                           [100%]
+14 passed in 26.46s
+ogy-test-time: tests wall 26.547s, cpu user 20.220s sys 7.430s
+
+real	0m27.948s
+user	0m21.381s
+sys	0m7.549s
+exit=0
+
+RESULT: base exit 1 (7 failed, 7 passed); solution exit 0 (14 passed).

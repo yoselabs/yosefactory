@@ -1,0 +1,336 @@
+diff --git a/packages/static-page-check/src/static_page_check/__init__.py b/packages/static-page-check/src/static_page_check/__init__.py
+index 12c96cc..1db29e9 100644
+--- a/packages/static-page-check/src/static_page_check/__init__.py
++++ b/packages/static-page-check/src/static_page_check/__init__.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ 
+ import gzip
+ import re
++from html.parser import HTMLParser
+ from typing import TYPE_CHECKING
+ 
+ from content_digest import digest_file
+@@ -12,7 +13,20 @@ if TYPE_CHECKING:
+     from collections.abc import Iterable, Mapping
+     from pathlib import Path
+ 
+-__all__ = ["budget_problems", "colour_problems", "import_problems", "page_problems", "pin_problems"]
++__all__ = [
++    "DEFAULT_SINKS",
++    "budget_problems",
++    "colour_problems",
++    "html_problems",
++    "import_problems",
++    "motion_problems",
++    "page_problems",
++    "pin_problems",
++    "served_problems",
++    "unsafe_sink_problems",
++]
++
++DEFAULT_SINKS = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function")
+ 
+ _IMPORT = re.compile(r"""^\s*import\s+(?:(\{[^}]*\}|\*\s+as\s+\w+|\w+)\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE)
+ _EXPORT = re.compile(r"^export\s+(?:async\s+)?(?:function|const|let|class)\s+(\w+)", re.MULTILINE)
+@@ -135,3 +149,135 @@ def budget_problems(static_dir: Path, max_gzip_bytes: int) -> list[str]:
+         return bad
+     total = sum(len(gzip.compress(p.read_bytes(), 9)) for p in _files(static_dir, [".js", ".css"]))
+     return [f"JS+CSS is {total} bytes gzipped, budget {max_gzip_bytes}"] if total > max_gzip_bytes else []
++
++
++def unsafe_sink_problems(static_dir: Path, sinks: Iterable[str] = DEFAULT_SINKS, *, vendored: Iterable[str | Path] = ()) -> list[str]:
++    """A problem per DOM sink (plain substring) found in each `.js` file under ``static_dir`` (``vendored`` files are not scanned)."""
++    if bad := _missing_dir(static_dir):
++        return bad
++    sinks = tuple(sinks)
++    skip = [_within(static_dir, v) for v in vendored]
++    problems: list[str] = []
++    for path in _files(static_dir, [".js"], skip):
++        text = path.read_text(encoding="utf-8")
++        problems += [f"{_rel(static_dir, path)}: unsafe sink '{sink}'" for sink in sinks if sink in text]
++    return problems
++
++
++def served_problems(static_dir: Path, served: Iterable[str], *, ignore: Iterable[str | Path] = ()) -> list[str]:
++    """Problems when the `.html`, `.js` and `.css` files and the ``served`` paths differ (``ignore`` names source-only files)."""
++    if bad := _missing_dir(static_dir):
++        return bad
++    served = set(served)
++    shipped = [_rel(static_dir, p) for p in _files(static_dir, [".html", ".js", ".css"], [_within(static_dir, i) for i in ignore])]
++    problems = [f"{name}: shipped but not served" for name in shipped if name not in served]
++    problems += [f"{name}: served but not shipped" for name in sorted(served) if not (static_dir / name).is_file()]
++    return problems
++
++
++class _Elements(HTMLParser):
++    """Every start tag of a page, in document order, as an attribute dict (a valueless attribute is empty)."""
++
++    def __init__(self) -> None:
++        super().__init__()
++        self.elements: list[dict[str, str]] = []
++
++    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
++        self.elements.append({k: v or "" for k, v in attrs})
++
++
++def _page_problems(elements: list[dict[str, str]]) -> list[str]:
++    by_id: dict[str, dict[str, str]] = {}
++    duplicates: list[str] = []
++    for el in elements:
++        if (ident := el.get("id")) is None:
++            continue
++        if ident in by_id and ident not in duplicates:
++            duplicates.append(ident)
++        by_id.setdefault(ident, el)
++    problems = [f"duplicate id '{d}'" for d in duplicates]
++    for el in elements:
++        for attr in ("aria-controls", "aria-labelledby"):
++            problems += [f"{attr} '{ref}' matches no id" for ref in el.get(attr, "").split() if ref not in by_id]
++        if el.get("role") == "dialog" and not ("aria-label" in el or "aria-labelledby" in el):
++            problems.append(f"dialog '{el.get('id', '?')}' has no accessible name")
++        if el.get("role") == "tab":
++            tab_id = el.get("id", "?")
++            for ref in el.get("aria-controls", "").split():
++                panel = by_id.get(ref)
++                if panel is not None and not (panel.get("role") == "tabpanel" and "id" in el and panel.get("aria-labelledby") == tab_id):
++                    problems.append(f"tab '{tab_id}' and its panel '{ref}' do not name each other")
++    return problems
++
++
++def html_problems(static_dir: Path) -> list[str]:
++    """Problems with the ids and ARIA references of every `.html` file under ``static_dir`` (the markup only)."""
++    if bad := _missing_dir(static_dir):
++        return bad
++    problems: list[str] = []
++    for page in _files(static_dir, [".html"]):
++        parser = _Elements()
++        parser.feed(page.read_text(encoding="utf-8"))
++        parser.close()
++        problems += [f"{_rel(static_dir, page)}: {p}" for p in _page_problems(parser.elements)]
++    return problems
++
++
++_REDUCED_MOTION = re.compile(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*$", re.IGNORECASE)
++_RESET_SELECTORS = {"*", "::before", "::after"}
++_RESET_DECLARATIONS = {"animation: none !important", "transition: none !important"}
++
++
++def _reduced_motion_blocks(css: str) -> list[tuple[int, str]]:
++    """Each `@media (prefers-reduced-motion: reduce)` block of ``css`` as (nesting depth, body), comments dropped."""
++    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
++    blocks: list[tuple[int, str]] = []
++    opened: list[tuple[int, int, bool]] = []  # (start of body, start of prelude, is a reduced-motion block)
++    prelude_from = 0
++    for i, ch in enumerate(css):
++        if ch == "{":
++            opened.append((i + 1, prelude_from, bool(_REDUCED_MOTION.search(css[prelude_from:i].strip()))))
++            prelude_from = i + 1
++        elif ch == "}":
++            if opened:
++                start, _, is_block = opened.pop()
++                if is_block:
++                    blocks.append((len(opened), css[start:i]))
++            prelude_from = i + 1
++        elif ch == ";":
++            prelude_from = i + 1
++    return blocks
++
++
++def _motion_reason(css: str) -> str | None:
++    blocks = _reduced_motion_blocks(css)
++    if len(blocks) != 1:
++        return f"needs exactly one @media (prefers-reduced-motion: reduce) block, found {len(blocks)}"
++    depth, body = blocks[0]
++    if depth:
++        return "the reduced-motion block is nested inside another block"
++    rule = re.fullmatch(r"\s*([^{}]*)\{([^{}]*)\}\s*", body)
++    if rule is None:
++        return "the reduced-motion block must hold a single rule"
++    selectors = [s.strip() for s in rule.group(1).split(",")]
++    if len(selectors) != len(_RESET_SELECTORS) or set(selectors) != _RESET_SELECTORS:
++        return "the rule must select exactly *, ::before and ::after"
++    declarations = [re.sub(r"\s+", " ", d.strip()) for d in rule.group(2).split(";") if d.strip()]
++    declarations = [re.sub(r"\s*:\s*", ": ", d, count=1) for d in declarations]
++    if len(declarations) != len(_RESET_DECLARATIONS) or set(declarations) != _RESET_DECLARATIONS:
++        return "the rule must declare exactly animation: none !important and transition: none !important"
++    return None
++
++
++def motion_problems(static_dir: Path, css_files: Iterable[str | Path]) -> list[str]:
++    """At most one problem per named CSS file: it must hold the one reduced-motion block that switches animation and transition off."""
++    if bad := _missing_dir(static_dir):
++        return bad
++    problems: list[str] = []
++    for name in css_files:
++        path = _within(static_dir, name)
++        if not path.is_file():
++            problems.append(f"{name}: no such file")
++        elif (reason := _motion_reason(path.read_text(encoding="utf-8"))) is not None:
++            problems.append(f"{name}: {reason}")
++    return problems
+diff --git a/packages/static-page-check/tests/test_page_rules_static_page_check.py b/packages/static-page-check/tests/test_page_rules_static_page_check.py
+new file mode 100644
+index 0000000..a4821e2
+--- /dev/null
++++ b/packages/static-page-check/tests/test_page_rules_static_page_check.py
+@@ -0,0 +1,160 @@
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import static_page_check as spc
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
++    from pathlib import Path
++
++
++def tree(root: Path, files: dict[str, str]) -> Path:
++    for name, text in files.items():
++        (root / name).parent.mkdir(parents=True, exist_ok=True)
++        (root / name).write_text(text, encoding="utf-8")
++    return root
++
++
++def check(name: str) -> Callable[..., list[str]]:
++    assert hasattr(spc, name), f"static_page_check exports no {name}"
++    assert name in spc.__all__, f"{name} is not in __all__"
++    return getattr(spc, name)
++
++
++REDUCE = "@media (prefers-reduced-motion: reduce) {\n  *, ::before, ::after { animation: none !important; transition: none !important; }\n}\n"
++
++
++def test_default_sinks_are_the_six_in_order() -> None:
++    assert getattr(spc, "DEFAULT_SINKS", None) == ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function")
++
++
++def test_unsafe_sinks_are_one_problem_per_sink_in_sorted_file_order(tmp_path: Path) -> None:
++    root = tree(
++        tmp_path,
++        {
++            "b.js": "el.outerHTML = x; el.innerHTML = y; el.innerHTML = z;",
++            "a/c.js": "eval(code); new Function('x');",
++            "clean.js": "const a = 1;",
++            "note.txt": "innerHTML",
++            "page.html": "<script>el.innerHTML = 1</script>",
++        },
++    )
++    assert check("unsafe_sink_problems")(root) == [
++        "a/c.js: unsafe sink 'eval('",
++        "a/c.js: unsafe sink 'new Function'",
++        "b.js: unsafe sink 'innerHTML'",
++        "b.js: unsafe sink 'outerHTML'",
++    ]
++
++
++def test_unsafe_sinks_honour_a_custom_list_and_vendored_files(tmp_path: Path) -> None:
++    root = tree(tmp_path, {"app.js": "el.innerHTML = 1; foo();", "vendor/rt.js": "el.innerHTML = 1; foo();"})
++    assert check("unsafe_sink_problems")(root, ("foo()",), vendored=["vendor/rt.js"]) == ["app.js: unsafe sink 'foo()'"]
++
++
++def test_served_problems_name_both_directions_and_skip_other_types(tmp_path: Path) -> None:
++    root = tree(tmp_path, {"index.html": "", "js/b.js": "", "js/a.js": "", "css/s.css": "", "logo.png": "", "notes.md": ""})
++    served = {"index.html", "js/a.js", "css/s.css", "ghost.js", "alpha.css"}
++    assert check("served_problems")(root, served) == [
++        "js/b.js: shipped but not served",
++        "alpha.css: served but not shipped",
++        "ghost.js: served but not shipped",
++    ]
++
++
++def test_served_problems_ignore_named_source_files(tmp_path: Path) -> None:
++    root = tree(tmp_path, {"index.html": "", "src/dev.js": ""})
++    assert check("served_problems")(root, {"index.html"}, ignore=["src/dev.js"]) == []
++
++
++def test_html_problems_clean_page_is_fine(tmp_path: Path) -> None:
++    page = (
++        '<div id="a" aria-controls="b c" aria-labelledby="t"></div><p id="b"></p><p id="c"></p><h1 id="t"></h1>'
++        '<div role="dialog" aria-label="Menu"></div><div role="dialog" id="d" aria-labelledby="t"></div>'
++        '<button role="tab" id="tab1" aria-controls="panel1"></button><div role="tabpanel" id="panel1" aria-labelledby="tab1"></div>'
++    )
++    assert check("html_problems")(tree(tmp_path, {"index.html": page})) == []
++
++
++def test_html_duplicate_ids_come_first(tmp_path: Path) -> None:
++    page = '<p id="x"></p><p id="x"></p><div aria-controls="nope"></div>'
++    assert check("html_problems")(tree(tmp_path, {"a/p.html": page, "b.html": '<p id="y"></p><p id="y"></p>'})) == [
++        "a/p.html: duplicate id 'x'",
++        "a/p.html: aria-controls 'nope' matches no id",
++        "b.html: duplicate id 'y'",
++    ]
++
++
++def test_html_aria_references_are_checked_per_space_separated_id(tmp_path: Path) -> None:
++    page = '<p id="ok"></p><div aria-controls="ok gone" aria-labelledby="missing ok"></div>'
++    assert check("html_problems")(tree(tmp_path, {"i.html": page})) == [
++        "i.html: aria-controls 'gone' matches no id",
++        "i.html: aria-labelledby 'missing' matches no id",
++    ]
++
++
++def test_html_dialog_needs_an_accessible_name(tmp_path: Path) -> None:
++    page = '<div role="dialog" id="d1"></div><div role="dialog"></div><div role="dialog" aria-label="ok"></div>'
++    assert check("html_problems")(tree(tmp_path, {"i.html": page})) == [
++        "i.html: dialog 'd1' has no accessible name",
++        "i.html: dialog '?' has no accessible name",
++    ]
++
++
++def test_html_tab_and_panel_must_name_each_other(tmp_path: Path) -> None:
++    page = (
++        '<button role="tab" id="t1" aria-controls="p1"></button><div id="p1" role="tabpanel" aria-labelledby="t3"></div>'
++        '<button role="tab" id="t2" aria-controls="p2"></button><div id="p2"></div>'
++        '<button role="tab" id="t3" aria-controls="p3"></button><div id="p3" role="tabpanel" aria-labelledby="t3"></div>'
++    )
++    assert check("html_problems")(tree(tmp_path, {"i.html": page})) == [
++        "i.html: tab 't1' and its panel 'p1' do not name each other",
++        "i.html: tab 't2' and its panel 'p2' do not name each other",
++    ]
++
++
++def test_motion_good_file_passes(tmp_path: Path) -> None:
++    root = tree(tmp_path, {"app.css": "body { color: red; }\n" + REDUCE})
++    assert check("motion_problems")(root, ["app.css"]) == []
++
++
++def test_motion_missing_file_is_one_problem(tmp_path: Path) -> None:
++    got = check("motion_problems")(tree(tmp_path, {"app.css": REDUCE}), ["gone.css", "app.css"])
++    assert len(got) == 1
++    assert got[0].startswith("gone.css: ")
++
++
++def test_motion_needs_exactly_one_block(tmp_path: Path) -> None:
++    root = tree(tmp_path, {"none.css": "body {}", "two.css": REDUCE + REDUCE})
++    got = check("motion_problems")(root, ["none.css", "two.css"])
++    assert [p.split(": ")[0] for p in got] == ["none.css", "two.css"]
++
++
++def test_motion_block_inside_a_layer_does_not_count(tmp_path: Path) -> None:
++    root = tree(tmp_path, {"layer.css": "@layer base {\n" + REDUCE + "}\n"})
++    got = check("motion_problems")(root, ["layer.css"])
++    assert len(got) == 1
++    assert got[0].startswith("layer.css: ")
++
++
++def test_motion_rule_must_be_exact(tmp_path: Path) -> None:
++    head = "@media (prefers-reduced-motion: reduce) {\n"
++    bad = {
++        "sel.css": head + "  *, ::before { animation: none !important; transition: none !important; }\n}\n",
++        "extra.css": head + "  *, ::before, ::after { animation: none !important; transition: none !important; color: red; }\n}\n",
++        "noimp.css": head + "  *, ::before, ::after { animation: none; transition: none !important; }\n}\n",
++        "two.css": head + "  * { animation: none !important; }\n  ::before, ::after { transition: none !important; }\n}\n",
++    }
++    root = tree(tmp_path, bad)
++    got = check("motion_problems")(root, list(bad))
++    assert [p.split(": ")[0] for p in got] == list(bad)
++
++
++def test_missing_directory_is_the_one_problem(tmp_path: Path) -> None:
++    gone = tmp_path / "gone"
++    expected = [f"{gone}: not a directory"]
++    assert check("unsafe_sink_problems")(gone) == expected
++    assert check("served_problems")(gone, set()) == expected
++    assert check("html_problems")(gone) == expected
++    assert check("motion_problems")(gone, ["a.css"]) == expected

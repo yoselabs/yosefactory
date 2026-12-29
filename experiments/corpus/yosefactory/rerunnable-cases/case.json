@@ -1,0 +1,57 @@
+{
+  "slug": "rerunnable-cases",
+  "repo": "yoselabs/yosefactory",
+  "base": "ded3ecc3a74f3abe59b0ecb354a4f07a7a74ef33",
+  "solution": "a28f9f90234e297b3d0b1aa8cbdae2297f4f0e1d",
+  "task": "An experiment compares workflows on the same task, so a task must be startable again from an identical place. Add re-runnable cases, module `yosefactory.case`. `capture(repo, ref, task, root=...)` freezes three things: `ref` resolved to a full commit id, the task text, and a digest of the content, at that commit, of the files the slot bootstrap reads (the same input files and the same digest that the existing `yosefactory.bootstrap` uses for its ready marker; a file missing at the commit counts as empty). The case id is derived from those three only, so capturing the same commit and task again gives an equal case, and another task text gives another id. The case is written under `<root>/<id>/` and `load(id, root=...)` reads it back equal. A case captured from a branch name stays on the commit the branch pointed to then. `restore(pool, case, label=..., root=..., run=...)` leases a slot from the pool at the case's commit, checks that the slot's HEAD is that commit and that the digest of the bootstrap input files in the slot equals the frozen one, prepares the slot with the existing bootstrap `prepare` (passing `run` through when given, so bootstrap runs only when the slot is not already prepared for these inputs), and records a numbered trial under `<root>/<id>/`: the first restore of a case is trial 1, the next 2, and so on. It returns the lease and the trial. When the slot does not match the case it raises `DriftError` and the lease is released, as on any other error, so the slot can be leased again.",
+  "interface": "New module `yosefactory.case` (file `src/yosefactory/case.py`):\n\n- `class Case`: frozen dataclass, fields in this order `id: str`, `base: str` (full commit id), `task: str`, `env: str` (digest of the bootstrap inputs), `inputs: tuple[str, ...]`\n- `class Trial`: frozen dataclass with at least `number: int`, `slot: str` (slot name) and `bootstrapped: bool` (whether bootstrap had to run)\n- `class DriftError(Exception)`\n- `def capture(repo: Path, ref: str, task: str, *, root: Path | None = None, inputs: tuple[str, ...] = <bootstrap's inputs>) -> Case` (`root` defaults to `<repo>/.yose/cases`)\n- `def load(case_id: str, *, root: Path) -> Case`\n- `def restore(pool: yosefactory.slots.Pool, case: Case, *, label: str, root: Path, run=None) -> tuple[yosefactory.slots.Lease, Trial]`; `run` is the same callable `yosefactory.bootstrap.prepare` takes: `(argv: tuple[str, ...], cwd: Path) -> (exit_code, output)`",
+  "kind": "feature (new module plus a refactor of an existing one)",
+  "size": {
+    "files": 3,
+    "lines_added": 221,
+    "lines_removed": 6
+  },
+  "size_class": "medium",
+  "size_source_only": {
+    "files": 2,
+    "lines_added": 137,
+    "lines_removed": 6
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 84,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/test_case.py"
+  ],
+  "check_command": ".venv/bin/python -m pytest -p no:cacheprovider tests/test_case.py",
+  "environment": "base commit's own uv.lock (uv sync --frozen)",
+  "setup_notes": "Python 3.12, uv 0.14 at /tmp/bin/uv, warm uv cache or network for the shelf git-tag packages. Run with dest/.venv/bin first on PATH (score.sh does). No dependency change; prep.sh runs the base's own `uv sync --frozen`. The base (ded3ecc) is the commit's first parent, a side branch older than the runner: it has bootstrap.py, slots.py, verify.py, app.py but no runner.py. Tests use real git and real slots in tmp dirs with a fake bootstrap `run`; no network. Not checked: where exactly the case and trial files sit under `<root>/<id>/`, the public `fingerprint` helper the solution adds to bootstrap.py, the `what` attribute of DriftError, the HEAD check (only the environment-digest drift is tested).",
+  "solution_subject": "Add re-runnable cases: freeze commit, task and environment digest, restore into a leased slot",
+  "validated": true,
+  "validation": {
+    "base": {
+      "pass": false,
+      "passed": 0,
+      "failed": 0,
+      "errors": 1,
+      "seconds": 2.21
+    },
+    "solution": {
+      "pass": true,
+      "passed": 3,
+      "failed": 0,
+      "errors": 0,
+      "seconds": 7.05
+    },
+    "base_tree_plus_solution_src_only": {
+      "pass": true,
+      "passed": 3,
+      "failed": 0,
+      "errors": 0
+    },
+    "gate_on_base": "18 passed in 8.49s",
+    "rounds": "1 recorded with the final scripts (plus one exploratory run of the same tests before the scripts existed, same counts)"
+  }
+}

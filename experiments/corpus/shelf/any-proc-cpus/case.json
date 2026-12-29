@@ -1,0 +1,40 @@
+{
+  "slug": "any-proc-cpus",
+  "repo": "yoselabs/shelf",
+  "package": "any-proc",
+  "base": "cc2d51190e27117f9b2475d49a7b9b54608d9047",
+  "solution": "749a7644120c5d5b7f3e67d61b3af28edc2b1076",
+  "solution_subject": "feat(any-proc): v0.3.0 any_proc.cpus — the CPUs a process may use (affinity or core count capped by cgroup quota); promoted from a2kay",
+  "solution_date": "2026-10-29",
+  "task": "`os.cpu_count()` is the host's core count; in a container limited to 2 CPUs on a 16-core host, a thread pool sized from it starts far too many threads. Add a module `any_proc.cpus` that answers how many CPUs this process may really use: the cores it may be scheduled on (its scheduler affinity where the OS has one; the machine's core count where there is none or the call is refused; never less than 1), capped by the container's cgroup CPU quota when there is one. The quota is read from a cgroup directory (default `/sys/fs/cgroup`, replaceable per call and through a module attribute): cgroup v2 keeps `<quota> <period>` in `cpu.max` at the root; cgroup v1 keeps `cpu.cfs_quota_us` and `cpu.cfs_period_us` in the root itself, in `cpu/` or in `cpu,cpuacct/`. The quota in whole CPUs is quota divided by period rounded up (1.5 is 2, 0.5 is 1). Missing files, `max`, `-1`, a zero period and unparsable content all mean no quota. Nothing is added to the package root.",
+  "interface": "Module `any_proc.cpus` with: `CGROUP_DIR: Path` (default `/sys/fs/cgroup`, read at call time when no directory is passed); `host_cpus() -> int`; `cgroup_quota(cgroup_dir: Path | None = None) -> int | None`; frozen dataclass `Cpus(host: int, quota: int | None = None)` with classmethod `Cpus.read(cgroup_dir: Path | None = None) -> Cpus` and property `available -> int` (host, or the quota when lower); `available_cpus(cgroup_dir: Path | None = None) -> int`. `Cpus.read` and `available_cpus` must call `host_cpus` through the module attribute (callers replace `any_proc.cpus.host_cpus`), and `host_cpus` must look up `os.sched_getaffinity` and `os.cpu_count` at call time.",
+  "kind": "feature",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 12,
+    "lines_added": 118,
+    "lines_removed": 10,
+    "class": "medium",
+    "source_only": {
+      "files": 2,
+      "lines_added": 76,
+      "lines_removed": 1
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 76,
+      "lines_removed": 0
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/any-proc/tests/test_cpus.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/any-proc/src python -m pytest -c /dev/null --rootdir packages/any-proc --confcutdir packages/any-proc -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-proc/tests/test_cpus.py",
+  "expected": {
+    "base": "1 error in 0.26s | exit=2 wall=4s",
+    "solution": "17 passed in 0.12s | exit=0 wall=2s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain and differ across history. Validated with the shared venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0) on Linux x86_64, with `--basetemp <private mktemp dir>` added to the command. Install: `uv pip install pytest pytest-asyncio`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

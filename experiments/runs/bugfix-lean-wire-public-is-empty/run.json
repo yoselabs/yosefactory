@@ -1,0 +1,4 @@
+{"trial":"bugfix-lean-wire-public-is-empty","arm":"bugfix","repo":"shelf","slug":"lean-wire-public-is-empty","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T12:56:44Z","seconds":null,"result":"red","usage":null},{"name":"fix","attempt":1,"start_utc":null,"seconds":null,"result":"green","usage":null}],
+"total_seconds":73,"stage_isolation":false,"prep_seconds":3,"base":"cb7d0f1804f67ef052f2cd85520d839d85a0c18b","repro_commit":"677f235fdf1f31954cd7272412d32621fd5e1ee7","final_commit":"b3fe0bc7a3e58ee7359442d5501d28c49667a194","changed_lines":45,"gate_ok":true,
+"notes":"No Agent tool; stages run inline by conductor. Tests run with PYTHONPATH=packages/lean-wire/src since shared venv lacks lean_wire; no install. Read only the source/tests of lean-wire; no forbidden paths touched. Fix stage had reproduce-stage knowledge of source (_prune.py read before fix)."}

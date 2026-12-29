@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# score.sh <dest>  ->  one json line. Copies the hidden tests over dest, runs the check. Reads only dest and hidden/.
+
+set -u
+SLUG="any-lease-pacer-penalize"
+PKG="any-lease"
+BASE="28d638a6df81e6cb2483a0a16e10266ac23bc65c"
+SOLUTION="82418ce3dfe83328d5b655b5b601c3a2873f69c4"
+PYPATH_REL="packages/any-lease/src packages/process-lock/src packages/stream-proc/src packages/async-scope/src packages/content-digest/src"          # package sources the check needs, relative to the repo root
+CHECK_FILES="packages/any-lease/tests/test_pace.py"
+PYTEST_FLAGS="-c /dev/null --rootdir packages/$PKG --confcutdir packages/$PKG -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SHELF_REPO="${SHELF_REPO:-/tmp/w/mine-shelf}"      # a clone of yoselabs/shelf that has both commits (read only)
+SHELF_VENV="${SHELF_VENV:-/tmp/w/venv-shelf}"      # shared venv, never written to by a trial
+pypath() { local d="$1" out="" p; for p in $PYPATH_REL; do out="${out:+$out:}$d/$p"; done; printf %s "$out"; }
+clean_env() {
+  unset PYTEST_ADDOPTS PYTEST_PLUGINS PYTHONSTARTUP PYTHONHOME VIRTUAL_ENV
+  export PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 LC_ALL=C.UTF-8 TZ=UTC
+}
+
+emit() { # emit <kind> <exit> <seconds> <logfile>
+  "$dest/.venv/bin/python" -I -S - "$@" <<'PY'
+import json, re, sys
+kind, rc, secs, log = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+text = open(log, encoding="utf-8", errors="replace").read()
+text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+lines = [l for l in text.strip().splitlines() if l.strip()]
+summary = ""
+for l in reversed(lines):
+    if re.search(r"\b(passed|failed|errors?|no tests ran)\b.* in [0-9.]+s", l):
+        summary = l.strip(" ="); break
+def n(word):
+    m = re.search(r"(\d+) " + word, summary); return int(m.group(1)) if m else 0
+passed, failed, errors = n("passed"), n("failed"), n("errors?")
+if kind == "score":
+    if rc == 124: summary = "timeout after 300 s"
+    out = {"pass": rc == 0 and passed > 0 and failed == 0 and errors == 0, "passed": passed, "failed": failed,
+           "errors": errors, "seconds": secs, "tail": text.strip()[-300:]}
+else:
+    if rc == 124: summary = "timeout after 300 s"
+    out = {"ok": rc == 0, "summary": summary or (lines[-1][-200:] if lines else "no output (exit %d)" % rc)}
+print(json.dumps(out))
+PY
+}
+
+dest="$(cd "${1:?usage: score.sh <dest>}" && pwd)" || exit 2
+HIDDEN="${HIDDEN_DIR:-$HERE/../../../corpus/shelf/$SLUG/hidden}"
+[ -d "$HIDDEN" ] || { echo '{"pass":false,"passed":0,"failed":0,"errors":1,"seconds":0,"tail":"hidden dir missing"}'; exit 0; }
+[ -x "$dest/.venv/bin/python" ] || { echo '{"pass":false,"passed":0,"failed":0,"errors":1,"seconds":0,"tail":"no .venv in dest (run prep.sh)"}'; exit 0; }
+cp -r "$HIDDEN/." "$dest/"
+bt="$(mktemp -d)"; log="$(mktemp)"; trap 'rm -rf "$bt" "$log"' EXIT
+clean_env
+cd "$dest"
+t0=$(date +%s.%N)
+PATH="$dest/.venv/bin:$PATH" PYTHONPATH="$(pypath "$dest")" timeout 300 python -m pytest $PYTEST_FLAGS --basetemp="$bt/b" $CHECK_FILES >"$log" 2>&1 </dev/null
+rc=$?
+secs=$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b-a}')
+emit score "$rc" "$secs" "$log"
+exit 0

@@ -1,0 +1,24 @@
+# proof for sqlite-resource-schema-transactions, run 2026-12-27T13:09:41Z on Linux x86_64, Python 3.12.3, git version 2.43.0
+
+$ bash prep.sh /tmp/h-d/p/sqlite-resource-schema-transactions/base
+ready
+prep seconds: 3.273278849
+$ git -C base log --oneline | wc -l; git -C base status --short | wc -l
+1
+0
+
+$ bash gate.sh /tmp/h-d/p/sqlite-resource-schema-transactions/base
+{"ok": true, "summary": "14 passed in 1.50s"}
+
+$ bash score.sh /tmp/h-d/p/sqlite-resource-schema-transactions/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 1.35, "tail": "e/packages/sqlite-resource/src/sqlite_resource/__init__.py)\n=========================== short test summary info ============================\nERROR packages/sqlite-resource/tests/test_schema_resource.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.25s\n"}
+
+$ bash prep.sh /tmp/h-d/p/sqlite-resource-schema-transactions/sol --at solution
+ready
+prep seconds: 2.543687350
+
+$ bash score.sh /tmp/h-d/p/sqlite-resource-schema-transactions/sol
+{"pass": true, "passed": 12, "failed": 0, "errors": 0, "seconds": 1.58, "tail": "............                                                             [100%]\n12 passed in 0.34s\n"}
+
+$ bash gate.sh /tmp/h-d/p/sqlite-resource-schema-transactions/sol   (after score: hidden tests are in place)
+{"ok": true, "summary": "26 passed in 1.23s"}

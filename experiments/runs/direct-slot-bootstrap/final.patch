@@ -1,0 +1,204 @@
+diff --git a/src/yosefactory/bootstrap.py b/src/yosefactory/bootstrap.py
+new file mode 100644
+index 0000000..c3c558c
+--- /dev/null
++++ b/src/yosefactory/bootstrap.py
+@@ -0,0 +1,73 @@
++"""Slot bootstrap: run the repository's own setup command in a leased slot, once per state of its inputs."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import subprocess
++from pathlib import Path
++from typing import TYPE_CHECKING
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
++
++    from yosefactory.slots import Lease
++
++__all__ = ["BOOTSTRAP", "BootstrapError", "prepare", "wanted_slots"]
++
++BOOTSTRAP: tuple[str, ...] = ("just", "bootstrap")
++_SLOTS_QUERY: tuple[str, ...] = ("just", "--evaluate", "yose_slots")
++_STAMP = Path(".yose") / "bootstrap.json"
++
++
++class BootstrapError(Exception):
++    """The bootstrap command exited non-zero; ``output`` is what it printed."""
++
++    def __init__(self, output: str) -> None:
++        super().__init__("bootstrap failed")
++        self.output = output
++
++
++def _subprocess(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
++    done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
++    return done.returncode, done.stdout + done.stderr
++
++
++def _digest(slot: Path, inputs: tuple[str, ...]) -> str:
++    parts: dict[str, str | None] = {}
++    for name in inputs:
++        path = slot / name
++        parts[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
++    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
++
++
++def prepare(
++    lease: Lease,
++    *,
++    run: Callable[[tuple[str, ...], Path], tuple[int, str]] = _subprocess,
++    inputs: tuple[str, ...] = ("uv.lock", "justfile"),
++) -> bool:
++    """Bootstrap the leased slot; False when it already succeeded for the current content of ``inputs``."""
++    stamp = lease.path / _STAMP
++    digest = _digest(lease.path, inputs)
++    if stamp.is_file() and stamp.read_text(encoding="utf-8") == digest:
++        return False
++    code, output = run(BOOTSTRAP, lease.path)
++    if code != 0:
++        stamp.unlink(missing_ok=True)
++        raise BootstrapError(output)
++    stamp.parent.mkdir(parents=True, exist_ok=True)
++    stamp.write_text(digest, encoding="utf-8")
++    return True
++
++
++def wanted_slots(repo: Path, *, run: Callable[[tuple[str, ...], Path], tuple[int, str]] = _subprocess) -> int:
++    """How many slots the repository wants (its ``yose_slots`` justfile variable); 1 when unset or unusable."""
++    try:
++        code, output = run(_SLOTS_QUERY, repo)
++    except OSError:
++        return 1
++    text = output.strip()
++    if code == 0 and text.isascii() and text.isdigit() and int(text) > 0:
++        return int(text)
++    return 1
+diff --git a/tests/test_bootstrap.py b/tests/test_bootstrap.py
+new file mode 100644
+index 0000000..5964885
+--- /dev/null
++++ b/tests/test_bootstrap.py
+@@ -0,0 +1,119 @@
++"""Bootstrap: runs the repository's command once per slot state, again when its inputs change, and reads the wanted slot count."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import pytest
++
++from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, prepare, wanted_slots
++from yosefactory.slots import Lease
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++    from any_lease import Held
++
++
++class _Held:
++    def release(self) -> None:
++        return None
++
++
++class _Recorder:
++    def __init__(self, code: int = 0, output: str = "") -> None:
++        self.calls: list[tuple[tuple[str, ...], Path]] = []
++        self.code = code
++        self.output = output
++
++    def __call__(self, argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
++        self.calls.append((argv, cwd))
++        return self.code, self.output
++
++
++def _lease(path: Path) -> Lease:
++    held: Held = _Held()  # type: ignore[assignment]
++    return Lease("slot-1", path, held)
++
++
++@pytest.fixture
++def slot(tmp_path: Path) -> Path:
++    (tmp_path / "uv.lock").write_text("lock", encoding="utf-8")
++    (tmp_path / "justfile").write_text("recipe", encoding="utf-8")
++    return tmp_path
++
++
++def test_first_prepare_runs_the_command_in_the_slot_and_returns_true(slot: Path) -> None:
++    run = _Recorder()
++    assert prepare(_lease(slot), run=run) is True
++    assert run.calls == [(BOOTSTRAP, slot)]
++    assert BOOTSTRAP == ("just", "bootstrap")
++
++
++def test_unchanged_inputs_run_nothing_and_return_false(slot: Path) -> None:
++    run = _Recorder()
++    prepare(_lease(slot), run=run)
++    assert prepare(_lease(slot), run=run) is False
++    assert len(run.calls) == 1
++
++
++@pytest.mark.parametrize("name", ["uv.lock", "justfile"])
++def test_a_changed_input_runs_it_again(slot: Path, name: str) -> None:
++    run = _Recorder()
++    prepare(_lease(slot), run=run)
++    (slot / name).write_text("changed", encoding="utf-8")
++    assert prepare(_lease(slot), run=run) is True
++    assert len(run.calls) == 2
++
++
++def test_custom_inputs_decide_what_counts(slot: Path) -> None:
++    run = _Recorder()
++    (slot / "extra.txt").write_text("1", encoding="utf-8")
++    prepare(_lease(slot), run=run, inputs=("extra.txt",))
++    (slot / "uv.lock").write_text("changed", encoding="utf-8")
++    assert prepare(_lease(slot), run=run, inputs=("extra.txt",)) is False
++    (slot / "extra.txt").write_text("2", encoding="utf-8")
++    assert prepare(_lease(slot), run=run, inputs=("extra.txt",)) is True
++
++
++def test_a_missing_input_is_part_of_the_state(slot: Path) -> None:
++    run = _Recorder()
++    (slot / "uv.lock").unlink()
++    assert prepare(_lease(slot), run=run) is True
++    assert prepare(_lease(slot), run=run) is False
++    (slot / "uv.lock").write_text("lock", encoding="utf-8")
++    assert prepare(_lease(slot), run=run) is True
++
++
++def test_failure_raises_with_output_and_records_nothing(slot: Path) -> None:
++    failing = _Recorder(code=3, output="boom")
++    with pytest.raises(BootstrapError) as info:
++        prepare(_lease(slot), run=failing)
++    assert info.value.output == "boom"
++    ok = _Recorder()
++    assert prepare(_lease(slot), run=ok) is True
++
++
++def test_a_failed_rerun_after_a_success_still_runs_again_next_time(slot: Path) -> None:
++    ok = _Recorder()
++    prepare(_lease(slot), run=ok)
++    (slot / "uv.lock").write_text("changed", encoding="utf-8")
++    with pytest.raises(BootstrapError):
++        prepare(_lease(slot), run=_Recorder(code=1))
++    assert prepare(_lease(slot), run=ok) is True
++
++
++@pytest.mark.parametrize(
++    ("code", "output", "expected"), [(0, "4\n", 4), (0, "4", 4), (0, "0\n", 1), (0, "-2\n", 1), (0, "abc", 1), (0, "", 1), (1, "4\n", 1)]
++)
++def test_wanted_slots(tmp_path: Path, code: int, output: str, expected: int) -> None:
++    run = _Recorder(code=code, output=output)
++    assert wanted_slots(tmp_path, run=run) == expected
++    assert run.calls == [(("just", "--evaluate", "yose_slots"), tmp_path)]
++
++
++def test_wanted_slots_is_one_when_the_command_is_missing(tmp_path: Path) -> None:
++    def run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
++        raise FileNotFoundError(argv[0])
++
++    assert wanted_slots(tmp_path, run=run) == 1

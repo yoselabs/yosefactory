@@ -1,0 +1,34 @@
+Validation of any-lease-pacer-penalize (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf, Linux x86_64
+method: tree of base with ONLY the hidden test files copied over from the solution, then tree of the solution; same command on both.
+run 1: base = 1 error in 0.17s | exit=2 ; solution = 17 passed in 0.27s | exit=0
+run 2: base = 1 error in 0.17s | exit=2 ; solution = 17 passed in 0.32s | exit=0
+run 3: base = 1 error in 0.21s | exit=2 ; solution = 17 passed in 0.29s | exit=0
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+base: 28d638a6df81e6cb2483a0a16e10266ac23bc65c
+solution: 82418ce3dfe83328d5b655b5b601c3a2873f69c4
+hidden_tests: packages/any-lease/tests/test_pace.py
+check_command: PYTHONPATH=$PWD/packages/any-lease/src:$PWD/packages/process-lock/src:$PWD/packages/stream-proc/src:$PWD/packages/async-scope/src:$PWD/packages/content-digest/src python -m pytest -c /dev/null --rootdir packages/any-lease --confcutdir packages/any-lease -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-lease/tests/test_pace.py
+
+===== base, run 1 (last 60 lines) =====
+
+==================================== ERRORS ====================================
+_____________________ ERROR collecting tests/test_pace.py ______________________
+ImportError while importing test module '/tmp/h-c/val/82418ce3df/base/packages/any-lease/tests/test_pace.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/any-lease/tests/test_pace.py:12: in <module>
+    from any_lease import Pacer, PaceStatus
+E   ImportError: cannot import name 'PaceStatus' from 'any_lease' (/tmp/h-c/val/82418ce3df/base/packages/any-lease/src/any_lease/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/any-lease/tests/test_pace.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.17s
+
+===== solution, run 1 (last 15 lines) =====
+.................                                                        [100%]
+17 passed in 0.27s

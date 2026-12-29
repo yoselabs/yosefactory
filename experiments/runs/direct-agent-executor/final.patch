@@ -1,0 +1,171 @@
+diff --git a/src/yosefactory/agent.py b/src/yosefactory/agent.py
+new file mode 100644
+index 0000000..5f54442
+--- /dev/null
++++ b/src/yosefactory/agent.py
+@@ -0,0 +1,46 @@
++"""The executor of an ``exec: prompt`` node: one headless Claude Code run in the slot, through any-agent."""
++
++from __future__ import annotations
++
++import os
++from typing import TYPE_CHECKING
++
++from any_agent import ClaudeHarness, LaunchInputs, RunHooks, finish_attempt, run
++from child_env import NotFound, find
++
++from yosefactory.runner import Context, Outcome
++
++if TYPE_CHECKING:
++    from any_workflow import Node
++
++__all__ = ["agent", "compose"]
++
++_KEEP = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN")
++_TAIL = 4000
++
++
++def compose(node: Node, ctx: Context) -> str:
++    """The prompt: the node's prompt file, the task, each earlier non-blank output, and the last failure when this is a retry."""
++    parts = [(ctx.slot / node.prompt).read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
++    parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if text.strip()]
++    if ctx.attempt > 1:
++        parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}")
++    return "\n\n".join(parts)
++
++
++def agent(node: Node, ctx: Context) -> Outcome:
++    """Run ``claude`` (found on PATH) in the slot with the node's model and timeout; ok exactly when the run's state is ``done``."""
++    env = {k: os.environ[k] for k in _KEEP if k in os.environ}
++    try:
++        prompt = compose(node, ctx)
++        exe = find("claude", env)
++        inputs = LaunchInputs(exe=str(exe.path), cwd=str(ctx.slot), model=node.model, effort="", prompt=prompt, env=env, write=True)
++        harness = ClaudeHarness(env=env)
++        result = finish_attempt(harness, lambda: run(harness, harness.launch_spec(inputs), float(node.timeout_s), RunHooks()), env)
++    except (OSError, ValueError, NotFound) as exc:
++        return Outcome(ok=False, output=f"agent could not start: {type(exc).__name__}: {exc}")
++    state = result.outcome.state
++    if state == "done":
++        return Outcome(ok=True, output=result.summary.text[-_TAIL:])
++    why = " ".join(p for p in (result.outcome.reason, result.outcome.detail) if p) or "no reason given"
++    return Outcome(ok=False, output=f"agent run ended {state}: {why}"[-_TAIL:])
+diff --git a/src/yosefactory/app.py b/src/yosefactory/app.py
+index a61e43c..22199e6 100644
+--- a/src/yosefactory/app.py
++++ b/src/yosefactory/app.py
+@@ -14,6 +14,7 @@ import any_workflow
+ import verbs
+ from sqlite_journal import SqliteJournal
+ 
++from yosefactory.agent import agent
+ from yosefactory.bootstrap import wanted_slots
+ from yosefactory.executors import shell
+ from yosefactory.runner import run_plan
+@@ -62,7 +63,7 @@ class Verbs:
+         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died."""
+         plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+         result = await run_plan(
+-            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell}
++            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell, "prompt": agent}
+         )
+         return {
+             "state": result.state,
+diff --git a/tests/test_agent.py b/tests/test_agent.py
+new file mode 100644
+index 0000000..1f3abb4
+--- /dev/null
++++ b/tests/test_agent.py
+@@ -0,0 +1,92 @@
++"""The prompt executor: the prompt it composes, and one run of a fake ``claude`` on PATH to its outcome."""
++
++from __future__ import annotations
++
++import json
++import stat
++from typing import TYPE_CHECKING
++
++from any_workflow import compile_plan, load
++
++from yosefactory.agent import agent, compose
++from yosefactory.runner import Context
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++    import pytest
++    from any_workflow import Node
++
++WORKFLOW = """\
++schema: factory.workflow/2
++name: default
++version: 1
++nodes:
++  - id: implement
++    kind: agent
++    prompt: i.md
++    model: sonnet
++    timeout_s: 60
++"""
++
++
++def _node() -> Node:
++    return compile_plan(load(WORKFLOW)).steps[0].node
++
++
++def _ctx(slot: Path, **kw: object) -> Context:
++    base: dict[str, object] = {"task": "do it", "slot": slot, "outputs": {}, "feedback": "", "attempt": 1, "run": "r1"}
++    return Context(**{**base, **kw})  # type: ignore[arg-type]
++
++
++def _fake_claude(bin_dir: Path, *, ok: bool, text: str) -> None:
++    result = {"type": "result", "subtype": "success", "is_error": not ok, "result": text, "session_id": "s", "num_turns": 1}
++    script = bin_dir / "claude"
++    script.write_text(f"#!/bin/sh\ncat >/dev/null\necho '{json.dumps(result)}'\nexit {0 if ok else 1}\n", encoding="utf-8")
++    script.chmod(script.stat().st_mode | stat.S_IEXEC)
++
++
++def test_compose_orders_prompt_task_outputs_and_feedback(tmp_path: Path) -> None:
++    (tmp_path / "i.md").write_text("\n  Implement it.  \n", encoding="utf-8")
++    outputs = {"plan": "the plan", "blank": "  \n", "long": "x" * 5000}
++    text = compose(_node(), _ctx(tmp_path, outputs=outputs, attempt=3, feedback="tests red"))
++    assert text.startswith("Implement it.\n\n## Task\ndo it\n\n## Output of plan\nthe plan")
++    assert "## Output of blank" not in text
++    assert ("x" * 4000) in text
++    assert ("x" * 4001) not in text
++    assert text.index("## Output of long") < text.index("attempt 2")
++    assert text.endswith("tests red")
++
++
++def test_compose_has_no_failure_section_on_the_first_attempt(tmp_path: Path) -> None:
++    (tmp_path / "i.md").write_text("go", encoding="utf-8")
++    assert "attempt" not in compose(_node(), _ctx(tmp_path))
++
++
++def test_agent_is_ok_when_the_run_is_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    (tmp_path / "i.md").write_text("go", encoding="utf-8")
++    bin_dir = tmp_path / "bin"
++    bin_dir.mkdir()
++    _fake_claude(bin_dir, ok=True, text="built it")
++    monkeypatch.setenv("PATH", str(bin_dir))
++    out = agent(_node(), _ctx(tmp_path))
++    assert (out.ok, out.output) == (True, "built it")
++
++
++def test_agent_fails_with_a_reason_when_the_run_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    (tmp_path / "i.md").write_text("go", encoding="utf-8")
++    bin_dir = tmp_path / "bin"
++    bin_dir.mkdir()
++    _fake_claude(bin_dir, ok=False, text="API Error: boom")
++    monkeypatch.setenv("PATH", str(bin_dir))
++    out = agent(_node(), _ctx(tmp_path))
++    assert out.ok is False
++    assert out.output.startswith("agent run ended failed")
++
++
++def test_agent_fails_when_claude_is_not_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    (tmp_path / "i.md").write_text("go", encoding="utf-8")
++    monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
++    out = agent(_node(), _ctx(tmp_path))
++    assert out.ok is False
++    assert out.output.startswith("agent could not start")

@@ -1,0 +1,263 @@
+diff --git a/packages/plugin-surface/src/plugin_surface/__init__.py b/packages/plugin-surface/src/plugin_surface/__init__.py
+index 44bfc10..d631a1e 100644
+--- a/packages/plugin-surface/src/plugin_surface/__init__.py
++++ b/packages/plugin-surface/src/plugin_surface/__init__.py
+@@ -24,14 +24,16 @@ the record — a flat splat collides with reserved ``LogRecord`` attribute names
+ 
+ from __future__ import annotations
+ 
++import ast
+ import importlib
+ import logging
+ import pkgutil
+ from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Generic, NamedTuple, TypeVar
++from typing import TYPE_CHECKING, Generic, Literal, NamedTuple, TypeVar
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Callable
++    from pathlib import Path
+ 
+ T = TypeVar("T")
+ 
+@@ -81,6 +83,70 @@ class PluginManifest(Generic[T]):
+     consumed by :func:`load_surface_sorted`."""
+ 
+ 
++Problem = Literal["unreadable", "unparsable", "missing", "not_literal", "not_mapping"]
++"""Why a file could not be described: see :func:`describe_file`."""
++
++
++@dataclass(frozen=True, slots=True)
++class Described:
++    """One plugin file described from its source alone (never imported or executed).
++
++    ``declaration`` is the value of the named module-level dict literal, and is
++    ``None`` whenever ``problem`` is set. ``functions`` lists the top-level
++    ``def`` / ``async def`` names and is filled whenever the file parsed.
++    """
++
++    path: Path
++    declaration: dict[str, object] | None
++    functions: frozenset[str]
++    problem: Problem | None = None
++    detail: str | None = None
++
++
++def describe_file(path: Path, *, declaration: str) -> Described:
++    """Describe one plugin file by parsing its source — no import, no execution.
++
++    Total: every problem comes back as ``Described.problem``, never raised.
++    """
++    try:
++        source = path.read_text(encoding="utf-8")
++    except (OSError, UnicodeDecodeError, ValueError) as exc:
++        return Described(path, None, frozenset(), "unreadable", str(exc))
++    try:
++        tree = ast.parse(source, filename=str(path))
++    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
++        return Described(path, None, frozenset(), "unparsable", str(exc))
++
++    functions = frozenset(n.name for n in tree.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef))
++    value: ast.expr | None = None
++    for node in tree.body:
++        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == declaration for t in node.targets):
++            value = node.value
++        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == declaration and node.value is not None:
++            value = node.value
++    if value is None:
++        return Described(path, None, functions, "missing", f"no module-level {declaration}")
++    try:
++        literal = ast.literal_eval(value)
++    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError) as exc:
++        return Described(path, None, functions, "not_literal", str(exc))
++    if not isinstance(literal, dict):
++        return Described(path, None, functions, "not_mapping", type(literal).__name__)
++    return Described(path, literal, functions)
++
++
++def describe_directory(directory: Path, *, declaration: str, pattern: str = "*.py") -> list[Described]:
++    """Describe every file in ``directory`` matching ``pattern``, sorted by path.
++
++    A directory that does not exist yields ``[]``. One bad file never hides the others.
++    """
++    try:
++        paths = sorted(p for p in directory.glob(pattern) if p.is_file())
++    except OSError:
++        return []
++    return [describe_file(p, declaration=declaration) for p in paths]
++
++
+ def load_surface(
+     surface_path: str,
+     protocol: type[T],
+@@ -184,4 +250,13 @@ def load_surface_sorted(
+     return [(name, inst) for _prio, name, inst in items]
+ 
+ 
+-__all__ = ("PluginManifest", "Unavailable", "load_surface", "load_surface_sorted")
++__all__ = (
++    "Described",
++    "PluginManifest",
++    "Problem",
++    "Unavailable",
++    "describe_directory",
++    "describe_file",
++    "load_surface",
++    "load_surface_sorted",
++)
+diff --git a/packages/plugin-surface/tests/test_describe.py b/packages/plugin-surface/tests/test_describe.py
+new file mode 100644
+index 0000000..388deb3
+--- /dev/null
++++ b/packages/plugin-surface/tests/test_describe.py
+@@ -0,0 +1,149 @@
++"""Tests for plugin_surface.describe_file / describe_directory (source-only description)."""
++
++from __future__ import annotations
++
++from pathlib import Path
++from typing import Any
++
++import plugin_surface
++
++_DECL = "MANIFEST"
++
++
++def _api(name: str) -> Any:  # noqa: ANN401 - resolved late so a missing export fails the test, not collection
++    assert name in plugin_surface.__all__, f"plugin_surface does not export {name}"
++    return getattr(plugin_surface, name)
++
++
++def describe_file(path: Path, *, declaration: str) -> Any:  # noqa: ANN401
++    return _api("describe_file")(path, declaration=declaration)
++
++
++def describe_directory(directory: Path, *, declaration: str, pattern: str = "*.py") -> list[Any]:
++    return _api("describe_directory")(directory, declaration=declaration, pattern=pattern)
++
++
++def _write(path: Path, source: str) -> Path:
++    path.write_text(source, encoding="utf-8")
++    return path
++
++
++def test_declaration_value_and_functions(tmp_path: Path) -> None:
++    src = _write(tmp_path / "p.py", 'MANIFEST = {"name": "a", "n": 1, "xs": [1, 2]}\n\ndef f(): ...\n\nasync def g(): ...\n')
++    got = describe_file(src, declaration=_DECL)
++    assert got == _api("Described")(path=src, declaration={"name": "a", "n": 1, "xs": [1, 2]}, functions=frozenset({"f", "g"}))
++    assert got.problem is None
++
++
++def test_annotated_declaration_is_read(tmp_path: Path) -> None:
++    src = _write(tmp_path / "p.py", 'MANIFEST: dict[str, object] = {"k": "v"}\n')
++    got = describe_file(src, declaration=_DECL)
++    assert got.declaration == {"k": "v"}
++    assert got.problem is None
++
++
++def test_only_top_level_functions_are_listed(tmp_path: Path) -> None:
++    src = _write(tmp_path / "p.py", "MANIFEST = {}\n\ndef top(): ...\n\nclass C:\n    def method(self): ...\n\ndef outer():\n    def inner(): ...\n")
++    assert describe_file(src, declaration=_DECL).functions == frozenset({"top", "outer"})
++
++
++def test_source_is_never_executed(tmp_path: Path) -> None:
++    marker = tmp_path / "ran"
++    src = _write(tmp_path / "p.py", f'open({str(marker)!r}, "w").close()\nMANIFEST = {{"a": 1}}\n')
++    assert describe_file(src, declaration=_DECL).declaration == {"a": 1}
++    assert not marker.exists()
++
++
++def test_unreadable_missing_file(tmp_path: Path) -> None:
++    got = describe_file(tmp_path / "absent.py", declaration=_DECL)
++    assert got.problem == "unreadable"
++    assert got.declaration is None
++    assert got.functions == frozenset()
++
++
++def test_unreadable_not_utf8(tmp_path: Path) -> None:
++    src = tmp_path / "p.py"
++    src.write_bytes(b"MANIFEST = {'a': '\xff\xfe'}\n")
++    got = describe_file(src, declaration=_DECL)
++    assert got.problem == "unreadable"
++    assert got.declaration is None
++
++
++def test_unparsable_syntax_error(tmp_path: Path) -> None:
++    got = describe_file(_write(tmp_path / "p.py", "def (:\n"), declaration=_DECL)
++    assert got.problem == "unparsable"
++    assert got.declaration is None
++    assert got.functions == frozenset()
++
++
++def test_unparsable_nul_byte(tmp_path: Path) -> None:
++    got = describe_file(_write(tmp_path / "p.py", 'MANIFEST = {"a": 1}\x00\n'), declaration=_DECL)
++    assert got.problem == "unparsable"
++    assert got.declaration is None
++
++
++def test_missing_declaration_still_reports_functions(tmp_path: Path) -> None:
++    got = describe_file(_write(tmp_path / "p.py", "def f(): ...\n\nasync def g(): ...\n"), declaration=_DECL)
++    assert got.problem == "missing"
++    assert got.declaration is None
++    assert got.functions == frozenset({"f", "g"})
++
++
++def test_computed_value_is_not_literal(tmp_path: Path) -> None:
++    got = describe_file(_write(tmp_path / "p.py", 'MANIFEST = dict(a=1)\n\ndef f(): ...\n'), declaration=_DECL)
++    assert got.problem == "not_literal"
++    assert got.declaration is None
++    assert got.functions == frozenset({"f"})
++
++
++def test_unhashable_key_is_not_literal(tmp_path: Path) -> None:
++    got = describe_file(_write(tmp_path / "p.py", "MANIFEST = {[1]: 2}\n"), declaration=_DECL)
++    assert got.problem == "not_literal"
++    assert got.declaration is None
++
++
++def test_name_reference_inside_dict_is_not_literal(tmp_path: Path) -> None:
++    got = describe_file(_write(tmp_path / "p.py", 'X = 1\nMANIFEST = {"a": X}\n'), declaration=_DECL)
++    assert got.problem == "not_literal"
++
++
++def test_non_dict_literal_is_not_mapping(tmp_path: Path) -> None:
++    got = describe_file(_write(tmp_path / "p.py", "MANIFEST = [1, 2]\n"), declaration=_DECL)
++    assert got.problem == "not_mapping"
++    assert got.declaration is None
++
++
++def test_directory_sorted_by_path_default_pattern(tmp_path: Path) -> None:
++    _write(tmp_path / "b.py", 'MANIFEST = {"n": "b"}\n')
++    _write(tmp_path / "a.py", 'MANIFEST = {"n": "a"}\n')
++    _write(tmp_path / "c.txt", 'MANIFEST = {"n": "c"}\n')
++    got = describe_directory(tmp_path, declaration=_DECL)
++    assert [d.path for d in got] == [tmp_path / "a.py", tmp_path / "b.py"]
++    assert [d.declaration for d in got] == [{"n": "a"}, {"n": "b"}]
++
++
++def test_directory_custom_pattern(tmp_path: Path) -> None:
++    _write(tmp_path / "a.py", 'MANIFEST = {"n": "a"}\n')
++    _write(tmp_path / "b.plug", 'MANIFEST = {"n": "b"}\n')
++    got = describe_directory(tmp_path, declaration=_DECL, pattern="*.plug")
++    assert [d.path for d in got] == [tmp_path / "b.plug"]
++
++
++def test_directory_one_bad_file_does_not_hide_others(tmp_path: Path) -> None:
++    _write(tmp_path / "a.py", "def (:\n")
++    _write(tmp_path / "b.py", 'MANIFEST = {"n": "b"}\n')
++    (tmp_path / "c.py").write_bytes(b"\xff\xff")
++    got = describe_directory(tmp_path, declaration=_DECL)
++    assert [d.problem for d in got] == ["unparsable", None, "unreadable"]
++    assert got[1].declaration == {"n": "b"}
++
++
++def test_directory_that_does_not_exist_is_empty(tmp_path: Path) -> None:
++    assert describe_directory(tmp_path / "nope", declaration=_DECL) == []
++
++
++def test_described_is_frozen(tmp_path: Path) -> None:
++    got = describe_file(_write(tmp_path / "p.py", "MANIFEST = {}\n"), declaration=_DECL)
++    assert got.declaration == {}
++    assert got.detail is None
++    assert "Described" in plugin_surface.__all__

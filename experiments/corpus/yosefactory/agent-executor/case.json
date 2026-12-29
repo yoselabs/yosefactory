@@ -1,0 +1,57 @@
+{
+  "slug": "agent-executor",
+  "repo": "yoselabs/yosefactory",
+  "base": "133b544b1aa5a4a609abfe1f0426bd170d21f8f6",
+  "solution": "4ed617decf1e0aab1827fde489a7fc1c811b909f",
+  "task": "Workflow nodes of kind agent (`exec: prompt`) cannot run: the `yose run` verb only knows the `shell` executor. Add an executor for them that performs one headless Claude Code run in the slot through shelf's `any-agent` package (already installed; read it in `.venv/lib/python3.12/site-packages/any_agent`), and register it in `yose run` under the name `prompt`. The prompt given to the agent is built from, in this order: the text of the node's `prompt` file (a path relative to the slot, whitespace-stripped), a section `## Task` followed on the next line by the task text, one section `## Output of <node id>` per earlier node that produced non-blank output (name line, then the text, at most its last 4000 characters), and, when the previous attempt failed, a final section that names the previous attempt as `attempt <n-1>` and carries the failure feedback. The run uses the `claude` executable found on the current `PATH`, the slot as working folder, the node's model and timeout, write access, and a small environment (PATH, HOME and the like). The node is ok exactly when any-agent reports the run's outcome state as `done`; then its output is the agent's answer text (last 4000 characters). A run that dies or fails is not ok and its output is a non-empty text saying what state it ended in and why.",
+  "interface": "New module `yosefactory.agent` (file `src/yosefactory/agent.py`):\n\n- `def compose(node: any_workflow.Node, ctx: yosefactory.runner.Context) -> str`\n- `def agent(node: any_workflow.Node, ctx: yosefactory.runner.Context) -> yosefactory.runner.Outcome`\n- `Context` and `Outcome` are the existing ones in `yosefactory.runner` (`Context(task, slot, outputs, feedback, attempt, run)`).",
+  "kind": "feature (new module on a new dependency)",
+  "size": {
+    "files": 5,
+    "lines_added": 152,
+    "lines_removed": 1
+  },
+  "size_class": "medium",
+  "size_source_only": {
+    "files": 2,
+    "lines_added": 48,
+    "lines_removed": 1
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 82,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/test_agent.py"
+  ],
+  "check_command": ".venv/bin/python -m pytest -p no:cacheprovider tests/test_agent.py",
+  "environment": "solution commit's uv.lock installed into the base tree's venv (see setup_notes)",
+  "setup_notes": "Python 3.12, uv 0.14 at /tmp/bin/uv, warm uv cache or network for the shelf git-tag packages. Run with dest/.venv/bin first on PATH (score.sh does). 4ed617d adds the dependency any-agent (pyproject.toml + uv.lock). prep.sh therefore does NOT run `uv sync` on the base lock: it exports the SOLUTION commit's uv.lock (`uv export --frozen --no-emit-project --no-hashes` in a temp dir holding only that commit's pyproject.toml and uv.lock), installs that list into a fresh `<dest>/.venv` with `uv pip install -r`, then installs the dest tree itself editable with `--no-deps`. The base tree's pyproject.toml/uv.lock stay untouched (the tree is exactly the base). score.sh and gate.sh run `.venv/bin/python -m pytest` (not `uv run`, which would re-sync to the base lock and remove any-agent). The tests put a fake `claude` shell script on PATH; no model, no network. Declaring any-agent in pyproject.toml and the `prompt` registration in app.py are not checked by any hidden test.",
+  "solution_subject": "Agent executor: run a prompt node as one Claude Code run through any-agent",
+  "validated": true,
+  "validation": {
+    "base": {
+      "pass": false,
+      "passed": 0,
+      "failed": 0,
+      "errors": 1,
+      "seconds": 2.29
+    },
+    "solution": {
+      "pass": true,
+      "passed": 3,
+      "failed": 0,
+      "errors": 0,
+      "seconds": 3.03
+    },
+    "base_tree_plus_solution_src_only": {
+      "pass": true,
+      "passed": 3,
+      "failed": 0,
+      "errors": 0
+    },
+    "gate_on_base": "27 passed in 14.97s",
+    "rounds": "1 recorded with the final scripts (plus one exploratory run of the same tests before the scripts existed, same counts)"
+  }
+}

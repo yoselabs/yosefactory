@@ -1,0 +1,84 @@
+diff --git a/packages/git-porcelain/src/git_porcelain/history.py b/packages/git-porcelain/src/git_porcelain/history.py
+index bf214a9..2f3da38 100644
+--- a/packages/git-porcelain/src/git_porcelain/history.py
++++ b/packages/git-porcelain/src/git_porcelain/history.py
+@@ -70,9 +70,17 @@ def _message(subject: str, trailers: Iterable[tuple[str, str]]) -> str:
+ 
+ 
+ def _known(repo: Path, paths: Sequence[str]) -> list[str]:
+-    """The subset of ``paths`` that exists on disk or that git already tracks."""
+-    tracked = set(run_git(repo, "ls-files", "-z", "--", *[f":(literal){p}" for p in paths], check=False).split("\0"))
+-    return [p for p in paths if p in tracked or (repo / p).exists()]
++    """The subset of ``paths`` git can act on: tracked (a folder counts when it has tracked
++    files under it, even after it was moved away on disk), or on disk and not ignored."""
++    tracked = [t for t in run_git(repo, "ls-files", "-z", check=False).split("\0") if t]
++    tracked_set = set(tracked)
++    known: list[str] = []
++    for p in paths:
++        stem = p.rstrip("/")
++        is_tracked = p in tracked_set or any(t.startswith(stem + "/") for t in tracked)
++        if is_tracked or ((repo / p).exists() and not run_git(repo, "check-ignore", "--", p, check=False).strip()):
++            known.append(p)
++    return known
+ 
+ 
+ def commit_paths(
+@@ -87,7 +95,7 @@ def commit_paths(
+     """Commit the current content of exactly ``paths`` (additions, edits, deletions).
+ 
+     Paths staged by anyone else stay staged and out of this commit. A path that neither
+-    exists nor is tracked is ignored. Returns the new commit's sha, or None when none of
++    exists nor is tracked, or that is git-ignored and untracked, is skipped. Returns the new commit's sha, or None when none of
+     ``paths`` differs from ``HEAD``. Hooks are skipped (``--no-verify``). Raises
+     :class:`GitError` when git refuses — a held ``index.lock`` included, which is never
+     removed here.
+diff --git a/packages/git-porcelain/tests/test_history.py b/packages/git-porcelain/tests/test_history.py
+index bb80039..6ec265b 100644
+--- a/packages/git-porcelain/tests/test_history.py
++++ b/packages/git-porcelain/tests/test_history.py
+@@ -87,6 +87,45 @@ def test_commit_paths_records_a_deletion_and_a_rename(tmp_path: Path) -> None:
+     assert git.dirty_rels(repo) == []
+ 
+ 
++def test_commit_paths_records_a_moved_folder_named_by_old_and_new(tmp_path: Path) -> None:
++    repo = _init(tmp_path / "repo")
++    _seed(repo)
++    (repo / "Projects" / "p1").mkdir(parents=True)
++    (repo / "Projects" / "p1" / "one.md").write_text("one\n" * 20, encoding="utf-8")
++    (repo / "Projects" / "p1" / "two.md").write_text("two\n" * 20, encoding="utf-8")
++    git.commit_paths(repo, ["Projects/p1"], "add", author=ROBIN, committer=BOT)
++    (repo / "Archive").mkdir()
++    (repo / "Projects" / "p1").rename(repo / "Archive" / "p1")
++
++    sha = git.commit_paths(repo, ["Projects/p1", "Archive/p1"], "archive p1", author=ROBIN, committer=BOT)
++
++    assert sha is not None
++    assert git.dirty_rels(repo) == []
++    assert sorted(_git(repo, "ls-files").split()) == ["Archive/p1/one.md", "Archive/p1/two.md", "seed.md"]
++
++
++def test_commit_paths_skips_an_ignored_untracked_path(tmp_path: Path) -> None:
++    repo = _init(tmp_path / "repo")
++    (repo / ".gitignore").write_text("secret.md\n", encoding="utf-8")
++    _seed(repo)
++    (repo / "secret.md").write_text("s\n", encoding="utf-8")
++    (repo / "a.md").write_text("a\n", encoding="utf-8")
++
++    sha = git.commit_paths(repo, ["secret.md", "a.md"], "write a", author=ROBIN, committer=BOT)
++
++    assert sha is not None
++    assert _git(repo, "show", "--name-only", "--format=", sha).split() == ["a.md"]
++
++
++def test_commit_paths_returns_none_when_every_path_is_ignored(tmp_path: Path) -> None:
++    repo = _init(tmp_path / "repo")
++    (repo / ".gitignore").write_text("secret.md\n", encoding="utf-8")
++    _seed(repo)
++    (repo / "secret.md").write_text("s\n", encoding="utf-8")
++
++    assert git.commit_paths(repo, ["secret.md"], "noop", author=ROBIN, committer=BOT) is None
++
++
+ def test_commit_paths_returns_none_when_nothing_changed(tmp_path: Path) -> None:
+     repo = _init(tmp_path / "repo")
+     _seed(repo)

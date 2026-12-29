@@ -1,0 +1,12 @@
+A workflow plan cannot be run from the command line yet, and a run that dies cannot pick its work up again. Add a `run` verb to the `yose` app, so that `python -m yosefactory run --workflow <file> --repo <repo> --task <text> --run-id <id>` (optional `--base`, default `origin/main`) compiles the workflow file, fetches `origin main` in the repository, makes sure the slot pool has as many slots as the repository asks for, runs the plan with the existing runner in a leased slot, and prints the result as JSON with the keys `state`, `ran` (a list of `[node id, attempt, ok]`), `failed_node` and `outputs`. The run journals to `<repo>/.yose/journal.sqlite` and holds a fence claim for its run id in `<repo>/.yose/fence.sqlite`. Nodes with `exec: shell` run their `argv` as a command in the slot directory with a small environment (PATH, HOME and the like), after `{task}`, `{slot}` and `{run}` in each argument are replaced by the task text, the slot path and the run id; the node is ok when the command exits 0 and its output is the last 4000 characters of what it printed. A shell node whose argv is exactly `just check` is the repository's gate and goes through the existing verification step instead. Resume: when the process is killed in the middle of a node and the same command is run again with the same run id, the run continues in the same slot with the files the dead run left there (a fresh lease would refuse that slot because it is dirty, and must not be taken instead), nodes that finished are read back from the journal and not executed again, and the rest run to the end. For this the pool needs a way to take a named slot back as it was left: no reset, its own leftovers do not block it, and it is refused with `NoFreeSlotError` when the slot does not exist or another run holds it.
+
+## Interface
+
+- CLI verb `run` on the existing `yose` app (`python -m yosefactory run`), parameters `workflow`, `repo`, `task`, `run_id`, `base="origin/main"`; stdout is the JSON result described above, exit code 0 when the run finished.
+- `yosefactory.slots.Pool.reacquire(self, name: str, *, label: str) -> Lease`; raises `yosefactory.slots.NoFreeSlotError`.
+- Slots stay where the pool puts them today (`<repo>/.yose/slots/slot-1`, ...).
+- Workflow files use the existing `factory.workflow/2` schema; shell nodes are `kind: tool`, `exec: shell`, with `argv`.
+
+## Environment
+
+The virtual environment in `.venv` is ready. Run tests with `.venv/bin/python -m pytest` (put `.venv/bin` first on `PATH` so that `just` is found).

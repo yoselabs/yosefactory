@@ -1,0 +1,467 @@
+diff --git a/packages/sqlite-resource/CHANGELOG.md b/packages/sqlite-resource/CHANGELOG.md
+index eee9a94..75458de 100644
+--- a/packages/sqlite-resource/CHANGELOG.md
++++ b/packages/sqlite-resource/CHANGELOG.md
+@@ -1,5 +1,9 @@
+ # Changelog
+ 
++## Unreleased
++
++- `schema=` opens through sqlite-store (`open_rw`, in aiosqlite's worker thread); `SqliteResource.read_only(path, schema)`; `transaction()`, `fetchone`, `fetchall`, `cas_update`. `pragmas=None` now means WAL without a schema, none with one.
++
+ ## 0.2.0
+ 
+ - Opening the database makes its parent folder in a worker thread (`asyncio.to_thread`), no longer on the event loop. No API change.
+diff --git a/packages/sqlite-resource/pyproject.toml b/packages/sqlite-resource/pyproject.toml
+index b9dc43d..32ae3cb 100644
+--- a/packages/sqlite-resource/pyproject.toml
++++ b/packages/sqlite-resource/pyproject.toml
+@@ -8,6 +8,7 @@ requires-python = ">=3.12"
+ license = "Apache-2.0"
+ dependencies = [
+     "aiosqlite>=0.20,<1",
++    "sqlite-store>=0.3,<1",
+ ]
+ 
+ [dependency-groups]
+diff --git a/packages/sqlite-resource/src/sqlite_resource/__init__.py b/packages/sqlite-resource/src/sqlite_resource/__init__.py
+index 11f4084..3d56912 100644
+--- a/packages/sqlite-resource/src/sqlite_resource/__init__.py
++++ b/packages/sqlite-resource/src/sqlite_resource/__init__.py
+@@ -14,10 +14,15 @@ the DB" dance — it just holds a resource and reads ``.conn``.
+ from __future__ import annotations
+ 
+ import asyncio
+-from collections.abc import Awaitable, Callable, Sequence
++import functools
++import sqlite3
++from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
++from contextlib import asynccontextmanager, suppress
+ from typing import TYPE_CHECKING, Self
+ 
+ import aiosqlite
++import sqlite_store
++from sqlite_store import DEFAULT_BUSY_MS, SqlValue, StoreUnavailable
+ 
+ if TYPE_CHECKING:
+     from pathlib import Path
+@@ -27,6 +32,7 @@ OnOpen = Callable[[aiosqlite.Connection], Awaitable[None]]
+ """Optional hook run once, right after the connection opens (e.g. apply a schema)."""
+ 
+ _DEFAULT_PRAGMAS: tuple[str, ...] = ("journal_mode=WAL",)
++_NO_SCHEMA = "SqliteResource.cas_update needs a schema (revisioned tables come from it)"
+ 
+ 
+ class SqliteResource:
+@@ -42,23 +48,46 @@ class SqliteResource:
+         self,
+         db_path: Path,
+         *,
+-        pragmas: Sequence[str] = _DEFAULT_PRAGMAS,
++        pragmas: Sequence[str] | None = None,
+         on_open: OnOpen | None = None,
++        schema: sqlite_store.Schema | None = None,
++        busy_ms: int = DEFAULT_BUSY_MS,
+     ) -> None:
+         """Configure the resource; no I/O happens until :meth:`ensure`.
+ 
+         Args:
+             db_path: Filesystem path to the sqlite database. Parent directories are
+                 created on open.
+-            pragmas: ``PRAGMA`` bodies applied in order on open (e.g. ``journal_mode=WAL``).
++            pragmas: ``PRAGMA`` bodies applied in order on open. ``None`` means
++                ``journal_mode=WAL`` without a schema and none with one (sqlite-store sets WAL).
+             on_open: Optional coroutine run once after open — the place to apply a
+                 schema or seed rows. Kept caller-side so the primitive is domain-free.
++            schema: An sqlite-store schema: the database is then opened like
++                ``sqlite_store.open_rw`` (version gate, create, upgrade, WAL, integrity check),
++                inside aiosqlite's worker thread. Problems surface from :meth:`ensure` as
++                ``SchemaError`` or :class:`StoreUnavailable`.
++            busy_ms: How long a locked database is waited for (schema opens only).
+         """
+         self._db_path = db_path
+-        self._pragmas = tuple(pragmas)
++        self._pragmas = tuple(_DEFAULT_PRAGMAS if pragmas is None and schema is None else pragmas or ())
+         self._on_open = on_open
++        self._schema = schema
++        self._busy_ms = busy_ms
++        self._readonly = False
+         self._conn: aiosqlite.Connection | None = None
+         self._lock = asyncio.Lock()
++        self._tx_lock = asyncio.Lock()
++        self._tx_owner: asyncio.Task[object] | None = None
++
++    @classmethod
++    def read_only(cls, db_path: Path, schema: sqlite_store.Schema, *, busy_ms: int = DEFAULT_BUSY_MS) -> Self:
++        """A resource over existing storage, opened through ``sqlite_store.open_ro``.
++
++        It never creates a file or folder; a missing file is :class:`StoreUnavailable`.
++        """
++        resource = cls(db_path, schema=schema, busy_ms=busy_ms)
++        resource._readonly = True
++        return resource
+ 
+     async def ensure(self) -> aiosqlite.Connection:
+         """Return the open connection, opening it on first call (idempotent)."""
+@@ -70,15 +99,137 @@ class SqliteResource:
+             return self._conn
+ 
+     async def _open(self) -> aiosqlite.Connection:
+-        await asyncio.to_thread(self._db_path.parent.mkdir, parents=True, exist_ok=True)
+-        conn = await aiosqlite.connect(self._db_path)
+-        for pragma in self._pragmas:
+-            await conn.execute(f"PRAGMA {pragma}")
+-        if self._on_open is not None:
+-            await self._on_open(conn)
+-        await conn.commit()
++        if self._schema is None:
++            await asyncio.to_thread(self._db_path.parent.mkdir, parents=True, exist_ok=True)
++            conn = await aiosqlite.connect(self._db_path)
++        else:
++            conn = await self._connect_schema(self._schema)
++        try:
++            for pragma in self._pragmas:
++                await conn.execute(f"PRAGMA {pragma}")
++            if self._on_open is not None:
++                await self._on_open(conn)
++            await conn.commit()
++        except BaseException:
++            await asyncio.shield(conn.close())
++            raise
+         return conn
+ 
++    async def _connect_schema(self, schema: sqlite_store.Schema) -> aiosqlite.Connection:
++        db_path, busy_ms, readonly = self._db_path, self._busy_ms, self._readonly
++
++        def connector() -> sqlite3.Connection:
++            # Runs in aiosqlite's worker thread, which then owns the sqlite3 connection.
++            if not readonly:
++                db_path.parent.mkdir(parents=True, exist_ok=True)
++            opener = sqlite_store.open_ro if readonly else sqlite_store.open_rw
++            message = f"{schema.name} unavailable"
++            try:
++                con = opener(db_path, schema, busy_ms=busy_ms)
++            except OSError as error:
++                raise StoreUnavailable(message) from error
++            if con is None:
++                raise StoreUnavailable(message)
++            return con
++
++        conn = aiosqlite.Connection(connector, 64)
++        try:
++            opened: aiosqlite.Connection = await conn
++        except BaseException:
++            thread = getattr(conn, "_thread", None)
++            if thread is not None and thread.is_alive():
++                await asyncio.shield(asyncio.to_thread(thread.join))
++            raise
++        return opened
++
++    @asynccontextmanager
++    async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
++        """Run ``BEGIN IMMEDIATE`` on the one connection, yield it, commit on a clean exit.
++
++        Any error, cancellation included, rolls back and is re-raised. One transaction runs at a
++        time. After a ``sqlite3.DatabaseError`` the connection is closed and dropped, so the next
++        use opens a fresh one.
++        """
++        async with self._tx_lock:
++            conn = await self.ensure()
++            await conn.execute("BEGIN IMMEDIATE")
++            self._tx_owner = asyncio.current_task()
++            try:
++                yield conn
++                await conn.commit()
++            except BaseException as error:
++                await asyncio.shield(self._abort(conn, error))
++                raise
++            finally:
++                self._tx_owner = None
++
++    async def _abort(self, conn: aiosqlite.Connection, error: BaseException) -> None:
++        if isinstance(error, sqlite3.DatabaseError):
++            if self._conn is conn:
++                self._conn = None
++            with suppress(Exception):
++                await conn.close()
++            return
++        with suppress(Exception):
++            await conn.rollback()
++
++    async def fetchone(self, sql: str, parameters: Sequence[object] = ()) -> tuple[object, ...] | None:
++        """The first row as a plain tuple (or ``None``), after any running transaction ended."""
++        async with self._tx_lock:
++            conn = await self.ensure()
++            async with conn.execute(sql, parameters) as cursor:
++                row = await cursor.fetchone()
++        return None if row is None else tuple(row)
++
++    async def fetchall(self, sql: str, parameters: Sequence[object] = ()) -> list[tuple[object, ...]]:
++        """All rows as plain tuples, after any running transaction ended."""
++        async with self._tx_lock:
++            conn = await self.ensure()
++            async with conn.execute(sql, parameters) as cursor:
++                rows = await cursor.fetchall()
++        return [tuple(row) for row in rows]
++
++    async def cas_update(
++        self,
++        table: str,
++        key_col: str | Sequence[str],
++        key: SqlValue | Sequence[SqlValue],
++        rev: int,
++        *,
++        where: str | None = None,
++        where_args: Sequence[SqlValue] = (),
++        **cols: SqlValue,
++    ) -> bool:
++        """``sqlite_store.cas_update`` on this connection, inside :meth:`transaction`, with the schema's revisioned tables.
++
++        Raises:
++            ValueError: Without a schema, outside a transaction, or for the arguments sqlite-store refuses.
++        """
++        if self._schema is None:
++            raise ValueError(_NO_SCHEMA)
++        update = functools.partial(
++            sqlite_store.cas_update,
++            table=table,
++            key_col=key_col,
++            key=key,
++            rev=rev,
++            revisioned=self._schema.revisioned,
++            where=where,
++            where_args=where_args,
++            **cols,
++        )
++        if self._tx_owner is None or self._tx_owner is not asyncio.current_task() or self._conn is None:
++            # Not inside this task's transaction: a scratch connection gets sqlite-store's own refusal.
++            scratch = sqlite3.connect(":memory:")
++            try:
++                update(con=scratch)
++            finally:
++                scratch.close()
++            msg = "cas_update outside a transaction"
++            raise ValueError(msg)
++        conn = self._conn
++        return bool(await conn._execute(lambda: update(con=conn._conn)))  # type: ignore[no-untyped-call]  # noqa: SLF001 - run on the worker thread
++
+     @property
+     def conn(self) -> aiosqlite.Connection:
+         """The open connection.
+@@ -115,4 +266,4 @@ class SqliteResource:
+         await self.close()
+ 
+ 
+-__all__ = ("OnOpen", "SqliteResource")
++__all__ = ("OnOpen", "SqliteResource", "StoreUnavailable")
+diff --git a/packages/sqlite-resource/tests/test_schema_transactions.py b/packages/sqlite-resource/tests/test_schema_transactions.py
+new file mode 100644
+index 0000000..cfeb501
+--- /dev/null
++++ b/packages/sqlite-resource/tests/test_schema_transactions.py
+@@ -0,0 +1,205 @@
++"""SqliteResource with an sqlite-store Schema: opens, read-only, transactions, fetch helpers, cas_update."""
++
++from __future__ import annotations
++
++import asyncio
++import sqlite3
++import threading
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlite_resource import SqliteResource, StoreUnavailable
++from sqlite_store import Schema, SchemaError, clear_filesystem_cache
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++_DDL = "CREATE TABLE item (id TEXT PRIMARY KEY, value TEXT, rev INTEGER NOT NULL DEFAULT 0)"
++
++
++def _schema(version: int = 1) -> Schema:
++    return Schema(version=version, ddl=_DDL, steps={}, name="test db", revisioned=frozenset({"item"}))
++
++
++@pytest.fixture(autouse=True)
++def _fresh_filesystem_cache() -> None:
++    clear_filesystem_cache()
++
++
++def _threads() -> int:
++    return sum("_connection_worker_thread" in thread.name for thread in threading.enumerate())
++
++
++async def test_schema_open_creates_wal_store_in_worker_thread(tmp_path: Path) -> None:
++    db = tmp_path / "a" / "b" / "data.sqlite"
++    res = SqliteResource(db, schema=_schema())
++    conn = await res.ensure()
++    assert (await (await conn.execute("PRAGMA user_version")).fetchone()) == (1,)
++    assert (await (await conn.execute("PRAGMA journal_mode")).fetchone()) == ("wal",)
++    await conn.execute("INSERT INTO item (id) VALUES ('x')")  # would raise ProgrammingError off the worker thread
++    await res.close()
++
++
++async def test_schema_newer_database_raises_schema_error_and_leaves_no_thread(tmp_path: Path) -> None:
++    db = tmp_path / "data.sqlite"
++    async with SqliteResource(db, schema=_schema(2)):
++        pass
++    before = _threads()
++    res = SqliteResource(db, schema=_schema(1))
++    with pytest.raises(SchemaError):
++        await res.ensure()
++    await asyncio.sleep(0.05)
++    assert _threads() == before
++    with pytest.raises(RuntimeError):
++        _ = res.conn
++
++
++async def test_unavailable_store_raises_store_unavailable(tmp_path: Path) -> None:
++    blocker = tmp_path / "file"
++    blocker.write_text("not a folder")
++    before = _threads()
++    res = SqliteResource(blocker / "data.sqlite", schema=_schema())
++    with pytest.raises((StoreUnavailable, OSError)) as info:
++        await res.ensure()
++    assert isinstance(info.value, StoreUnavailable) or "unavailable" in str(info.value)
++    bad = tmp_path / "corrupt.sqlite"
++    bad.write_bytes(b"x" * 4096)
++    res = SqliteResource(bad, schema=_schema())
++    with pytest.raises(StoreUnavailable, match="test db unavailable"):
++        await res.ensure()
++    await asyncio.sleep(0.05)
++    assert _threads() == before
++
++
++async def test_schema_has_no_default_pragmas_and_no_schema_keeps_wal(tmp_path: Path) -> None:
++    plain = SqliteResource(tmp_path / "plain.sqlite")
++    conn = await plain.ensure()
++    assert (await (await conn.execute("PRAGMA journal_mode")).fetchone()) == ("wal",)
++    await plain.close()
++    res = SqliteResource(tmp_path / "s.sqlite", schema=_schema(), pragmas=["cache_size=1234"])
++    conn = await res.ensure()
++    assert (await (await conn.execute("PRAGMA cache_size")).fetchone()) == (1234,)
++    await res.close()
++
++
++async def test_read_only_never_creates_and_refuses_writes(tmp_path: Path) -> None:
++    db = tmp_path / "missing" / "data.sqlite"
++    res = SqliteResource.read_only(db, _schema())
++    with pytest.raises(StoreUnavailable):
++        await res.ensure()
++    assert not db.parent.exists()
++    async with SqliteResource(tmp_path / "data.sqlite", schema=_schema()):
++        pass
++    ro = SqliteResource.read_only(tmp_path / "data.sqlite", _schema())
++    conn = await ro.ensure()
++    with pytest.raises(sqlite3.OperationalError):
++        await conn.execute("INSERT INTO item (id) VALUES ('x')")
++    await ro.close()
++
++
++async def test_transaction_commits_and_rolls_back(tmp_path: Path) -> None:
++    res = SqliteResource(tmp_path / "d.sqlite", schema=_schema())
++    async with res.transaction() as conn:
++        await conn.execute("INSERT INTO item (id) VALUES ('a')")
++    assert await res.fetchall("SELECT id FROM item") == [("a",)]
++    boom = RuntimeError("boom")
++    with pytest.raises(RuntimeError) as info:
++        async with res.transaction() as conn:
++            await conn.execute("INSERT INTO item (id) VALUES ('b')")
++            raise boom
++    assert info.value is boom
++    assert await res.fetchone("SELECT id FROM item WHERE id=?", ("b",)) is None
++    await res.close()
++
++
++async def test_transaction_rolls_back_on_cancellation(tmp_path: Path) -> None:
++    res = SqliteResource(tmp_path / "d.sqlite", schema=_schema())
++    started = asyncio.Event()
++
++    async def work() -> None:
++        async with res.transaction() as conn:
++            await conn.execute("INSERT INTO item (id) VALUES ('c')")
++            started.set()
++            await asyncio.sleep(10)
++
++    task = asyncio.create_task(work())
++    await started.wait()
++    task.cancel()
++    with pytest.raises(asyncio.CancelledError):
++        await task
++    assert await res.fetchall("SELECT id FROM item") == []
++    async with res.transaction() as conn:  # the lock was released
++        await conn.execute("INSERT INTO item (id) VALUES ('d')")
++    await res.close()
++
++
++async def test_transactions_are_serialised_and_fetch_waits(tmp_path: Path) -> None:
++    res = SqliteResource(tmp_path / "d.sqlite", schema=_schema())
++    inside = asyncio.Event()
++    release = asyncio.Event()
++    order: list[str] = []
++
++    async def first() -> None:
++        async with res.transaction() as conn:
++            await conn.execute("INSERT INTO item (id) VALUES ('a')")
++            inside.set()
++            await release.wait()
++            order.append("first-end")
++
++    async def second() -> None:
++        await inside.wait()
++        async with res.transaction():
++            order.append("second-start")
++
++    async def reader() -> list[tuple[object, ...]]:
++        await inside.wait()
++        rows = await res.fetchall("SELECT id FROM item")
++        order.append("read")
++        return rows
++
++    tasks = [asyncio.create_task(first()), asyncio.create_task(second()), asyncio.create_task(reader())]
++    await inside.wait()
++    await asyncio.sleep(0.05)
++    assert order == []
++    release.set()
++    results = await asyncio.gather(*tasks)
++    assert order[0] == "first-end"
++    assert results[2] == [("a",)]
++    assert type(results[2][0]) is tuple
++    await res.close()
++
++
++async def test_database_error_drops_the_connection(tmp_path: Path) -> None:
++    res = SqliteResource(tmp_path / "d.sqlite", schema=_schema())
++    first = await res.ensure()
++    with pytest.raises(sqlite3.DatabaseError):
++        async with res.transaction() as conn:
++            await conn.execute("INSERT INTO nope VALUES (1)")
++    with pytest.raises(RuntimeError):
++        _ = res.conn
++    second = await res.ensure()
++    assert second is not first
++    await res.close()
++
++
++async def test_cas_update(tmp_path: Path) -> None:
++    res = SqliteResource(tmp_path / "d.sqlite", schema=_schema())
++    async with res.transaction() as conn:
++        await conn.execute("INSERT INTO item (id, value) VALUES ('a', 'v0')")
++    with pytest.raises(ValueError, match="caller-owned transaction"):
++        await res.cas_update("item", "id", "a", 0, value="v1")
++    async with res.transaction():
++        assert await res.cas_update("item", "id", "a", 0, value="v1") is True
++        assert await res.cas_update("item", "id", "a", 0, value="v2") is False
++        assert await res.cas_update("item", "id", "a", 1, where="value=?", where_args=("zz",), value="v2") is False
++        with pytest.raises(ValueError, match="unrevisioned"):
++            await res.cas_update("other", "id", "a", 1, value="v2")
++    assert await res.fetchone("SELECT value, rev FROM item") == ("v1", 1)
++    await res.close()
++
++
++async def test_cas_update_needs_a_schema(tmp_path: Path) -> None:
++    res = SqliteResource(tmp_path / "d.sqlite")
++    with pytest.raises(ValueError, match="needs a schema"):
++        await res.cas_update("item", "id", "a", 0, value="v1")
++    await res.close()

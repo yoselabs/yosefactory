@@ -1,0 +1,27 @@
+{
+ "trial": "direct-seven-runtime-defects",
+ "arm": "direct",
+ "repo": "yosefactory",
+ "slug": "seven-runtime-defects",
+ "state": "done",
+ "failed_node": "",
+ "failure_cause": "",
+ "stages": [
+  {
+   "name": "implement",
+   "attempt": 1,
+   "start_utc": "2026-12-27T12:49:50Z",
+   "seconds": 178,
+   "result": "built",
+   "usage": null
+  }
+ ],
+ "total_seconds": 178,
+ "stage_isolation": false,
+ "prep_seconds": 23,
+ "base": "7a48acf7663dbcf611100aa689404f9112cb58ac",
+ "final_commit": "73582b8f339eeb9dea4a5075a9773ab832e2f92d",
+ "changed_lines": 194,
+ "gate_ok": true,
+ "notes": "Conductor did the stage itself (no Agent tool). Gate first failed only because git had no identity in the temp HOME (test_first_run also fails at base); set global git user in HOME=/tmp/runs/direct-seven-runtime-defects/home, then 39 passed. No forbidden places read."
+}

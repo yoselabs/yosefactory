@@ -1,0 +1,1 @@
+fix (self-run): added choice_flags_of, flags_of delegates to private _flags(fn,*,choices) (no default so no bool-mode hit), VerbCli uses choice_flags_of, __all__, docstring, README. Repro 3 passed, gate ok.

@@ -1,0 +1,102 @@
+case: workspace-config-loader
+base: 8e58ba8ca771db147fe0bce107b2b6cbadbfa10d
+solution: 77fd8744a1be0704d750b9758aa62ae390b38c62
+hidden tests applied to base: tests/protocol/test_workspace_config.py
+command (run from the root of a fresh one-commit copy of the tree made with trials/yosefactory/workspace-config-loader/prep.sh, which runs `uv sync --frozen -q` into <copy>/.venv; uv 0.14):
+  uv run --frozen pytest -p no:cacheprovider tests/protocol/test_workspace_config.py --basetemp=<private dir>
+three rounds, each on fresh copies; output is the last 12 lines of each real run, unedited.
+
+##### round 1: base = 8e58ba8ca771db147fe0bce107b2b6cbadbfa10d + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/protocol/test_workspace_config.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/protocol/test_workspace_config.py:10: in <module>
+    from yosefactory.protocol.workspace_config import WorkspaceConfigError, load, loads
+E   ModuleNotFoundError: No module named 'yosefactory.protocol.workspace_config'
+=========================== short test summary info ============================
+ERROR tests/protocol/test_workspace_config.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.12s ===============================
+exit=2
+
+##### round 1: solution = 77fd8744a1be0704d750b9758aa62ae390b38c62
+$ uv run --frozen pytest -p no:cacheprovider tests/protocol/test_workspace_config.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/h-yf/val/workspace-config-loader/1/sol
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 14 items
+
+tests/protocol/test_workspace_config.py ..............                   [100%]
+
+============================== 14 passed in 0.05s ==============================
+exit=0
+
+##### round 2: base = 8e58ba8ca771db147fe0bce107b2b6cbadbfa10d + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/protocol/test_workspace_config.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/protocol/test_workspace_config.py:10: in <module>
+    from yosefactory.protocol.workspace_config import WorkspaceConfigError, load, loads
+E   ModuleNotFoundError: No module named 'yosefactory.protocol.workspace_config'
+=========================== short test summary info ============================
+ERROR tests/protocol/test_workspace_config.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.13s ===============================
+exit=2
+
+##### round 2: solution = 77fd8744a1be0704d750b9758aa62ae390b38c62
+$ uv run --frozen pytest -p no:cacheprovider tests/protocol/test_workspace_config.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/h-yf/val/workspace-config-loader/2/sol
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 14 items
+
+tests/protocol/test_workspace_config.py ..............                   [100%]
+
+============================== 14 passed in 0.04s ==============================
+exit=0
+
+##### round 3: base = 8e58ba8ca771db147fe0bce107b2b6cbadbfa10d + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/protocol/test_workspace_config.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/protocol/test_workspace_config.py:10: in <module>
+    from yosefactory.protocol.workspace_config import WorkspaceConfigError, load, loads
+E   ModuleNotFoundError: No module named 'yosefactory.protocol.workspace_config'
+=========================== short test summary info ============================
+ERROR tests/protocol/test_workspace_config.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.16s ===============================
+exit=2
+
+##### round 3: solution = 77fd8744a1be0704d750b9758aa62ae390b38c62
+$ uv run --frozen pytest -p no:cacheprovider tests/protocol/test_workspace_config.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/h-yf/val/workspace-config-loader/3/sol
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 14 items
+
+tests/protocol/test_workspace_config.py ..............                   [100%]
+
+============================== 14 passed in 0.04s ==============================
+exit=0
+
+verdict: VALIDATED fail-then-pass, three rounds agree

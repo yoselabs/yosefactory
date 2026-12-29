@@ -1,0 +1,88 @@
+Validation of any-clock-infinite-elapsed (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf (python 3.13), Linux x86_64
+method: `git archive` of base P into an empty dir, plus ONLY the hidden test files from C; then `git archive` of C into another dir; same command on both, private --basetemp. 3 runs each.
+result: base = 1 failed, 32 passed in 0.49s | exit=1 wall=4s
+        solution = 33 passed in 0.21s | exit=0 wall=3s
+repeat 2: base = 1 failed, 32 passed in 0.25s | exit=1 wall=2s ; solution = 33 passed in 0.22s | exit=0 wall=3s
+repeat 3: base = 1 failed, 32 passed in 0.47s | exit=1 wall=4s ; solution = 33 passed in 0.33s | exit=0 wall=3s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+A replay from this case directory through prep.sh/score.sh is in trials/shelf/any-clock-infinite-elapsed/proof.txt
+
+----- full output (last 30 lines per side, all 3 runs) -----
+base:     05667345d1df466fa72d7955b1eaaab39ee11f50
+solution: 36a6f89264a3ff344f95b62f9a5d5d967e65f45d
+hidden_tests: packages/any-clock/tests/test_phase_clock.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/any-clock/src python -m pytest -c /dev/null --rootdir packages/any-clock --confcutdir packages/any-clock -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-clock/tests/test_phase_clock.py
+
+===== run 1 base =====
+..............................F..                                        [100%]
+=================================== FAILURES ===================================
+____________ test_elapsed_must_be_a_finite_non_negative_number[inf] ____________
+
+elapsed = inf
+
+    @pytest.mark.parametrize("elapsed", [-1.0, float("nan"), float("inf")])
+    def test_elapsed_must_be_a_finite_non_negative_number(elapsed: float) -> None:
+>       with pytest.raises(ValueError, match="elapsed"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE ValueError
+
+packages/any-clock/tests/test_phase_clock.py:283: Failed
+=========================== short test summary info ============================
+FAILED packages/any-clock/tests/test_phase_clock.py::test_elapsed_must_be_a_finite_non_negative_number[inf]
+1 failed, 32 passed in 0.49s
+exit=1 wall=4s
+
+===== run 1 solution =====
+.................................                                        [100%]
+33 passed in 0.21s
+exit=0 wall=3s
+
+===== run 2 base =====
+..............................F..                                        [100%]
+=================================== FAILURES ===================================
+____________ test_elapsed_must_be_a_finite_non_negative_number[inf] ____________
+
+elapsed = inf
+
+    @pytest.mark.parametrize("elapsed", [-1.0, float("nan"), float("inf")])
+    def test_elapsed_must_be_a_finite_non_negative_number(elapsed: float) -> None:
+>       with pytest.raises(ValueError, match="elapsed"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE ValueError
+
+packages/any-clock/tests/test_phase_clock.py:283: Failed
+=========================== short test summary info ============================
+FAILED packages/any-clock/tests/test_phase_clock.py::test_elapsed_must_be_a_finite_non_negative_number[inf]
+1 failed, 32 passed in 0.25s
+exit=1 wall=2s
+
+===== run 2 solution =====
+.................................                                        [100%]
+33 passed in 0.22s
+exit=0 wall=3s
+
+===== run 3 base =====
+..............................F..                                        [100%]
+=================================== FAILURES ===================================
+____________ test_elapsed_must_be_a_finite_non_negative_number[inf] ____________
+
+elapsed = inf
+
+    @pytest.mark.parametrize("elapsed", [-1.0, float("nan"), float("inf")])
+    def test_elapsed_must_be_a_finite_non_negative_number(elapsed: float) -> None:
+>       with pytest.raises(ValueError, match="elapsed"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE ValueError
+
+packages/any-clock/tests/test_phase_clock.py:283: Failed
+=========================== short test summary info ============================
+FAILED packages/any-clock/tests/test_phase_clock.py::test_elapsed_must_be_a_finite_non_negative_number[inf]
+1 failed, 32 passed in 0.47s
+exit=1 wall=4s
+
+===== run 3 solution =====
+.................................                                        [100%]
+33 passed in 0.33s
+exit=0 wall=3s

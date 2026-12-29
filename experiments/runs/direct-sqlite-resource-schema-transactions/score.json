@@ -1,0 +1,1 @@
+{"trial": "direct-sqlite-resource-schema-transactions", "gate": {"ok": true, "summary": "25 passed in 10.57s"}, "hidden": {"pass": true, "passed": 12, "failed": 0, "errors": 0, "seconds": 8.85, "tail": "............                                                             [100%]\n12 passed in 1.82s\n"}}

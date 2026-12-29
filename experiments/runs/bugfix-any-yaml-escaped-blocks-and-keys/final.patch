@@ -1,0 +1,438 @@
+diff --git a/packages/any-yaml/src/any_yaml/append.py b/packages/any-yaml/src/any_yaml/append.py
+index a571667..970968e 100644
+--- a/packages/any-yaml/src/any_yaml/append.py
++++ b/packages/any-yaml/src/any_yaml/append.py
+@@ -1,21 +1,52 @@
+ """Append an item to a top-level block list of a YAML file as text: what is above the new item is never rewritten, so
+ Git sees one added block and a ledger that must stay append-only can be checked by prefix."""
+ 
++import io
+ import re
+ from pathlib import Path
+ 
+ from atomic_io import atomic_replace_text
+ from ruamel.yaml.error import YAMLError
+ 
++from any_yaml.emitter import OneLineKeyEmitter, needs_escape
+ from any_yaml.read import load
+-from any_yaml.write import dump
++from any_yaml.write import dump, writer
+ 
+ _ITEM = re.compile(r"^( *)- ")
++_COLON = re.compile(r"^:(?:\s|$)")
+ 
+ 
+-def _is_top_key(line: str, key: str) -> bool:
+-    rendered = dump({key: None}).removesuffix(":\n")
+-    return re.match(rf"^(?:{re.escape(rendered)}|{re.escape(key)}|\"{re.escape(key)}\"|'{re.escape(key)}'):(?:\s|$)", line) is not None
++def _key_text(key: str) -> str:
++    """The line (or, for an explicit key, the two lines) that opens `key` with no value: a raw key when it reads back as
++    itself, one double-quoted line when it holds a line break the YAML escapes, else what `dump` writes."""
++    if needs_escape(key):
++        yaml = writer()
++        yaml.Emitter = OneLineKeyEmitter
++        out = io.StringIO()
++        yaml.dump({key: None}, out)
++        return out.getvalue()
++    if "\n" not in key:
++        raw = f"{key}:\n"
++        try:
++            if load(raw) == {key: None}:
++                return raw
++        except YAMLError:
++            pass
++    return dump({key: None})
++
++
++def _key_line(lines: list[str], key: str, opening: list[str]) -> int | None:
++    """Index of the line that carries the `:` of top-level `key` (the second line of an explicit key), if it is there."""
++    explicit = len(opening) > 1
++    rendered = opening[0].removesuffix(":\n").removeprefix("? ").removesuffix("\n")
++    plain = re.compile(rf"^(?:{re.escape(rendered)}|{re.escape(key)}|\"{re.escape(key)}\"|'{re.escape(key)}'):(?:\s|$)")
++    for index, line in enumerate(lines):
++        if explicit:
++            if line.rstrip("\n") == opening[0].rstrip("\n") and index + 1 < len(lines) and _COLON.match(lines[index + 1]):
++                return index + 1
++        elif plain.match(line):
++            return index
++    return None
+ 
+ 
+ def _block_end(lines: list[str], start: int) -> int:
+@@ -48,12 +79,13 @@ def append_item(text: str, key: str, item: object) -> str:
+     lines = text.splitlines(keepends=True)
+     if lines and not lines[-1].endswith("\n"):
+         lines[-1] += "\n"
+-    at = next((i for i, line in enumerate(lines) if _is_top_key(line, key)), None)
++    opening = _key_text(key).splitlines(keepends=True)
++    at = _key_line(lines, key, opening)
+     if at is None:
+-        lines.append(dump({key: None}))
++        lines.extend(opening)
+         at = len(lines) - 1
+     elif current is not None and not current:
+-        lines[at] = dump({key: None})
++        lines[at] = opening[-1]
+     end = _block_end(lines, at)
+     found = next((m for m in map(_ITEM.match, lines[at + 1 : end]) if m), None)
+     indent = found.group(1) if found else "  "
+diff --git a/packages/any-yaml/src/any_yaml/emitter.py b/packages/any-yaml/src/any_yaml/emitter.py
+index 880e384..3887a9d 100644
+--- a/packages/any-yaml/src/any_yaml/emitter.py
++++ b/packages/any-yaml/src/any_yaml/emitter.py
+@@ -5,24 +5,53 @@ from __future__ import annotations
+ from typing import override
+ 
+ from ruamel.yaml.emitter import RoundTripEmitter, ScalarAnalysis
++from ruamel.yaml.error import CommentMark
++from ruamel.yaml.events import ScalarEvent
++from ruamel.yaml.tokens import CommentToken
+ 
++_SCANNER_KEY_LIMIT = 1024  # ruamel's scanner refuses a longer simple key
++_ESCAPE_LENGTH = {"\x85": 2, "\u2028": 2, "\u2029": 2, "\n": 2, '"': 2, "\\": 2, "\ufeff": 6}
+ 
+-def _needs_escape(text: str) -> bool:
++
++def _has_surrogate(text: str) -> bool:
++    return any("\ud800" <= char <= "\udfff" for char in text)
++
++
++def needs_escape(text: str) -> bool:
+     # LF already has lossless styles; changing those loses folds and header comments.
+-    return any(char in text for char in "\r\x85\u2028\u2029")
++    # A lone surrogate is out of scope: its text stays exactly what ruamel writes.
++    return any(char in text for char in "\r\x85\u2028\u2029") and not _has_surrogate(text)
++
++
++def _escaped_length(text: str) -> int:
++    """An upper bound of the characters `text` takes as a double-quoted scalar."""
++    total = 2
++    for char in text:
++        if char in _ESCAPE_LENGTH:
++            total += _ESCAPE_LENGTH[char]
++        elif " " <= char <= "~" or "\xa0" <= char <= "\ud7ff" or "\ue000" <= char <= "\ufffd":
++            total += 1
++        else:
++            total += 10
++    return total
+ 
+ 
+ class LosslessEmitter(RoundTripEmitter):
+     @override
+     def choose_scalar_style(self) -> str | None:
+-        if _needs_escape(self.event.value):
++        if needs_escape(self.event.value):
++            if self.event.style in {"|", ">"}:
++                self._header_comment_to_trailing()
+             return '"'
+         return super().choose_scalar_style()
+ 
+     @override
+     def analyze_scalar(self, scalar: str) -> ScalarAnalysis:
++        if needs_escape(scalar) and getattr(self.event, "style", None) == ">":
++            # ruamel marks the folds of a folded scalar with BEL; a double-quoted scalar has no folds to mark.
++            scalar = scalar.replace("\a", "")
+         analysis = super().analyze_scalar(scalar)
+-        if _needs_escape(scalar):
++        if needs_escape(scalar):
+             # Escaped breaks fit on one physical line, including in a simple key.
+             analysis.multiline = False
+         return analysis
+@@ -32,8 +61,48 @@ class LosslessEmitter(RoundTripEmitter):
+         # ruamel's width wrapping can insert a space immediately after an escape.
+         width = self.best_width
+         try:
+-            if _needs_escape(self.event.value):
++            if needs_escape(self.event.value):
+                 self.best_width = float("inf")
+             super().process_scalar()
+         finally:
+             self.best_width = width
++
++    def _header_comment_to_trailing(self) -> None:
++        """A block scalar's header comment (`| # keep`) has no place once the scalar is double-quoted: it follows it."""
++        comment = self.event.comment
++        if not comment or not comment[1] or not isinstance(comment[1][0], str):
++            return
++        header = comment[1][0].strip()
++        if comment[0] is None and header:
++            self.event.comment = [CommentToken(header + "\n", CommentMark(0), None), None]
++        else:
++            self.event.comment = [comment[0], None]
++
++
++class OneLineKeyEmitter(LosslessEmitter):
++    """Every mapping key on one physical line, however long or whatever line break it holds, as long as the YAML scanner
++    can read it back (a key that would not fit stays an explicit `? key`)."""
++
++    MAX_SIMPLE_KEY_LENGTH = 10**9
++
++    @override
++    def check_simple_key(self) -> bool:
++        if isinstance(self.event, ScalarEvent):
++            if self.analysis is None:
++                self.analysis = self.analyze_scalar(self.event.value)
++            if _escaped_length(self.analysis.scalar) > _SCANNER_KEY_LIMIT:
++                return False
++        return super().check_simple_key()
++
++    @override
++    def analyze_scalar(self, scalar: str) -> ScalarAnalysis:
++        analysis = super().analyze_scalar(scalar)
++        if "\n" in scalar and not _has_surrogate(scalar):
++            analysis.multiline = False
++        return analysis
++
++    @override
++    def choose_scalar_style(self) -> str | None:
++        if self.simple_key_context and "\n" in self.event.value and not _has_surrogate(self.event.value):
++            return '"'
++        return super().choose_scalar_style()
+diff --git a/packages/any-yaml/src/any_yaml/flow.py b/packages/any-yaml/src/any_yaml/flow.py
+index fcda608..673b11a 100644
+--- a/packages/any-yaml/src/any_yaml/flow.py
++++ b/packages/any-yaml/src/any_yaml/flow.py
+@@ -7,7 +7,7 @@ from collections.abc import Mapping
+ from ruamel.yaml import YAML
+ from ruamel.yaml.comments import CommentedMap, CommentedSeq
+ 
+-from any_yaml.emitter import LosslessEmitter
++from any_yaml.emitter import OneLineKeyEmitter
+ 
+ 
+ def _flow(value: object) -> object:
+@@ -27,7 +27,7 @@ def flow_lines(mapping: Mapping[str, object]) -> str:
+ 
+     The result parses back to `mapping`; every line ends with a newline; empty input gives an empty string."""
+     yaml = YAML(typ="rt")
+-    yaml.Emitter = LosslessEmitter
++    yaml.Emitter = OneLineKeyEmitter
+     yaml.width = 10**9
+     out = io.StringIO()
+     for key in sorted(mapping):
+diff --git a/packages/any-yaml/src/any_yaml/write.py b/packages/any-yaml/src/any_yaml/write.py
+index 33ba477..e482bb7 100644
+--- a/packages/any-yaml/src/any_yaml/write.py
++++ b/packages/any-yaml/src/any_yaml/write.py
+@@ -1,14 +1,16 @@
+ """Writes: canonical block style for a new file, and a merge into the author's document that keeps their comments,
+ blank lines and key order (yaml-merge). The file writers replace the file atomically."""
+ 
++import copy
+ import io
+ from pathlib import Path
+ 
+ from atomic_io import atomic_replace_text
+ from ruamel.yaml import YAML
++from ruamel.yaml.scalarstring import ScalarString
+ from yaml_merge import merge3, merge_into
+ 
+-from any_yaml.emitter import LosslessEmitter
++from any_yaml.emitter import LosslessEmitter, needs_escape
+ 
+ 
+ def writer() -> YAML:
+@@ -25,6 +27,27 @@ def _text(yaml: YAML, data: object) -> str:
+     return out.getvalue()
+ 
+ 
++def _keep_escaped_nodes(existing: object, data: object) -> object:
++    """`data` where each text that is written escaped is the equal node of `existing`, so the anchor, the alias and the
++    header comment of a block scalar that had to become double-quoted go with it. `data` itself is never changed."""
++    if isinstance(data, str):
++        same = isinstance(existing, ScalarString) and needs_escape(data) and existing == data
++        return existing if same else data
++    if isinstance(data, dict) and isinstance(existing, dict):
++        kept = {key: _keep_escaped_nodes(existing.get(key), value) for key, value in data.items()}
++    elif isinstance(data, list) and isinstance(existing, list):
++        kept = dict(enumerate(_keep_escaped_nodes(existing[i] if i < len(existing) else None, item) for i, item in enumerate(data)))
++    else:
++        return data
++    changed = {key: value for key, value in kept.items() if value is not data[key]}
++    if not changed:
++        return data
++    result = copy.copy(data)
++    for key, value in changed.items():
++        result[key] = value
++    return result
++
++
+ def dump(data: object) -> str:
+     """A new file in one canonical block style, one field per line, so Git merges line by line."""
+     return _text(writer(), data)
+@@ -35,10 +58,9 @@ def merge_text(existing: str, data: object) -> str:
+ 
+     A scalar `data` replaces the document."""
+     yaml = writer()
+-    if isinstance(data, dict):
+-        return _text(yaml, merge_into(yaml.load(existing), data))
+-    if isinstance(data, list):
+-        return _text(yaml, merge_into(yaml.load(existing), data))
++    if isinstance(data, (dict, list)):
++        document = yaml.load(existing)
++        return _text(yaml, merge_into(document, _keep_escaped_nodes(document, data)))
+     return dump(data)
+ 
+ 
+diff --git a/packages/any-yaml/tests/test_escaped_blocks_and_keys.py b/packages/any-yaml/tests/test_escaped_blocks_and_keys.py
+new file mode 100644
+index 0000000..e13808f
+--- /dev/null
++++ b/packages/any-yaml/tests/test_escaped_blocks_and_keys.py
+@@ -0,0 +1,156 @@
++"""YAML line-break characters in block scalars and in keys: lossless through the writers."""
++
++from __future__ import annotations
++
++import io
++
++import pytest
++from any_yaml import YAMLError, append_item, dump, flow_lines, load, merge3_text, merge_text
++from ruamel.yaml import YAML
++from ruamel.yaml.comments import CommentedMap
++from ruamel.yaml.scalarstring import (
++    DoubleQuotedScalarString,
++    FoldedScalarString,
++    LiteralScalarString,
++    PlainScalarString,
++    SingleQuotedScalarString,
++)
++
++_BREAK_IDS = {"nel": "\x85", "cr": "\r", "ls": "\u2028", "ps": "\u2029"}
++_BREAKS = [pytest.param(char, id=name) for name, char in _BREAK_IDS.items()]
++_UNICODE_BREAKS = [pytest.param(char, id=name) for name, char in _BREAK_IDS.items() if name in {"ls", "ps"}]
++
++
++def _loads(text: str) -> object:
++    """`load`, but unreadable output is a failed assertion about the writer, not an error in the test."""
++    try:
++        return load(text)
++    except YAMLError as error:
++        message = f"the writer produced text that does not load: {error}"
++        raise AssertionError(message) from error
++
++
++def _block(style: str, anchor: str, line_break: str) -> str:
++    doc = f"v: {anchor}{style} # keep\n  one{line_break}\n  two\n  three\n"
++    return doc + ("alias: *words\n" if anchor else "")
++
++
++@pytest.mark.parametrize("style", ["|", ">"])
++@pytest.mark.parametrize("anchor", ["", "&words "])
++@pytest.mark.parametrize("line_break", _UNICODE_BREAKS)
++def test_merge3_keeps_block_scalar_with_unicode_break(style: str, anchor: str, line_break: str) -> None:
++    doc = _block(style, anchor, line_break)
++    rendered = merge3_text(doc, doc, doc)
++    assert rendered is not None
++    assert _loads(rendered) == load(doc)
++    assert rendered.count("# keep") == 1
++    if anchor:
++        assert "&words" in rendered
++        assert "*words" in rendered
++
++
++@pytest.mark.parametrize("style", ["|", ">"])
++@pytest.mark.parametrize("anchor", ["", "&words "])
++@pytest.mark.parametrize("line_break", _UNICODE_BREAKS)
++def test_merge_text_keeps_block_scalar_with_unicode_break(style: str, anchor: str, line_break: str) -> None:
++    doc = _block(style, anchor, line_break)
++    rendered = merge_text(doc, load(doc))
++    assert _loads(rendered) == load(doc)
++    assert rendered.count("# keep") == 1
++    if anchor:
++        assert "&words" in rendered
++        assert "*words" in rendered
++
++
++def _append(text: str, key: str, item: str) -> str:
++    try:
++        return append_item(text, key, item)
++    except ValueError as error:
++        message = f"append_item does not find the key again: {error}"
++        raise AssertionError(message) from error
++
++
++@pytest.mark.parametrize("key", ["k" * 128, "---x"])
++def test_append_plain_keys_are_written_raw(key: str) -> None:
++    first = append_item("", key, "item")
++    assert first == f"{key}:\n  - item\n"
++    second = _append(first, key, "next")
++    assert second == f"{key}:\n  - item\n  - next\n"
++
++
++@pytest.mark.parametrize("length", [128, 1000])
++@pytest.mark.parametrize("line_break", _BREAKS)
++def test_append_escaped_keys_are_found_again(line_break: str, length: int) -> None:
++    key = "k" * (length - 2) + line_break + "k"
++    first = append_item("", key, "item")
++    assert len(first.splitlines()) == 2
++    assert first.startswith('"')
++    second = _append(first, key, "next")
++    assert second.startswith(first)
++    assert _loads(second) == {key: ["item", "next"]}
++
++
++def test_append_newline_key_is_an_explicit_key() -> None:
++    first = append_item("", "x\ny", "item")
++    assert first == '? "x\\ny"\n:\n  - item\n'
++    second = _append(first, "x\ny", "next")
++    assert second.startswith(first)
++    assert _loads(second) == {"x\ny": ["item", "next"]}
++
++
++@pytest.mark.parametrize("length", [128, 1000])
++@pytest.mark.parametrize("line_break", _BREAKS)
++def test_flow_lines_one_line_per_key_for_escaped_keys(line_break: str, length: int) -> None:
++    key = "k" * (length - 2) + line_break + "k"
++    data = {key: 1, "other": [1]}
++    rendered = flow_lines(data)
++    assert len(rendered.splitlines()) == len(data)
++    assert _loads(rendered) == data
++
++
++@pytest.mark.parametrize("key", ["k" * 128, "x\ny"])
++def test_flow_lines_one_line_per_key_for_long_and_newline_keys(key: str) -> None:
++    data = {key: 1, "other": [1]}
++    rendered = flow_lines(data)
++    assert len(rendered.splitlines()) == len(data)
++    assert _loads(rendered) == data
++
++
++def _plain_ruamel(data: object, width: float, *, flow: bool) -> str:
++    yaml = YAML(typ="rt")
++    yaml.width = width
++    yaml.indent(mapping=2, sequence=2, offset=0)
++    out = io.StringIO()
++    if flow:
++        data = CommentedMap(data)  # type: ignore[call-overload]
++    yaml.dump(data, out)
++    return out.getvalue()
++
++
++_TYPES = [
++    str,
++    LiteralScalarString,
++    FoldedScalarString,
++    PlainScalarString,
++    SingleQuotedScalarString,
++    DoubleQuotedScalarString,
++]
++
++
++def _surrogate_cases() -> list[dict[str, int] | dict[str, str]]:
++    cases: list[dict[str, int] | dict[str, str]] = []
++    for kind in _TYPES:
++        for line_break in _BREAK_IDS.values():
++            cases.append({"v": kind(f"a\ud800{line_break}b")})
++            cases.append({kind(f"k\ud800{line_break}k"): 1})
++    return cases
++
++
++def test_dump_surrogates_with_breaks_behave_like_plain_ruamel() -> None:
++    mismatches = [data for data in _surrogate_cases() if dump(data) != _plain_ruamel(data, 1000, flow=False)]
++    assert mismatches == []
++
++
++def test_flow_lines_surrogates_with_breaks_behave_like_plain_ruamel() -> None:
++    mismatches = [data for data in _surrogate_cases() if flow_lines(data) != _plain_ruamel(data, 10**9, flow=True)]
++    assert mismatches == []

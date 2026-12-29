@@ -1,0 +1,296 @@
+diff --git a/src/yosefactory/app.py b/src/yosefactory/app.py
+index e752471..43e202f 100644
+--- a/src/yosefactory/app.py
++++ b/src/yosefactory/app.py
+@@ -2,13 +2,20 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
+ import os
++import subprocess
+ from dataclasses import asdict
+ from pathlib import Path
+ 
++import any_fence
+ import any_workflow
++import sqlite_journal
+ import verbs
+ 
++from yosefactory.bootstrap import wanted_slots
++from yosefactory.runner import run_plan
++from yosefactory.shell import shell_executor
+ from yosefactory.slots import Blocked, Pool
+ from yosefactory.verify import failure_report, verify
+ 
+@@ -19,6 +26,15 @@ ALIASES = {"slot_status": ("slot", "status"), "workflow_plan": ("workflow", "pla
+ type Plain = dict[str, object]
+ 
+ 
++def _prepare(workflow: str, repo: str, base: str) -> tuple[Path, any_workflow.Plan, Pool]:
++    root = Path(repo).resolve()
++    plan = any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8")))
++    subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True, capture_output=True)
++    pool = Pool(root, dict(os.environ))
++    pool.ensure(wanted_slots(root), base)
++    return root, plan, pool
++
++
+ class Verbs:
+     @verbs.read(open_world=False, title="Slots: free, leased or blocked")
+     def slot_status(self, repo: str = ".") -> list[Plain]:
+@@ -44,6 +60,25 @@ class Verbs:
+         result = verify(Path(repo).resolve())
+         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
+ 
++    @verbs.write(destructive=False, idempotent=True, open_world=False, title="Run a workflow in a leased slot, resuming a dead run")
++    async def run(self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main") -> Plain:
++        """Compile ``workflow``, fetch ``origin main`` in ``repo`` and run the plan in a slot; the same ``run_id`` resumes a dead run."""
++        root, plan, pool = await asyncio.to_thread(_prepare, workflow, repo, base)
++        fence = any_fence.connect(str(root / ".yose" / "fence.sqlite"))
++        claim = fence.take(run_id, "yose run")
++        result = await run_plan(
++            plan,
++            task=task,
++            run_id=run_id,
++            pool=pool,
++            base=base,
++            journal=sqlite_journal.SqliteJournal(root / ".yose" / "journal.sqlite"),
++            guard=lambda: fence.check(claim),
++            executors={"shell": shell_executor(run_id)},
++        )
++        ran = [list(r) for r in result.ran]
++        return {"state": result.state, "ran": ran, "failed_node": result.failed_node, "outputs": dict(result.outputs)}
++
+ 
+ app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")
+ app.include(Verbs(), group=None)
+diff --git a/src/yosefactory/runner.py b/src/yosefactory/runner.py
+index 39f92c4..c3a4d71 100644
+--- a/src/yosefactory/runner.py
++++ b/src/yosefactory/runner.py
+@@ -24,6 +24,7 @@ if TYPE_CHECKING:
+ __all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
+ 
+ _CAPPED = 4000
++_SLOT = "slot"
+ 
+ 
+ class UnsupportedError(Exception):
+@@ -79,10 +80,18 @@ async def run_plan(
+         if step.node.exec not in executors:
+             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
+             raise UnsupportedError(message)
+-    with pool.acquire(base, label=run_id) as lease:
++    slot = _slot_of(await journal.read(run_id))
++    with pool.reacquire(slot, label=run_id) if slot else pool.acquire(base, label=run_id) as lease:
++        if not slot:
++            await journal.append(Entry(run_id, fingerprint(_SLOT, "1", run_id), lease.name, time.time()), guard=guard)
+         return await _loop(plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors)
+ 
+ 
++def _slot_of(entries: tuple[Entry, ...]) -> str:
++    """The slot an earlier attempt of this run took, or empty when it never got as far as journaling one."""
++    return next((e.value for e in entries if e.fingerprint == fingerprint(_SLOT, "1", e.run)), "")
++
++
+ async def _loop(
+     plan: Plan,
+     *,
+diff --git a/src/yosefactory/shell.py b/src/yosefactory/shell.py
+new file mode 100644
+index 0000000..bf775b1
+--- /dev/null
++++ b/src/yosefactory/shell.py
+@@ -0,0 +1,52 @@
++"""The executor for ``exec: shell`` nodes: a command in the slot directory with a small environment."""
++
++from __future__ import annotations
++
++import os
++import subprocess
++from typing import TYPE_CHECKING
++
++from yosefactory.runner import Outcome
++from yosefactory.verify import VerifyError, failure_report, verify
++
++if TYPE_CHECKING:
++    from any_workflow import Node
++
++    from yosefactory.runner import Context, Executor
++
++__all__ = ["shell_executor"]
++
++_CAPPED = 4000
++_GATE = ("just", "check")
++_ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM")
++
++
++def shell_executor(run_id: str) -> Executor:
++    """Run a shell node's ``argv`` in the slot after ``{task}``, ``{slot}`` and ``{run}`` are replaced; ``just check`` is the gate."""
++
++    def execute(node: Node, ctx: Context) -> Outcome:
++        if node.argv == _GATE:
++            return _gate(ctx)
++        argv = [_fill(arg, ctx, run_id) for arg in node.argv]
++        env = {k: os.environ[k] for k in _ENV if k in os.environ}
++        try:
++            done = subprocess.run(
++                argv, cwd=ctx.slot, env=env, check=False, capture_output=True, text=True, errors="replace", timeout=node.timeout_s or None
++            )
++        except (OSError, subprocess.TimeoutExpired) as exc:
++            return Outcome(ok=False, output=f"{type(exc).__name__}: {exc}"[-_CAPPED:])
++        return Outcome(ok=done.returncode == 0, output=(done.stdout + done.stderr)[-_CAPPED:])
++
++    return execute
++
++
++def _fill(arg: str, ctx: Context, run_id: str) -> str:
++    return arg.replace("{task}", ctx.task).replace("{slot}", str(ctx.slot)).replace("{run}", run_id)
++
++
++def _gate(ctx: Context) -> Outcome:
++    try:
++        result = verify(ctx.slot)
++    except VerifyError as exc:
++        return Outcome(ok=False, output=str(exc)[-_CAPPED:])
++    return Outcome(ok=result.ok, output=(failure_report(result) or f"gate {result.state}")[-_CAPPED:])
+diff --git a/src/yosefactory/slots.py b/src/yosefactory/slots.py
+index 38915a2..4b70a8c 100644
+--- a/src/yosefactory/slots.py
++++ b/src/yosefactory/slots.py
+@@ -122,6 +122,19 @@ class Pool:
+                 return Lease(slot.name, slot.path, held)
+         raise NoFreeSlotError(tuple(blocked))
+ 
++    def reacquire(self, name: str, *, label: str) -> Lease:
++        """Take slot ``name`` back as an earlier run left it: no reset, and leftovers do not block it.
++
++        Refused with :class:`NoFreeSlotError` when the slot does not exist or another run holds it.
++        """
++        path = self._root / name
++        if not path.is_dir():
++            raise NoFreeSlotError(())
++        held = self._leases.try_claim(f"slot/{name}", label=label)
++        if held is None:
++            raise NoFreeSlotError(())
++        return Lease(name, path, held)
++
+     def _leftovers(self, path: Path) -> tuple[str, ...]:
+         dirty = self._repo.worktree(path).dirty()
+         return tuple(dirty.tracked) + tuple(sorted(set(dirty.untracked) - dirty.base_ignored))
+diff --git a/tests/test_app.py b/tests/test_app.py
+index 0e35e47..b0d72a7 100644
+--- a/tests/test_app.py
++++ b/tests/test_app.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ import json
+ import os
+ import subprocess
++import sys
+ from typing import TYPE_CHECKING
+ 
+ from yosefactory.app import ALIASES, app
+@@ -71,3 +72,76 @@ async def test_the_mcp_server_offers_the_same_verbs() -> None:
+     server = await app.server()
+     names = {tool.name for tool in await server.list_tools()}
+     assert {"slot_status", "workflow_plan", "gate_verify"} <= names
++
++
++def _repo_with_origin(tmp_path: Path) -> Path:
++    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
++    origin, repo = tmp_path / "origin", tmp_path / "repo"
++    subprocess.run(("git", "init", "-q", "-b", "main", str(origin)), check=True, env=env)
++    subprocess.run(("git", "commit", "-q", "--allow-empty", "-m", "first"), cwd=origin, check=True, env=env)
++    subprocess.run(("git", "clone", "-q", str(origin), str(repo)), check=True, env=env)
++    return repo
++
++
++SHELL_WORKFLOW = """\
++schema: factory.workflow/2
++name: shell
++version: 1
++nodes:
++  - id: first
++    kind: tool
++    exec: shell
++    argv: [sh, -c, 'echo "$0|$1" > {slot}/first.txt; echo said-{task}', "{run}", "{slot}"]
++  - id: second
++    kind: tool
++    exec: shell
++    argv: [sh, -c, 'test -f first.txt && cat first.txt && test -z "$SECRET" ']
++    depends_on: [first]
++"""
++
++
++async def test_run_executes_shell_nodes_in_a_slot_and_prints_the_result(
++    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
++) -> None:
++    monkeypatch.setenv("SECRET", "x")
++    repo = _repo_with_origin(tmp_path)
++    file = tmp_path / "w.yaml"
++    file.write_text(SHELL_WORKFLOW, encoding="utf-8")
++    args = ("run", "--workflow", str(file), "--repo", str(repo), "--task", "fix", "--run-id", "r1")
++    code, out = await _cli(capsys, *args)
++    assert code == 0
++    assert isinstance(out, dict)
++    assert (out["state"], out["ran"], out["failed_node"]) == ("done", [["first", 1, True], ["second", 1, True]], "")
++    assert out["outputs"]["first"] == "said-fix\n"  # type: ignore[index]
++    assert (repo / ".yose" / "journal.sqlite").exists()
++    assert (repo / ".yose" / "fence.sqlite").exists()
++
++
++def test_run_resumes_a_killed_run_in_the_same_slot_without_redoing_finished_nodes(tmp_path: Path) -> None:
++    repo = _repo_with_origin(tmp_path)
++    flag = tmp_path / "flag"
++    workflow = f"""\
++schema: factory.workflow/2
++name: resume
++version: 1
++nodes:
++  - id: first
++    kind: tool
++    exec: shell
++    argv: [sh, -c, 'echo one >> {tmp_path}/first-runs; echo kept > left.txt']
++  - id: second
++    kind: tool
++    exec: shell
++    argv: [sh, -c, 'test -f {flag} && test "$(cat left.txt)" = kept || {{ touch {flag}; kill -9 $PPID; }}']
++    depends_on: [first]
++"""
++    file = tmp_path / "w.yaml"
++    file.write_text(workflow, encoding="utf-8")
++    cmd = (sys.executable, "-m", "yosefactory", "run", "--workflow", str(file), "--repo", str(repo), "--task", "t", "--run-id", "r1")
++    first = subprocess.run(cmd, cwd=tmp_path, check=False, capture_output=True)
++    assert first.returncode != 0
++    assert (repo / ".yose" / "slots" / "slot-1" / "left.txt").exists()
++    second = subprocess.run(cmd, cwd=tmp_path, check=True, capture_output=True, text=True)
++    out = json.loads(second.stdout)
++    assert (out["state"], out["ran"]) == ("done", [["second", 1, True]])
++    assert (tmp_path / "first-runs").read_text(encoding="utf-8") == "one\n"
+diff --git a/tests/test_slots.py b/tests/test_slots.py
+index e45e3ad..1a951f6 100644
+--- a/tests/test_slots.py
++++ b/tests/test_slots.py
+@@ -86,3 +86,21 @@ def test_a_holder_that_dies_frees_its_slot(repo: Path) -> None:
+     out = subprocess.run((sys.executable, "-c", code), check=True, capture_output=True, text=True).stdout
+     assert out.strip() == "held"
+     assert pool.status()[0].state == "free"
++
++
++def test_reacquire_takes_a_dirty_slot_back_as_it_was_left(repo: Path) -> None:
++    pool = Pool(repo, ENV)
++    pool.ensure(1, "HEAD")
++    stray = repo / ".yose" / "slots" / "slot-1" / "stray.txt"
++    stray.write_text("mine", encoding="utf-8")
++    with pytest.raises(NoFreeSlotError):
++        pool.acquire("HEAD", label="fresh")
++    with pool.reacquire("slot-1", label="r") as lease:
++        assert (lease.name, stray.read_text(encoding="utf-8")) == ("slot-1", "mine")
++        with pytest.raises(NoFreeSlotError):
++            pool.reacquire("slot-1", label="other")
++
++
++def test_reacquire_refuses_a_slot_that_does_not_exist(repo: Path) -> None:
++    with pytest.raises(NoFreeSlotError):
++        Pool(repo, ENV).reacquire("slot-9", label="r")

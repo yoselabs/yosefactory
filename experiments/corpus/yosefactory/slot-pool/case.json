@@ -1,0 +1,57 @@
+{
+  "slug": "slot-pool",
+  "repo": "yoselabs/yosefactory",
+  "base": "524aa46b9c5f72973cd22893327a8a8d748f0ad0",
+  "solution": "eda0c2a93808e71bd8c6dc47861a4515063dbd44",
+  "task": "Runs need prepared checkouts they can reuse, and two runs must never work in the same one. Add a slot pool, module `yosefactory.slots`. A slot is a git worktree of the repository under `<repo>/.yose/slots/` named `slot-1`, `slot-2`, ...; `.yose/` is ignored locally (not through a committed `.gitignore`). Build it on the shelf packages `any-lease` (kernel-lock leases) and `git-porcelain` (git operations); both are installed, read them under `.venv/lib/python3.12/site-packages/`. `Pool.ensure(count, base)` creates the missing slots at `base` and returns all `count` names. `Pool.status()` lists every slot, sorted by name, as `leased` (a live holder has it), `blocked` (not leased, but it has leftovers: modified tracked files or untracked files that are not ignored; `files` lists them) or `free`. `Pool.acquire(base, label=...)` leases the first free clean slot, hard-resets it to `base` and returns the lease; a blocked slot is skipped and never cleaned, because it may hold work worth keeping, and it reads free again by itself once someone cleaned it. When no slot can be leased it raises `NoFreeSlotError` whose `blocked` lists the blocked slots, each with a `prompt` text for a person that contains the slot's path and names the leftover files. A lease is released by `release()` or by leaving its `with` block, and a holder process that dies without releasing frees its slot too; two leases held at the same time, also inside one process, never share a slot.",
+  "interface": "New module `yosefactory.slots` (file `src/yosefactory/slots.py`):\n\n- `class Pool`: `Pool(repo: Path, ambient: Mapping[str, str], *, root: Path | None = None)`; `ambient` is the environment git is started with; `root` overrides where slots live (default `<repo>/.yose/slots`).\n  - `ensure(self, count: int, base: str) -> tuple[str, ...]`\n  - `status(self) -> tuple[SlotStatus, ...]`\n  - `acquire(self, base: str, *, label: str) -> Lease`\n- `class SlotStatus` with attributes `name: str`, `path: Path`, `state: str` (`\"free\"`, `\"leased\"` or `\"blocked\"`), `files: tuple[str, ...]`\n- `class Lease` with attributes `name: str`, `path: Path`, method `release()`, usable as a context manager\n- `class Blocked` with attributes `name`, `path`, `files` and property `prompt: str`\n- `class NoFreeSlotError(Exception)` with attribute `blocked: tuple[Blocked, ...]`",
+  "kind": "feature (new module on new dependencies)",
+  "size": {
+    "files": 4,
+    "lines_added": 263,
+    "lines_removed": 28
+  },
+  "size_class": "medium",
+  "size_source_only": {
+    "files": 1,
+    "lines_added": 127,
+    "lines_removed": 0
+  },
+  "size_tests_only": {
+    "files": 1,
+    "lines_added": 88,
+    "lines_removed": 0
+  },
+  "hidden_tests": [
+    "tests/test_slots.py"
+  ],
+  "check_command": ".venv/bin/python -m pytest -p no:cacheprovider tests/test_slots.py",
+  "environment": "solution commit's uv.lock installed into the base tree's venv (see setup_notes)",
+  "setup_notes": "Python 3.12, uv 0.14 at /tmp/bin/uv, warm uv cache or network for the shelf git-tag packages. Run with dest/.venv/bin first on PATH (score.sh does). eda0c2a adds the dependencies any-lease and git-porcelain and moves every shelf package from tag sqlite-journal-v0.1.0 to any-workflow-v0.1.0 (pyproject.toml + uv.lock). prep.sh therefore does NOT run `uv sync` on the base lock: it exports the SOLUTION commit's uv.lock (`uv export --frozen --no-emit-project --no-hashes` in a temp dir holding only that commit's pyproject.toml and uv.lock), installs that list into a fresh `<dest>/.venv` with `uv pip install -r`, then installs the dest tree itself editable with `--no-deps`. The base tree's pyproject.toml/uv.lock stay untouched. The base's own tests (tests/test_resume.py, 4 tests) pass in this newer environment. score.sh and gate.sh run `.venv/bin/python -m pytest` (not `uv run`, which would re-sync to the base lock and remove the two packages). Tests use real git worktrees in tmp dirs and one child python process; no network. The `root=` override of Pool and the exact wording of the prompt (beyond containing the slot path) are not checked.",
+  "solution_subject": "Slot pool: leased worktrees under .yose/slots, blocked on leftovers (yosefactory-8pp.1)",
+  "validated": true,
+  "validation": {
+    "base": {
+      "pass": false,
+      "passed": 0,
+      "failed": 0,
+      "errors": 1,
+      "seconds": 1.68
+    },
+    "solution": {
+      "pass": true,
+      "passed": 4,
+      "failed": 0,
+      "errors": 0,
+      "seconds": 4.54
+    },
+    "base_tree_plus_solution_src_only": {
+      "pass": true,
+      "passed": 4,
+      "failed": 0,
+      "errors": 0
+    },
+    "gate_on_base": "4 passed in 0.09s",
+    "rounds": "1 recorded with the final scripts (plus one exploratory run of the same tests before the scripts existed, same counts)"
+  }
+}

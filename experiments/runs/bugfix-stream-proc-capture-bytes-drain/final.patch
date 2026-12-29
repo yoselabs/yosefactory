@@ -1,0 +1,260 @@
+diff --git a/packages/stream-proc/src/stream_proc/capture.py b/packages/stream-proc/src/stream_proc/capture.py
+index d02b3fd..2aec746 100644
+--- a/packages/stream-proc/src/stream_proc/capture.py
++++ b/packages/stream-proc/src/stream_proc/capture.py
+@@ -3,19 +3,21 @@
+ from __future__ import annotations
+ 
+ import contextlib
++import os
++import select
+ import subprocess
+ import threading
+ import time
+ from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Literal
++from typing import TYPE_CHECKING, Any
+ 
+ from stream_proc.hold import popen_held
+ from stream_proc.runner import run
+ from stream_proc.tree import stop_tree
+ 
+ if TYPE_CHECKING:
+-    import os
+     from collections.abc import Callable, Mapping, Sequence
++    from typing import IO
+ 
+ TIMEOUT_EXIT = 124  # the exit code of coreutils ``timeout``
+ 
+@@ -91,6 +93,45 @@ class CapturedBytes:
+     survivors: tuple[int, ...] = ()
+ 
+ 
++def _slurp(stream: IO[bytes] | None, sink: bytearray, quit_: threading.Event) -> None:
++    """Read ``stream`` to EOF into ``sink``; polls so ``quit_`` ends it while a stray process still holds the pipe."""
++    if stream is None:
++        return
++    fd = stream.fileno()
++    while not quit_.is_set():
++        if not select.select([fd], [], [], 0.05)[0]:
++            continue
++        try:
++            chunk = os.read(fd, 65536)
++        except OSError:
++            return
++        if not chunk:
++            return
++        sink += chunk
++
++
++def _feed(stream: IO[bytes] | None, data: bytes, quit_: threading.Event) -> None:
++    """Write ``data`` to the child's stdin, then close it; a child that stops reading (or exits) ends this quietly."""
++    if stream is None:
++        return
++    fd = stream.fileno()
++    os.set_blocking(fd, False)
++    view = memoryview(data)
++    try:
++        while view and not quit_.is_set():
++            if not select.select([], [fd], [], 0.05)[1]:
++                continue
++            try:
++                view = view[os.write(fd, view[:65536]) :]
++            except BlockingIOError:
++                continue
++            except OSError:  # EPIPE: the child is gone or closed its stdin
++                return
++    finally:
++        with contextlib.suppress(OSError):
++            stream.close()
++
++
+ def capture_bytes(
+     argv: Sequence[str],
+     *,
+@@ -98,57 +139,75 @@ def capture_bytes(
+     env: Mapping[str, str] | None = None,
+     timeout: float | None = None,
+     input: bytes | None = None,  # noqa: A002 - subprocess.run's name
+-    stdin: Literal["devnull", "inherit"] = "devnull",
++    stdin: int | IO[Any] | str | None = subprocess.DEVNULL,
+     capture: bool = True,
+     grace: float = 5.0,
+     drain: float = 2.0,
+ ) -> CapturedBytes:
+     """Run ``argv`` in a session of its own to its end; stdout and stderr come back as exact bytes (no decoding, no newline conversion).
+ 
+-    ``input`` is fed to stdin (written while the output is read, so a large input and a large output never deadlock)
+-    and then closed; without it stdin is /dev/null (``stdin="devnull"``) or ours (``"inherit"``). ``capture=False``
++    The wait is on the child, not on its pipes: once it has ended its real exit code is the result and the pipes are
++    read for at most ``drain`` more seconds, so a process that still holds one open costs ``drain``, not its lifetime.
++    ``input`` is fed to stdin while the output is read (a large input and a large output never deadlock; a child that
++    exits without reading it all is not an error) and then closed. Without ``input``, ``stdin`` is what
++    :class:`subprocess.Popen` takes: ``subprocess.DEVNULL`` (the default), ``None`` (ours), a descriptor or a file
++    object; giving both ``input`` and a non-default ``stdin`` raises :class:`ValueError`. ``capture=False``
+     leaves stdout and stderr inherited and returns them empty. Like :func:`capture`, hitting ``timeout`` stops the
+     whole tree (``grace``) and returns exit 124 with ``timed_out`` set, not an exception; ``out``/``err`` then carry the
+-    partial output. The final read is bounded to ``drain`` seconds, since an unrelated process may hold a pipe open.
+-    An exception that unwinds the wait (KeyboardInterrupt, a raising SIGTERM handler, even one landing during the
+-    spawn) stops the tree first and goes on. The output is not capped.
++    partial output. An exception that unwinds the wait (KeyboardInterrupt, a raising SIGTERM handler, even one landing
++    during the spawn) stops the tree first and goes on. The output is not capped.
+     """
++    if stdin in ("devnull", "inherit"):  # the old spellings, kept so existing callers keep working
++        stdin = subprocess.DEVNULL if stdin == "devnull" else None
++    if input is not None and stdin != subprocess.DEVNULL:
++        msg = "give input or stdin, not both"
++        raise ValueError(msg)
+     t0 = time.monotonic()
+     pipe = subprocess.PIPE if capture else None
+     p, hold = popen_held(
+         list(argv),
+         cwd=cwd,
+         env=None if env is None else dict(env),
+-        stdin=subprocess.PIPE if input is not None else (None if stdin == "inherit" else subprocess.DEVNULL),
++        stdin=subprocess.PIPE if input is not None else stdin,
+         stdout=pipe,
+         stderr=pipe,
+         start_new_session=True,
+     )
+-    out: bytes | None
+-    err: bytes | None
++    out, err = bytearray(), bytearray()
++    quit_ = threading.Event()
++    threads = [
++        threading.Thread(target=_slurp, args=(p.stdout, out, quit_), daemon=True),
++        threading.Thread(target=_slurp, args=(p.stderr, err, quit_), daemon=True),
++    ]
++    if input is not None:
++        threads.append(threading.Thread(target=_feed, args=(p.stdin, input, quit_), daemon=True))
+     survivors: tuple[int, ...] = ()
+     timed = False
+     try:
+         try:
+             hold.replay()
+-            out, err = p.communicate(input=input, timeout=timeout)
+-        except subprocess.TimeoutExpired as expired:
+-            timed = True
+-            survivors = stop_tree(p, grace=grace)
+-            out, err = expired.output, expired.stderr
++            for thread in threads:
++                thread.start()
+             try:
+-                out, err = p.communicate(timeout=drain)
+-            except subprocess.TimeoutExpired as late:
+-                out = late.output if late.output is not None else out
+-                err = late.stderr if late.stderr is not None else err
++                p.wait(timeout=timeout)
++            except subprocess.TimeoutExpired:
++                timed = True
++                survivors = stop_tree(p, grace=grace)
+         except BaseException:
+             stop_tree(p, grace=grace)
+             raise
++        end = time.monotonic() + drain
++        for thread in threads:
++            thread.join(max(0.0, end - time.monotonic()))
+     finally:
+-        for stream in (p.stdin, p.stdout, p.stderr):
+-            if stream is not None:
+-                with contextlib.suppress(OSError):
+-                    stream.close()
++        quit_.set()
++        for thread in threads:
++            thread.join(2.0)
++        if not any(thread.is_alive() for thread in threads):
++            for stream in (p.stdin, p.stdout, p.stderr):
++                if stream is not None:
++                    with contextlib.suppress(OSError):
++                        stream.close()
+     code = p.returncode
+     exit_ = TIMEOUT_EXIT if timed else (code if code is not None else -1)
+-    return CapturedBytes(exit_, out or b"", err or b"", time.monotonic() - t0, timed, survivors)
++    return CapturedBytes(exit_, bytes(out), bytes(err), time.monotonic() - t0, timed, survivors)
+diff --git a/packages/stream-proc/tests/test_capture_bytes.py b/packages/stream-proc/tests/test_capture_bytes.py
+index f4d2e82..29dee25 100644
+--- a/packages/stream-proc/tests/test_capture_bytes.py
++++ b/packages/stream-proc/tests/test_capture_bytes.py
+@@ -124,3 +124,82 @@ def test_stdin_devnull_reads_eof_but_inherit_reads_ours() -> None:
+         timeout=30,
+     )
+     assert host.stdout == b"5\n\n"
++
++
++def test_child_that_exits_is_not_held_by_a_background_pipe_holder() -> None:
++    t0 = time.monotonic()
++    got = capture_bytes(["sh", "-c", "sleep 30 & echo hi"], timeout=6.0, grace=1, drain=1.0)
++    took = time.monotonic() - t0
++    assert (got.exit, got.timed_out, got.out) == (0, False, b"hi\n")
++    assert took < 5
++
++
++def test_drain_bounds_the_wait_for_a_holder_of_stderr() -> None:
++    t0 = time.monotonic()
++    got = capture_bytes(["sh", "-c", "sleep 30 >&2 & echo hi; exit 4"], timeout=6.0, grace=1, drain=1.0)
++    took = time.monotonic() - t0
++    assert (got.exit, got.timed_out, got.out) == (4, False, b"hi\n")
++    assert took < 5
++
++
++def test_child_that_exits_without_reading_large_input_is_not_an_error() -> None:
++    error: BaseException | None = None
++    got = None
++    try:
++        got = capture_bytes(py("import sys; sys.exit(7)"), input=b"z" * 5_000_000, timeout=30)
++    except BaseException as exc:  # noqa: BLE001 - the assertion below reports it
++        error = exc
++    assert error is None
++    assert got is not None
++    assert (got.exit, got.timed_out) == (7, False)
++
++
++def test_stdin_none_inherits_the_callers_stdin() -> None:
++    code = "import sys; print(len(sys.stdin.buffer.read()))"
++    host = subprocess.run(
++        [
++            PY,
++            "-c",
++            (
++                "from stream_proc import capture_bytes; import sys\n"
++                f"print(capture_bytes([sys.executable, '-c', {code!r}], stdin=None).out.decode())"
++            ),
++        ],
++        input=b"abcde",
++        capture_output=True,
++        check=True,
++        timeout=30,
++    )
++    assert host.stdout == b"5\n\n"
++
++
++def test_stdin_takes_a_file_object() -> None:
++    import tempfile
++
++    code = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
++    with tempfile.TemporaryFile() as fh:
++        fh.write(b"from a file")
++        fh.seek(0)
++        got = capture_bytes(py(code), stdin=fh)
++    assert (got.exit, got.out) == (0, b"from a file")
++
++
++def test_stdin_takes_a_file_descriptor() -> None:
++    import os
++    import tempfile
++
++    code = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
++    with tempfile.TemporaryFile() as fh:
++        fh.write(b"from an fd")
++        fh.seek(0)
++        got = capture_bytes(py(code), stdin=os.dup(fh.fileno()))
++    assert (got.exit, got.out) == (0, b"from an fd")
++
++
++def test_input_together_with_a_non_default_stdin_is_a_value_error() -> None:
++    message = ""
++    try:
++        capture_bytes(py("pass"), input=b"x", stdin=None)
++    except ValueError as exc:
++        message = str(exc)
++    assert "not both" in message

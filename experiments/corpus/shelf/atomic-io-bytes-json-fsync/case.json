@@ -1,0 +1,42 @@
+{
+  "slug": "atomic-io-bytes-json-fsync",
+  "repo": "yoselabs/shelf",
+  "package": "atomic-io",
+  "base": "8c69826279656d41034604fe3ccf97b546135f43",
+  "solution": "8bc0850c3385226d0ef2f6a71f94373ad845a305",
+  "solution_subject": "feat(atomic-io): v0.2.0 — atomic_write_bytes, atomic_write_json, fsync switch, keep_mode",
+  "solution_date": "2026-10-27",
+  "task": "`atomic_io` has one entry point, `atomic_write_text(path, text)`: temp file in the same directory, fsync, replace. Callers that store bytes or JSON still hand-roll the same dance. Add an atomic write of exact bytes and an atomic write of a value as JSON, and give all three writers two keyword options. The JSON writer stores the JSON text plus one trailing newline, UTF-8 with non-ASCII characters written as they are (not `\\u` escapes), with optional `indent` and `sort_keys`; a value JSON cannot encode raises `TypeError` and leaves the existing target and its directory untouched (no temp file left). `fsync` (default on) can be switched off: the swap is still atomic but `os.fsync` is not called. `keep_mode=True` gives the new file the permission bits of the file it replaces, or, with no file to replace, the process default (`0o666` minus the umask); by default the new file stays private to the owner (`0o600`), as today. `atomic_write_text`'s default behaviour is unchanged.",
+  "interface": "In `atomic_io`: `atomic_write_bytes(path: Path, data: bytes, *, fsync: bool = True, keep_mode: bool = False) -> None`; `atomic_write_text(path: Path, text: str, *, fsync: bool = True, keep_mode: bool = False) -> None`; `atomic_write_json(path: Path, value: object, *, indent: int | None = None, sort_keys: bool = False, fsync: bool = True, keep_mode: bool = False) -> None`. With `fsync=True` one write calls `os.fsync` exactly once, looked up on the `os` module at call time.",
+  "kind": "feature",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 6,
+    "lines_added": 87,
+    "lines_removed": 22,
+    "class": "medium",
+    "source_only": {
+      "files": 1,
+      "lines_added": 67,
+      "lines_removed": 13
+    },
+    "hidden_tests": {
+      "files": 3,
+      "lines_added": 155,
+      "lines_removed": 1
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/atomic-io/tests/features/atomic_write.feature",
+    "packages/atomic-io/tests/test_atomic_io.py",
+    "packages/atomic-io/tests/test_atomic_write_features.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/atomic-io/src python -m pytest -c /dev/null --rootdir packages/atomic-io --confcutdir packages/atomic-io -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/atomic-io/tests/test_atomic_io.py packages/atomic-io/tests/test_atomic_write_features.py",
+  "expected": {
+    "base": "2 errors in 0.37s | exit=2 wall=4s",
+    "solution": "13 passed in 0.23s | exit=0 wall=3s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain and differ across history. Validated with the shared venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0) on Linux x86_64, with `--basetemp <private mktemp dir>` added to the command. Install: `uv pip install pytest pytest-asyncio pytest-bdd hypothesis`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). ",
+  "validated": true
+}

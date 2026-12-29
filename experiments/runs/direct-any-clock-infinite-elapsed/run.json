@@ -1,0 +1,4 @@
+{"trial":"direct-any-clock-infinite-elapsed","arm":"direct","repo":"shelf","slug":"any-clock-infinite-elapsed","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"implement","attempt":1,"start_utc":"2026-12-27T12:49:32Z","seconds":300,"result":"ok","usage":null}],
+"total_seconds":300,"stage_isolation":false,"prep_seconds":4,"base":"41c78286023393e8ceb69655e50a00cbe2c64c48","final_commit":"9b462cd5d0c117eabac9b478eb941fc78c2a649e","changed_lines":7,"gate_ok":true,
+"notes":"No Agent tool, conductor did the stage itself. Default gate venv lacked pytest, gate passed with SHELF_PY=system python3 (env override documented in gate.sh); uv run offline failed so tests run with system pytest. pyrefly not run. Commit message was 'stage commit' (repo hook/helper). No forbidden files read."}

@@ -1,0 +1,24 @@
+# proof for test-reach-record-drift, run 2026-12-27T13:09:41Z on Linux x86_64, Python 3.12.3, git version 2.43.0
+
+$ bash prep.sh /tmp/h-d/p/test-reach-record-drift/base
+ready
+prep seconds: 2.874071146
+$ git -C base log --oneline | wc -l; git -C base status --short | wc -l
+1
+0
+
+$ bash gate.sh /tmp/h-d/p/test-reach-record-drift/base
+{"ok": true, "summary": "5 passed, 3 warnings in 1.78s"}
+
+$ bash score.sh /tmp/h-d/p/test-reach-record-drift/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 1.32, "tail": "h-record-drift/base/packages/test-reach/src/test_reach/__init__.py)\n=========================== short test summary info ============================\nERROR packages/test-reach/tests/test_reach_record.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.46s\n"}
+
+$ bash prep.sh /tmp/h-d/p/test-reach-record-drift/sol --at solution
+ready
+prep seconds: 2.524277268
+
+$ bash score.sh /tmp/h-d/p/test-reach-record-drift/sol
+{"pass": true, "passed": 6, "failed": 0, "errors": 0, "seconds": 3.41, "tail": " are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n  \n    warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n6 passed, 8 warnings in 2.28s\n"}
+
+$ bash gate.sh /tmp/h-d/p/test-reach-record-drift/sol   (after score: hidden tests are in place)
+{"ok": true, "summary": "11 passed, 11 warnings in 2.36s"}

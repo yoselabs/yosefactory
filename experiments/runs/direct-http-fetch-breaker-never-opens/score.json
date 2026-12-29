@@ -1,0 +1,1 @@
+{"trial": "direct-http-fetch-breaker-never-opens", "gate": {"ok": true, "summary": "41 passed in 1.17s"}, "hidden": {"pass": true, "passed": 40, "failed": 0, "errors": 0, "seconds": 3.9, "tail": "........................................                                 [100%]\n40 passed in 1.19s"}}

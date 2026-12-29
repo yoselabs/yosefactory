@@ -1,0 +1,26 @@
+Real output, 2026-12-27, uv 0.14, Python 3.12, warm uv cache; the five new cases were run at the same time (five in parallel).
+Scripts are called through bash because the project mount does not allow executing files.
+
+$ time bash prep.sh /tmp/h-c/proof/first-scripted-run/base
+ready
+real	0m1.479s
+$ bash gate.sh /tmp/h-c/proof/first-scripted-run/base
+{"ok": true, "summary": "25 passed in 11.35s"}
+$ bash score.sh /tmp/h-c/proof/first-scripted-run/base
+{"pass": false, "passed": 4, "failed": 2, "errors": 0, "seconds": 35.87, "tail": "============\nFAILED tests/test_first_run.py::test_a_run_killed_in_the_middle_resumes_in_its_own_slot_without_redoing_the_change\nFAILED tests/test_slots.py::test_a_resumed_run_takes_back_its_own_slot_with_its_work_in_it\n========================= 2 failed, 4 passed in 33.37s =========================\n"}
+$ git -C base log --oneline | wc -l; git -C base status --porcelain
+1
+ M tests/test_slots.py
+?? tests/test_first_run.py
+$ time bash prep.sh /tmp/h-c/proof/first-scripted-run/sol --at solution
+ready
+real	0m0.910s
+$ bash score.sh /tmp/h-c/proof/first-scripted-run/sol
+{"pass": true, "passed": 6, "failed": 0, "errors": 0, "seconds": 6.33, "tail": "ethod: signal\ntimeout func_only: False\ncollected 6 items\n\ntests/test_first_run.py .                                                [ 16%]\ntests/test_slots.py .....                                                [100%]\n\n============================== 6 passed in 4.96s ===============================\n"}
+
+# base tree + only the solution's src/ (pyproject.toml and uv.lock left as on the base): the check does not depend on the dependency files
+$ bash prep.sh /tmp/h-c/proof/first-scripted-run/srconly && git archive SOLUTION src | tar -x -C /tmp/h-c/proof/first-scripted-run/srconly && bash score.sh /tmp/h-c/proof/first-scripted-run/srconly
+ready
+{"pass": true, "passed": 6, "failed": 0, "errors": 0, "seconds": 6.59, "tail": "ethod: signal\ntimeout func_only: False\ncollected 6 items\n\ntests/test_first_run.py .                                                [ 16%]\ntests/test_slots.py .....                                                [100%]\n\n============================== 6 passed in 4.91s ===============================\n"}
+$ git -C /tmp/h-c/proof/first-scripted-run/srconly status --porcelain -- pyproject.toml uv.lock | wc -l
+0

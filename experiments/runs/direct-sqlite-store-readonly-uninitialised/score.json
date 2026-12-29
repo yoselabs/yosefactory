@@ -1,0 +1,1 @@
+{"trial": "direct-sqlite-store-readonly-uninitialised", "gate": {"ok": true, "summary": "57 passed in 7.19s"}, "hidden": {"pass": true, "passed": 17, "failed": 0, "errors": 0, "seconds": 2.51, "tail": ".................                                                        [100%]\n17 passed in 0.53s\n"}}

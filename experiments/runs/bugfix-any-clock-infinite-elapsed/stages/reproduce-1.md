@@ -1,0 +1,1 @@
+Single-session run without Agent tool. Added test_elapsed_must_be_finite (inf); fix: 'if not 0 <= elapsed < math.inf' in clock.py. Gate used SHELF_PY=system python3 (pytest 9.1.1) because /tmp/w/venv-shelf had no pytest mid-run.

@@ -1,0 +1,35 @@
+{
+ "trial": "bugfix-http-fetch-breaker-never-opens",
+ "arm": "bugfix",
+ "repo": "shelf",
+ "slug": "http-fetch-breaker-never-opens",
+ "state": "done",
+ "failed_node": null,
+ "failure_cause": "",
+ "stages": [
+  {
+   "name": "reproduce",
+   "attempt": 1,
+   "start_utc": "2026-12-27T12:49:28Z",
+   "seconds": null,
+   "result": "red ok",
+   "usage": null
+  },
+  {
+   "name": "fix",
+   "attempt": 1,
+   "start_utc": null,
+   "seconds": null,
+   "result": "ok",
+   "usage": null
+  }
+ ],
+ "total_seconds": 79,
+ "stage_isolation": false,
+ "prep_seconds": 3,
+ "base": "5fd83976f106d22e2cb00397d2eb66bd0e99269d",
+ "final_commit": "98056060013064a57a5df889ae0e9b60cfbc5e00",
+ "changed_lines": 92,
+ "gate_ok": true,
+ "notes": "No Agent tool: conductor did both stages itself (stage_isolation=false). Shared venv /tmp/w/venv-shelf was empty (no pytest); replaced dest/.venv symlink with private venv (uv pip install pytest pytest-asyncio curl_cffi via network). Did not read prep/score/proof."
+}

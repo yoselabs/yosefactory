@@ -1,0 +1,151 @@
+diff --git a/packages/http-fetch/src/http_fetch/fetch.py b/packages/http-fetch/src/http_fetch/fetch.py
+index ac5de4f..05a563b 100644
+--- a/packages/http-fetch/src/http_fetch/fetch.py
++++ b/packages/http-fetch/src/http_fetch/fetch.py
+@@ -57,6 +57,10 @@ def _status_to_verdict(status: int) -> FetchVerdict:
+     return FetchVerdict.ok
+ 
+ 
++class _TransportFailure(Exception):  # noqa: N818 — internal carrier, not a public error
++    """Raised inside the breaker when no response was served, so the breaker counts it."""
++
++
+ def _failure(url: str, verdict: FetchVerdict) -> FetchOutcome:
+     return FetchOutcome(body=b"", content_type="", status_code=0, final_url=url, headers={}, verdict=verdict)
+ 
+@@ -95,6 +99,13 @@ async def fetch_bytes(
+     request_headers: dict[str, str] = dict(headers or {})
+     request_headers.update(conditional_headers(conditional_extras))
+ 
++    failed: FetchOutcome | None = None
++
++    def _transport_failure(verdict: FetchVerdict) -> _TransportFailure:
++        nonlocal failed
++        failed = _failure(url, verdict)
++        return _TransportFailure(verdict)
++
+     async def _do() -> FetchOutcome:
+         request_kwargs: dict[str, object] = {
+             "headers": request_headers,
+@@ -111,9 +122,9 @@ async def fetch_bytes(
+         async with cr.AsyncSession(**session_kwargs) as session:
+             try:
+                 response = await session.get(url, **request_kwargs)
+-            except ce.Timeout:
+-                return _failure(url, FetchVerdict.timeout)
+-            except ce.DNSError:
++            except ce.Timeout as exc:
++                raise _transport_failure(FetchVerdict.timeout) from exc
++            except ce.DNSError as exc:
+                 # A DNS-resolution failure. With a proxy set, the target host is
+                 # resolved by the proxy, so a local DNS failure is the proxy host
+                 # failing to resolve — a proxy failure, not a dead target. Without
+@@ -122,11 +133,13 @@ async def fetch_bytes(
+                 # no escalation helps it). Must precede the generic
+                 # `RequestException` catch — `DNSError` is a `ConnectionError`
+                 # subclass, so ordering is load-bearing.
+-                return _failure(url, FetchVerdict.proxy_unavailable if proxy_url else FetchVerdict.dns_error)
++                raise _transport_failure(
++                    FetchVerdict.proxy_unavailable if proxy_url else FetchVerdict.dns_error
++                ) from exc
+             except ce.RequestException as exc:
+                 if proxy_url and _is_proxy_error(exc):
+-                    return _failure(url, FetchVerdict.proxy_unavailable)
+-                return _failure(url, FetchVerdict.connection_error)
++                    raise _transport_failure(FetchVerdict.proxy_unavailable) from exc
++                raise _transport_failure(FetchVerdict.connection_error) from exc
+ 
+         content_type = response.headers.get("content-type", "")
+         response_headers = dict(response.headers)
+@@ -149,11 +162,18 @@ async def fetch_bytes(
+             verdict=_status_to_verdict(response.status_code),
+         )
+ 
+-    if breaker is None:
+-        return await _do()
+-
++    # A transport failure (no response served) is raised inside the breaker so it counts it;
++    # a served response (200, 404, 429, ...) returns normally and is never a breaker failure.
++    # The caller still gets the failure's verdict, whether or not the breaker suppresses it.
++    outcome: FetchOutcome | None = None
+     try:
+-        async with breaker:
+-            return await _do()
++        if breaker is None:
++            outcome = await _do()
++        else:
++            async with breaker:
++                outcome = await _do()
++    except _TransportFailure:
++        pass
+     except Exception:  # noqa: BLE001 — the breaker is duck-typed; any open/entry error is a connection failure
+         return _failure(url, FetchVerdict.connection_error)
++    return failed or outcome or _failure(url, FetchVerdict.connection_error)
+diff --git a/packages/http-fetch/tests/test_http_fetch.py b/packages/http-fetch/tests/test_http_fetch.py
+index 61bc33f..f50be6a 100644
+--- a/packages/http-fetch/tests/test_http_fetch.py
++++ b/packages/http-fetch/tests/test_http_fetch.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ 
+ from typing import Any, Self
+ 
++import pytest
+ from curl_cffi.requests import exceptions as ce
+ from http_fetch import FetchOutcome, FetchVerdict, conditional_headers, fetch_bytes
+ from http_fetch.fetch import _is_proxy_error, _status_to_verdict
+@@ -274,6 +275,55 @@ async def test_breaker_open_returns_connection_error(monkeypatch: Any) -> None:
+     assert result.verdict is FetchVerdict.connection_error
+ 
+ 
++class _RecordingBreaker:
++    """A breaker that counts a failure when an exception reaches ``__aexit__``."""
++
++    def __init__(self, *, suppress: bool = False) -> None:
++        self.failures: list[BaseException] = []
++        self.exits = 0
++        self.suppress = suppress
++
++    async def __aenter__(self) -> Self:
++        return self
++
++    async def __aexit__(self, exc_type: object, exc: BaseException | None, tb: object) -> bool:
++        self.exits += 1
++        if exc is not None:
++            self.failures.append(exc)
++        return self.suppress
++
++
++@pytest.mark.parametrize("suppress", [False, True])
++async def test_breaker_sees_timeout_as_failure(monkeypatch: Any, suppress: bool) -> None:
++    _patch_session(monkeypatch, ce.Timeout("connect timeout"))
++    breaker = _RecordingBreaker(suppress=suppress)
++    result = await fetch_bytes("https://example.com/", breaker=breaker)
++    assert len(breaker.failures) == 1
++    assert result.verdict is FetchVerdict.timeout
++
++
++@pytest.mark.parametrize("suppress", [False, True])
++async def test_breaker_sees_connection_error_as_failure(monkeypatch: Any, suppress: bool) -> None:
++    _patch_session(monkeypatch, ce.ConnectionError("connection refused"))
++    breaker = _RecordingBreaker(suppress=suppress)
++    result = await fetch_bytes("https://example.com/", breaker=breaker)
++    assert len(breaker.failures) == 1
++    assert result.verdict is FetchVerdict.connection_error
++
++
++@pytest.mark.parametrize(
++    ("status", "verdict"),
++    [(200, FetchVerdict.ok), (404, FetchVerdict.not_found), (429, FetchVerdict.rate_limited)],
++)
++async def test_breaker_does_not_count_served_response(monkeypatch: Any, status: int, verdict: FetchVerdict) -> None:
++    _patch_session(monkeypatch, _FakeResponse(status_code=status))
++    breaker = _RecordingBreaker()
++    result = await fetch_bytes("https://example.com/", breaker=breaker)
++    assert breaker.exits == 1
++    assert breaker.failures == []
++    assert result.verdict is verdict
++
++
+ async def test_cookies_not_in_outcome_diagnostic_repr(monkeypatch: Any) -> None:
+     _patch_session(monkeypatch, _FakeResponse())
+     result = await fetch_bytes("https://example.com/", cookies={"sid": "supersecret"})

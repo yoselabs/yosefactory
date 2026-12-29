@@ -1,0 +1,279 @@
+diff --git a/packages/any-lease/CHANGELOG.md b/packages/any-lease/CHANGELOG.md
+index 4ead34c..f721af2 100644
+--- a/packages/any-lease/CHANGELOG.md
++++ b/packages/any-lease/CHANGELOG.md
+@@ -4,6 +4,7 @@ AI-facing only: one line per contract-shape change, arrow notation. No prose, no
+ (see the ledger for why). Read this before source/README when reconciling a pin
+ (agent-loop.md WORKFLOW: RECEIVE).
+ 
++- unreleased: new `Pacer.penalize(key, seconds, *, reason="") -> float`, `.blocked_until(key) -> float | None`, `.clear(key)`, `.status(key) -> PaceStatus(next_slot, blocked_until, reason)` (frozen, exported); a per-key shared block in the `.pace` file (now JSON `{next, until, reason}`; a bare-number file still reads); `reserve`/`wait`/`apace` never hand out a slot before the block's end
+ - 0.3.2: `python -m any_lease run` hands its command `{**os.environ, ANY_LEASE_HELD}` again (reverses the 0.3.0 child-env note): credentials and agent-session variables (`*TOKEN*`, `*SECRET*`, `AWS_*`, `GH_*`, `CLAUDE_*`, `ANTHROPIC_*`, `MCP_*`) reach the command; a lock around a command must not change it; compatible with 0.3.0 callers; drops dependency `child-env`
+ - 0.3.0: `python -m any_lease run` handed its command `{**os.environ, ANY_LEASE_HELD}`  ⇒  `child_env.build_env(os.environ, allow=("*",), extra={ANY_LEASE_HELD})`: every variable except credentials (`*TOKEN*`, `*SECRET*`, `AWS_*`, `GH_*`, ...) and agent-session ones (`CLAUDE_*`, `ANTHROPIC_*`, `MCP_*`, ...), which the command no longer inherits
+ - 0.3.0: the poll between flock attempts waits on a `threading.Event` (the caller's `cancel`, or a private one) instead of `time.sleep`; same wake-up on cancel, no behaviour change
+diff --git a/packages/any-lease/src/any_lease/__init__.py b/packages/any-lease/src/any_lease/__init__.py
+index 8ee3492..626cc57 100644
+--- a/packages/any-lease/src/any_lease/__init__.py
++++ b/packages/any-lease/src/any_lease/__init__.py
+@@ -6,6 +6,6 @@ on a key across processes. Waiting is a poll; ``cancel`` and ``timeout`` end it
+ """
+ 
+ from any_lease.leases import Held, HeldAll, LeaseCancelledError, Leases, LeaseTimeoutError, Occupant, Waiting
+-from any_lease.pace import Pacer
++from any_lease.pace import Pacer, PaceStatus
+ 
+-__all__ = ["Held", "HeldAll", "LeaseCancelledError", "LeaseTimeoutError", "Leases", "Occupant", "Pacer", "Waiting"]
++__all__ = ["Held", "HeldAll", "LeaseCancelledError", "LeaseTimeoutError", "Leases", "Occupant", "PaceStatus", "Pacer", "Waiting"]
+diff --git a/packages/any-lease/src/any_lease/pace.py b/packages/any-lease/src/any_lease/pace.py
+index aa354ed..1f1adff 100644
+--- a/packages/any-lease/src/any_lease/pace.py
++++ b/packages/any-lease/src/any_lease/pace.py
+@@ -4,17 +4,29 @@ from __future__ import annotations
+ 
+ import asyncio
+ import fcntl
++import json
+ import os
+ import time
+-from typing import TYPE_CHECKING
++from contextlib import contextmanager
++from dataclasses import dataclass
++from typing import TYPE_CHECKING, NamedTuple
+ 
+ from any_lease._keyfile import keyfile
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Awaitable, Callable
++    from collections.abc import Awaitable, Callable, Iterator
+     from pathlib import Path
+ 
+ 
++@dataclass(frozen=True)
++class PaceStatus:
++    """What :meth:`Pacer.status` saw: the slot ``reserve`` would return now, and the running block (``None`` and ``""`` when none)."""
++
++    next_slot: float
++    blocked_until: float | None
++    reason: str
++
++
+ class Pacer:
+     """Slots reserved under a file lock: ``<root>/<keyfile>.pace`` holds the next wall-clock time a pass is allowed.
+ 
+@@ -22,6 +34,8 @@ class Pacer:
+     its slot. N callers queue at ``every`` spacing instead of all waking together. The lock is held for a read and a write, never
+     for the sleep. ``clock`` is wall time (``time.time``) because processes must agree on it; ``sleep`` and ``asleep`` are
+     injected for tests.
++    :meth:`penalize` adds a shared "blocked until" time to the same file, so every ``Pacer`` on the root sees it and no slot is
++    handed out before its end.
+     A key that is never passed again leaves its small file behind; files are the state, there is nothing to expire.
+     """
+ 
+@@ -59,27 +73,91 @@ class Pacer:
+             await self._asleep(delay)
+         return slot
+ 
+-    def _reserve(self, key: str, every: float) -> tuple[float, float]:
+-        if every < 0:
+-            msg = f"every must not be negative, got {every}"
++    def penalize(self, key: str, seconds: float, *, reason: str = "") -> float:
++        """Block ``key`` until ``max(existing block, now + seconds)`` for every pacer on the root; returns that wall-clock time.
++
++        A shorter penalty never shortens a running longer one, and the reason kept is that of the penalty that set the current end.
++        """
++        if seconds < 0:
++            msg = f"seconds must not be negative, got {seconds}"
+             raise ValueError(msg)
+-        self.root.mkdir(parents=True, exist_ok=True)
++        with self._locked(key, create=True) as fd:
++            now = self._clock()
++            state = _read(fd)
++            end = now + seconds
++            if state.until is None or end > state.until:
++                state = _State(state.next, end, reason)
++            _write(fd, state)
++            return state.until if state.until is not None else end
++
++    def blocked_until(self, key: str) -> float | None:
++        """The end of the block on ``key``, or ``None`` when it is not blocked or the block's end is now or past."""
++        return self.status(key).blocked_until
++
++    def clear(self, key: str) -> None:
++        """Lift the block on ``key``, leaving the booked slots as they are; a key with no block is left alone."""
++        with self._locked(key, create=False) as fd:
++            if fd is None:
++                return
++            state = _read(fd)
++            if state.until is not None:
++                _write(fd, _State(state.next, None, ""))
++
++    def status(self, key: str) -> PaceStatus:
++        """The slot :meth:`reserve` would return now, the running block and its reason. Books nothing and creates no file."""
++        with self._locked(key, create=False) as fd:
++            now = self._clock()
++            state = _read(fd) if fd is not None else _State(0.0, None, "")
++        until = state.until if state.until is not None and state.until > now else None
++        return PaceStatus(max(now, state.next, until or 0.0), until, state.reason if until is not None else "")
++
++    @contextmanager
++    def _locked(self, key: str, *, create: bool) -> Iterator[int | None]:
++        """Hold the exclusive lock on the key's file; yields ``None`` when ``create`` is off and there is no file."""
++        path = self.root / f"{keyfile(key)}.pace"
++        if create:
++            self.root.mkdir(parents=True, exist_ok=True)
+         # A fresh descriptor per call: flock excludes other descriptors, so threads of one process exclude each other too.
+-        fd = os.open(self.root / f"{keyfile(key)}.pace", os.O_RDWR | os.O_CREAT, 0o600)
++        try:
++            fd = os.open(path, os.O_RDWR | (os.O_CREAT if create else 0), 0o600)
++        except FileNotFoundError:
++            yield None
++            return
+         try:
+             fcntl.flock(fd, fcntl.LOCK_EX)
+-            now = self._clock()
+-            slot = max(now, _read(fd))
+-            data = repr(slot + every).encode()
+-            os.pwrite(fd, data, 0)
+-            os.ftruncate(fd, len(data))
+-            return slot, slot - now
++            yield fd
+         finally:
+             os.close(fd)  # drops the flock
+ 
++    def _reserve(self, key: str, every: float) -> tuple[float, float]:
++        if every < 0:
++            msg = f"every must not be negative, got {every}"
++            raise ValueError(msg)
++        with self._locked(key, create=True) as fd:
++            now = self._clock()
++            state = _read(fd)
++            slot = max(now, state.next, state.until or 0.0)
++            _write(fd, _State(slot + every, state.until, state.reason))
++            return slot, slot - now
++
++
++class _State(NamedTuple):
++    next: float
++    until: float | None
++    reason: str
+ 
+-def _read(fd: int) -> float:
++
++def _read(fd: int) -> _State:
+     try:
+-        return float(os.pread(fd, 64, 0))
++        raw = json.loads(os.pread(fd, 4096, 0))
+     except ValueError:  # empty (new) or torn by a crash mid-write: no earlier pass is known
+-        return 0.0
++        return _State(0.0, None, "")
++    if isinstance(raw, dict):  # a bare number is the older file form: slots only
++        return _State(float(raw.get("next", 0.0)), raw.get("until"), str(raw.get("reason", "")))
++    return _State(float(raw), None, "")
++
++
++def _write(fd: int, state: _State) -> None:
++    data = json.dumps({"next": state.next, "until": state.until, "reason": state.reason}).encode()
++    os.pwrite(fd, data, 0)
++    os.ftruncate(fd, len(data))
+diff --git a/packages/any-lease/tests/test_pace.py b/packages/any-lease/tests/test_pace.py
+index 1e60681..286951e 100644
+--- a/packages/any-lease/tests/test_pace.py
++++ b/packages/any-lease/tests/test_pace.py
+@@ -85,3 +85,98 @@ async def test_apace_sleeps_on_the_async_sleep_not_the_blocking_one(tmp_path: Pa
+ def test_a_negative_interval_is_refused(tmp_path: Path) -> None:
+     with pytest.raises(ValueError, match="negative"):
+         Pacer(tmp_path).wait("k", -1.0)
++
++
++def test_penalize_returns_the_block_end_and_blocked_until_reports_it(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock, sleep=t.sleep)
++    assert pacer.blocked_until("k") is None
++    assert pacer.penalize("k", 60.0) == 1060.0
++    assert pacer.blocked_until("k") == 1060.0
++    t.now = 1060.0
++    assert pacer.blocked_until("k") is None  # a block that ends now is over
++
++
++def test_a_shorter_penalty_never_shortens_a_longer_one_and_the_reason_follows_the_end(tmp_path: Path) -> None:
++    from any_lease import PaceStatus  # noqa: PLC0415
++
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock, sleep=t.sleep)
++    pacer.penalize("k", 100.0, reason="pool down")
++    assert pacer.penalize("k", 10.0, reason="blip") == 1100.0
++    assert pacer.status("k") == PaceStatus(next_slot=1100.0, blocked_until=1100.0, reason="pool down")
++    assert pacer.penalize("k", 200.0, reason="still down") == 1200.0
++    assert pacer.status("k").reason == "still down"
++
++
++def test_a_negative_penalty_is_refused(tmp_path: Path) -> None:
++    with pytest.raises(ValueError, match="negative"):
++        Pacer(tmp_path).penalize("k", -1.0)
++
++
++def test_no_slot_is_handed_out_before_the_block_ends_and_pacing_resumes_from_there(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock, sleep=t.sleep)
++    pacer.penalize("k", 60.0)
++    assert pacer.reserve("k", 2.0) == 1060.0
++    assert pacer.reserve("k", 2.0) == 1062.0
++    assert pacer.wait("k", 2.0) == 1064.0
++    assert t.slept == [64.0]
++
++
++def test_slots_already_booked_past_the_block_end_stay_where_they_are(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock, sleep=t.sleep)
++    assert [pacer.reserve("k", 10.0) for _ in range(3)] == [1000.0, 1010.0, 1020.0]
++    pacer.penalize("k", 5.0)
++    assert pacer.reserve("k", 10.0) == 1030.0
++
++
++async def test_apace_waits_out_the_block(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock, asleep=t.asleep)
++    pacer.penalize("k", 30.0)
++    assert await pacer.apace("k", 1.0) == 1030.0
++    assert t.slept == [30.0]
++
++
++def test_a_block_is_shared_by_every_pacer_on_the_root_and_not_by_other_keys(tmp_path: Path) -> None:
++    t = FakeTime()
++    one, two = Pacer(tmp_path, clock=t.clock, sleep=t.sleep), Pacer(tmp_path, clock=t.clock, sleep=t.sleep)
++    one.penalize("a", 60.0)
++    assert two.blocked_until("a") == 1060.0
++    assert two.blocked_until("b") is None
++    assert two.reserve("b", 1.0) == 1000.0
++    assert two.reserve("a", 1.0) == 1060.0
++
++
++def test_clear_lifts_the_block_but_keeps_the_booked_slots(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock, sleep=t.sleep)
++    pacer.reserve("k", 10.0)
++    pacer.reserve("k", 10.0)  # next free slot: 1020
++    pacer.penalize("k", 500.0)
++    pacer.clear("k")
++    assert pacer.blocked_until("k") is None
++    assert pacer.reserve("k", 10.0) == 1020.0
++    pacer.clear("never-blocked")  # nothing to lift, nothing raised
++
++
++def test_status_reports_the_next_slot_without_booking_it(tmp_path: Path) -> None:
++    t = FakeTime()
++    pacer = Pacer(tmp_path, clock=t.clock, sleep=t.sleep)
++    pacer.reserve("k", 10.0)
++    status = pacer.status("k")
++    assert (status.next_slot, status.blocked_until, status.reason) == (1010.0, None, "")
++    assert pacer.status("k") == status
++    assert pacer.reserve("k", 10.0) == 1010.0
++    t.now = 5000.0
++    assert pacer.status("k").next_slot == 5000.0  # never before now
++
++
++def test_status_of_an_unknown_key_creates_no_file(tmp_path: Path) -> None:
++    t = FakeTime()
++    root = tmp_path / "pace"
++    status = Pacer(root, clock=t.clock).status("fresh")
++    assert (status.next_slot, status.blocked_until, status.reason) == (1000.0, None, "")
++    assert not root.exists() or not list(root.iterdir())

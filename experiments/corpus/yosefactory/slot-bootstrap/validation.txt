@@ -1,0 +1,105 @@
+case: slot-bootstrap
+base: eda0c2a93808e71bd8c6dc47861a4515063dbd44
+solution: 71c7eca1ed364426ace14e8abdc9877de439e641
+hidden tests applied to base: tests/test_bootstrap.py
+command (run from the root of a fresh one-commit copy of the tree made with trials/yosefactory/slot-bootstrap/prep.sh, which runs `uv sync --frozen -q` into <copy>/.venv; uv 0.14):
+  uv run --frozen pytest -p no:cacheprovider tests/test_bootstrap.py --basetemp=<private dir>
+three rounds, each on fresh copies; output is the last 12 lines of each real run, unedited.
+
+##### round 1: base = eda0c2a93808e71bd8c6dc47861a4515063dbd44 + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/test_bootstrap.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_bootstrap.py:11: in <module>
+    from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, prepare, wanted_slots
+E   ModuleNotFoundError: No module named 'yosefactory.bootstrap'
+=========================== short test summary info ============================
+ERROR tests/test_bootstrap.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.18s ===============================
+exit=2
+
+##### round 1: solution = 71c7eca1ed364426ace14e8abdc9877de439e641
+$ uv run --frozen pytest -p no:cacheprovider tests/test_bootstrap.py
+rootdir: /tmp/h-yf/val/slot-bootstrap/1/sol
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, platformdirs-4.14.9, xdist-3.8.0, timeout-2.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: signal
+timeout func_only: False
+collected 3 items
+
+tests/test_bootstrap.py ...                                              [100%]
+
+============================== 3 passed in 0.99s ===============================
+exit=0
+
+##### round 2: base = eda0c2a93808e71bd8c6dc47861a4515063dbd44 + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/test_bootstrap.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_bootstrap.py:11: in <module>
+    from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, prepare, wanted_slots
+E   ModuleNotFoundError: No module named 'yosefactory.bootstrap'
+=========================== short test summary info ============================
+ERROR tests/test_bootstrap.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.12s ===============================
+exit=2
+
+##### round 2: solution = 71c7eca1ed364426ace14e8abdc9877de439e641
+$ uv run --frozen pytest -p no:cacheprovider tests/test_bootstrap.py
+rootdir: /tmp/h-yf/val/slot-bootstrap/2/sol
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, platformdirs-4.14.9, xdist-3.8.0, timeout-2.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: signal
+timeout func_only: False
+collected 3 items
+
+tests/test_bootstrap.py ...                                              [100%]
+
+============================== 3 passed in 0.96s ===============================
+exit=0
+
+##### round 3: base = eda0c2a93808e71bd8c6dc47861a4515063dbd44 + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/test_bootstrap.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_bootstrap.py:11: in <module>
+    from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, prepare, wanted_slots
+E   ModuleNotFoundError: No module named 'yosefactory.bootstrap'
+=========================== short test summary info ============================
+ERROR tests/test_bootstrap.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.12s ===============================
+exit=2
+
+##### round 3: solution = 71c7eca1ed364426ace14e8abdc9877de439e641
+$ uv run --frozen pytest -p no:cacheprovider tests/test_bootstrap.py
+rootdir: /tmp/h-yf/val/slot-bootstrap/3/sol
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, platformdirs-4.14.9, xdist-3.8.0, timeout-2.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: signal
+timeout func_only: False
+collected 3 items
+
+tests/test_bootstrap.py ...                                              [100%]
+
+============================== 3 passed in 0.85s ===============================
+exit=0
+
+verdict: VALIDATED fail-then-pass, three rounds agree

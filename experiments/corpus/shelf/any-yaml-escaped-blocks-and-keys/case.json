@@ -1,0 +1,41 @@
+{
+  "slug": "any-yaml-escaped-blocks-and-keys",
+  "repo": "yoselabs/shelf",
+  "package": "any-yaml",
+  "base": "3ca45e82f01145868051d00c8cf326e30bd8e3a1",
+  "solution": "ff787a50b131b6a649f30eef882d0468a6da984a",
+  "solution_subject": "any-yaml 0.2.1: convert block styles before folding, keep append and surrogate behaviour (shelf-akdx)",
+  "solution_date": "2026-12-14",
+  "task": "The `any-yaml` package promises that every string round-trips through its writers, including the YAML line-break characters NEL (U+0085), LS (U+2028), PS (U+2029) and CR, which it writes as double-quoted escapes on one physical line. Several cases still break. Fix them in `packages/any-yaml`; all other output must stay byte for byte what it is today.\n\n1. Block scalars that hold one of those characters. A document like `v: | # keep` (or `>`; optionally with an anchor, `v: &words |`, and an alias `alias: *words` elsewhere) whose block text contains LS or PS must survive `merge3_text(doc, doc, doc)` and `merge_text(doc, load(doc))`: the result loads to the same data, the block's logical value is unchanged (for a folded block the value, not the text with ruamel's internal fold markers), the anchor and the alias are still written as `&words` / `*words`, and the comment that stood on the block header (`# keep`) appears exactly once in the output (it may move to a trailing comment of the now double-quoted scalar).\n\n2. `append_item(text, key, item)` with unusual keys.\n   - A key with no targeted character is written raw, whatever its length or look: `append_item(\"\", key, \"item\")` is exactly `f\"{key}:\\n  - item\\n\"` for a 128-character key and for `---x`, and a second append to that text adds `  - next` under the same key instead of creating a second key.\n   - A key holding NEL, CR, LS or PS (also when 128 or 1000 characters long) is written as one double-quoted, escaped line (`\"...\":`), so the first append gives exactly two lines, and a second append finds that key again: the new text starts with the old text and loads to `{key: [\"item\", \"next\"]}`.\n   - A key holding a plain newline, such as `\"x\\ny\"`: the first append gives exactly `? \"x\\ny\"\\n:\\n  - item\\n` (an explicit key, the `\\n` written as an escape), and a second append extends that same list.\n\n3. `flow_lines(mapping)` must give exactly one physical line per top-level key, also when a key is long (128 characters), holds a plain newline, or holds NEL/CR/LS/PS at 128 or 1000 characters; the text must load back to the mapping.\n\n4. Lone surrogates (U+D800..U+DFFF) are out of scope and must behave exactly as plain ruamel does: for a value or key that holds a surrogate together with NEL/CR/LS/PS, `dump` and `flow_lines` must produce the same text as an unmodified `ruamel.yaml.YAML(typ=\"rt\")` configured like the package's writer (width 1000 for `dump`, 10**9 for `flow_lines`, `indent(mapping=2, sequence=2, offset=0)`), for plain `str` and for every ruamel scalar-string type (literal, folded, plain, single-quoted, double-quoted); for literal and folded blocks that output still fails to encode as UTF-8.",
+  "interface": "",
+  "kind": "bug fix",
+  "difficulty_guess": "hard",
+  "size": {
+    "files": 7,
+    "lines_added": 113,
+    "lines_removed": 15,
+    "class": "large",
+    "source_only": {
+      "files": 5,
+      "lines_added": 110,
+      "lines_removed": 13
+    },
+    "hidden_tests": {
+      "files": 2,
+      "lines_added": 91,
+      "lines_removed": 2
+    },
+    "note": "files/lines count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/any-yaml/tests/test_any_yaml.py",
+    "packages/any-yaml/tests/test_property_any_yaml.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/any-yaml/src:$PWD/packages/yaml-merge/src:$PWD/packages/atomic-io/src python -m pytest -c /dev/null --rootdir packages/any-yaml --confcutdir packages/any-yaml -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/any-yaml/tests/test_any_yaml.py packages/any-yaml/tests/test_property_any_yaml.py",
+  "expected": {
+    "base": "45 failed, 112 passed in 1.78s | exit=1",
+    "solution": "157 passed in 1.66s | exit=0"
+  },
+  "setup_notes": "Shared Python 3.13 venv /tmp/w/venv-shelf (pytest 9.2.0, pytest-asyncio 1.5.0, hypothesis 6.179.0, pydantic 2.14.4, ruamel.yaml 0.19.1); no package was added to it for this case. No editable installs: the package under test and the sibling packages it imports are put on PYTHONPATH from the checkout (packages/any-yaml/src, packages/yaml-merge/src, packages/atomic-io/src). pytest runs with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` so the repo-root gate plugins are not loaded. The command is run from the repo root after `cp -r hidden/. <repo>/`. Hard: needs ruamel.yaml internals (emitter, representer). Sibling packages yaml-merge and atomic-io are on PYTHONPATH. Includes hypothesis property tests (same test file ran 3 of 3 green on the solution). The check takes 2 to 15 s depending on load.",
+  "validated": true
+}

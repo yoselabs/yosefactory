@@ -1,0 +1,4 @@
+{"trial":"bugfix-atomic-io-bytes-json-fsync","arm":"bugfix","repo":"shelf","slug":"atomic-io-bytes-json-fsync","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T12:56:50Z","seconds":null,"result":"red ok (17 failing ids, assertion failures)","usage":null},{"name":"fix","attempt":1,"start_utc":null,"seconds":null,"result":"ok","usage":null}],
+"total_seconds":null,"stage_isolation":false,"prep_seconds":5,"base":"fae1e20f242829a5c2c2d334e0756e0f292068b0","final_commit":"93c4bc25990184838d6ce39a12d0ee4be5dcf031","changed_lines":174,"gate_ok":true,
+"notes":"No Agent tool; stages run by conductor. Repro commit a55bbff. Tests run with PYTHONPATH=packages/atomic-io/src since venv lacks atomic_io install. Did not read gate.sh/forbidden paths."}

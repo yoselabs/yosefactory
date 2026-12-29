@@ -1,0 +1,1 @@
+{"trial": "bugfix-stream-proc-capture-bytes-drain", "gate": {"ok": false, "summary": "1 failed, 69 passed, 5 skipped in 37.50s"}, "hidden": {"pass": true, "passed": 12, "failed": 0, "errors": 0, "seconds": 13.32, "tail": "............                                                             [100%]\n12 passed in 9.51s\n"}}

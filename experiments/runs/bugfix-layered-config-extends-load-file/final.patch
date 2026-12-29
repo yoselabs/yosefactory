@@ -1,0 +1,367 @@
+diff --git a/packages/layered-config/src/layered_config/layers.py b/packages/layered-config/src/layered_config/layers.py
+index c85ad80..9de1445 100644
+--- a/packages/layered-config/src/layered_config/layers.py
++++ b/packages/layered-config/src/layered_config/layers.py
+@@ -5,17 +5,19 @@ from __future__ import annotations
+ import tomllib
+ from dataclasses import dataclass, field
+ from enum import StrEnum
++from pathlib import Path
+ from typing import TYPE_CHECKING
+ 
+ from pydantic import BaseModel, ValidationError
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Mapping
+-    from pathlib import Path
++    from collections.abc import Callable, Mapping
+ 
+     from pydantic_core import ErrorDetails
+ 
+ _MISSING = "missing"
++_EXTENDS = "extends"
++_MAX_CHAIN = 8
+ 
+ 
+ class Source(StrEnum):
+@@ -41,6 +43,7 @@ class Loaded[M: BaseModel]:
+ 
+     value: M
+     sources: Mapping[str, Source] = field(default_factory=dict)
++    origins: Mapping[str, Path] = field(default_factory=dict)
+ 
+     def source_of(self, key: str) -> Source:
+         """The layer that set the dotted `key`; a model field neither layer set is DEFAULT; anything else raises KeyError."""
+@@ -50,6 +53,10 @@ class Loaded[M: BaseModel]:
+             return Source.DEFAULT
+         raise KeyError(key)
+ 
++    def origin_of(self, key: str) -> Path | None:
++        """The file (the top file or one of its bases) whose value won the dotted `key`; None for a flag, a default or text."""
++        return self.origins.get(key)
++
+ 
+ def _leaves(table: Mapping[str, object], prefix: str = "") -> dict[str, object]:
+     found: dict[str, object] = {}
+@@ -73,12 +80,30 @@ def _nested(leaves: Mapping[str, object]) -> dict[str, object]:
+     return root
+ 
+ 
++def _merge(into: dict[str, object], origins: dict[str, Path], layer: Mapping[str, object], path: Path) -> None:
++    """Apply one file's leaves over the earlier ones: lists concatenate without repeats, anything else replaces."""
++    for key, value in layer.items():
++        for other in [name for name in into if name.startswith(f"{key}.")]:
++            del into[other], origins[other]
++        parts = key.split(".")
++        for size in range(1, len(parts)):
++            into.pop(".".join(parts[:size]), None)
++            origins.pop(".".join(parts[:size]), None)
++        before = into.get(key)
++        if isinstance(before, list) and isinstance(value, list):
++            value = [*before, *(item for item in value if item not in before)]
++        into[key] = value
++        origins[key] = path
++
++
+ @dataclass(frozen=True, slots=True)
+ class ConfigLayers[M: BaseModel, R: StrEnum]:
+     """A model class plus the reasons a refusal can take; `load` is pure: text, flags and home in, a value out.
+ 
+     `toml` is the reason for text that is not TOML; `default` is the reason for any pydantic error type `by_error` does not name
+     (`by_error` maps pydantic's error types, e.g. "extra_forbidden", "int_type", a `PydanticCustomError` type, to a member).
++    `extends` is the reason for the refusals `load_file` adds (a cycle, a chain too deep, an unreadable file, a malformed
++    `extends` value); unset, they take `default`.
+     Build the model with `ConfigDict(extra="forbid")` so an unknown key is refused. No environment variable is read.
+     """
+ 
+@@ -86,6 +111,7 @@ class ConfigLayers[M: BaseModel, R: StrEnum]:
+     toml: R
+     default: R
+     by_error: Mapping[str, R] = field(default_factory=dict)
++    extends: R | None = None
+ 
+     def load(self, text: str | None, flags: Mapping[str, object] | None = None, home: Path | None = None) -> Loaded[M] | Refused[R]:
+         """The file's text (None: no file), then the flags (a None value names no flag), over the model's defaults.
+@@ -96,8 +122,64 @@ class ConfigLayers[M: BaseModel, R: StrEnum]:
+             table = tomllib.loads(text or "")
+         except tomllib.TOMLDecodeError as error:
+             return Refused(self.toml, "", str(error))
++        return self._finish(_leaves(table), {}, flags, home)
++
++    def load_file(
++        self,
++        path: Path,
++        flags: Mapping[str, object] | None = None,
++        home: Path | None = None,
++        read: Callable[[Path], str] = Path.read_text,
++    ) -> Loaded[M] | Refused[R]:
++        """The file at `path` with the files its `extends` names (bases first, each relative to the file naming it) merged under it.
++
++        Tables merge key by key, lists concatenate base first without repeats, a later scalar replaces an earlier one; then
++        the flags and the validation are `load`'s. `read` is the only file access.
++        """
++        leaves: dict[str, object] = {}
++        origins: dict[str, Path] = {}
++        failed = self._read_chain(path, (), read, leaves, origins)
++        return failed or self._finish(leaves, origins, flags, home)
++
++    def _refuse_extends(self, detail: str) -> Refused[R]:
++        return Refused(self.default if self.extends is None else self.extends, "", detail)
++
++    def _read_chain(
++        self,
++        path: Path,
++        chain: tuple[Path, ...],
++        read: Callable[[Path], str],
++        leaves: dict[str, object],
++        origins: dict[str, Path],
++    ) -> Refused[R] | None:
++        chain = (*chain, path)
++        trail = " -> ".join(str(step) for step in chain)
++        if path in chain[:-1]:
++            return self._refuse_extends(f"cycle: {trail}")
++        if len(chain) > _MAX_CHAIN:
++            return self._refuse_extends(f"too deep (more than {_MAX_CHAIN} files): {trail}")
++        try:
++            text = read(path)
++        except (OSError, UnicodeDecodeError) as error:
++            return self._refuse_extends(f"cannot read {trail}: {error}")
++        try:
++            table = tomllib.loads(text)
++        except tomllib.TOMLDecodeError as error:
++            return Refused(self.toml, "", f"{path}: {error}")
++        named = table.pop(_EXTENDS, [])
++        bases = [named] if isinstance(named, str) else named
++        if not isinstance(bases, list) or not all(isinstance(base, str) for base in bases):
++            return self._refuse_extends(f"extends must be a path or a list of paths: {path}")
++        for base in bases:
++            if failed := self._read_chain(path.parent / base, chain, read, leaves, origins):
++                return failed
++        _merge(leaves, origins, _leaves(table), path)
++        return None
++
++    def _finish(
++        self, from_file: Mapping[str, object], origins: Mapping[str, Path], flags: Mapping[str, object] | None, home: Path | None
++    ) -> Loaded[M] | Refused[R]:
+         context: dict[str, object] = {"home": home}
+-        from_file = _leaves(table)
+         given = {key: value for key, value in (flags or {}).items() if value is not None}
+         # The file layer alone first: a key it sets must be valid even when a flag replaces it; a field it omits is not its fault.
+         alone = self._validated(from_file, context)
+@@ -106,7 +188,8 @@ class ConfigLayers[M: BaseModel, R: StrEnum]:
+         if isinstance(merged, list):
+             errors += merged
+         elif not errors:
+-            return Loaded(merged, dict.fromkeys(from_file, Source.FILE) | dict.fromkeys(given, Source.FLAG))
++            sources = dict.fromkeys(from_file, Source.FILE) | dict.fromkeys(given, Source.FLAG)
++            return Loaded(merged, sources, {key: found for key, found in origins.items() if key not in given})
+         first = errors[0]
+         return Refused(self.by_error.get(first["type"], self.default), ".".join(str(part) for part in first["loc"]), first["msg"])
+ 
+diff --git a/packages/layered-config/tests/test_extends.py b/packages/layered-config/tests/test_extends.py
+new file mode 100644
+index 0000000..4c795c4
+--- /dev/null
++++ b/packages/layered-config/tests/test_extends.py
+@@ -0,0 +1,201 @@
++"""File loading with `extends` inheritance: merge rules, per-key origin, the four refusals, the reason they take."""
++
++from __future__ import annotations
++
++import dataclasses
++import os
++from enum import StrEnum
++from pathlib import Path
++
++from pydantic import BaseModel, ConfigDict
++
++from layered_config import ConfigLayers, Loaded, Refused, Source
++
++HOME = Path("/home/someone")
++
++
++class Reason(StrEnum):
++    TOML = "toml"
++    TYPE = "type"
++    EXTENDS = "extends"
++    UNKNOWN_KEY = "unknown_key"
++
++
++class Server(BaseModel):
++    model_config = ConfigDict(extra="forbid", frozen=True)
++    host: str = "localhost"
++    port: int = 80
++
++
++class Settings(BaseModel):
++    model_config = ConfigDict(extra="forbid", frozen=True)
++    name: str = "x"
++    tags: list[str] = []
++    server: Server = Server()
++
++
++def layers(*, with_extends: bool = False) -> ConfigLayers[Settings, Reason]:
++    names = {f.name for f in dataclasses.fields(ConfigLayers)}
++    assert ("extends" in names) or not with_extends, "ConfigLayers has no `extends` reason field"
++    extra = {"extends": Reason.EXTENDS} if with_extends else {}
++    return ConfigLayers(Settings, toml=Reason.TOML, default=Reason.TYPE, by_error={"extra_forbidden": Reason.UNKNOWN_KEY}, **extra)
++
++
++def load_file(
++    files: dict[str, str], top: str, flags: dict[str, object] | None = None, *, with_extends: bool = False
++) -> Loaded[Settings] | Refused[Reason]:
++    config = layers(with_extends=with_extends)
++    assert hasattr(config, "load_file"), "ConfigLayers has no `load_file`"
++
++    def read(path: Path) -> str:
++        try:
++            return files[os.path.normpath(path)]
++        except KeyError:
++            raise FileNotFoundError(str(path)) from None
++
++    return config.load_file(Path(top), flags, HOME, read)
++
++
++def loaded(files: dict[str, str], top: str, flags: dict[str, object] | None = None) -> Loaded[Settings]:
++    found = load_file(files, top, flags)
++    assert isinstance(found, Loaded), found
++    return found
++
++
++def refused(files: dict[str, str], top: str, *, with_extends: bool = False) -> Refused[Reason]:
++    found = load_file(files, top, with_extends=with_extends)
++    assert isinstance(found, Refused), found
++    return found
++
++
++def test_bases_come_first_and_the_extending_file_wins_scalars() -> None:
++    files = {
++        "/c/top.toml": 'extends = ["a.toml", "b.toml"]\nname = "top"\n',
++        "/c/a.toml": 'name = "a"\n[server]\nhost = "a-host"\nport = 1\n',
++        "/c/b.toml": 'name = "b"\n[server]\nport = 2\n',
++    }
++    found = loaded(files, "/c/top.toml")
++    assert found.value == Settings(name="top", server=Server(host="a-host", port=2))
++
++
++def test_a_single_string_extends_and_the_key_never_reaches_the_model() -> None:
++    files = {"/c/top.toml": 'extends = "base.toml"\n', "/c/base.toml": 'name = "base"\n'}
++    found = loaded(files, "/c/top.toml")
++    assert found.value.name == "base"
++
++
++def test_lists_concatenate_base_first_and_drop_present_items() -> None:
++    files = {
++        "/c/top.toml": 'extends = "base.toml"\ntags = ["b", "c"]\n',
++        "/c/base.toml": 'tags = ["a", "b"]\n',
++    }
++    assert loaded(files, "/c/top.toml").value.tags == ["a", "b", "c"]
++
++
++def test_a_base_may_extend_further_files_relative_to_its_own_directory() -> None:
++    files = {
++        "/c/top.toml": 'extends = "shared/mid.toml"\nname = "top"\n',
++        "/c/shared/mid.toml": 'extends = "../root.toml"\n[server]\nport = 9\n',
++        "/c/root.toml": '[server]\nhost = "root"\nport = 1\n',
++    }
++    found = loaded(files, "/c/top.toml")
++    assert found.value.server == Server(host="root", port=9)
++
++
++def test_every_key_from_the_chain_has_the_file_source() -> None:
++    files = {"/c/top.toml": 'extends = "base.toml"\n', "/c/base.toml": 'name = "base"\n'}
++    found = loaded(files, "/c/top.toml")
++    assert found.source_of("name") is Source.FILE
++
++
++def test_origin_of_names_the_file_whose_value_won_joined_as_written() -> None:
++    files = {
++        "/c/top.toml": 'extends = ["./a.toml", "sub/b.toml"]\nname = "top"\n',
++        "/c/a.toml": 'name = "a"\n[server]\nhost = "h"\nport = 1\n',
++        "/c/sub/b.toml": "[server]\nport = 2\n",
++    }
++    found = loaded(files, "/c/top.toml")
++    assert found.origin_of("name") == Path("/c/top.toml")
++    assert found.origin_of("server.host") == Path("/c") / "./a.toml"
++    assert found.origin_of("server.port") == Path("/c") / "sub/b.toml"
++
++
++def test_origin_of_is_none_for_a_flag_a_default_and_text_loaded_through_load() -> None:
++    files = {"/c/top.toml": 'name = "top"\n'}
++    found = loaded(files, "/c/top.toml", {"server.port": 7})
++    assert found.source_of("server.port") is Source.FLAG
++    assert found.origin_of("server.port") is None
++    assert found.origin_of("server.host") is None
++    text = layers().load('name = "t"\n', None, HOME)
++    assert isinstance(text, Loaded)
++    assert text.origin_of("name") is None
++
++
++def test_a_flag_still_beats_the_chain() -> None:
++    files = {"/c/top.toml": 'extends = "base.toml"\n', "/c/base.toml": 'name = "base"\n'}
++    assert loaded(files, "/c/top.toml", {"name": "flag"}).value.name == "flag"
++
++
++def test_a_cycle_is_refused_with_the_chain() -> None:
++    files = {"/c/a.toml": 'extends = "b.toml"\n', "/c/b.toml": 'extends = "a.toml"\n'}
++    found = refused(files, "/c/a.toml")
++    assert found.key == ""
++    assert found.detail.endswith(f"cycle: {Path('/c/a.toml')} -> {Path('/c') / 'b.toml'} -> {Path('/c') / 'a.toml'}")
++
++
++def test_a_file_extending_itself_is_a_cycle() -> None:
++    found = refused({"/c/a.toml": 'extends = "a.toml"\n'}, "/c/a.toml")
++    assert found.detail.endswith(f"cycle: {Path('/c/a.toml')} -> {Path('/c') / 'a.toml'}")
++
++
++def test_a_chain_of_nine_files_is_too_deep_and_eight_is_fine() -> None:
++    files = {f"/c/f{i}.toml": f'extends = "f{i + 1}.toml"\n' for i in range(8)} | {"/c/f8.toml": 'name = "end"\n'}
++    found = refused(files, "/c/f0.toml")
++    assert "too deep" in found.detail
++    assert " -> ".join([str(Path("/c/f0.toml")), *(str(Path("/c") / f"f{i}.toml") for i in range(1, 8))]) in found.detail
++    eight = {k: v for k, v in files.items() if k != "/c/f8.toml"} | {"/c/f7.toml": 'name = "end"\n'}
++    assert loaded(eight, "/c/f0.toml").value.name == "end"
++
++
++def test_an_unreadable_base_is_refused_with_the_chain_to_it() -> None:
++    files = {"/c/top.toml": 'extends = "mid.toml"\n', "/c/mid.toml": 'extends = "gone.toml"\n'}
++    found = refused(files, "/c/top.toml")
++    assert f"{Path('/c/top.toml')} -> {Path('/c') / 'mid.toml'} -> {Path('/c') / 'gone.toml'}" in found.detail
++
++
++def test_an_unreadable_top_file_is_refused() -> None:
++    found = refused({}, "/c/top.toml")
++    assert isinstance(found, Refused)
++    assert str(Path("/c/top.toml")) in found.detail
++
++
++def test_an_extends_that_is_not_a_string_or_a_list_of_strings_is_refused() -> None:
++    for value in ("3", "[1, 2]", '["a.toml", 3]', "true"):
++        found = refused({"/c/top.toml": f"extends = {value}\n"}, "/c/top.toml")
++        assert found.key == "", value
++        assert found.reason is Reason.TYPE, value
++
++
++def test_the_four_refusals_use_the_extends_reason_when_given() -> None:
++    cases = {
++        "cycle": {"/c/a.toml": 'extends = "a.toml"\n'},
++        "unreadable": {"/c/a.toml": 'extends = "gone.toml"\n'},
++        "shape": {"/c/a.toml": "extends = 3\n"},
++        "deep": {f"/c/a{i}.toml": f'extends = "a{i + 1}.toml"\n' for i in range(12)},
++    }
++    for label, files in cases.items():
++        assert refused(files, "/c/a0.toml" if label == "deep" else "/c/a.toml", with_extends=True).reason is Reason.EXTENDS, label
++
++
++def test_a_toml_error_in_a_base_keeps_the_toml_reason_and_names_that_file() -> None:
++    files = {"/c/top.toml": 'extends = "bad.toml"\n', "/c/bad.toml": "name = = 1\n"}
++    found = refused(files, "/c/top.toml", with_extends=True)
++    assert found.reason is Reason.TOML
++    assert str(Path("/c") / "bad.toml") in found.detail
++
++
++def test_the_merged_result_is_validated_like_load() -> None:
++    files = {"/c/top.toml": 'extends = "base.toml"\n', "/c/base.toml": 'nope = 1\n'}
++    found = refused(files, "/c/top.toml")
++    assert found.reason is Reason.UNKNOWN_KEY
++    assert found.key == "nope"

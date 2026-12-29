@@ -1,0 +1,1 @@
+reproduce attempt 1: wrote 17 tests in packages/layered-config/tests/test_extends.py, all red on assertion. Later found fake read in test did not normalise paths (spec forbids normalising in source), amended test (os.path.normpath in fake read) during fix.

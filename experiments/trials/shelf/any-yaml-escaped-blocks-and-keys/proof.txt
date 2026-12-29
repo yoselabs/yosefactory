@@ -1,0 +1,22 @@
+# proof for any-yaml-escaped-blocks-and-keys  (2026-12-27T13:09:08Z, Linux x86_64, git version 2.43.0)
+
+$ prep.sh /tmp/h-c/run/any-yaml-escaped-blocks-and-keys/base
+ready
+[exit=0 prep_seconds=1.3]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-c/run/any-yaml-escaped-blocks-and-keys/base
+{"ok": true, "summary": "111 passed in 1.43s"}
+[exit=0]
+$ score.sh /tmp/h-c/run/any-yaml-escaped-blocks-and-keys/base
+{"pass": false, "passed": 112, "failed": 45, "errors": 0, "seconds": 2.5, "tail": "LED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\\udfff-\\u2029-LiteralScalarString]\nFAILED packages/any-yaml/tests/test_property_any_yaml.py::test_surrogate_scalars_keep_original_output[\\udfff-\\u2029-FoldedScalarString]\n45 failed, 112 passed in 1.69s"}
+[exit=0]
+
+$ prep.sh /tmp/h-c/run/any-yaml-escaped-blocks-and-keys/solution --at solution
+ready
+[exit=0 prep_seconds=1.7]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-c/run/any-yaml-escaped-blocks-and-keys/solution
+{"pass": true, "passed": 157, "failed": 0, "errors": 0, "seconds": 2.4, "tail": "........................................................................ [ 45%]\n........................................................................ [ 91%]\n.............                                                            [100%]\n157 passed in 1.81s"}
+[exit=0]

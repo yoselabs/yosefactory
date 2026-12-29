@@ -1,0 +1,22 @@
+# proof for any-lease-pacer-penalize  (2026-12-27T13:09:08Z, Linux x86_64, git version 2.43.0)
+
+$ prep.sh /tmp/h-c/run/any-lease-pacer-penalize/base
+ready
+[exit=0 prep_seconds=1.1]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-c/run/any-lease-pacer-penalize/base
+{"ok": true, "summary": "54 passed in 5.45s"}
+[exit=0]
+$ score.sh /tmp/h-c/run/any-lease-pacer-penalize/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 0.8, "tail": "n/any-lease-pacer-penalize/base/packages/any-lease/src/any_lease/__init__.py)\n=========================== short test summary info ============================\nERROR packages/any-lease/tests/test_pace.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.17s"}
+[exit=0]
+
+$ prep.sh /tmp/h-c/run/any-lease-pacer-penalize/solution --at solution
+ready
+[exit=0 prep_seconds=1.4]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-c/run/any-lease-pacer-penalize/solution
+{"pass": true, "passed": 17, "failed": 0, "errors": 0, "seconds": 0.8, "tail": ".................                                                        [100%]\n17 passed in 0.24s"}
+[exit=0]

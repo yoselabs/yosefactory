@@ -1,0 +1,29 @@
+proof for repo-root-by-marker-walk, 2026-12-27T12:42:46Z. Real output, unedited.
+
+$ time bash prep.sh /tmp/h-yf/proof/repo-root-by-marker-walk/base
+ready
+real	0m1.268s
+
+$ bash gate.sh /tmp/h-yf/proof/repo-root-by-marker-walk/base   (before any hidden file is copied in)
+{"ok": true, "summary": "269 passed, 8 deselected in 73.46s (0:01:13)"}
+real	1m16.119s
+
+$ bash score.sh /tmp/h-yf/proof/repo-root-by-marker-walk/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 1.49, "tail": "dule named 'yosefactory.paths'\n=========================== short test summary info ============================\nERROR tests/test_paths.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.16s ===============================\n"}
+exit=0
+
+$ time bash prep.sh /tmp/h-yf/proof/repo-root-by-marker-walk/sol --at solution
+ready
+real	0m1.182s
+
+$ bash score.sh /tmp/h-yf/proof/repo-root-by-marker-walk/sol
+{"pass": true, "passed": 5, "failed": 0, "errors": 0, "seconds": 1.43, "tail": "syncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function\ncollected 5 items\n\ntests/test_paths.py .....                                                [100%]\n\n============================== 5 passed in 0.04s ===============================\n"}
+exit=0
+
+$ git -C /tmp/h-yf/proof/repo-root-by-marker-walk/base log --oneline --all; git -C /tmp/h-yf/proof/repo-root-by-marker-walk/base remote
+e4bb74d base
+
+---- extra: the changed hidden test accepts a correct solution that does not use Path.exists ----
+(solution tree with the marker probe replaced by os.path.isfile/isdir; the original hidden test failed this variant by design of its monkeypatch)
+$ bash score.sh /tmp/h-yf/alt
+{"pass": true, "passed": 5, "failed": 0, "errors": 0, "seconds": 0.38, "tail": "syncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function\ncollected 5 items\n\ntests/test_paths.py .....                                                [100%]\n\n============================== 5 passed in 0.03s ===============================\n"}

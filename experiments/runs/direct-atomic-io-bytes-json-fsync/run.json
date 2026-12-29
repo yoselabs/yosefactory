@@ -1,0 +1,4 @@
+{"trial":"direct-atomic-io-bytes-json-fsync","arm":"direct","repo":"shelf","slug":"atomic-io-bytes-json-fsync","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"implement","attempt":1,"start_utc":"2026-12-27T12:56:43Z","seconds":97,"result":"ok","usage":null}],
+"total_seconds":101,"stage_isolation":false,"prep_seconds":4,"base":"fae1e20f242829a5c2c2d334e0756e0f292068b0","final_commit":"d6cbd2885769deb8f27cf85e2d83c6aa249d0993","changed_lines":139,"gate_ok":true,
+"notes":"No Agent tool; stages run by conductor. Tests run with PYTHONPATH=packages/atomic-io/src since shared venv lacks atomic_io. pyrefly unavailable; ruff clean. No forbidden places read."}

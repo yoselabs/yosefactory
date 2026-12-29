@@ -1,0 +1,22 @@
+# proof for any-gate-python-subfolder-tests-and-audits  (2026-12-27T13:12:06Z, Linux x86_64, git version 2.43.0)
+
+$ prep.sh /tmp/h-c/run/any-gate-python-subfolder-tests-and-audits/base
+ready
+[exit=0 prep_seconds=1.4]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-c/run/any-gate-python-subfolder-tests-and-audits/base
+{"ok": true, "summary": "90 passed, 1 deselected, 1 warning in 25.40s"}
+[exit=0]
+$ score.sh /tmp/h-c/run/any-gate-python-subfolder-tests-and-audits/base
+{"pass": false, "passed": 77, "failed": 8, "errors": 0, "seconds": 2.7, "tail": "st_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang[Path(__file__).parents[1].glob(\"*\")]\nFAILED packages/any-gate-python/tests/test_reads_audit.py::test_a_repo_test_walking_the_repo_without_naming_a_path_needs_a_star_or_a_bang[import os\\nlist(os.walk(root))]\n8 failed, 77 passed in 2.08s"}
+[exit=0]
+
+$ prep.sh /tmp/h-c/run/any-gate-python-subfolder-tests-and-audits/solution --at solution
+ready
+[exit=0 prep_seconds=1.2]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-c/run/any-gate-python-subfolder-tests-and-audits/solution
+{"pass": true, "passed": 85, "failed": 0, "errors": 0, "seconds": 2.6, "tail": "........................................................................ [ 84%]\n.............                                                            [100%]\n85 passed in 2.01s"}
+[exit=0]

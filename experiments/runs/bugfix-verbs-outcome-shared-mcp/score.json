@@ -1,0 +1,1 @@
+{"trial": "bugfix-verbs-outcome-shared-mcp", "gate": {"ok": true, "summary": "195 passed, 1 deselected in 49.13s"}, "hidden": {"pass": true, "passed": 23, "failed": 0, "errors": 0, "seconds": 3.76, "tail": ".......................                                                  [100%]\n23 passed in 2.31s\n"}}

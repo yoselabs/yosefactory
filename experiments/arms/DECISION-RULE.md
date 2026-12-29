@@ -1,0 +1,8 @@
+# Predeclared decision rule for direct vs bugfix (written 2026-12-27 before the first run)
+
+Unit: one case, one run per arm (an arm's run is "valid" unless the harness itself failed, e.g. env could not be prepared; those are rerun once, then listed as invalid, never scored as losses).
+Primary outcome: hidden check pass (score.sh on a copy of the arm's final tree; any state other than a finished candidate scores fail, and the end state is recorded: done / failed / blocked / stuck / timeout).
+Secondary (descriptive only, never decides): wall time, attempts, changed lines, whether the visible gate passed, failure cause per failed run. Cost is UNKNOWN (subagents give no per-call usage); report tokens only if the harness returns them.
+Primary comparison set: the bug-fix cases (the bugfix workflow's own domain). All other cases are reported separately, not pooled.
+Rule: let b = cases only bugfix passes, d = cases only direct passes. Exact two-sided sign test on (b,d). Suggest bugfix only if b - d >= 3 AND p <= 0.10; suggest direct only if d - b >= 3 AND p <= 0.10; otherwise UNRESOLVED and direct stays (incumbent, cheaper). Never promote anything: the result can only suggest. Report requested/attempted/scored counts, the 2x2 table, the exact interval of the pass-rate difference, and the cost of each arm as measured by time.
+Known limits stated up front: subagents stand in for headless runs (stage isolation recorded per run), solutions are on the machine (transcripts are scanned for leak markers; a flagged run is listed and excluded in a sensitivity analysis), order and time effects are not balanced beyond a randomised launch order, tickets are written from the solution.

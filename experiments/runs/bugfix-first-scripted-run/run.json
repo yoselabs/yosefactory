@@ -1,0 +1,35 @@
+{
+ "trial": "bugfix-first-scripted-run",
+ "arm": "bugfix",
+ "repo": "yosefactory",
+ "slug": "first-scripted-run",
+ "state": "done",
+ "failed_node": "",
+ "failure_cause": "",
+ "stages": [
+  {
+   "name": "reproduce",
+   "attempt": 1,
+   "start_utc": "2026-12-27T13:15:09Z",
+   "seconds": null,
+   "result": "red",
+   "usage": null
+  },
+  {
+   "name": "fix",
+   "attempt": 1,
+   "start_utc": null,
+   "seconds": null,
+   "result": "ok",
+   "usage": null
+  }
+ ],
+ "total_seconds": 232,
+ "stage_isolation": false,
+ "prep_seconds": 65,
+ "base": "78721acabb0f0c5171b57877bacdb361b247e230",
+ "final_commit": "28d84cb683d8448fce6a6f4beea65174e163b3b5",
+ "changed_lines": 200,
+ "gate_ok": true,
+ "notes": "No Agent tool; stages self-run. Task is a feature, repro written as feature tests (2 fail on AttributeError for the missing Pool.reacquire, not assertion). Read library source in .venv site-packages (any_fence, any_lease, any_workflow) for APIs; no forbidden places."
+}

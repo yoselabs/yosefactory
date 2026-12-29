@@ -1,0 +1,4 @@
+{"trial":"bugfix-seven-runtime-defects","arm":"bugfix","repo":"yosefactory","slug":"seven-runtime-defects","state":"done","failed_node":"","failure_cause":"",
+"stages":[{"name":"reproduce","attempt":1,"seconds":null,"result":"red ok","usage":null},{"name":"fix","attempt":1,"seconds":null,"result":"gate ok","usage":null}],
+"total_seconds":233,"stage_isolation":false,"prep_seconds":20,"base":"7a48acf7663dbcf611100aa689404f9112cb58ac","repro_commit":"478440ae519f52c3607f8ee974a73289203e1536","final_commit":"1d0cf200e0c87db75b397a5c13403a842c1d7968","changed_lines":54,"gate_ok":true,
+"notes":"No Agent tool: conductor did both stages itself. Set a global git identity in the trial HOME because test_first_run needs one. Edited one existing test (compose) to add depends_on. No forbidden places read."}

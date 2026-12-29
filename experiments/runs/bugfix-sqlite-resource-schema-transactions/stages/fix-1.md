@@ -1,0 +1,1 @@
+fix: packages/sqlite-resource/src/sqlite_resource/__init__.py (schema open via aiosqlite.Connection(connector) running open_rw/open_ro in worker thread, read_only classmethod, transaction with lock/rollback/drop on DatabaseError, fetch helpers, cas_update via _execute) + dependency in package pyproject. built.

@@ -1,0 +1,246 @@
+diff --git a/src/yosefactory/board/trace_comment.py b/src/yosefactory/board/trace_comment.py
+index c6ba4f0..586779d 100644
+--- a/src/yosefactory/board/trace_comment.py
++++ b/src/yosefactory/board/trace_comment.py
+@@ -86,6 +86,7 @@ def render(
+     prior_streams: Mapping[int, Path] | None = None,
+     max_attempts: int = 3,
+     body_limit: int = BODY_LIMIT,
++    workspace_root: str | None = None,
+ ) -> str:
+     """Pure and offline: reads `current_stream` (and `prior_streams`, if given) from disk, folds
+     `item`'s own log for milestone boundaries, and returns a markdown body under `body_limit` bytes.
+@@ -93,9 +94,12 @@ def render(
+     `item` may be `None` -- an item seeded by hand carries no log yet -- in which case the body is
+     the current attempt's trace and status bar alone, with no milestone history. Never raises: a
+     missing or unreadable stream renders as an empty trace, not an exception.
++
++    `workspace_root` names the traced run's workspace so trace paths shorten against it; with none
++    given only the container mount `/data/workspace` counts, wherever this is called from.
+     """
+     attempts = _attempts(item, current_stream, prior_streams or {})
+-    sections = [_section_for(a, item) for a in attempts]
++    sections = [_section_for(a, item, workspace_root) for a in attempts]
+     banner = _banner(item, attempts, max_attempts)
+     status = _status_bar(current_stream)
+     return _fit(banner, sections, status, body_limit)
+@@ -141,8 +145,8 @@ def _banner(item: FoldedLog | None, attempts: list[_Attempt], max_attempts: int)
+     return f"{icon} {state.replace('_', ' ')}"
+ 
+ 
+-def _section_for(attempt: _Attempt, item: FoldedLog | None) -> _Section:
+-    lines = _trace_lines(attempt.stream) if attempt.stream is not None else []
++def _section_for(attempt: _Attempt, item: FoldedLog | None, workspace_root: str | None) -> _Section:
++    lines = _trace_lines(attempt.stream, workspace_root) if attempt.stream is not None else []
+     tool_count = _count_tool_calls(attempt.stream) if attempt.stream is not None else 0
+     if not lines and attempt.report:
+         lines = [f"  {wrapped}" for wrapped in textwrap.wrap(attempt.report, width=100) or [attempt.report]]
+@@ -165,9 +169,9 @@ def _section_for(attempt: _Attempt, item: FoldedLog | None) -> _Section:
+ # -- stream reads --------------------------------------------------------------------------------
+ 
+ 
+-def _trace_lines(stream_path: Path) -> list[str]:
++def _trace_lines(stream_path: Path, workspace_root: str | None) -> list[str]:
+     lines: list[str] = []
+-    StreamReader(stream_path, sink=lines.append).poll()
++    StreamReader(stream_path, sink=lines.append, workspace_root=workspace_root).poll()
+     return lines
+ 
+ 
+diff --git a/src/yosefactory/executor/claude.py b/src/yosefactory/executor/claude.py
+index 1c0023d..1d14e1b 100644
+--- a/src/yosefactory/executor/claude.py
++++ b/src/yosefactory/executor/claude.py
+@@ -298,7 +298,7 @@ def run(
+     """
+     policy = policy or IsolationPolicy()
+     transcript = (transcripts_dir if transcripts_dir is not None else runs_dir) / f"{run_id}.stream.jsonl"
+-    reader = StreamReader(transcript, sink=trace_sink)
++    reader = StreamReader(transcript, sink=trace_sink, workspace_root=str(workspace))
+ 
+     def verdict() -> Outcome | None:
+         reader.poll()
+diff --git a/src/yosefactory/executor/stream.py b/src/yosefactory/executor/stream.py
+index 0d8e567..cbc12ae 100644
+--- a/src/yosefactory/executor/stream.py
++++ b/src/yosefactory/executor/stream.py
+@@ -135,8 +135,14 @@ class StreamReader:
+     # -- it observes every event `consume()` already parses, and touches none of the state
+     # `classify()`/`turns_taken()` read.
+     sink: Callable[[str], None] | None = None
++    # The traced run's workspace, so trace lines shorten paths against it and not against wherever
++    # this reader happens to run. `None` counts only the fixed container mount as the root.
++    workspace_root: str | None = None
+     _offset: int = field(default=0, repr=False)
+-    _tracer: Tracer = field(default_factory=Tracer, repr=False)
++    _tracer: Tracer = field(init=False, repr=False)
++
++    def __post_init__(self) -> None:
++        self._tracer = Tracer(workspace_root=self.workspace_root)
+ 
+     def poll(self) -> None:
+         """Consume whole lines written since the last call. Safe to call when the file is absent."""
+diff --git a/src/yosefactory/executor/trace.py b/src/yosefactory/executor/trace.py
+index 7e2fba0..f3e95cc 100644
+--- a/src/yosefactory/executor/trace.py
++++ b/src/yosefactory/executor/trace.py
+@@ -16,7 +16,9 @@ printing a secret that happened to be a bash argument or a file's contents.
+ 
+ Paths print repo-relative (`src/x.py`, not `/data/workspace/src/x.py`) -- the container bind mount
+ is the same eleven characters on every line and means nothing to a reader who never had it mounted.
+-A path outside the repo root (`/app/...`, the image's own tree) is left alone: it is a genuinely
++The root is the caller's `workspace_root`, else only the container mount; never the checkout this code
++happens to live in, so one stream renders the same lines from anywhere.
++A path outside the root (`/app/...`, the image's own tree) is left alone: it is a genuinely
+ different place, not the same tree with a different prefix, and collapsing the two would make them
+ indistinguishable.
+ 
+@@ -37,7 +39,8 @@ from dataclasses import dataclass, field
+ from datetime import datetime
+ from typing import Any
+ 
+-from yosefactory.paths import RepoRootNotFound, repo_root
++# The container bind mount: the one root a stream can be shortened against without being told.
++CONTAINER_WORKSPACE = "/data/workspace"
+ 
+ _TEXT_LIMIT = 100
+ _COMMAND_LIMIT = 100
+@@ -70,11 +73,7 @@ def _truncate(text: str, limit: int) -> str:
+     return collapsed if len(collapsed) <= limit else collapsed[: limit - 1] + "…"
+ 
+ 
+-def _relativize(path: str) -> str:
+-    try:
+-        root = str(repo_root())
+-    except RepoRootNotFound:
+-        return path
++def _relativize(path: str, root: str) -> str:
+     if path == root:
+         return "."
+     prefix = root if root.endswith("/") else root + "/"
+@@ -124,13 +123,13 @@ def _bash_summary(command: str, stdout: str, stderr: str) -> str | None:
+     return _truncate(lines[0], _RESULT_LIMIT)
+ 
+ 
+-def _tool_line(name: str, tool_input: Mapping) -> str:
++def _tool_line(name: str, tool_input: Mapping, root: str) -> str:
+     lname = name.lower()
+     icon = _ICONS.get(lname, "\U0001f529 tool  ")
+     if lname == "read":
+-        return f"{icon}{_truncate(_relativize(str(tool_input.get('file_path', ''))), _PATH_LIMIT)}"
++        return f"{icon}{_truncate(_relativize(str(tool_input.get('file_path', '')), root), _PATH_LIMIT)}"
+     if lname in ("edit", "multiedit", "write"):
+-        return f"{icon}{_truncate(_relativize(str(tool_input.get('file_path', ''))), _PATH_LIMIT)}"
++        return f"{icon}{_truncate(_relativize(str(tool_input.get('file_path', '')), root), _PATH_LIMIT)}"
+     if lname == "bash":
+         return f"{icon}{_truncate(str(tool_input.get('command', '')), _COMMAND_LIMIT)}"
+     summary = _truncate(json.dumps(tool_input, default=str), _COMMAND_LIMIT) if tool_input else ""
+@@ -141,9 +140,16 @@ def _tool_line(name: str, tool_input: Mapping) -> str:
+ class Tracer:
+     """Stateful renderer: one instance per run. Call `render()` with every event, in order."""
+ 
++    # The traced run's workspace, named by the caller so a replay prints the same lines wherever it
++    # happens. `None` means the fixed container mount, never the checkout this code lives in.
++    workspace_root: str | None = None
+     _anchor: datetime | None = field(default=None, repr=False)
+     _pending: dict[str, tuple[str, dict]] = field(default_factory=dict, repr=False)
+ 
++    @property
++    def _root(self) -> str:
++        return self.workspace_root if self.workspace_root is not None else CONTAINER_WORKSPACE
++
+     def _offset(self, ts: datetime | None) -> str:
+         if ts is None:
+             return " ?:??"
+@@ -187,7 +193,7 @@ class Tracer:
+                 tool_id = block.get("id")
+                 if isinstance(tool_id, str):
+                     self._pending[tool_id] = (name, tool_input)
+-                lines.append(f"{offset}  {_tool_line(name, tool_input)}")
++                lines.append(f"{offset}  {_tool_line(name, tool_input, self._root)}")
+         return lines
+ 
+     def _render_tool_result(self, event: dict[str, Any], ts: datetime | None) -> list[str]:
+diff --git a/tests/board/test_trace_comment.py b/tests/board/test_trace_comment.py
+index 5880aba..2c6edbb 100644
+--- a/tests/board/test_trace_comment.py
++++ b/tests/board/test_trace_comment.py
+@@ -243,3 +243,33 @@ def test_done_item_renders_a_closed_banner(tmp_path: Path) -> None:
+     body = trace_comment.render(stream, item)
+ 
+     assert body.startswith("### ✅ done")
++
++
++def test_render_shortens_paths_under_the_given_workspace_root_wherever_it_is_replayed(tmp_path: Path) -> None:
++    call = {
++        "type": "assistant",
++        "timestamp": "2026-08-31T00:00:03.000Z",
++        "message": {
++            "content": [{"type": "tool_use", "id": "tw", "name": "Read", "input": {"file_path": "/srv/run-42/ws/src/a.py"}}]
++        },
++    }
++    stream = _write_stream(tmp_path / "s.stream.jsonl", [INIT_EVENT, call, RESULT_EVENT])
++
++    body = trace_comment.render(stream, None, workspace_root="/srv/run-42/ws")
++
++    assert "read  src/a.py" in body
++    assert "/srv/run-42/ws" not in body
++
++
++def test_render_with_no_workspace_root_does_not_shorten_paths_under_the_replaying_checkout(tmp_path: Path) -> None:
++    here = Path(__file__).resolve().parents[2]
++    call = {
++        "type": "assistant",
++        "timestamp": "2026-08-31T00:00:03.000Z",
++        "message": {"content": [{"type": "tool_use", "id": "tw", "name": "Read", "input": {"file_path": f"{here}/src/a.py"}}]},
++    }
++    stream = _write_stream(tmp_path / "s.stream.jsonl", [INIT_EVENT, call, RESULT_EVENT])
++
++    body = trace_comment.render(stream, None)
++
++    assert f"read  {here}/src/a.py" in body
+diff --git a/tests/executor/test_trace.py b/tests/executor/test_trace.py
+index 6fb8b18..81a1bf2 100644
+--- a/tests/executor/test_trace.py
++++ b/tests/executor/test_trace.py
+@@ -256,3 +256,40 @@ def test_sink_is_called_live_as_lines_are_written(tmp_path: Path) -> None:
+         handle.write(json.dumps(RESULT_EVENT) + "\n")
+     reader.poll()
+     assert len(sunk) == 2
++
++
++def _read_call(file_path: str) -> dict:
++    return {
++        "type": "assistant",
++        "timestamp": "2026-08-31T00:00:03.000Z",
++        "message": {"content": [{"type": "tool_use", "id": "tw", "name": "Read", "input": {"file_path": file_path}}]},
++    }
++
++
++def _replayed(tmp_path: Path, event: dict, **kwargs: str) -> list[str]:
++    path = tmp_path / "w.stream.jsonl"
++    path.write_text(json.dumps(event) + "\n", encoding="utf-8")
++    sunk: list[str] = []
++    StreamReader(path, sink=sunk.append, **kwargs).poll()
++    return sunk
++
++
++def test_a_stream_reader_given_a_workspace_root_prints_paths_under_it_relative(tmp_path: Path) -> None:
++    lines = _replayed(tmp_path, _read_call("/srv/run-42/ws/src/a.py"), workspace_root="/srv/run-42/ws")
++    assert lines == [" 0:00  \U0001f4d6 read  src/a.py"]
++
++
++def test_a_stream_reader_with_no_workspace_root_leaves_the_replaying_checkouts_own_paths_alone(tmp_path: Path) -> None:
++    here = Path(__file__).resolve().parents[2]
++    lines = _replayed(tmp_path, _read_call(f"{here}/src/a.py"))
++    assert lines == [f" 0:00  \U0001f4d6 read  {here}/src/a.py"]
++
++
++def test_a_stream_reader_with_no_workspace_root_still_shortens_the_container_mount(tmp_path: Path) -> None:
++    lines = _replayed(tmp_path, _read_call("/data/workspace/src/a.py"))
++    assert lines == [" 0:00  \U0001f4d6 read  src/a.py"]
++
++
++def test_an_explicit_workspace_root_replaces_the_container_mount_as_the_root(tmp_path: Path) -> None:
++    lines = _replayed(tmp_path, _read_call("/data/workspace/src/a.py"), workspace_root="/srv/run-42/ws")
++    assert lines == [" 0:00  \U0001f4d6 read  /data/workspace/src/a.py"]

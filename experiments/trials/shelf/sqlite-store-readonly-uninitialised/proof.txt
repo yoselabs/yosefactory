@@ -1,0 +1,23 @@
+proof for sqlite-store-readonly-uninitialised (2026-12-27T12:40:39Z); real output, commands run from the trial directory
+
+$ bash prep.sh /tmp/h-b/proof/sqlite-store-readonly-uninitialised/base
+ready
+(prep took 2.999631551 s)
+$ git -C base log --oneline | wc -l ; git -C base remote ; git -C base status --short | wc -l
+1 commit(s); remotes: []; dirty files: 0
+
+$ bash gate.sh /tmp/h-b/proof/sqlite-store-readonly-uninitialised/base
+{"ok": true, "summary": "55 passed in 4.38s"}
+
+$ bash score.sh /tmp/h-b/proof/sqlite-store-readonly-uninitialised/base        # expected pass:false
+{"pass": false, "passed": 15, "failed": 2, "errors": 0, "seconds": 14.29, "tail": "est summary info ============================\nFAILED packages/sqlite-store/tests/test_store.py::test_readonly_open_of_an_uninitialised_file_is_none_not_a_schema_error\nFAILED packages/sqlite-store/tests/test_store.py::test_reader_during_first_creation_sees_not_there_yet\n2 failed, 15 passed in 10.76s\n"}
+
+$ bash prep.sh /tmp/h-b/proof/sqlite-store-readonly-uninitialised/sol --at solution
+ready
+(prep took .957576593 s)
+
+$ bash score.sh /tmp/h-b/proof/sqlite-store-readonly-uninitialised/sol         # expected pass:true
+{"pass": true, "passed": 17, "failed": 0, "errors": 0, "seconds": 1.24, "tail": ".................                                                        [100%]\n17 passed in 0.18s\n"}
+
+$ bash gate.sh /tmp/h-b/proof/sqlite-store-readonly-uninitialised/sol          # the gate on the solution tree, for reference
+{"ok": true, "summary": "57 passed in 1.46s"}

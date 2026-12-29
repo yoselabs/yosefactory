@@ -1,0 +1,1 @@
+{"trial": "direct-layered-config-extends-load-file", "gate": {"ok": true, "summary": "30 passed in 1.85s"}, "hidden": {"pass": true, "passed": 10, "failed": 0, "errors": 0, "seconds": 8.4, "tail": "..........                                                               [100%]\n10 passed in 2.61s"}}

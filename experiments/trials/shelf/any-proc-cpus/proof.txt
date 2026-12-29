@@ -1,0 +1,23 @@
+proof for any-proc-cpus (2026-12-27T12:40:38Z); real output, commands run from the trial directory
+
+$ bash prep.sh /tmp/h-b/proof/any-proc-cpus/base
+ready
+(prep took 2.825807742 s)
+$ git -C base log --oneline | wc -l ; git -C base remote ; git -C base status --short | wc -l
+1 commit(s); remotes: []; dirty files: 0
+
+$ bash gate.sh /tmp/h-b/proof/any-proc-cpus/base
+{"ok": true, "summary": "57 passed in 2.58s"}
+
+$ bash score.sh /tmp/h-b/proof/any-proc-cpus/base        # expected pass:false
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 4.26, "tail": " any_proc.cpus as ac\nE   ModuleNotFoundError: No module named 'any_proc.cpus'\n=========================== short test summary info ============================\nERROR packages/any-proc/tests/test_cpus.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.42s\n"}
+
+$ bash prep.sh /tmp/h-b/proof/any-proc-cpus/sol --at solution
+ready
+(prep took 3.143845397 s)
+
+$ bash score.sh /tmp/h-b/proof/any-proc-cpus/sol         # expected pass:true
+{"pass": true, "passed": 17, "failed": 0, "errors": 0, "seconds": 2.11, "tail": ".................                                                        [100%]\n17 passed in 0.06s\n"}
+
+$ bash gate.sh /tmp/h-b/proof/any-proc-cpus/sol          # the gate on the solution tree, for reference
+{"ok": true, "summary": "74 passed in 1.32s"}

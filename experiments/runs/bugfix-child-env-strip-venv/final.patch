@@ -1,0 +1,176 @@
+diff --git a/packages/child-env/src/child_env/__init__.py b/packages/child-env/src/child_env/__init__.py
+index 064128d..9564bf4 100644
+--- a/packages/child-env/src/child_env/__init__.py
++++ b/packages/child-env/src/child_env/__init__.py
+@@ -50,6 +50,14 @@ CREDENTIAL_MARKERS: tuple[str, ...] = (
+     "PRIVATE_KEY",
+     "PRIVATEKEY",
+ )
++#: Variables a virtualenv or its launcher sets; ``without_venv`` removes them.
++VENV_NAMES: tuple[str, ...] = (
++    "VIRTUAL_ENV",
++    "VIRTUAL_ENV_PROMPT",
++    "PYTHONHOME",
++    "__PYVENV_LAUNCHER__",
++    "PYTHONEXECUTABLE",
++)
+ 
+ 
+ def _matches(name: str, patterns: Iterable[str]) -> bool:
+@@ -67,19 +75,41 @@ def _default_drop(name: str) -> bool:
+     )
+ 
+ 
+-def scrub(env: Mapping[str, str], *, keep: Iterable[str] = (), drop: Iterable[str] = ()) -> dict[str, str]:
++def without_venv(env: Mapping[str, str]) -> dict[str, str]:
++    """A new dict: ``env`` without the active virtualenv.
++
++    Removes ``VENV_NAMES`` and, when ``VIRTUAL_ENV`` is set, the one ``PATH`` entry that is exactly
++    ``$VIRTUAL_ENV/bin``; every other entry stays, in order. Without ``VIRTUAL_ENV`` the ``PATH`` is untouched.
++    """
++    return _strip_venv(env, env)
++
++
++def _strip_venv(env: Mapping[str, str], source: Mapping[str, str]) -> dict[str, str]:
++    """``env`` minus ``VENV_NAMES`` and ``$VIRTUAL_ENV/bin`` (``VIRTUAL_ENV`` is read from ``source``) on ``PATH``."""
++    out = {k: v for k, v in env.items() if k not in VENV_NAMES}
++    venv = source.get("VIRTUAL_ENV")
++    if venv and "PATH" in out:
++        out["PATH"] = os.pathsep.join(e for e in out["PATH"].split(os.pathsep) if e != f"{venv}/bin")
++    return out
++
++
++def scrub(
++    env: Mapping[str, str], *, keep: Iterable[str] = (), drop: Iterable[str] = (), strip_venv: bool = False
++) -> dict[str, str]:
+     """A new dict: ``env`` without agent-session and credential variables.
+ 
+     ``keep`` names (or ``PREFIX*``) survive the default rules; ``drop`` names (or ``PREFIX*``) are removed
+-    even when they would otherwise stay, and win over ``keep``.
++    even when they would otherwise stay, and win over ``keep``. ``strip_venv`` also applies ``without_venv``
++    and wins over ``keep``; the ``PATH`` entry goes even when ``drop`` removed ``VIRTUAL_ENV``.
+     """
+     keep_, drop_ = tuple(keep), tuple(drop)
+-    return {k: v for k, v in env.items() if not _matches(k, drop_) and (_matches(k, keep_) or not _default_drop(k))}
++    out = {k: v for k, v in env.items() if not _matches(k, drop_) and (_matches(k, keep_) or not _default_drop(k))}
++    return _strip_venv(out, env) if strip_venv else out
+ 
+ 
+-def scrub_current(*, keep: Iterable[str] = (), drop: Iterable[str] = ()) -> dict[str, str]:
++def scrub_current(*, keep: Iterable[str] = (), drop: Iterable[str] = (), strip_venv: bool = False) -> dict[str, str]:
+     """``scrub(os.environ, ...)``: the only place this package reads the process environment."""
+-    return scrub(os.environ, keep=keep, drop=drop)
++    return scrub(os.environ, keep=keep, drop=drop, strip_venv=strip_venv)
+ 
+ 
+ __all__ = [
+@@ -88,6 +118,8 @@ __all__ = [
+     "CREDENTIAL_MARKERS",
+     "CREDENTIAL_NAMES",
+     "CREDENTIAL_PREFIXES",
++    "VENV_NAMES",
+     "scrub",
+     "scrub_current",
++    "without_venv",
+ ]
+diff --git a/packages/child-env/tests/test_strip_venv.py b/packages/child-env/tests/test_strip_venv.py
+new file mode 100644
+index 0000000..6bbaeaf
+--- /dev/null
++++ b/packages/child-env/tests/test_strip_venv.py
+@@ -0,0 +1,95 @@
++from __future__ import annotations
++
++from typing import Any
++
++import child_env
++
++VENV = "/home/u/proj/.venv"
++
++
++def _call(name: str, *args: Any, **kwargs: Any) -> Any:
++    """Call a public function; a missing function or keyword becomes a value the assertions reject."""
++    fn = getattr(child_env, name, None)
++    if fn is None:
++        return f"missing: {name}"
++    try:
++        return fn(*args, **kwargs)
++    except TypeError as exc:
++        return f"TypeError: {exc}"
++
++
++def test_venv_names_lists_the_five_variables() -> None:
++    assert set(getattr(child_env, "VENV_NAMES", ())) == {
++        "VIRTUAL_ENV",
++        "VIRTUAL_ENV_PROMPT",
++        "PYTHONHOME",
++        "__PYVENV_LAUNCHER__",
++        "PYTHONEXECUTABLE",
++    }
++
++
++def test_without_venv_removes_the_variables_and_the_venv_bin_path_entry() -> None:
++    env = {
++        "VIRTUAL_ENV": VENV,
++        "VIRTUAL_ENV_PROMPT": "proj",
++        "PYTHONHOME": "/h",
++        "__PYVENV_LAUNCHER__": "/l",
++        "PYTHONEXECUTABLE": "/e",
++        "PATH": f"{VENV}/bin:/usr/bin",
++        "PYTHONPATH": "/p",
++    }
++    assert _call("without_venv", env) == {"PATH": "/usr/bin", "PYTHONPATH": "/p"}
++
++
++def test_without_venv_removes_only_the_exact_bin_entry_and_keeps_order() -> None:
++    path = ":".join(["/a", f"{VENV}/bin2", f"{VENV}/bin/", "/other/.venv/bin", f"{VENV}/bin", "/z"])
++    out = _call("without_venv", {"VIRTUAL_ENV": VENV, "PATH": path})
++    assert out == {"PATH": f"/a:{VENV}/bin2:{VENV}/bin/:/other/.venv/bin:/z"}
++
++
++def test_without_venv_leaves_path_alone_without_virtual_env() -> None:
++    env = {"PATH": f"{VENV}/bin:/usr/bin", "PYTHONHOME": "/h"}
++    assert _call("without_venv", env) == {"PATH": f"{VENV}/bin:/usr/bin"}
++
++
++def test_without_venv_accepts_a_missing_path() -> None:
++    assert _call("without_venv", {"VIRTUAL_ENV": VENV, "HOME": "/h"}) == {"HOME": "/h"}
++
++
++def test_without_venv_does_not_mutate_its_input() -> None:
++    env = {"VIRTUAL_ENV": VENV, "PATH": f"{VENV}/bin:/usr/bin"}
++    snapshot = dict(env)
++    out = _call("without_venv", env)
++    assert out == {"PATH": "/usr/bin"}
++    assert env == snapshot
++
++
++def test_scrub_strip_venv_removes_the_venv() -> None:
++    env = {"VIRTUAL_ENV": VENV, "PATH": f"{VENV}/bin:/usr/bin", "CLAUDECODE": "1"}
++    assert _call("scrub", env, strip_venv=True) == {"PATH": "/usr/bin"}
++
++
++def test_scrub_default_keeps_the_venv() -> None:
++    env = {"VIRTUAL_ENV": VENV, "PATH": f"{VENV}/bin:/usr/bin"}
++    assert _call("scrub", env) == env
++    assert _call("scrub", env, strip_venv=False) == env
++
++
++def test_scrub_strip_venv_wins_over_keep() -> None:
++    env = {"VIRTUAL_ENV": VENV, "PYTHONHOME": "/h", "PATH": f"{VENV}/bin:/usr/bin"}
++    out = _call("scrub", env, keep=("VIRTUAL_ENV", "PYTHONHOME"), strip_venv=True)
++    assert out == {"PATH": "/usr/bin"}
++
++
++def test_scrub_strip_venv_removes_the_path_entry_when_drop_removed_virtual_env() -> None:
++    env = {"VIRTUAL_ENV": VENV, "PATH": f"{VENV}/bin:/usr/bin"}
++    assert _call("scrub", env, drop=("VIRTUAL_ENV",), strip_venv=True) == {"PATH": "/usr/bin"}
++
++
++def test_scrub_current_strip_venv(monkeypatch: Any) -> None:
++    monkeypatch.setenv("VIRTUAL_ENV", VENV)
++    monkeypatch.setenv("PATH", f"{VENV}/bin:/usr/bin")
++    out = _call("scrub_current", strip_venv=True)
++    assert isinstance(out, dict)
++    assert "VIRTUAL_ENV" not in out
++    assert out["PATH"] == "/usr/bin"

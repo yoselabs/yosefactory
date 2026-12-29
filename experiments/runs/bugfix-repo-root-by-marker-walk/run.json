@@ -1,0 +1,5 @@
+{"trial":"bugfix-repo-root-by-marker-walk","arm":"bugfix","repo":"yosefactory","slug":"repo-root-by-marker-walk","state":"done","failed_node":null,"failure_cause":null,
+"stages":[{"name":"reproduce","attempt":1,"start_utc":"2026-12-27T12:57:30Z","seconds":150,"result":"red ok (7 assertion failures: yosefactory.paths missing)","usage":null},
+{"name":"fix","attempt":1,"start_utc":"2026-12-27T13:00:30Z","seconds":300,"result":"repro 7 passed; frozen/scope ok; gate ok","usage":null}],
+"total_seconds":900,"stage_isolation":false,"prep_seconds":15,"base":"e4bb74dce2ed6916a37440da1b22675201046e2b","final_commit":"HEAD","changed_lines":55,"gate_ok":true,
+"notes":"No Agent tool; stages run by conductor itself. Repro tests guard with find_spec assertion since module is missing. Fix: new src/yosefactory/paths.py, used in backlog.py and spend.py. 3 tests in tests/runtime/test_turn_cycle.py fail identically on the unfixed tree (git trailers in env) and are excluded by gate. Accidentally ran ruff format on src, reverted unrelated files. No forbidden paths read."}

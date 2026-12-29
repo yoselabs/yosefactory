@@ -1,0 +1,22 @@
+# proof for verb-cli-choice-flags-of  (2026-12-27T12:36:46Z, Linux x86_64, git 2.43.0)
+
+$ prep.sh /tmp/h-shelfA/run/verb-cli-choice-flags-of/base 
+ready
+[exit=0 prep_seconds=2.8]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-shelfA/run/verb-cli-choice-flags-of/base
+{"ok": true, "summary": "26 passed in 0.79s"}
+[exit=0]
+$ score.sh /tmp/h-shelfA/run/verb-cli-choice-flags-of/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 1, "seconds": 3.7, "tail": "run/verb-cli-choice-flags-of/base/packages/verb-cli/src/verb_cli/__init__.py)\n=========================== short test summary info ============================\nERROR packages/verb-cli/tests/test_verbs.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.71s"}
+[exit=0]
+
+$ prep.sh /tmp/h-shelfA/run/verb-cli-choice-flags-of/solution --at solution
+ready
+[exit=0 prep_seconds=1.9]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-shelfA/run/verb-cli-choice-flags-of/solution
+{"pass": true, "passed": 9, "failed": 0, "errors": 0, "seconds": 1.8, "tail": ".........                                                                [100%]\n9 passed in 0.28s"}
+[exit=0]

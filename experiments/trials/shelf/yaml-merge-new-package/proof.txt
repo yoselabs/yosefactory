@@ -1,0 +1,22 @@
+# proof for yaml-merge-new-package  (2026-12-27T12:36:46Z, Linux x86_64, git 2.43.0)
+
+$ prep.sh /tmp/h-shelfA/run/yaml-merge-new-package/base 
+ready
+[exit=0 prep_seconds=2.0]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-shelfA/run/yaml-merge-new-package/base
+{"ok":true,"summary":"no tests in packages/yaml-merge/tests yet"}
+[exit=0]
+$ score.sh /tmp/h-shelfA/run/yaml-merge-new-package/base
+{"pass": false, "passed": 0, "failed": 0, "errors": 2, "seconds": 3.2, "tail": "ml_merge'\n=========================== short test summary info ============================\nERROR packages/yaml-merge/tests/test_boundary_yaml_merge.py\nERROR packages/yaml-merge/tests/test_yaml_merge.py\n!!!!!!!!!!!!!!!!!!! Interrupted: 2 errors during collection !!!!!!!!!!!!!!!!!!!!\n2 errors in 0.60s"}
+[exit=0]
+
+$ prep.sh /tmp/h-shelfA/run/yaml-merge-new-package/solution --at solution
+ready
+[exit=0 prep_seconds=2.0]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-shelfA/run/yaml-merge-new-package/solution
+{"pass": true, "passed": 15, "failed": 0, "errors": 0, "seconds": 2.5, "tail": "...............                                                          [100%]\n15 passed in 0.37s"}
+[exit=0]

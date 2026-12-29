@@ -1,0 +1,169 @@
+diff --git a/packages/timefmt/src/timefmt/__init__.py b/packages/timefmt/src/timefmt/__init__.py
+index f2ca7af..1b0786e 100644
+--- a/packages/timefmt/src/timefmt/__init__.py
++++ b/packages/timefmt/src/timefmt/__init__.py
+@@ -16,13 +16,20 @@ duration appears lives above this primitive.
+ 
+ from __future__ import annotations
+ 
++import math
++import re
+ import time
++from datetime import datetime
+ 
+-__all__ = ["fmt_dur", "fmt_span", "fmt_until", "human_count"]
++__all__ = ["fmt_dur", "fmt_span", "fmt_until", "human_count", "parse_until", "to_epoch"]
+ 
+ _MINUTE = 60
+ _HOUR = 3600
+ _DAY = 86400
++_MS_THRESHOLD = 1e11
++_RELATIVE = re.compile(r"\+([0-9]+)([mhd])")
++_NUMBER = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
++_UNIT_SECONDS = {"m": _MINUTE, "h": _HOUR, "d": _DAY}
+ 
+ 
+ def fmt_dur(ms: int) -> str:
+@@ -95,3 +102,59 @@ def human_count(n: float) -> str:
+     if mag >= 1e3:
+         return f"{sign}{thousands}k"
+     return f"{sign}{int(mag)}"
++
++
++def _from_number(n: float) -> float | None:
++    try:
++        seconds = float(n)
++    except OverflowError:
++        return None
++    if not math.isfinite(seconds):
++        return None
++    return seconds / 1000 if seconds > _MS_THRESHOLD else seconds
++
++
++def _from_iso(text: str) -> float | None:
++    try:
++        return datetime.fromisoformat(text).timestamp()
++    except (ValueError, OverflowError, OSError):
++        return None
++
++
++def to_epoch(value: object) -> float | None:
++    """Normalise ``value`` to epoch seconds, or ``None`` when it cannot be read (never raises).
++
++    An ``int`` or ``float`` is epoch seconds, or epoch milliseconds (divided by 1000) when strictly
++    above ``1e11``. A string is an ISO-8601 time: a trailing ``Z`` or an explicit offset is honoured,
++    a time without an offset is local time. ``None``, blank or garbage text, a ``bool``, NaN, an
++    infinity and any other type read as ``None``; a plain ``0`` is a real epoch.
++    """
++    if isinstance(value, bool):
++        return None
++    if isinstance(value, (int, float)):
++        return _from_number(value)
++    if isinstance(value, str):
++        text = value.strip()
++        return _from_iso(text) if text else None
++    return None
++
++
++def parse_until(value: object, now: float) -> float | None:
++    """Resolve a deadline to epoch seconds, or ``None`` when it cannot be read (never raises).
++
++    ``"+90m"``, ``"+2h"``, ``"+3d"`` (a plus sign, whole digits, one lowercase unit, surrounding
++    whitespace allowed) mean that long after ``now`` (epoch seconds). A numeric string such as
++    ``"1700000000"`` reads as that number; anything else is handled like :func:`to_epoch`.
++    """
++    if isinstance(value, str):
++        text = value.strip()
++        match = _RELATIVE.fullmatch(text)
++        if match:
++            if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
++                return None
++            result = now + int(match[1]) * _UNIT_SECONDS[match[2]]
++            return result if math.isfinite(result) else None
++        if _NUMBER.fullmatch(text):
++            return _from_number(float(text))
++        return to_epoch(text)
++    return to_epoch(value)
+diff --git a/packages/timefmt/tests/test_parse.py b/packages/timefmt/tests/test_parse.py
+new file mode 100644
+index 0000000..f633b03
+--- /dev/null
++++ b/packages/timefmt/tests/test_parse.py
+@@ -0,0 +1,77 @@
++"""timefmt — the way back from text to a moment: ``to_epoch`` and ``parse_until``."""
++
++from __future__ import annotations
++
++import math
++import time
++
++import pytest
++from timefmt import parse_until, to_epoch
++
++NOW = 1_700_000_000.0
++BAD = [
++    None,
++    "",
++    "   ",
++    "garbage",
++    "+5x",
++    "+h",
++    "+1.5h",
++    "+2H",
++    "+ 2h",
++    "90m",
++    True,
++    False,
++    math.nan,
++    math.inf,
++    -math.inf,
++    "nan",
++    "inf",
++    [1],
++    b"1700000000",
++]
++
++
++@pytest.mark.parametrize("value", BAD)
++def test_unreadable_is_none(value: object) -> None:
++    assert to_epoch(value) is None
++    assert parse_until(value, NOW) is None
++
++
++def test_to_epoch_numbers() -> None:
++    assert to_epoch(0) == 0.0
++    assert to_epoch(1_700_000_000) == 1_700_000_000.0
++    assert to_epoch(1.5) == 1.5
++    assert to_epoch(100_000_000_000) == 100_000_000_000.0
++    assert to_epoch(1_700_000_000_000) == 1_700_000_000.0
++
++
++def test_to_epoch_iso() -> None:
++    assert to_epoch("2023-11-14T22:13:20Z") == 1_700_000_000.0
++    assert to_epoch("2023-11-14T23:13:20+01:00") == 1_700_000_000.0
++    local = time.mktime((2023, 11, 14, 22, 13, 20, 0, 0, -1))
++    assert to_epoch("2023-11-14T22:13:20") == local
++
++
++def test_parse_until_relative() -> None:
++    assert parse_until("+90m", NOW) == NOW + 5400
++    assert parse_until("+2h", NOW) == NOW + 7200
++    assert parse_until(" +3d ", NOW) == NOW + 259_200
++    assert parse_until("+0m", NOW) == NOW
++
++
++def test_parse_until_falls_back_to_to_epoch() -> None:
++    assert parse_until("1700000000", NOW) == 1_700_000_000.0
++    assert parse_until("1700000000000", NOW) == 1_700_000_000.0
++    assert parse_until("0", NOW) == 0.0
++    assert parse_until(0, NOW) == 0.0
++    assert parse_until("2023-11-14T22:13:20Z", NOW) == 1_700_000_000.0
++
++
++def test_never_raises_on_extremes() -> None:
++    assert to_epoch(10**400) is None
++    to_epoch("9999-12-31T23:59:59-23:59")
++    to_epoch("0001-01-01T00:00:00")
++    parse_until("+99999999999999999999d", NOW)
++    assert parse_until("+1h", True) is None
++    assert parse_until("+1h", math.nan) is None

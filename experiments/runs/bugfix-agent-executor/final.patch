@@ -1,0 +1,290 @@
+diff --git a/src/yosefactory/agent.py b/src/yosefactory/agent.py
+new file mode 100644
+index 0000000..c00cad5
+--- /dev/null
++++ b/src/yosefactory/agent.py
+@@ -0,0 +1,56 @@
++"""The ``prompt`` executor: one headless Claude Code run in the slot through any-agent."""
++
++from __future__ import annotations
++
++import os
++import shutil
++import uuid
++from typing import TYPE_CHECKING
++
++from any_agent import ClaudeHarness, LaunchInputs, RunOutcome, finish_attempt, run
++
++from yosefactory.runner import Context, Outcome
++
++if TYPE_CHECKING:
++    from any_workflow import Node
++
++__all__ = ["agent", "compose"]
++
++_KEEP = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "CLAUDE_CODE_OAUTH_TOKEN")
++_TAIL = 4000
++
++
++def compose(node: Node, ctx: Context) -> str:
++    """The node's prompt file, the task, each earlier non-blank output, and on a retry what the previous attempt got wrong."""
++    parts = [(ctx.slot / node.prompt).read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
++    parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if text.strip()]
++    if ctx.feedback:
++        parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1})\n{ctx.feedback}")
++    return "\n\n".join(parts)
++
++
++def agent(node: Node, ctx: Context) -> Outcome:
++    """Run ``claude`` from PATH in the slot with the node's model and timeout; ok exactly when any-agent reports the run ``done``."""
++    env = {k: os.environ[k] for k in _KEEP if k in os.environ}
++    exe = shutil.which("claude", path=env.get("PATH")) or "claude"
++    harness = ClaudeHarness(env=env)
++
++    def execute() -> RunOutcome:
++        inputs = LaunchInputs(
++            exe=exe,
++            cwd=str(ctx.slot),
++            model=node.model,
++            effort="",
++            prompt=compose(node, ctx),
++            env=env,
++            write=True,
++            session=str(uuid.uuid4()),
++        )
++        return run(harness, harness.launch_spec(inputs), float(node.timeout_s))
++
++    result = finish_attempt(harness, execute, env)
++    outcome = result.outcome
++    if outcome.state == "done":
++        return Outcome(ok=True, output=result.summary.text[-_TAIL:])
++    why = ": ".join(p for p in (outcome.reason, outcome.detail) if p)
++    return Outcome(ok=False, output=f"agent run {outcome.state}" + (f": {why}" if why else ""))
+diff --git a/src/yosefactory/app.py b/src/yosefactory/app.py
+index a61e43c..22199e6 100644
+--- a/src/yosefactory/app.py
++++ b/src/yosefactory/app.py
+@@ -14,6 +14,7 @@ import any_workflow
+ import verbs
+ from sqlite_journal import SqliteJournal
+ 
++from yosefactory.agent import agent
+ from yosefactory.bootstrap import wanted_slots
+ from yosefactory.executors import shell
+ from yosefactory.runner import run_plan
+@@ -62,7 +63,7 @@ class Verbs:
+         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died."""
+         plan, pool, journal, guard = await asyncio.to_thread(_setup, workflow, repo, run_id, base)
+         result = await run_plan(
+-            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell}
++            plan, task=task, run_id=run_id, pool=pool, base=base, journal=journal, guard=guard, executors={"shell": shell, "prompt": agent}
+         )
+         return {
+             "state": result.state,
+diff --git a/tests/test_agent.py b/tests/test_agent.py
+new file mode 100644
+index 0000000..09a4122
+--- /dev/null
++++ b/tests/test_agent.py
+@@ -0,0 +1,201 @@
++# ruff: noqa: E501
++"""The ``prompt`` executor: the prompt it builds and the one headless ``claude`` run it makes, against a fake ``claude`` on PATH."""
++
++from __future__ import annotations
++
++import importlib
++import importlib.util
++import json
++import os
++import stat
++import subprocess
++from typing import TYPE_CHECKING
++
++from any_workflow import compile_plan, load
++
++from yosefactory.runner import Context, UnsupportedError
++
++if TYPE_CHECKING:
++    from pathlib import Path
++    from types import ModuleType
++
++    import pytest
++    from any_workflow import Node
++
++WORKFLOW = """\
++schema: factory.workflow/2
++name: default
++version: 1
++nodes:
++  - id: implement
++    kind: agent
++    prompt: prompts/implement.md
++    model: haiku
++    timeout_s: 77
++"""
++
++APP_WORKFLOW = (
++    WORKFLOW
++    + """\
++  - id: checks
++    kind: gate
++    exec: shell
++    argv: [echo, ok]
++    depends_on: [implement]
++"""
++)
++
++# A stand-in for the `claude` CLI: records how it was launched under $HOME/rec, then answers like `claude -p --output-format stream-json`.
++FAKE_CLAUDE = r"""#!/bin/sh
++mkdir -p "$HOME/rec"
++printf '%s\n' "$@" > "$HOME/rec/argv"
++cat > "$HOME/rec/stdin"
++pwd > "$HOME/rec/cwd"
++env > "$HOME/rec/env"
++mode=$(cat "$HOME/mode" 2>/dev/null || echo ok)
++if [ "$mode" = crash ]; then
++  echo "boom: the fake claude crashed" >&2
++  exit 3
++fi
++answer=$(cat "$HOME/answer" 2>/dev/null || echo "all done")
++printf '%s\n' '{"type":"system","subtype":"init","model":"fake","claude_code_version":"0"}'
++printf '{"type":"assistant","message":{"id":"m1","model":"fake","stop_reason":"end_turn","content":[{"type":"text","text":%s}],"usage":{"input_tokens":1,"output_tokens":1}}}\n' "$(printf '%s' "$answer" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')"
++printf '{"type":"result","subtype":"success","is_error":false,"result":%s,"num_turns":1,"session_id":"00000000-0000-0000-0000-000000000001","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}\n' "$(printf '%s' "$answer" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')"
++"""
++
++
++def _agent_module() -> ModuleType:
++    assert importlib.util.find_spec("yosefactory.agent") is not None, "yosefactory.agent does not exist: the prompt executor is missing"
++    return importlib.import_module("yosefactory.agent")
++
++
++def _node() -> Node:
++    return compile_plan(load(WORKFLOW)).steps[0].node
++
++
++def _ctx(slot: Path, *, outputs: dict[str, str] | None = None, feedback: str = "", attempt: int = 1) -> Context:
++    return Context("fix the thing", slot, outputs or {}, feedback, attempt, "run-1")
++
++
++def _slot(tmp_path: Path, prompt: str = "  Do the work.\n\n") -> Path:
++    slot = tmp_path / "slot"
++    (slot / "prompts").mkdir(parents=True)
++    (slot / "prompts" / "implement.md").write_text(prompt, encoding="utf-8")
++    return slot
++
++
++def _fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, mode: str = "ok", answer: str = "all done") -> Path:
++    home = tmp_path / "home"
++    (tmp_path / "bin").mkdir()
++    exe = tmp_path / "bin" / "claude"
++    exe.write_text(FAKE_CLAUDE, encoding="utf-8")
++    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
++    home.mkdir()
++    (home / "mode").write_text(mode, encoding="utf-8")
++    (home / "answer").write_text(answer, encoding="utf-8")
++    monkeypatch.setenv("HOME", str(home))
++    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}")
++    monkeypatch.setenv("YOSE_TEST_SECRET", "hunter2")
++    return home / "rec"
++
++
++def test_compose_orders_prompt_file_task_outputs_and_names_the_previous_attempt(tmp_path: Path) -> None:
++    ctx = _ctx(
++        _slot(tmp_path), outputs={"plan": "the plan", "blank": "  \n", "scout": "found it"}, feedback="red: test_x failed", attempt=3
++    )
++    text = _agent_module().compose(_node(), ctx)
++    assert text.startswith("Do the work.")
++    assert "## Task\nfix the thing" in text
++    assert "## Output of plan\nthe plan" in text
++    assert "## Output of scout\nfound it" in text
++    assert "Output of blank" not in text
++    order = [
++        text.index(s) for s in ("Do the work.", "## Task", "## Output of plan", "## Output of scout", "attempt 2", "red: test_x failed")
++    ]
++    assert order == sorted(order)
++
++
++def test_compose_keeps_only_the_last_4000_characters_of_an_earlier_output(tmp_path: Path) -> None:
++    ctx = _ctx(_slot(tmp_path), outputs={"plan": "HEAD" + "x" * 4000})
++    text = _agent_module().compose(_node(), ctx)
++    assert "HEAD" not in text
++    assert "x" * 4000 in text
++    assert "x" * 4001 not in text
++
++
++def test_compose_has_no_failure_section_on_a_first_attempt(tmp_path: Path) -> None:
++    text = _agent_module().compose(_node(), _ctx(_slot(tmp_path)))
++    assert text.rstrip().endswith("fix the thing")
++    assert "attempt" not in text
++
++
++def test_a_finished_run_is_ok_and_its_output_is_the_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    rec = _fake_claude(tmp_path, monkeypatch, answer="patched it")
++    slot = _slot(tmp_path)
++    outcome = _agent_module().agent(_node(), _ctx(slot))
++    assert (outcome.ok, outcome.output) == (True, "patched it")
++    assert (rec / "stdin").read_text(encoding="utf-8") == _agent_module().compose(_node(), _ctx(slot))
++    assert os.path.realpath((rec / "cwd").read_text(encoding="utf-8").strip()) == os.path.realpath(slot)
++
++
++def test_the_answer_is_cut_to_its_last_4000_characters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    _fake_claude(tmp_path, monkeypatch, answer="START" + "y" * 4000)
++    outcome = _agent_module().agent(_node(), _ctx(_slot(tmp_path)))
++    assert outcome.ok
++    assert outcome.output == "y" * 4000
++
++
++def test_the_run_uses_the_nodes_model_write_access_and_a_small_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    rec = _fake_claude(tmp_path, monkeypatch)
++    _agent_module().agent(_node(), _ctx(_slot(tmp_path)))
++    argv = (rec / "argv").read_text(encoding="utf-8").split("\n")
++    assert argv[argv.index("--model") + 1] == "haiku"
++    assert "Edit" in argv[argv.index("--tools") + 1]
++    env = (rec / "env").read_text(encoding="utf-8")
++    assert "YOSE_TEST_SECRET" not in env
++    assert f"HOME={rec.parent}" in env
++
++
++def test_a_run_that_dies_is_not_ok_and_says_what_state_it_ended_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    _fake_claude(tmp_path, monkeypatch, mode="crash")
++    outcome = _agent_module().agent(_node(), _ctx(_slot(tmp_path)))
++    assert outcome.ok is False
++    assert "failed" in outcome.output
++
++
++def _origin_repo(tmp_path: Path) -> Path:
++    origin = tmp_path / "origin.git"
++    repo = tmp_path / "repo"
++    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
++    subprocess.run(("git", "init", "-q", "--bare", "-b", "main", str(origin)), check=True)
++    repo.mkdir()
++    (repo / "prompts").mkdir()
++    (repo / "prompts" / "implement.md").write_text("Do the work.", encoding="utf-8")
++    for args in (
++        ("init", "-q", "-b", "main"),
++        ("add", "-A"),
++        ("commit", "-q", "-m", "first"),
++        ("remote", "add", "origin", str(origin)),
++        ("push", "-q", "origin", "main"),
++    ):
++        subprocess.run(("git", *args), cwd=repo, check=True, env=env)
++    return repo
++
++
++async def test_yose_run_runs_an_agent_node_by_the_prompt_executor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    from yosefactory import app as app_module  # noqa: PLC0415
++
++    monkeypatch.setattr(app_module, "wanted_slots", lambda _root: 1)  # no `just` in the test environment
++
++    rec = _fake_claude(tmp_path, monkeypatch, answer="from the agent")
++    repo = _origin_repo(tmp_path)
++    workflow = tmp_path / "w.yaml"
++    workflow.write_text(APP_WORKFLOW, encoding="utf-8")
++    try:
++        result = await app_module.Verbs().run(str(workflow), str(repo), "fix the thing", "run-1")
++    except UnsupportedError as exc:
++        result = {"state": f"unsupported: {exc}", "outputs": {}}
++    assert result["state"] == "done"
++    assert result["outputs"]["implement"] == "from the agent"  # type: ignore[index]
++    assert "Do the work." in (rec / "stdin").read_text(encoding="utf-8")
++    assert json.dumps(result)

@@ -1,0 +1,88 @@
+Validation of plugin-surface-describe-directory (2026-12-27)
+repo: yoselabs/shelf (local clone /tmp/w/mine-shelf), shared venv /tmp/w/venv-shelf (python 3.13), Linux x86_64
+method: `git archive` of base P into an empty dir, plus ONLY the hidden test files from C; then `git archive` of C into another dir; same command on both, private --basetemp. 3 runs each.
+result: base = 1 error in 0.34s | exit=2 wall=4s
+        solution = 9 passed in 0.11s | exit=0 wall=3s
+repeat 2: base = 1 error in 0.20s | exit=2 wall=3s ; solution = 9 passed in 0.12s | exit=0 wall=2s
+repeat 3: base = 1 error in 0.14s | exit=2 wall=3s ; solution = 9 passed in 0.08s | exit=0 wall=4s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+A replay from this case directory through prep.sh/score.sh is in trials/shelf/plugin-surface-describe-directory/proof.txt
+
+----- full output (last 30 lines per side, all 3 runs) -----
+base:     a61f53ec924b4e313361e351c792cfae94785cff
+solution: 06dbb54d6277b432f050c656a297bb9aa8424bc0
+hidden_tests: packages/plugin-surface/tests/test_describe_directory.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/plugin-surface/src python -m pytest -c /dev/null --rootdir packages/plugin-surface --confcutdir packages/plugin-surface -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/plugin-surface/tests/test_describe_directory.py
+
+===== run 1 base =====
+
+==================================== ERRORS ====================================
+______________ ERROR collecting tests/test_describe_directory.py _______________
+ImportError while importing test module '/tmp/h-b/wt/plugin-surface-base/packages/plugin-surface/tests/test_describe_directory.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/plugin-surface/tests/test_describe_directory.py:7: in <module>
+    from plugin_surface import describe_directory, describe_file
+E   ImportError: cannot import name 'describe_directory' from 'plugin_surface' (/tmp/h-b/wt/plugin-surface-base/packages/plugin-surface/src/plugin_surface/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/plugin-surface/tests/test_describe_directory.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.34s
+exit=2 wall=4s
+
+===== run 1 solution =====
+.........                                                                [100%]
+9 passed in 0.11s
+exit=0 wall=3s
+
+===== run 2 base =====
+
+==================================== ERRORS ====================================
+______________ ERROR collecting tests/test_describe_directory.py _______________
+ImportError while importing test module '/tmp/h-b/wt/plugin-surface-base/packages/plugin-surface/tests/test_describe_directory.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/plugin-surface/tests/test_describe_directory.py:7: in <module>
+    from plugin_surface import describe_directory, describe_file
+E   ImportError: cannot import name 'describe_directory' from 'plugin_surface' (/tmp/h-b/wt/plugin-surface-base/packages/plugin-surface/src/plugin_surface/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/plugin-surface/tests/test_describe_directory.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.20s
+exit=2 wall=3s
+
+===== run 2 solution =====
+.........                                                                [100%]
+9 passed in 0.12s
+exit=0 wall=2s
+
+===== run 3 base =====
+
+==================================== ERRORS ====================================
+______________ ERROR collecting tests/test_describe_directory.py _______________
+ImportError while importing test module '/tmp/h-b/wt/plugin-surface-base/packages/plugin-surface/tests/test_describe_directory.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+packages/plugin-surface/tests/test_describe_directory.py:7: in <module>
+    from plugin_surface import describe_directory, describe_file
+E   ImportError: cannot import name 'describe_directory' from 'plugin_surface' (/tmp/h-b/wt/plugin-surface-base/packages/plugin-surface/src/plugin_surface/__init__.py)
+=========================== short test summary info ============================
+ERROR packages/plugin-surface/tests/test_describe_directory.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.14s
+exit=2 wall=3s
+
+===== run 3 solution =====
+.........                                                                [100%]
+9 passed in 0.08s
+exit=0 wall=4s

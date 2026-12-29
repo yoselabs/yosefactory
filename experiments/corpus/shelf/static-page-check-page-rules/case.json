@@ -1,0 +1,41 @@
+{
+  "slug": "static-page-check-page-rules",
+  "repo": "yoselabs/shelf",
+  "package": "static-page-check",
+  "base": "46a2f2f66060f5b1f282209b195ee7f08710cc03",
+  "solution": "5b52b452d1a91254681531ded12f921065f69b46",
+  "solution_subject": "static-page-check 0.3.0: page rules; static-kit 0.1.0: dashboard JS kit",
+  "solution_date": "2026-12-04",
+  "task": "static-page-check checks a no-build static web folder; each check takes the folder and returns a list of problem strings (empty means fine), and a folder that is not a directory is itself the one problem, exactly as the existing checks report it. Four more checks are wanted, exported from the package like the existing ones. (1) Unsafe sinks: a `.js` file anywhere under the folder that contains one of the DOM sinks that turn data into markup or code (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(`, `new Function`) is a problem per sink found; it is a plain substring scan, the caller may pass a different sink list, and files named as vendored are not scanned. (2) Served equals shipped: given the set of paths the server answers, every `.html`, `.js` and `.css` file under the folder (other file types do not count) that is not served is a problem, and so is every served path with no file; the caller may name source-only files to ignore. (3) HTML ids and ARIA, for every `.html` file, reading the markup only: an id used twice; an `aria-controls` or `aria-labelledby` reference (each may hold several space-separated ids) that matches no id on the page; an element with `role=\"dialog\"` that has neither `aria-label` nor `aria-labelledby`; an element with `role=\"tab\"` whose `aria-controls` names an existing element that is not a `role=\"tabpanel\"` whose `aria-labelledby` is the tab's id. (4) Reduced motion: each named CSS file must hold exactly one `@media (prefers-reduced-motion: reduce)` block, not nested inside another block (such as a cascade layer), whose single rule selects exactly `*`, `::before` and `::after` and declares exactly `animation: none !important` and `transition: none !important`; a named file that does not exist is a problem too.",
+  "interface": "In `static_page_check` (all return `list[str]`, `static_dir` is a `Path`, file names are relative to it with `/`): `unsafe_sink_problems(static_dir, sinks=DEFAULT_SINKS, *, vendored=())`, problems `\"<file>: unsafe sink '<sink>'\"`, files in sorted order and, per file, sinks in the order of `sinks`; `DEFAULT_SINKS` is the tuple of the six sinks in the order given above. `served_problems(static_dir, served, *, ignore=())`: first `\"<file>: shipped but not served\"` sorted by file, then `\"<path>: served but not shipped\"` sorted. `html_problems(static_dir)`: every problem is prefixed `\"<file>: \"`, pages in sorted order; per page the duplicate ids come first as `\"duplicate id '<id>'\"`, then per element in document order `\"aria-controls '<ref>' matches no id\"` / `\"aria-labelledby '<ref>' matches no id\"`, `\"dialog '<id or ?>' has no accessible name\"`, `\"tab '<tab id>' and its panel '<panel id>' do not name each other\"`. `motion_problems(static_dir, css_files)`: at most one problem per file, in the order given, `\"<name>: <reason>\"`. A missing directory gives `[f\"{static_dir}: not a directory\"]` from each.",
+  "kind": "feature",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 29,
+    "lines_added": 943,
+    "lines_removed": 6,
+    "class": "medium",
+    "source_only": {
+      "files": 2,
+      "lines_added": 154,
+      "lines_removed": 1
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 80,
+      "lines_removed": 0
+    },
+    "note": "files/lines count every non-test path of the solution commit (docs, catalog, lock, other packages included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/static-page-check/tests/test_page_rules.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/static-page-check/src:$(ls -d $PWD/packages/*/src | paste -sd:) python -m pytest -c /dev/null --rootdir packages/static-page-check --confcutdir packages/static-page-check -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/static-page-check/tests/test_page_rules.py",
+  "expected": {
+    "base": "0 passed, 0 failed, 1 errors in 1.38s",
+    "solution": "7 passed, 0 failed, 0 errors in 1.38s",
+    "gate_on_base": "12 passed in 0.14s"
+  },
+  "setup_notes": "Shared venv /tmp/w/venv-shelf (Python 3.12.3, pytest 9.2.0, pytest-asyncio 1.5.0). No editable installs: every packages/*/src of the checkout is put on PYTHONPATH (the package under test first), because the package imports sibling shelf packages. pytest runs with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins that need the full `uv sync` toolchain. In check_command `python` is the venv interpreter, run from the repo root after `cp -r hidden/. <repo>/`, with `--basetemp <private mktemp dir>` added. Standard library only. The same commit also created the separate package static-kit; it is not part of this case (it is absent on base and nothing here needs it).",
+  "validated": true
+}

@@ -1,0 +1,22 @@
+# proof for page-tsv-encoder-guards  (2026-12-27T12:36:46Z, Linux x86_64, git 2.43.0)
+
+$ prep.sh /tmp/h-shelfA/run/page-tsv-encoder-guards/base 
+ready
+[exit=0 prep_seconds=1.9]
+$ git -C base log --oneline | wc -l; git -C base status --porcelain | wc -l; git -C base remote | wc -l
+1 0 0
+$ gate.sh /tmp/h-shelfA/run/page-tsv-encoder-guards/base
+{"ok": true, "summary": "17 passed in 0.77s"}
+[exit=0]
+$ score.sh /tmp/h-shelfA/run/page-tsv-encoder-guards/base
+{"pass": false, "passed": 3, "failed": 7, "errors": 0, "seconds": 3.5, "tail": "ds.py::test_union_preserves_first_seen_order_across_rows\nFAILED packages/page-tsv/tests/test_envelope_guards.py::test_the_page_dict_entrypoint_unions_its_columns_too\nFAILED packages/page-tsv/tests/test_envelope_guards.py::test_the_page_type_fallback_unions_its_columns_too\n7 failed, 3 passed in 0.76s"}
+[exit=0]
+
+$ prep.sh /tmp/h-shelfA/run/page-tsv-encoder-guards/solution --at solution
+ready
+[exit=0 prep_seconds=1.6]
+$ git -C solution log --oneline | wc -l; git -C solution status --porcelain | wc -l; git -C solution remote | wc -l
+1 0 0
+$ score.sh /tmp/h-shelfA/run/page-tsv-encoder-guards/solution
+{"pass": true, "passed": 10, "failed": 0, "errors": 0, "seconds": 1.8, "tail": "..........                                                               [100%]\n10 passed in 0.48s"}
+[exit=0]

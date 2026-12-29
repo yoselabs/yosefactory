@@ -1,0 +1,232 @@
+diff --git a/packages/any-proc/src/any_proc/cpus.py b/packages/any-proc/src/any_proc/cpus.py
+new file mode 100644
+index 0000000..75e8bdc
+--- /dev/null
++++ b/packages/any-proc/src/any_proc/cpus.py
+@@ -0,0 +1,87 @@
++"""How many CPUs this process may really use.
++
++``os.cpu_count()`` is the host's core count, far more than a container limited by a cgroup
++quota may run. :func:`available_cpus` is the cores this process may be scheduled on
++(:func:`host_cpus`), capped by the cgroup CPU quota (:func:`cgroup_quota`) when there is one.
++"""
++
++from __future__ import annotations
++
++import math
++import os
++from dataclasses import dataclass
++from pathlib import Path
++
++#: Where the cgroup filesystem is mounted; read at call time when no directory is passed.
++CGROUP_DIR = Path("/sys/fs/cgroup")
++
++
++def host_cpus() -> int:
++    """Cores this process may be scheduled on: its affinity, else the machine's core count; at least 1."""
++    getaffinity = getattr(os, "sched_getaffinity", None)
++    if getaffinity is not None:
++        try:
++            return max(1, len(getaffinity(0)))
++        except OSError:
++            pass
++    return max(1, os.cpu_count() or 1)
++
++
++def _read(path: Path) -> str | None:
++    try:
++        return path.read_text(encoding="utf-8").strip()
++    except (OSError, ValueError):
++        return None
++
++
++def _ceil_quota(quota: str, period: str) -> int | None:
++    """Whole CPUs for a quota/period pair, or None for ``max``, ``-1``, a zero period or junk."""
++    try:
++        q, p = int(quota), int(period)
++    except ValueError:
++        return None
++    if q <= 0 or p <= 0:
++        return None
++    return math.ceil(q / p)
++
++
++def cgroup_quota(cgroup_dir: Path | None = None) -> int | None:
++    """The cgroup CPU quota in whole CPUs (rounded up), or None when there is none.
++
++    cgroup v2 keeps ``<quota> <period>`` in ``cpu.max``; cgroup v1 keeps ``cpu.cfs_quota_us``
++    and ``cpu.cfs_period_us`` in the root, in ``cpu/`` or in ``cpu,cpuacct/``.
++    """
++    root = CGROUP_DIR if cgroup_dir is None else cgroup_dir
++    v2 = _read(root / "cpu.max")
++    if v2 is not None:
++        parts = v2.split()
++        if len(parts) == 2:
++            return _ceil_quota(parts[0], parts[1])
++    for sub in ("", "cpu", "cpu,cpuacct"):
++        quota = _read(root / sub / "cpu.cfs_quota_us")
++        period = _read(root / sub / "cpu.cfs_period_us")
++        if quota is not None and period is not None:
++            return _ceil_quota(quota, period)
++    return None
++
++
++@dataclass(frozen=True)
++class Cpus:
++    """The host's usable cores and the cgroup quota, if any."""
++
++    host: int
++    quota: int | None = None
++
++    @classmethod
++    def read(cls, cgroup_dir: Path | None = None) -> Cpus:
++        return cls(host=host_cpus(), quota=cgroup_quota(cgroup_dir))
++
++    @property
++    def available(self) -> int:
++        """Host cores, or the quota when it is lower."""
++        return self.host if self.quota is None else min(self.host, self.quota)
++
++
++def available_cpus(cgroup_dir: Path | None = None) -> int:
++    """How many CPUs this process may really use."""
++    return Cpus.read(cgroup_dir).available
+diff --git a/packages/any-proc/tests/test_cpus.py b/packages/any-proc/tests/test_cpus.py
+new file mode 100644
+index 0000000..7271d0d
+--- /dev/null
++++ b/packages/any-proc/tests/test_cpus.py
+@@ -0,0 +1,133 @@
++"""How many CPUs this process may really use: affinity, capped by the cgroup quota."""
++
++from __future__ import annotations
++
++import dataclasses
++import importlib
++import importlib.util
++import os
++from pathlib import Path
++from typing import TYPE_CHECKING
++
++import pytest
++
++if TYPE_CHECKING:
++    from types import ModuleType
++
++
++def _cpus() -> ModuleType:
++    assert importlib.util.find_spec("any_proc.cpus") is not None, "any_proc.cpus does not exist"
++    return importlib.import_module("any_proc.cpus")
++
++
++def _v2(tmp_path: Path, content: str) -> Path:
++    (tmp_path / "cpu.max").write_text(content, encoding="utf-8")
++    return tmp_path
++
++
++def _v1(root: Path, quota: str, period: str) -> Path:
++    root.mkdir(parents=True, exist_ok=True)
++    (root / "cpu.cfs_quota_us").write_text(quota, encoding="utf-8")
++    (root / "cpu.cfs_period_us").write_text(period, encoding="utf-8")
++    return root
++
++
++def test_v2_quota_divides_quota_by_period(tmp_path: Path) -> None:
++    assert _cpus().cgroup_quota(_v2(tmp_path, "200000 100000\n")) == 2
++
++
++@pytest.mark.parametrize(("content", "expected"), [("150000 100000", 2), ("50000 100000", 1), ("100001 100000", 2)])
++def test_quota_rounds_up(tmp_path: Path, content: str, expected: int) -> None:
++    assert _cpus().cgroup_quota(_v2(tmp_path, content)) == expected
++
++
++@pytest.mark.parametrize("content", ["max 100000", "-1 100000", "100000 0", "garbage", "", "abc def", "100000"])
++def test_v2_no_quota_cases(tmp_path: Path, content: str) -> None:
++    assert _cpus().cgroup_quota(_v2(tmp_path, content)) is None
++
++
++def test_missing_files_mean_no_quota(tmp_path: Path) -> None:
++    assert _cpus().cgroup_quota(tmp_path) is None
++
++
++@pytest.mark.parametrize("sub", ["", "cpu", "cpu,cpuacct"])
++def test_v1_quota_in_each_location(tmp_path: Path, sub: str) -> None:
++    root = _v1(tmp_path / sub if sub else tmp_path, "300000", "100000")
++    assert _cpus().cgroup_quota(root if not sub else tmp_path) == 3
++
++
++@pytest.mark.parametrize(("quota", "period"), [("-1", "100000"), ("200000", "0"), ("x", "100000")])
++def test_v1_no_quota_cases(tmp_path: Path, quota: str, period: str) -> None:
++    assert _cpus().cgroup_quota(_v1(tmp_path, quota, period)) is None
++
++
++def test_cgroup_dir_attribute_is_read_at_call_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    mod = _cpus()
++    monkeypatch.setattr(mod, "CGROUP_DIR", _v2(tmp_path, "100000 100000"))
++    assert mod.cgroup_quota() == 1
++
++
++def test_default_cgroup_dir() -> None:
++    assert Path("/sys/fs/cgroup") == _cpus().CGROUP_DIR
++
++
++def test_host_cpus_uses_affinity(monkeypatch: pytest.MonkeyPatch) -> None:
++    mod = _cpus()
++    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: {0, 1, 2}, raising=False)
++    monkeypatch.setattr(os, "cpu_count", lambda: 16)
++    assert mod.host_cpus() == 3
++
++
++def test_host_cpus_falls_back_to_cpu_count_when_affinity_refused(monkeypatch: pytest.MonkeyPatch) -> None:
++    mod = _cpus()
++
++    def refuse(_pid: int) -> set[int]:
++        raise OSError
++
++    monkeypatch.setattr(os, "sched_getaffinity", refuse, raising=False)
++    monkeypatch.setattr(os, "cpu_count", lambda: 8)
++    assert mod.host_cpus() == 8
++
++
++def test_host_cpus_falls_back_when_no_affinity_call(monkeypatch: pytest.MonkeyPatch) -> None:
++    mod = _cpus()
++    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
++    monkeypatch.setattr(os, "cpu_count", lambda: 4)
++    assert mod.host_cpus() == 4
++
++
++def test_host_cpus_is_at_least_one(monkeypatch: pytest.MonkeyPatch) -> None:
++    mod = _cpus()
++    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
++    monkeypatch.setattr(os, "cpu_count", lambda: None)
++    assert mod.host_cpus() == 1
++
++
++def test_available_is_host_without_quota() -> None:
++    cpus = _cpus().Cpus(host=6)
++    assert (cpus.quota, cpus.available) == (None, 6)
++
++
++@pytest.mark.parametrize(("host", "quota", "expected"), [(16, 2, 2), (2, 16, 2), (4, 4, 4)])
++def test_available_is_the_lower_of_host_and_quota(host: int, quota: int, expected: int) -> None:
++    assert _cpus().Cpus(host=host, quota=quota).available == expected
++
++
++def test_cpus_is_frozen() -> None:
++    cpus = _cpus().Cpus(host=2)
++    with pytest.raises(dataclasses.FrozenInstanceError):
++        cpus.host = 3  # type: ignore[misc]
++
++
++def test_read_and_available_cpus_call_host_cpus_through_the_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    mod = _cpus()
++    monkeypatch.setattr(mod, "host_cpus", lambda: 16)
++    root = _v2(tmp_path, "200000 100000")
++    assert mod.Cpus.read(root) == mod.Cpus(host=16, quota=2)
++    assert mod.available_cpus(root) == 2
++
++
++def test_available_cpus_without_quota_is_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    mod = _cpus()
++    monkeypatch.setattr(mod, "host_cpus", lambda: 5)
++    assert mod.available_cpus(tmp_path) == 5

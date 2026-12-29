@@ -1,0 +1,471 @@
+diff --git a/packages/task-spec/CHANGELOG.md b/packages/task-spec/CHANGELOG.md
+index c69b9c1..f9042e1 100644
+--- a/packages/task-spec/CHANGELOG.md
++++ b/packages/task-spec/CHANGELOG.md
+@@ -6,3 +6,4 @@ AI-facing only: one line per contract-shape change, arrow notation. No prose, no
+ 
+ - 0.1.0: new. `Task`, `Finding`, `Trust`, `Remedy`, `Ask`, `AskKind`; protocols `TaskStore(get, all, save)`, `AttentionStore(ask, pending, resolve)`; `task_spec.testing` stores and contracts
+ - unreleased: `Task` += `labels`, `body`; `Finding` += `fix`; new `parse_task`, `lint`, `template`, `task_spec.bd`; console script `task-spec` (lint one|scan, template, queue); depends on verb-cli
++- unreleased: new `task_spec.files` (`lint_files`, `lint_orphans`), `task_spec.git.tracked_files`; `cli.main`/`build_cli` += `tracked`; `bd.fetch_all`; `list` call += `--all`
+diff --git a/packages/task-spec/README.md b/packages/task-spec/README.md
+index 95cf950..feba646 100644
+--- a/packages/task-spec/README.md
++++ b/packages/task-spec/README.md
+@@ -22,7 +22,7 @@ Finding(task="t-1", repo="shelf", rule="acceptance-checkable", remedy=Remedy.MEC
+ 
+ `lint(task, repo, exists)` is a pure function: findings, each with a `rule`, a `remedy` (who can fix it) and a `fix` (what to do).
+ Rules: `section-missing`, `touches-path-missing`, `machine-local-path`, `decision-quote`, `acceptance-command`, `acceptance-vague`,
+-`park-label`, `open-questions`, `size`. It cannot tell that a quote is genuine, a criterion meaningful or a number right.
++`park-label`, `open-questions`, `size`. `task_spec.files` adds the linked-file rules, computed from the paths committed on `main` (else `master`, `task_spec.git.tracked_files`): `linked-file-untracked`, `linked-folder-id`, `folder-unlinked`, `evidence-committed` per task (`lint_files`) and `orphan-task-folder` per repository (`lint_orphans`, `lint scan` only). It cannot tell that a quote is genuine, a criterion meaningful or a number right.
+ 
+ ```bash
+ task-spec lint one <id> [--json]            # one task in this repo; exit 1 on findings, 2 on an unknown id
+diff --git a/packages/task-spec/src/task_spec/bd.py b/packages/task-spec/src/task_spec/bd.py
+index c88fb55..259ae3e 100644
+--- a/packages/task-spec/src/task_spec/bd.py
++++ b/packages/task-spec/src/task_spec/bd.py
+@@ -32,9 +32,14 @@ def fetch_one(runner: Callable[[Sequence[str], Path], str], task_id: str, cwd: P
+     return parse_task(rows[0]) if rows else None
+ 
+ 
++def fetch_all(runner: Callable[[Sequence[str], Path], str], cwd: Path) -> list[Task]:
++    """Every task, closed ones too."""
++    return [parse_task(row) for row in json.loads(runner(["list", "--json", "--limit", "0", "--all"], cwd))]
++
++
+ def fetch_live(runner: Callable[[Sequence[str], Path], str], cwd: Path) -> list[Task]:
+     """Every task that is not closed."""
+-    return [parse_task(row) for row in json.loads(runner(["list", "--json", "--limit", "0"], cwd)) if row.get("status") != "closed"]
++    return [task for task in fetch_all(runner, cwd) if task.status != "closed"]
+ 
+ 
+ def discover_repos(workspaces: Path) -> list[Path]:
+diff --git a/packages/task-spec/src/task_spec/cli.py b/packages/task-spec/src/task_spec/cli.py
+index 39bd54c..5bd6ab6 100644
+--- a/packages/task-spec/src/task_spec/cli.py
++++ b/packages/task-spec/src/task_spec/cli.py
+@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, Annotated, Literal
+ 
+ from verb_cli import POSITIONAL, VerbCli
+ 
+-from task_spec.bd import discover_repos, fetch_live, fetch_one, find_repo, run_bd
++from task_spec.bd import discover_repos, fetch_all, fetch_one, find_repo, run_bd
++from task_spec.files import lint_files, lint_orphans
++from task_spec.git import tracked_files
+ from task_spec.lint import lint
+ from task_spec.model import Trust
+ from task_spec.template import template as template_body
+@@ -47,22 +49,29 @@ def _emit_findings(findings: Sequence[Finding], *, as_json: bool) -> None:
+ class _Cli:
+     """The verbs, with the tracker command, the working directory and the workspaces folder injected."""
+ 
+-    def __init__(self, runner: Callable[[Sequence[str], Path], str], cwd: Path, workspaces: Path) -> None:
++    def __init__(
++        self, runner: Callable[[Sequence[str], Path], str], cwd: Path, workspaces: Path, tracked: Callable[[Path], frozenset[str]]
++    ) -> None:
+         self.runner = runner
+         self.cwd = cwd
+         self.workspaces = workspaces
++        self.tracked = tracked
+ 
+-    def _live(self, *, all_repos: bool) -> tuple[list[tuple[Path, Task]], bool]:
++    def _repos(self, *, all_repos: bool) -> tuple[list[tuple[Path, list[Task]]], bool]:
++        """Each repo with all its tasks (closed ones too, for the orphan rule), and whether a tracker failed."""
+         repos = discover_repos(self.workspaces) if all_repos else [find_repo(self.cwd)]
+-        tasks: list[tuple[Path, Task]] = []
++        found: list[tuple[Path, list[Task]]] = []
+         failed = False
+         for repo in repos:
+             try:
+-                tasks.extend((repo, task) for task in fetch_live(self.runner, repo))
++                found.append((repo, fetch_all(self.runner, repo)))
+             except (RuntimeError, ValueError) as error:
+                 sys.stderr.write(f"{repo.name}: {error}\n")
+                 failed = True
+-        return tasks, failed
++        return found, failed
++
++    def _findings(self, task: Task, repo: Path, tracked: frozenset[str]) -> list[Finding]:
++        return [*lint(task, repo.name, _exists(repo)), *lint_files(task, repo.name, tracked)]
+ 
+     def lint(
+         self,
+@@ -79,8 +88,14 @@ class _Cli:
+         """
+         if mode == "one":
+             return self._one(task, as_json=json_)
+-        tasks, failed = self._live(all_repos=all_repos)
+-        findings = [f for repo, each in tasks for f in lint(each, repo.name, _exists(repo))]
++        repos, failed = self._repos(all_repos=all_repos)
++        findings: list[Finding] = []
++        for repo, tasks in repos:
++            tracked = self.tracked(repo)
++            for each in tasks:
++                if each.status != "closed":
++                    findings.extend(self._findings(each, repo, tracked))
++            findings.extend(lint_orphans(repo.name, tracked, [each.id for each in tasks]))
+         _emit_findings(findings, as_json=json_)
+         return 2 if failed else int(bool(findings))
+ 
+@@ -90,17 +105,19 @@ class _Cli:
+         if task is None:
+             sys.stderr.write(f"no task {task_id} in {repo.name}\n")
+             return 2
+-        findings = lint(task, repo.name, _exists(repo))
++        findings = self._findings(task, repo, self.tracked(repo))
+         _emit_findings(findings, as_json=as_json)
+         return int(bool(findings))
+ 
+     def queue(self, *, all_repos: bool = False, json_: bool = False) -> int:
+         """List the proposed tasks waiting for the owner, each with its finding count."""
+-        tasks, failed = self._live(all_repos=all_repos)
++        repos, failed = self._repos(all_repos=all_repos)
+         rows = [
+-            {"repo": repo.name, "task": task.id, "title": task.title, "findings": len(lint(task, repo.name, _exists(repo)))}
+-            for repo, task in tasks
+-            if task.trust is Trust.PROPOSED
++            {"repo": repo.name, "task": task.id, "title": task.title, "findings": len(self._findings(task, repo, tracked))}
++            for repo, tasks in repos
++            for tracked in [self.tracked(repo)]
++            for task in tasks
++            if task.status != "closed" and task.trust is Trust.PROPOSED
+         ]
+         if json_:
+             sys.stdout.write(json.dumps(rows, indent=2) + "\n")
+@@ -116,8 +133,13 @@ def template(kind: Annotated[Literal["feature", "bug"], POSITIONAL]) -> int:
+     return 0
+ 
+ 
+-def build_cli(runner: Callable[[Sequence[str], Path], str] = run_bd, cwd: Path | None = None, workspaces: Path | None = None) -> VerbCli:
+-    cli = _Cli(runner, cwd or Path.cwd(), workspaces or Path.home() / "Workspaces")
++def build_cli(
++    runner: Callable[[Sequence[str], Path], str] = run_bd,
++    cwd: Path | None = None,
++    workspaces: Path | None = None,
++    tracked: Callable[[Path], frozenset[str]] = tracked_files,
++) -> VerbCli:
++    cli = _Cli(runner, cwd or Path.cwd(), workspaces or Path.home() / "Workspaces", tracked)
+     return VerbCli({"lint": cli.lint, "template": template, "queue": cli.queue})
+ 
+ 
+@@ -127,8 +149,9 @@ def main(
+     runner: Callable[[Sequence[str], Path], str] = run_bd,
+     cwd: Path | None = None,
+     workspaces: Path | None = None,
++    tracked: Callable[[Path], frozenset[str]] = tracked_files,
+ ) -> int:
+-    return int(build_cli(runner, cwd, workspaces).parse(argv, prog="task-spec").call())
++    return int(build_cli(runner, cwd, workspaces, tracked).parse(argv, prog="task-spec").call())
+ 
+ 
+ def run() -> None:
+diff --git a/packages/task-spec/src/task_spec/files.py b/packages/task-spec/src/task_spec/files.py
+new file mode 100644
+index 0000000..47709e3
+--- /dev/null
++++ b/packages/task-spec/src/task_spec/files.py
+@@ -0,0 +1,107 @@
++"""The linked-file rules: what a task body links under ``docs/tasks`` and ``docs/adr`` against the paths committed on the default branch."""
++
++from __future__ import annotations
++
++import re
++from typing import TYPE_CHECKING
++
++from task_spec.model import Finding, Remedy
++
++if TYPE_CHECKING:
++    from collections.abc import Collection, Iterator
++
++    from task_spec.model import Task
++
++_TASKS = "docs/tasks/"
++_LINK = re.compile(r"(?<![\w/-])docs/(?:tasks|adr)/[^\s`'\"()\[\]<>*,;|]+")
++_TRAILING = ".,:;!?"
++
++
++def _links(body: str) -> list[str]:
++    """Every distinct ``docs/tasks`` or ``docs/adr`` path the body names, without the closing punctuation of a sentence or a fragment."""
++    found: dict[str, None] = {}
++    for hit in _LINK.finditer(body):
++        path = hit.group(0).split("#", 1)[0].rstrip(_TRAILING)
++        if path.count("/") >= 2 and not path.endswith(("docs/tasks/", "docs/adr/")):
++            found[path] = None
++    return list(found)
++
++
++def _is_tracked(path: str, tracked: Collection[str]) -> bool:
++    folder = path.rstrip("/") + "/"
++    return path in tracked or any(t.startswith(folder) for t in tracked)
++
++
++def _folder_id(path: str, tracked: Collection[str]) -> str | None:
++    """The task folder a ``docs/tasks`` path points into, or ``None`` for any other path."""
++    if not path.startswith(_TASKS):
++        return None
++    head, slash, _ = path.removeprefix(_TASKS).partition("/")
++    if slash or any(t.startswith(f"{_TASKS}{head}/") for t in tracked):
++        return head
++    return None
++
++
++def _is_evidence(relative: str) -> bool:
++    parts = relative.split("/")
++    return parts[-1].lower().endswith(".log") or any(part.lower().startswith("evidence") for part in parts)
++
++
++def _rules(task: Task, links: list[str], tracked: Collection[str]) -> Iterator[tuple[str, Remedy, str, str]]:
++    own = f"{_TASKS}{task.id}/"
++    for path in links:
++        folder = _folder_id(path, tracked)
++        if folder is not None and folder != task.id:
++            yield (
++                "linked-folder-id",
++                Remedy.AGENT,
++                f"links {path}, which is in the folder of task {folder}, not of {task.id}",
++                f"link the spec in {own} (move the file there if it belongs to this task)",
++            )
++        elif not _is_tracked(path, tracked):
++            yield (
++                "linked-file-untracked",
++                Remedy.AGENT,
++                f"links {path}, which is not committed on the default branch",
++                f"commit {path} on the default branch, or drop or correct the link",
++            )
++    committed = sorted(t for t in tracked if t.startswith(own))
++    if committed and not any(t == link.rstrip("/") or t.startswith(link.rstrip("/") + "/") for t in committed for link in links):
++        yield (
++            "folder-unlinked",
++            Remedy.MECHANICAL,
++            f"{own} has committed files but the body links none of them",
++            f"link {committed[0]} in the body",
++        )
++    for path in committed:
++        if _is_evidence(path.removeprefix(own)):
++            yield (
++                "evidence-committed",
++                Remedy.AGENT,
++                f"{path} is evidence, not a spec, and is committed",
++                f"remove {path} from the default branch; keep evidence out of the task folder",
++            )
++
++
++def lint_files(task: Task, repo: str, tracked: Collection[str]) -> list[Finding]:
++    """Findings for the files one task links and the files in its own folder; ``tracked`` is the set of paths on the default branch."""
++    return [
++        Finding(task=task.id, repo=repo, rule=rule, remedy=remedy, why=why, fix=fix)
++        for rule, remedy, why, fix in _rules(task, _links(task.body), tracked)
++    ]
++
++
++def lint_orphans(repo: str, tracked: Collection[str], task_ids: Collection[str]) -> list[Finding]:
++    """One finding per committed ``docs/tasks/<id>/`` folder whose id is not in ``task_ids`` (every task, closed ones too)."""
++    folders = {path.removeprefix(_TASKS).split("/", 1)[0] for path in tracked if path.startswith(_TASKS) and path.count("/") >= 3}
++    return [
++        Finding(
++            task=folder,
++            repo=repo,
++            rule="orphan-task-folder",
++            remedy=Remedy.OWNER,
++            why=f"{_TASKS}{folder}/ is committed but no task {folder} exists",
++            fix=f"restore task {folder}, or delete {_TASKS}{folder}/",
++        )
++        for folder in sorted(folders - set(task_ids))
++    ]
+diff --git a/packages/task-spec/src/task_spec/git.py b/packages/task-spec/src/task_spec/git.py
+new file mode 100644
+index 0000000..55dca8a
+--- /dev/null
++++ b/packages/task-spec/src/task_spec/git.py
+@@ -0,0 +1,31 @@
++"""The one module that runs git: which paths are committed on the default branch."""
++
++from __future__ import annotations
++
++import os
++import subprocess
++from typing import TYPE_CHECKING
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++TIMEOUT_SECONDS = 60
++_DEFAULT_BRANCHES = ("main", "master")
++
++
++def _git(root: Path, *args: str) -> str | None:
++    env = {k: v for k, v in os.environ.items() if k not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}}
++    try:
++        done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False, timeout=TIMEOUT_SECONDS, env=env)
++    except (OSError, subprocess.SubprocessError):
++        return None
++    return done.stdout if done.returncode == 0 else None
++
++
++def tracked_files(root: Path) -> frozenset[str]:
++    """Repo-relative paths committed on ``main`` (else ``master``); empty outside a repository or with neither branch."""
++    for branch in _DEFAULT_BRANCHES:
++        listing = _git(root, "ls-tree", "-r", "-z", "--name-only", "--full-tree", f"refs/heads/{branch}")
++        if listing is not None:
++            return frozenset(path for path in listing.split("\0") if path)
++    return frozenset()
+diff --git a/packages/task-spec/tests/test_task_spec_files.py b/packages/task-spec/tests/test_task_spec_files.py
+new file mode 100644
+index 0000000..6de40c3
+--- /dev/null
++++ b/packages/task-spec/tests/test_task_spec_files.py
+@@ -0,0 +1,154 @@
++"""The linked-file rules, the git reader and their place in the command."""
++
++from __future__ import annotations
++
++import json
++import subprocess
++from typing import TYPE_CHECKING
++
++import pytest
++
++from task_spec import Remedy, Task
++from task_spec.cli import main
++from task_spec.files import lint_files, lint_orphans
++from task_spec.git import tracked_files
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++    from pathlib import Path
++
++
++def rules(body: str, tracked: set[str], task_id: str = "t.1") -> dict[str, list[str]]:
++    found: dict[str, list[str]] = {}
++    for f in lint_files(Task(id=task_id, title="T", body=body), "r", tracked):
++        found.setdefault(f.rule, []).append(f.why)
++    return found
++
++
++def test_a_link_to_an_uncommitted_file_is_untracked_and_names_the_path() -> None:
++    found = rules("see `docs/adr/0001-x.md` and docs/adr/0002-y.md.", {"docs/adr/0001-x.md"})
++    assert list(found) == ["linked-file-untracked"]
++    assert "docs/adr/0002-y.md" in found["linked-file-untracked"][0]
++    assert "0002-y.md." not in found["linked-file-untracked"][0]
++
++
++def test_a_link_into_another_tasks_folder_is_a_folder_id_finding_not_an_untracked_one() -> None:
++    found = rules("spec: docs/tasks/other-2/spec.md", {"docs/tasks/other-2/spec.md"})
++    assert set(found) == {"linked-folder-id"}
++    assert set(rules("spec: docs/tasks/other-2/gone.md", set())) == {"linked-folder-id"}
++
++
++def test_task_ids_with_dots_and_a_closing_full_stop() -> None:
++    tracked = {"docs/tasks/t.1/spec.md"}
++    assert rules("Read docs/tasks/t.1/spec.md.", tracked) == {}
++    assert set(rules("Read docs/tasks/t.1/spec.md.", tracked, task_id="t")) == {"linked-folder-id"}
++
++
++def test_a_folder_with_committed_files_and_no_link_is_unlinked() -> None:
++    tracked = {"docs/tasks/t.1/spec.md"}
++    assert set(rules("nothing", tracked)) == {"folder-unlinked"}
++    assert rules("see docs/tasks/t.1/spec.md", tracked) == {}
++    assert rules("see docs/tasks/t.1/missing.md", tracked).keys() == {"linked-file-untracked", "folder-unlinked"}
++
++
++@pytest.mark.parametrize("name", ["run.log", "Evidence/a.md", "evidence-1.md", "EVIDENCE.txt", "sub/x.LOG"])
++def test_evidence_files_are_findings(name: str) -> None:
++    path = f"docs/tasks/t.1/{name}"
++    found = rules("see docs/tasks/t.1/spec.md", {"docs/tasks/t.1/spec.md", path})
++    assert set(found) == {"evidence-committed"}
++    assert path in found["evidence-committed"][0]
++
++
++def test_remedies() -> None:
++    task = Task(id="t", title="T", body="docs/adr/x.md docs/tasks/o/a.md")
++    by_rule = {f.rule: f.remedy for f in lint_files(task, "r", {"docs/tasks/t/run.log", "docs/tasks/t/b.md"})}
++    assert by_rule == {
++        "linked-file-untracked": Remedy.AGENT,
++        "linked-folder-id": Remedy.AGENT,
++        "folder-unlinked": Remedy.MECHANICAL,
++        "evidence-committed": Remedy.AGENT,
++    }
++
++
++def test_orphans_are_sorted_and_closed_tasks_count_as_existing() -> None:
++    tracked = {"docs/tasks/b/x.md", "docs/tasks/a/y.md", "docs/tasks/c/z.md", "docs/tasks/readme.md", "docs/adr/1.md"}
++    found = lint_orphans("r", tracked, ["c"])
++    assert [(f.task, f.rule, f.remedy) for f in found] == [
++        ("a", "orphan-task-folder", Remedy.OWNER),
++        ("b", "orphan-task-folder", Remedy.OWNER),
++    ]
++    assert all(f.fix for f in found)
++
++
++def git(root: Path, *args: str) -> None:
++    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
++
++
++def test_tracked_files_reads_the_default_branch_only(tmp_path: Path) -> None:
++    git(tmp_path, "init", "-b", "main")
++    (tmp_path / "a.md").write_text("a")
++    git(tmp_path, "add", "a.md")
++    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-m", "a")
++    git(tmp_path, "checkout", "-b", "feature")
++    (tmp_path / "b.md").write_text("b")
++    git(tmp_path, "add", "b.md")
++    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-m", "b")
++    (tmp_path / "c.md").write_text("c")
++    assert tracked_files(tmp_path) == {"a.md"}
++
++
++def test_tracked_files_falls_back_to_master_and_is_empty_outside_a_repository(tmp_path: Path) -> None:
++    assert tracked_files(tmp_path / "nowhere") == frozenset()
++    git(tmp_path, "init", "-b", "master")
++    assert tracked_files(tmp_path) == frozenset()
++    (tmp_path / "a.md").write_text("a")
++    git(tmp_path, "add", "a.md")
++    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-m", "a")
++    assert tracked_files(tmp_path) == {"a.md"}
++
++
++class Bd:
++    def __init__(self, rows: list[dict[str, object]]) -> None:
++        self.rows = rows
++
++    def __call__(self, args: Sequence[str], cwd: Path) -> str:
++        return json.dumps([r for r in self.rows if r["id"] == args[1]] if args[0] == "show" else self.rows)
++
++
++def row(task_id: str, body: str = "", status: str = "open") -> dict[str, object]:
++    return {"id": task_id, "title": task_id, "description": body, "labels": [], "status": status}
++
++
++def run(tmp_path: Path, argv: list[str], rows: list[dict[str, object]], tracked: set[str]) -> None:
++    (tmp_path / ".beads").mkdir(exist_ok=True)
++    seen: list[Path] = []
++
++    def track(root: Path) -> frozenset[str]:
++        seen.append(root)
++        return frozenset(tracked)
++
++    main([*argv, "--json"], runner=Bd(rows), cwd=tmp_path, workspaces=tmp_path, tracked=track)
++    assert set(seen) == {tmp_path}
++
++
++def test_the_command_reports_file_findings_and_orphans_in_scan_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
++    rows = [row("t-1", "docs/adr/gone.md"), row("t-2", status="closed")]
++    tracked = {"docs/tasks/t-2/spec.md", "docs/tasks/ghost/spec.md"}
++    run(tmp_path, ["lint", "scan"], rows, tracked)
++    scan = json.loads(capsys.readouterr().out)
++    assert {(r["task"], r["rule"]) for r in scan if r["rule"].startswith(("linked", "orphan", "folder"))} == {
++        ("t-1", "linked-file-untracked"),
++        ("ghost", "orphan-task-folder"),
++    }
++    run(tmp_path, ["lint", "one", "t-1"], rows, tracked)
++    one = json.loads(capsys.readouterr().out)
++    assert "linked-file-untracked" in {r["rule"] for r in one}
++    assert "orphan-task-folder" not in {r["rule"] for r in one}
++
++
++def test_queue_counts_include_the_file_rules(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
++    rows = [row("t-1", "docs/adr/gone.md")]
++    run(tmp_path, ["queue"], rows, set())
++    with_link = json.loads(capsys.readouterr().out)[0]["findings"]
++    run(tmp_path, ["queue"], [row("t-1", "")], set())
++    assert with_link == json.loads(capsys.readouterr().out)[0]["findings"] + 1

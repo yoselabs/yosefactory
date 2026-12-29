@@ -1,0 +1,155 @@
+case: repo-root-by-marker-walk
+base: 6f4d8a92cd8706604fdd36b8cdce01169b741dd9
+solution: 38a0d2a789a3626cfe8779a11b073f4029de6f1b
+hidden tests applied to base: tests/test_paths.py
+command (run from the checkout root, PATH has the uv 0.14 wrapper, UV_PROJECT_ENVIRONMENT=/tmp/ve-repo-root-by-marker-walk-<side>):
+  uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider tests/test_paths.py
+result: base exit=2 (1 error); solution exit=0 (5 passed)
+verdict: VALIDATED fail-then-pass
+output below is the last 30 lines of each real run, unedited.
+
+##### base = 6f4d8a92cd8706604fdd36b8cdce01169b741dd9 + hidden tests from solution
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_paths.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/w/wt/repo-root-by-marker-walk-base
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 0 items / 1 error
+
+==================================== ERRORS ====================================
+_____________________ ERROR collecting tests/test_paths.py _____________________
+ImportError while importing test module '/tmp/w/wt/repo-root-by-marker-walk-base/tests/test_paths.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_paths.py:9: in <module>
+    from yosefactory.paths import RepoRootNotFound, repo_root
+E   ModuleNotFoundError: No module named 'yosefactory.paths'
+=========================== short test summary info ============================
+ERROR tests/test_paths.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.19s ===============================
+exit=2 wall=2s
+##### sol = 38a0d2a789a3626cfe8779a11b073f4029de6f1b
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_paths.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/w/wt/repo-root-by-marker-walk-sol
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 5 items
+
+tests/test_paths.py .....                                                [100%]
+
+============================== 5 passed in 0.06s ===============================
+exit=0 wall=2s
+
+================ RE-VALIDATION after the hidden test change (see hidden-test-change.diff), 2026-12-27 ================
+test_no_marker_anywhere_raises_rather_than_guessing no longer monkeypatches Path.exists; it now relies on the temp dir not sitting below a marker and asserts that precondition itself.
+case: repo-root-by-marker-walk
+base: 6f4d8a92cd8706604fdd36b8cdce01169b741dd9
+solution: 38a0d2a789a3626cfe8779a11b073f4029de6f1b
+hidden tests applied to base: tests/test_paths.py
+command (run from the root of a fresh one-commit copy of the tree made with trials/yosefactory/repo-root-by-marker-walk/prep.sh, which runs `uv sync --frozen -q` into <copy>/.venv; uv 0.14):
+  uv run --frozen pytest -p no:cacheprovider tests/test_paths.py --basetemp=<private dir>
+three rounds, each on fresh copies; output is the last 12 lines of each real run, unedited.
+
+##### round 1: base = 6f4d8a92cd8706604fdd36b8cdce01169b741dd9 + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/test_paths.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_paths.py:10: in <module>
+    from yosefactory.paths import RepoRootNotFound, repo_root
+E   ModuleNotFoundError: No module named 'yosefactory.paths'
+=========================== short test summary info ============================
+ERROR tests/test_paths.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.16s ===============================
+exit=2
+
+##### round 1: solution = 38a0d2a789a3626cfe8779a11b073f4029de6f1b
+$ uv run --frozen pytest -p no:cacheprovider tests/test_paths.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/h-yf/val/repo-root-by-marker-walk/1/sol
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 5 items
+
+tests/test_paths.py .....                                                [100%]
+
+============================== 5 passed in 0.03s ===============================
+exit=0
+
+##### round 2: base = 6f4d8a92cd8706604fdd36b8cdce01169b741dd9 + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/test_paths.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_paths.py:10: in <module>
+    from yosefactory.paths import RepoRootNotFound, repo_root
+E   ModuleNotFoundError: No module named 'yosefactory.paths'
+=========================== short test summary info ============================
+ERROR tests/test_paths.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.19s ===============================
+exit=2
+
+##### round 2: solution = 38a0d2a789a3626cfe8779a11b073f4029de6f1b
+$ uv run --frozen pytest -p no:cacheprovider tests/test_paths.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/h-yf/val/repo-root-by-marker-walk/2/sol
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 5 items
+
+tests/test_paths.py .....                                                [100%]
+
+============================== 5 passed in 0.05s ===============================
+exit=0
+
+##### round 3: base = 6f4d8a92cd8706604fdd36b8cdce01169b741dd9 + hidden tests
+$ uv run --frozen pytest -p no:cacheprovider tests/test_paths.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_paths.py:10: in <module>
+    from yosefactory.paths import RepoRootNotFound, repo_root
+E   ModuleNotFoundError: No module named 'yosefactory.paths'
+=========================== short test summary info ============================
+ERROR tests/test_paths.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.19s ===============================
+exit=2
+
+##### round 3: solution = 38a0d2a789a3626cfe8779a11b073f4029de6f1b
+$ uv run --frozen pytest -p no:cacheprovider tests/test_paths.py
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0
+rootdir: /tmp/h-yf/val/repo-root-by-marker-walk/3/sol
+configfile: pyproject.toml
+plugins: anyio-4.14.2, asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 5 items
+
+tests/test_paths.py .....                                                [100%]
+
+============================== 5 passed in 0.04s ===============================
+exit=0
+
+verdict: VALIDATED fail-then-pass, three rounds agree

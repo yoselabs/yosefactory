@@ -1,0 +1,206 @@
+diff --git a/packages/plugin-surface/src/plugin_surface/__init__.py b/packages/plugin-surface/src/plugin_surface/__init__.py
+index 44bfc10..8707d5f 100644
+--- a/packages/plugin-surface/src/plugin_surface/__init__.py
++++ b/packages/plugin-surface/src/plugin_surface/__init__.py
+@@ -30,6 +30,8 @@ import pkgutil
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Generic, NamedTuple, TypeVar
+ 
++from plugin_surface._describe import Described, Problem, describe_directory, describe_file
++
+ if TYPE_CHECKING:
+     from collections.abc import Callable
+ 
+@@ -184,4 +186,13 @@ def load_surface_sorted(
+     return [(name, inst) for _prio, name, inst in items]
+ 
+ 
+-__all__ = ("PluginManifest", "Unavailable", "load_surface", "load_surface_sorted")
++__all__ = (
++    "Described",
++    "PluginManifest",
++    "Problem",
++    "Unavailable",
++    "describe_directory",
++    "describe_file",
++    "load_surface",
++    "load_surface_sorted",
++)
+diff --git a/packages/plugin-surface/src/plugin_surface/_describe.py b/packages/plugin-surface/src/plugin_surface/_describe.py
+new file mode 100644
+index 0000000..3abe041
+--- /dev/null
++++ b/packages/plugin-surface/src/plugin_surface/_describe.py
+@@ -0,0 +1,72 @@
++"""Describe plugin files by parsing their source only — nothing is imported or evaluated."""
++
++from __future__ import annotations
++
++import ast
++from dataclasses import dataclass
++from typing import TYPE_CHECKING, Literal, cast
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++Problem = Literal["unreadable", "unparsable", "missing", "not_literal", "not_mapping"]
++
++
++@dataclass(frozen=True, slots=True)
++class Described:
++    """What one plugin file declares, read without executing it.
++
++    ``declaration`` is ``None`` whenever ``problem`` is set. ``functions`` is filled
++    whenever the file parsed, even when the declaration has a problem.
++    """
++
++    path: Path
++    declaration: dict[str, object] | None
++    functions: frozenset[str]
++    problem: Problem | None = None
++    detail: str | None = None
++
++
++def describe_file(path: Path, *, declaration: str) -> Described:
++    """Describe one plugin file; a problem is returned as a value, never raised."""
++    try:
++        source = path.read_bytes().decode("utf-8")
++    except (OSError, UnicodeDecodeError) as exc:
++        return Described(path, None, frozenset(), "unreadable", f"{type(exc).__name__}: {exc}")
++    try:
++        tree = ast.parse(source)
++    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
++        return Described(path, None, frozenset(), "unparsable", f"{type(exc).__name__}: {exc}")
++
++    functions = frozenset(n.name for n in tree.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef))
++    value = _find_declaration(tree, declaration)
++    if value is None:
++        return Described(path, None, functions, "missing", f"no module-level {declaration!r}")
++    try:
++        literal = ast.literal_eval(value)
++    except (ValueError, TypeError, SyntaxError, RecursionError, MemoryError) as exc:
++        return Described(path, None, functions, "not_literal", f"{declaration!r}: {type(exc).__name__}: {exc}")
++    if not isinstance(literal, dict):
++        return Described(path, None, functions, "not_mapping", f"{declaration!r} is a {type(literal).__name__}")
++    return Described(path, cast("dict[str, object]", literal), functions)
++
++
++def describe_directory(directory: Path, *, declaration: str, pattern: str = "*.py") -> list[Described]:
++    """Describe every file in ``directory`` matching ``pattern``, sorted by path."""
++    try:
++        paths = sorted(p for p in directory.glob(pattern) if not p.is_dir())
++    except OSError:
++        return []
++    return [describe_file(p, declaration=declaration) for p in paths]
++
++
++def _find_declaration(tree: ast.Module, name: str) -> ast.expr | None:
++    """The value of the last module-level ``name = ...`` / ``name: T = ...``, as at import time."""
++    found: ast.expr | None = None
++    for node in tree.body:
++        if isinstance(node, ast.Assign):
++            if any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
++                found = node.value
++        elif isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name) and node.target.id == name:
++            found = node.value
++    return found
+diff --git a/packages/plugin-surface/tests/test_describe.py b/packages/plugin-surface/tests/test_describe.py
+new file mode 100644
+index 0000000..dca0c39
+--- /dev/null
++++ b/packages/plugin-surface/tests/test_describe.py
+@@ -0,0 +1,94 @@
++"""Unit tests for plugin_surface.describe_file / describe_directory."""
++
++from __future__ import annotations
++
++import dataclasses
++from typing import TYPE_CHECKING
++
++import pytest
++from plugin_surface import Described, describe_directory, describe_file
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++def _write(tmp_path: Path, source: str, name: str = "p.py") -> Path:
++    path = tmp_path / name
++    path.write_text(source, encoding="utf-8")
++    return path
++
++
++def test_plain_and_annotated_declaration_with_functions(tmp_path: Path) -> None:
++    plain = describe_file(
++        _write(tmp_path, "M = {'a': [1, {'b': None}]}\ndef f(): ...\nasync def g(): ...\nclass C:\n    def m(self): ...\n"), declaration="M"
++    )
++    assert plain.declaration == {"a": [1, {"b": None}]}
++    assert plain.functions == frozenset({"f", "g"})
++    assert plain.problem is None
++    ann = describe_file(_write(tmp_path, "from typing import Any\nM: dict[str, Any] = {'k': 1}\n", "q.py"), declaration="M")
++    assert ann.declaration == {"k": 1}
++
++
++def test_described_is_frozen(tmp_path: Path) -> None:
++    result = describe_file(_write(tmp_path, "M = {}\n"), declaration="M")
++    with pytest.raises(dataclasses.FrozenInstanceError):
++        result.detail = "x"  # pyrefly: ignore[read-only]
++
++
++def test_source_is_never_executed(tmp_path: Path) -> None:
++    marker = tmp_path / "ran"
++    src = f"open({str(marker)!r}, 'w')\nM = {{'a': 1}}\n"
++    assert describe_file(_write(tmp_path, src), declaration="M").declaration == {"a": 1}
++    assert not marker.exists()
++
++
++@pytest.mark.parametrize(
++    ("source", "problem"),
++    [
++        ("def f(:\n", "unparsable"),
++        ("M = {}\x00\n", "unparsable"),
++        ("x = 1\n", "missing"),
++        ("M: dict\n", "missing"),
++        ("M = dict(a=1)\n", "not_literal"),
++        ("M = {[1]: 2}\n", "not_literal"),
++        ("M = {**other}\n", "not_literal"),
++        ("M = {'a': compute()}\n", "not_literal"),
++        ("M = [1, 2]\n", "not_mapping"),
++        ("M = 'x'\n", "not_mapping"),
++    ],
++)
++def test_problems_are_values_and_functions_survive(tmp_path: Path, source: str, problem: str) -> None:
++    result = describe_file(_write(tmp_path, source + "def keep(): ...\n" if problem != "unparsable" else source), declaration="M")
++    assert result.problem == problem
++    assert result.declaration is None
++    assert result.detail
++    assert result.functions == (frozenset() if problem == "unparsable" else frozenset({"keep"}))
++
++
++def test_unreadable(tmp_path: Path) -> None:
++    missing = describe_file(tmp_path / "nope.py", declaration="M")
++    assert (missing.problem, missing.declaration, missing.functions) == ("unreadable", None, frozenset())
++    bad = tmp_path / "bad.py"
++    bad.write_bytes(b"M = {'a': '\xff'}\n")
++    assert describe_file(bad, declaration="M").problem == "unreadable"
++    assert describe_file(tmp_path, declaration="M").problem == "unreadable"
++
++
++def test_last_declaration_wins(tmp_path: Path) -> None:
++    assert describe_file(_write(tmp_path, "M = {'a': 1}\nM = {'a': 2}\n"), declaration="M").declaration == {"a": 2}
++
++
++def test_directory_sorted_pattern_and_isolation(tmp_path: Path) -> None:
++    _write(tmp_path, "M = {'n': 'b'}\n", "b.py")
++    _write(tmp_path, "def broken(:\n", "a.py")
++    _write(tmp_path, "M = {'n': 'c'}\n", "c.txt")
++    (tmp_path / "dir.py").mkdir()
++    results = describe_directory(tmp_path, declaration="M")
++    assert [r.path.name for r in results] == ["a.py", "b.py"]
++    assert [r.problem for r in results] == ["unparsable", None]
++    assert isinstance(results[1], Described)
++    assert [r.path.name for r in describe_directory(tmp_path, declaration="M", pattern="*.txt")] == ["c.txt"]
++
++
++def test_missing_directory_is_empty(tmp_path: Path) -> None:
++    assert describe_directory(tmp_path / "nope", declaration="M") == []
