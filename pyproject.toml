@@ -63,9 +63,9 @@ any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "
 git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/git-porcelain", tag = "any-agent-v0.44.0" }
 stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/stream-proc", tag = "any-agent-v0.44.0" }
 sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/sqlite-journal", tag = "any-agent-v0.44.0" }
-blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/blueprint", tag = "any-agent-v0.44.0" }
-gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner-python", tag = "any-agent-v0.44.0" }
-gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner", tag = "any-agent-v0.44.0" }
+blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/blueprint", tag = "any-workflow-v0.1.0" }
+gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner-python", tag = "any-workflow-v0.1.0" }
+gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "packages/gate-runner", tag = "any-workflow-v0.1.0" }
 
 [build-system]
 requires = ["hatchling"]
@@ -75,6 +75,13 @@ build-backend = "hatchling.build"
 packages = ["src/yosefactory"]
 
 [tool.uv]
+# Stopgap: the old blueprint, gate-runner and gate-runner-python (any-workflow-v0.1.0) pull these at the old tag; remove when yosefactory adopts the new blueprint floor.
+override-dependencies = ["any-lease @ git+https://github.com/yoselabs/shelf@any-agent-v0.44.0#subdirectory=python/any-lease", "atomic-io @ git+https://github.com/yoselabs/shelf@any-agent-v0.44.0#subdirectory=python/atomic-io", "child-env @ git+https://github.com/yoselabs/shelf@any-agent-v0.44.0#subdirectory=python/child-env", "content-digest @ git+https://github.com/yoselabs/shelf@any-agent-v0.44.0#subdirectory=python/content-digest", "stream-proc @ git+https://github.com/yoselabs/shelf@any-agent-v0.44.0#subdirectory=python/stream-proc", "any-printable @ git+https://github.com/yoselabs/shelf@any-agent-v0.44.0#subdirectory=python/any-printable"]
+# Stopgap: the old blueprint, gate-runner and gate-runner-python (any-workflow-v0.1.0) pull these at the old tag; remove when yosefactory adopts the new blueprint floor.
+# Stopgap: the old blueprint, gate-runner and gate-runner-python (any-workflow-v0.1.0) pull these at the old tag; remove when yosefactory adopts the new blueprint floor.
+# Stopgap: the old blueprint, gate-runner and gate-runner-python (any-workflow-v0.1.0) pull these at the old tag; remove when yosefactory adopts the new blueprint floor.
+# Stopgap: the old blueprint, gate-runner and gate-runner-python (any-workflow-v0.1.0) pull these at the old tag; remove when yosefactory adopts the new blueprint floor.
+# Stopgap: the old blueprint, gate-runner and gate-runner-python (any-workflow-v0.1.0) pull these at the old tag; remove when yosefactory adopts the new blueprint floor.
 required-version = ">=0.13.0"
 
 [tool.ruff]
