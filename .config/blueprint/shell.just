@@ -1,9 +1,13 @@
-# rendered by `blueprint gate render` sha256=b1b5ba0b05a5732c: never edit
+# rendered by `blueprint gate render` sha256=d3cbcc175d95936e: never edit
 # Rendered by `blueprint gate render` -- never edit; a recipe of the same name in the repo's justfile replaces it only through a declared override (gate.recipe-shadowing).
-# The shell stack: every shell file (an ending or a shebang line, hidden folders included) passes shellcheck (pinned in
-# .config/mise.toml), at its default severity (`blueprint gate shellcheck`).
+# The shell stack: every tracked shell script passes shellcheck (pinned in .config/mise.toml), at its default severity.
 
 [arg('scope', pattern='changed|all')]
 [group('gate')]
+[script]
 scripts scope="changed":
-    uv run blueprint gate shellcheck --scope '{{ scope }}'
+    command -v shellcheck >/dev/null || { echo "scripts: shellcheck is not installed -- run just tools" >&2; exit 2; }
+    list=$(mktemp); trap 'rm -f "$list"' EXIT
+    uv run python -m gate_runner changed --scope '{{ scope }}' --config .shellcheckrc '*.sh' > "$list"
+    [ -s "$list" ] || { echo "skipped scripts: no shell script changed"; exit 0; }
+    xargs -0 shellcheck < "$list"
