@@ -8,7 +8,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from any_sandbox import check, run
+from any_sandbox import run
 from any_workflow import compile_plan, load
 
 from yosefactory import box
@@ -280,8 +280,6 @@ def test_an_agent_cannot_write_the_factory_state_beside_its_slot_or_repoint_its_
 def test_review_launches_cannot_write_the_slot_or_git(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, *, worktree: bool
 ) -> None:
-    if why := check():
-        pytest.skip(why)
     home, repo, slot = tmp_path / "home", tmp_path / "home/repo", tmp_path / "home/slot"
     repo.mkdir(parents=True)
     git = ("git", "-c", "user.name=t", "-c", "user.email=t@x")
@@ -294,6 +292,8 @@ def test_review_launches_cannot_write_the_slot_or_git(
     (slot / "prompts").mkdir()
     (slot / "prompts/implement.md").write_text("Review.")
     (slot / "readable").write_text("original")
+    (slot / ".yose/review").mkdir(parents=True)
+    (slot / ".yose/review/planted").write_text("stale")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     answer = json.loads(RESULT)
@@ -307,6 +307,9 @@ if touch written; then exit 92; fi
 if git -c user.name=t -c user.email=t@x commit --allow-empty -qm forbidden; then exit 93; fi
 if git update-ref refs/heads/forbidden HEAD; then exit 94; fi
 if git add readable; then exit 95; fi
+if echo bad > .yose/pr.md; then exit 96; fi
+test ! -e .yose/review/planted
+echo verdict > .yose/review/review.json
 """
     )
     exe = bin_dir / "claude"
@@ -340,3 +343,21 @@ echo '{json.dumps(answer)}'
     assert "forbidden" not in subprocess.check_output(("git", "show-ref", "--heads"), cwd=repo, text=True)
     if role == "python-review":
         assert (repo / ".yose/runs/r/implement.json").is_file()
+
+
+@pytest.mark.parametrize("entry", [".yose", ".yose/review"])
+@pytest.mark.parametrize("symlink", [False, True])
+def test_review_refuses_a_planted_output_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, *, symlink: bool) -> None:
+    slot = tmp_path / "slot"
+    (slot / "prompts").mkdir(parents=True)
+    (slot / "prompts/implement.md").write_text("Review.")
+    target = slot / entry
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if symlink:
+        target.symlink_to(slot, target_is_directory=True)
+    else:
+        target.write_text("planted")
+    text = AGENT.replace("    kind: agent", "    role: reviewer\n    kind: agent")
+    outcome = agent(compile_plan(load(text)).steps[0].node, Context("t", slot, {}, "", 1, "r", home=slot))
+    assert not outcome.ok
+    assert "review folder must be a directory" in outcome.output

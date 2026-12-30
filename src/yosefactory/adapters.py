@@ -155,17 +155,17 @@ class Adapter:
                     return "credit", "the plan began billing usage credits and this license does not allow them"
                 return None
 
+            review_dir = (_review_dir(launch.cwd),) if launch.read_only else ()
             spec = harness.launch_spec(inputs)
             if launch.box is not None:
                 executable = shutil.which(spec.argv[0], path=env.get("PATH", ""))
                 path = Path(executable) if executable else Path(spec.argv[0])
-                resolved = path if path.parent.name == "shims" else path.resolve()
-                argv = [str(resolved), *spec.argv[1:]]
+                argv = [str(path if path.parent.name == "shims" else path.resolve()), *spec.argv[1:]]
                 boundary = replace(
                     launch.box,
-                    writable=(Path(scratch),) if launch.read_only else (*launch.box.writable, Path(scratch)),
+                    writable=(*review_dir, Path(scratch)) if launch.read_only else (*launch.box.writable, Path(scratch)),
                     frozen=(*launch.box.frozen, launch.cwd.resolve()) if launch.read_only else launch.box.frozen,
-                    reopened=(*launch.box.reopened, Path(scratch)),
+                    reopened=(*launch.box.reopened, Path(scratch), *review_dir),
                 )
                 spec = replace(spec, argv=seal(wrap(boundary, argv), boundary))
             result = finish_attempt(
@@ -405,3 +405,15 @@ def adapter(kind: str) -> Adapter:
     except KeyError:
         message = f"no agent {kind!r}: {', '.join(ADAPTERS)}"
         raise ValueError(message) from None
+
+
+def _review_dir(slot: Path) -> Path:
+    folder = slot / ".yose" / "review"
+    for path in (folder.parent, folder):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            message = f"review folder must be a directory, not a symlink or file: {path}"
+            raise ValueError(message)
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    return folder.resolve()

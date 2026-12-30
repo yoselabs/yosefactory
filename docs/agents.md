@@ -31,7 +31,7 @@ the repository's git common directory and required tool installs are reopened re
 directory and Linux OrbStack host mounts are hidden, as are the project's additional denied paths.
 
 Review launches (`reviewer`, `advisory`, and `yosefactory.steps:review`) mount the slot and Git state read-only, even for `direct`
-projects, and fail closed if the box cannot run. Claude gets only Bash, Read, Glob and Grep, Codex uses `read-only`, and factory
+projects, with only a freshly recreated `.yose/review/` writable for the verdict; symlinked output folders or an unenforceable box refuse the launch. Claude gets only Bash, Read, Glob and Grep, Codex uses `read-only`, and factory
 output and journal writes stay outside the agent process.
 
 Only the launching harness's own login/config entries are reopened. Its executable settings, hooks, plugins, skills,

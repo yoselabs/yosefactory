@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 from any_pipeline import MemoryJournal
-from any_sandbox import check
 from any_workflow import compile_plan, load
 from sqlite_journal import SqliteJournal
 
@@ -422,8 +421,6 @@ def test_a_failed_run_without_assistant_text_reports_the_error_not_stream_events
 
 
 async def test_a_read_only_review_still_reaches_the_factory_journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if why := check():
-        pytest.skip(why)
     _fake_claude(tmp_path, f"if touch forbidden; then exit 91; fi; echo '{_result()}'", monkeypatch)
     pool = _repo_pool(tmp_path)
     journal = SqliteJournal(tmp_path / "repo/.yose/journal.sqlite")

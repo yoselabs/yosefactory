@@ -18,15 +18,15 @@ def no(why):
     sys.exit(3)
 tree = sys.argv[1]
 try:
-    review = json.load(open(".yose/review.json", encoding="utf-8"))
+    review = json.load(open(".yose/review/review.json", encoding="utf-8"))
 except OSError:
-    no("the reviewer left no .yose/review.json")
+    no("the reviewer left no .yose/review/review.json")
 except ValueError as error:
-    no(f".yose/review.json is not JSON: {error}")
+    no(f".yose/review/review.json is not JSON: {error}")
 if not isinstance(review, dict):
-    no(".yose/review.json must be an object")
+    no(".yose/review/review.json must be an object")
 if review.get("tree") != tree:
-    no(f".yose/review.json is about tree {review.get('tree')!r}, not the reviewed tree {tree}")
+    no(f".yose/review/review.json is about tree {review.get('tree')!r}, not the reviewed tree {tree}")
 verdict, findings = review.get("verdict"), review.get("findings")
 if verdict not in ("pass", "fail"):
     no('verdict must be "pass" or "fail"')
@@ -52,7 +52,7 @@ code=$?
 set -e
 verdict="$(printf '%s\n' "$section" | sed -n '1s/^Verdict: \*\*\([a-z]*\)\*\*.*/\1/p')"
 if [ "$code" -ne 0 ]; then
-    [ "$earlier" -gt 0 ] || die "no usable review: $(printf '%s\n' "$section" | tail -n 1); write .yose/review.json as the prompt says, tree $tree"
+    [ "$earlier" -gt 0 ] || die "no usable review: $(printf '%s\n' "$section" | tail -n 1); write .yose/review/review.json as the prompt says, tree $tree"
     verdict=unavailable
     section="Verdict: **unavailable**. Nobody reviewed this change: $(printf '%s\n' "$section" | tail -n 1 | cut -c1-300)."
 fi

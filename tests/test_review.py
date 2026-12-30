@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from any_workflow import compile_plan, load
 
-from yosefactory import box
+from yosefactory.place import Place
 from yosefactory.review import PROMPT, packet, parse, review, summary
 from yosefactory.runner import Context
 from yosefactory.steps import named
@@ -228,14 +229,7 @@ def test_the_example_workflow_compiles_with_the_review_after_the_gate() -> None:
 
 def test_an_unenforceable_python_review_records_the_reason_without_launching(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     slot = _slot(tmp_path)
-    monkeypatch.setattr(box, "check", lambda: "host denies bwrap")
-
-    def unexpected(*args: object, **kwargs: object) -> None:
-        message = "an unenforceable review reached the adapter"
-        raise AssertionError(message)
-
-    monkeypatch.setattr("yosefactory.adapters.Adapter.start", unexpected)
-    outcome = review(_node(), _ctx(slot))
+    outcome = review(_node(), replace(_ctx(slot), place=Place(deny=(str(slot),))))
     assert outcome.ok
-    assert "host denies bwrap" in outcome.output
+    assert "overlaps a denied path" in outcome.output
     assert _written(slot)["verdict"] == "unavailable"

@@ -5,7 +5,7 @@ export NODE=accept
 # shellcheck source=workflows/checks/lib.sh
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"
-rm -f .yose/review.json .yose/diff.patch
+rm -f .yose/review/review.json .yose/diff.patch
 [ -s .yose/accept.json ] || die "no criteria: write .yose/accept.json as the prompt says"
 ids="$(
     python3 - <<'PY' 2>&1
