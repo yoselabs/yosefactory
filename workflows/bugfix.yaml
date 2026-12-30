@@ -1,0 +1,58 @@
+# A bug fix whose "done" a script can check: a test that is red on the unfixed code, the same test green on the fix, the gate green.
+# Each agent step is followed by a check it cannot edit (checks/ is read from this folder, not from the slot). See README.md.
+schema: factory.workflow/2
+name: bugfix
+version: 1
+defaults:
+  model: tier:mid  # a tier, not a model: routing picks the license and model, and waits when a quota window is closed
+  timeout_s: 1800
+nodes:
+  - id: install
+    kind: tool
+    exec: python
+    call: yosefactory.steps:install
+    timeout_s: 1200
+  - id: seal
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, "{home}/checks/seal.sh", "{run}"]
+  - id: reproduce
+    kind: agent
+    prompt: prompts/reproduce.md
+    depends_on: [seal]
+  - id: red
+    kind: gate
+    exec: shell
+    depends_on: [reproduce]
+    argv: [bash, "{home}/checks/red.sh", tests]
+    timeout_s: 600
+    retry: {max: 2, goto: reproduce}
+  - id: fix
+    kind: agent
+    prompt: prompts/fix.md
+    depends_on: [red]
+  - id: proof
+    kind: gate
+    exec: shell
+    depends_on: [fix]
+    argv: [bash, "{home}/checks/proof.sh", "200", tests, justfile, .justfile, .config, .github, .claude, pyproject.toml, uv.lock, uv.toml, pytest.ini, tox.ini, setup.cfg, ruff.toml, .ruff.toml, mypy.ini, pyrefly.toml, .python-version, mise.toml, .mise.toml, .tool-versions, .env, .envrc, .gitattributes, .gitmodules, .pre-commit-config.yaml, agents.md, claude.md, .mcp.json, yose.toml]
+    timeout_s: 600
+    retry: {max: 2, goto: fix}
+  - id: checks
+    kind: gate
+    exec: shell
+    depends_on: [proof]
+    argv: [just, check]
+    timeout_s: 3000
+    retry: {max: 2, goto: fix}
+  - id: publish
+    kind: tool
+    exec: shell
+    depends_on: [checks]
+    argv: [bash, "{home}/checks/publish.sh", "{run}", bugfix, main]
+  - id: findings
+    kind: tool
+    exec: shell
+    argv: [bash, "{home}/checks/findings.sh"]
+    final: true

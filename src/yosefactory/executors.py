@@ -2,36 +2,58 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
-import subprocess
+import time
 from typing import TYPE_CHECKING
 
+from yosefactory import proc
+from yosefactory.place import env_for
+from yosefactory.prior import gate
 from yosefactory.runner import Context, Outcome
-from yosefactory.verify import failure_report, verify
 
 if TYPE_CHECKING:
     from any_workflow import Node
 
 __all__ = ["shell"]
 
-_KEEP = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME")
 _TAIL = 4000
 _GATE_ARGV = ("just", "check")
-_PLACEHOLDER = re.compile(r"\{(?:task|slot|run)\}")
+_PLACEHOLDER = re.compile(r"\{(?:task|slot|run|home)\}")
 
 
 def shell(node: Node, ctx: Context) -> Outcome:
-    """Run the node's ``argv`` in the slot with a small environment; ``{task}``, ``{slot}`` and ``{run}`` are filled in.
+    """Run the node's ``argv`` in the slot with the ``tool`` environment; ``{task}``, ``{slot}``, ``{run}`` and ``{home}`` are filled in.
+
+    ``{home}`` is the workflow's folder (the slot when the run has none): where a workflow keeps its check scripts.
 
     A node whose argv is ``just check`` is the repo's gate: it runs as blueprint's gate and a failure carries each failed step's
-    log tail. Any other command is ok when it exits 0, and its output (last 4000 characters) is the node's output.
+    log tail, with the ``check`` environment. Any other command is the workflow's own step: it is ok when it
+    exits 0, and its output (last 4000 characters) is the node's output. A command that runs past the node's ``timeout_s`` or
+    cannot be started is a failed node, never an exception out of the run.
     """
-    fill = {"{task}": ctx.task, "{slot}": str(ctx.slot), "{run}": ctx.run}
+    fill = {"{task}": ctx.task, "{slot}": str(ctx.slot), "{run}": ctx.run, "{home}": str(ctx.home or ctx.slot)}
     argv = tuple(_PLACEHOLDER.sub(lambda m: fill[m.group(0)], a) for a in node.argv)  # one pass: text put in is never filled again
     if argv == _GATE_ARGV:
-        result = verify(ctx.slot)
-        return Outcome(ok=result.ok, output=result.state if result.ok else failure_report(result))
-    env = {k: os.environ[k] for k in _KEEP if k in os.environ}
-    done = subprocess.run(argv, cwd=ctx.slot, env=env, check=False, capture_output=True, text=True, timeout=node.timeout_s)
-    return Outcome(ok=done.returncode == 0, output=(done.stdout + done.stderr)[-_TAIL:])
+        return gate(node, ctx)
+    env = {**env_for("tool", os.environ), "YOSE_RECEIPTS": json.dumps(dict(ctx.receipts))}  # the checks' receipts, from the journal
+    started = time.monotonic()
+    code, output = proc.run(argv, ctx.slot, env=env, timeout=node.timeout_s, slot=ctx.slot)
+    if ctx.events:
+        ctx.events.write(
+            "tool",
+            node=node.id,
+            attempt=ctx.attempt,
+            id=f"{node.id}-{ctx.attempt}",
+            text=" ".join(argv),
+            done=True,
+            ok=code == 0,
+            exit=code,
+            ms=round((time.monotonic() - started) * 1000),
+            out=output[-_TAIL:],
+        )
+    if code is None:
+        note = f"\n(stopped: ran past its {node.timeout_s}s limit)"
+        return Outcome(ok=False, output=output[-(_TAIL - len(note)) :] + note)
+    return Outcome(ok=code == 0, output=output[-_TAIL:])

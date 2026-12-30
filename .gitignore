@@ -19,3 +19,5 @@ dist/
 .beads.gate.lock*
 .claude/worktrees/
 .worktrees/
+
+# UI tooling output

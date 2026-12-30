@@ -1,0 +1,45 @@
+Validation of any-markdown-unclosed-wikilink (2026-12-27)
+repo: yoselabs/shelf (local clone), python 3.13.18 venv, Linux x86_64
+method: worktree at base P with ONLY the hidden test files checked out from C, then worktree at C; same command on both.
+result: base = 1 failed, 30 passed in 0.17s | exit=1 wall=1s
+        solution = 31 passed in 0.16s | exit=0 wall=2s
+repeat 2: base = 1 failed, 30 passed in 0.15s | exit=1 wall=1s ; solution = 31 passed in 0.14s | exit=0 wall=1s
+repeat 3: base = 1 failed, 30 passed in 0.16s | exit=1 wall=1s ; solution = 31 passed in 0.13s | exit=0 wall=1s
+verdict: VALIDATED (fail on base, pass on solution, 3 of 3 runs)
+
+----- full output of run 1 (last 45 lines per side) -----
+base:     ddc96cc8e8a706c36f7545253f018438d9384473
+solution: ffaa7cc0cbeeffabad9891684172b696e094056e
+hidden_tests: packages/any-markdown/tests/test_any_markdown.py
+deleted_tests: 
+check_command: PYTHONPATH=$PWD/packages/any-markdown/src python -m pytest -c /dev/null --rootdir packages/any-markdown --confcutdir packages/any-markdown -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/any-markdown/tests/test_any_markdown.py
+
+===== base (P + hidden tests from C) =====
+$ PYTHONPATH=$PWD/packages/any-markdown/src python -m pytest -c /dev/null --rootdir packages/any-markdown --confcutdir packages/any-markdown -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/any-markdown/tests/test_any_markdown.py
+..............................F                                          [100%]
+=================================== FAILURES ===================================
+_____________ test_a_link_after_an_unclosed_opener_is_still_found ______________
+
+    def test_a_link_after_an_unclosed_opener_is_still_found() -> None:
+        doc = Markdown("broken [[x|never closed, then [[real|Name]] and [[also]].\n")
+>       assert [link.anchor for link in doc.wikilinks] == ["real", "also"]
+E       AssertionError: assert ['x', 'also'] == ['real', 'also']
+E         
+E         At index 0 diff: 'x' != 'real'
+E         Use -v to get more diff
+
+packages/any-markdown/tests/test_any_markdown.py:178: AssertionError
+=========================== short test summary info ============================
+FAILED packages/any-markdown/tests/test_any_markdown.py::test_a_link_after_an_unclosed_opener_is_still_found
+1 failed, 30 passed in 0.17s
+exit=1 wall=1s
+
+===== solution (C) =====
+$ PYTHONPATH=$PWD/packages/any-markdown/src python -m pytest -c /dev/null --rootdir packages/any-markdown --confcutdir packages/any-markdown -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q  packages/any-markdown/tests/test_any_markdown.py
+...............................                                          [100%]
+31 passed in 0.16s
+exit=0 wall=2s
+
+----- independent replay (fresh clone, checkout base, cp -r hidden/. ., run check_command from case.json; then the same at solution) -----
+base:     1 failed, 30 passed in 0.22s
+solution: 31 passed in 0.19s

@@ -1,0 +1,7 @@
+# This project's factory settings. Read from a git ref (the run's base, the landing target's tip), never from a slot or a change.
+[run]
+where = "direct" # "direct": as the user, on this machine. "sandbox": the agent's shell commands in Claude Code's sandbox.
+
+# Whether the factory may merge pull requests on the owner's behalf. Off unless enabled here, on the target branch.
+[land]
+enabled = false

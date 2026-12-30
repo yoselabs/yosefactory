@@ -1,0 +1,152 @@
+"""The briefing: one ``RunLine`` per run (``briefing.ts`` of shelf's ``ui-contract``), and the owner's word on warnings.
+
+Everything in a run line is folded from the run's own files. The baseline is what finished runs of the same workflow name and
+version used; with fewer than :data:`MIN_HISTORY` of them there is none, and none is sent: a usual is never invented.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from yosefactory.serve.sources import Row, text
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping, Sequence
+
+    from yosefactory.serve.fold import RunFold
+
+__all__ = ["MIN_HISTORY", "baseline", "mark", "run_line"]
+
+MIN_HISTORY = 5
+
+
+def _label(node: str) -> str:
+    return node.replace("_", " ").replace("-", " ").capitalize()
+
+
+def _active(fold: RunFold) -> float | None:
+    """Seconds the run's nodes were actually running: waits for the owner, for quota or for a slot are not in it."""
+    known = [use["activeSec"] for use in fold.uses if isinstance(use["activeSec"], float)]
+    return sum(known) if known else None
+
+
+def _usual(values: Sequence[float]) -> Row:
+    ordered = sorted(values)
+    return {"p50": ordered[len(ordered) // 2], "p90": ordered[min(len(ordered) - 1, (len(ordered) * 9) // 10)]}
+
+
+def baseline(fold: RunFold, others: Iterable[RunFold]) -> Row | None:
+    """The contract's ``Baseline`` from finished runs of this run's workflow version, or ``None`` with too little history."""
+    same = [
+        o
+        for o in others
+        if o.run != fold.run and o.result == "done" and (o.plan_name, o.plan_version) == (fold.plan_name, fold.plan_version)
+    ]
+    if not fold.plan_name or len(same) < MIN_HISTORY:
+        return None
+    run: Row = {}
+    seconds = [value for o in same if (value := _active(o)) is not None]
+    tokens = [value for o in same if (value := o.tokens["input"]) is not None]
+    costs = [o.cost_usd for o in same if o.cost_usd is not None]
+    for key, values in (("activeSec", seconds), ("freshTokens", tokens), ("costUsd", costs)):
+        if len(values) >= MIN_HISTORY:
+            run[key] = _usual(values)
+    if not run:
+        return None
+    out: Row = {"basis": "version", "n": len(same), "run": run, "stages": {}}
+    if fold.plan_version is not None:
+        out["fromVersion"] = fold.plan_version
+    return out
+
+
+def _stop(fold: RunFold, state: str, *, asks: bool) -> str:
+    found = [
+        (state == "done", "landed"),
+        (fold.result == "stopped", "stopped"),
+        (state in ("failed", "stuck"), "failed"),
+        (asks, "answer"),
+        (fold.result == "waiting", "quota"),
+        (state == "ready", "queue"),
+        (not fold.node and not fold.uses, "setup"),
+    ]
+    return next((stop for hit, stop in found if hit), "stage")
+
+
+def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool) -> Row:
+    stage = fold.node or (fold.wait[0] if fold.wait else "") or fold.failed_node
+    stop = _stop(fold, state, asks=asks)
+    since = fold.ended_at if fold.result else fold.node_since or fold.slot_at or fold.started_at
+    out: Row = {
+        "stop": stop,
+        "attempt": fold.stages[stage].attempts if stage in fold.stages else 0,
+        "since": since or now,
+        "wentBack": fold.went_back,
+        "done": [str(use["stage"]) for use in fold.uses if use["state"] == "ok"],
+    }
+    if stage:
+        out["stage"] = stage
+    if stop == "failed":
+        out["failed"] = True
+    if stop in ("answer", "quota"):
+        out["waitsOn"] = "your answer" if stop == "answer" else "quota"
+    elif health == "stuck":
+        out["waitsOn"] = "no activity"
+    return out
+
+
+def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold], now: float) -> Row:
+    """``view`` is what the read model already worked out for the run: state, health, title, slot, plan, asks, warnings."""
+    state, asks = str(view["state"]), view["asks"] is True
+    steps = fold.steps or list(fold.stages)
+    name = fold.plan_name or (fold.workflow.rsplit("/", 1)[-1].removesuffix(".yaml") if fold.workflow else "?")
+    line: Row = {
+        "id": fold.run,
+        "ticket": {"id": fold.run, "title": view["title"]},
+        "mode": "pool",
+        "workflow": {
+            "name": name,
+            "version": fold.plan_version if fold.plan_version is not None else 0,
+            "isDefault": name == "default",
+            "stages": [{"id": step, "label": _label(step)} for step in steps],
+        },
+        "position": _position(fold, state, str(view["health"]), now, asks=asks),
+        "activeSec": _active(fold),
+        "freshTokens": fold.tokens["input"],
+        "costUsd": fold.cost_usd,
+        "stagesUsed": [dict(use) for use in fold.uses],
+        "waits": [
+            {"kind": "answer" if asks and "to" not in wait else "quota", **{k: v for k, v in wait.items() if k != "node"}}
+            for wait in fold.waits
+        ],
+        "warnings": view["warnings"],
+    }
+    workflow = line["workflow"]
+    if isinstance(workflow, dict):
+        workflow |= {k: v for k, v in (("hash", fold.plan_digest), ("versionId", fold.plan_id)) if v}
+    for key, value in (("slot", view["slot"]), ("plan", view["plan"]), ("model", fold.model), ("startedAt", fold.started_at)):
+        if value:
+            line[key] = value
+    if fold.budget_usd is not None:
+        line["cap"] = {"usd": fold.budget_usd}
+    usual = baseline(fold, others)
+    if usual is not None:
+        line["baseline"] = usual
+        expected = usual["run"].get("activeSec") if isinstance(usual["run"], dict) else None
+        active = _active(fold) or 0.0
+        if state == "running" and isinstance(expected, dict) and isinstance(expected.get("p50"), float):
+            line["expectedEndAt"] = now + max(0.0, expected["p50"] - active)
+    return line
+
+
+def mark(warnings: Sequence[Row], intents: Sequence[Row]) -> list[Row]:
+    """The detector's warnings as they came, each with the owner's ``dismissed`` mark when the intent log holds one for its id.
+
+    A dismissal is the owner's own statement, so the log is its source of truth; the newest one per warning counts.
+    """
+    said: dict[str, Row] = {}
+    for intent in intents:
+        kind = text(intent, "kind")
+        if kind in ("dismiss_warning", "confirm_warning"):
+            verdict = "expected" if kind == "dismiss_warning" else "real"
+            said[text(intent, "question")] = {"at": intent.get("at"), "verdict": verdict, "action": text(intent, "value")}
+    return [{**w, "dismissed": said[text(w, "id")]} if text(w, "id") in said else dict(w) for w in warnings]

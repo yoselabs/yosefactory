@@ -1,0 +1,40 @@
+{
+  "slug": "page-tsv-encoder-guards",
+  "repo": "yoselabs/shelf",
+  "package": "page-tsv",
+  "base": "7537486329af1356719864a86ed74c56d3fe5bb2",
+  "solution": "a6b3b594c3cc17f6c183dcdc8ff9b52dea05ede8",
+  "solution_subject": "fix(page-tsv): repay the four encoder defects a2web filed and could not fix",
+  "solution_date": "2026-08-01",
+  "task": "A consumer filed four defects in page-tsv's envelope encoder, `encode_envelope(payload, tsv_fields)`. (1) A field named in `tsv_fields` but absent from the payload comes back as an empty table (`\"\\n\"`) plus a `_<name>_format` key; it must stay absent, while a field present as `[]` still encodes as the empty table. (2) A field whose value is already a TSV string is overwritten with the empty marker; it must pass through unchanged, with its `_<name>_format: tsv` key. (3) One field whose rows are neither models nor dicts (for example a list of `[level, text]` pairs) makes the whole envelope fail to encode; that field must stay plain JSON with no format key and every other field must encode normally. (4) Table columns are taken from the first row only, so a key that only later rows have is silently dropped; columns must be the union of every row's keys in first-seen order, a row missing a key gets an empty cell, and the same holds for `encode_page_tsv_dict` and for `encode_page_tsv` on a `Page` whose item type is not a declared model. A typed `Page[Model]` keeps its declared column order.",
+  "interface": "No new names; signatures unchanged: page_tsv.encode_envelope, encode_page_tsv, encode_page_tsv_dict, Page.",
+  "kind": "bug fix",
+  "difficulty_guess": "medium",
+  "size": {
+    "files": 9,
+    "lines_added": 128,
+    "lines_removed": 27,
+    "class": "medium",
+    "source_only": {
+      "files": 2,
+      "lines_added": 76,
+      "lines_removed": 23
+    },
+    "hidden_tests": {
+      "files": 1,
+      "lines_added": 193,
+      "lines_removed": 0
+    },
+    "note": "files/lines_added/lines_removed count every non-test path of the solution commit (docs, catalog, lock included); source_only counts packages/<pkg>/src."
+  },
+  "hidden_tests": [
+    "packages/page-tsv/tests/test_envelope_guards.py"
+  ],
+  "check_command": "PYTHONPATH=$PWD/packages/page-tsv/src:$PWD/packages/lean-wire/src python -m pytest -c /dev/null --rootdir packages/page-tsv --confcutdir packages/page-tsv -p no:cacheprovider -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -q packages/page-tsv/tests/test_envelope_guards.py",
+  "expected": {
+    "base": "7 failed, 3 passed in 0.38s | exit=1 wall=2s",
+    "solution": "10 passed in 0.28s | exit=0 wall=1s"
+  },
+  "setup_notes": "Python 3.13 venv (packages need >=3.12): `uv venv --python 3.13 .venv && . .venv/bin/activate`. No editable installs: the package under test is put on PYTHONPATH from the checkout. pytest is run with `-c /dev/null --rootdir/--confcutdir packages/<pkg>` on purpose: the repo-root pyproject/conftest load gate plugins (tools.blueprint_fitness, test budget, filterwarnings=error) that need the full `uv sync` toolchain and differ across history. Validated with pytest 9.2.0, pytest-asyncio 1.5.0, pytest-bdd 9.0.1, hypothesis 6.179.0 on Linux x86_64. Install: `uv pip install pytest pytest-asyncio pydantic`. In check_command, `python` is that venv's interpreter and the command is run from the repo root after copying hidden/ over the checkout (`cp -r hidden/. <repo>/`). page-tsv composes the sibling package lean-wire, so packages/lean-wire/src is on PYTHONPATH too. 3 of the 10 hidden tests are anti-regression tests that already pass on base.",
+  "validated": true
+}

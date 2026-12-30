@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from typing import TYPE_CHECKING
 
+from yosefactory.place import env_for
+
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from yosefactory.slots import Lease
 
-__all__ = ["BOOTSTRAP", "BootstrapError", "prepare", "wanted_slots"]
+__all__ = ["BOOTSTRAP", "INPUTS", "BootstrapError", "fingerprint", "prepare", "wanted_slots"]
 
 BOOTSTRAP = ("just", "bootstrap")
 COUNT = ("just", "--evaluate", "yose_slots")
@@ -32,7 +35,7 @@ class BootstrapError(Exception):
 
 
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
-    done = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
+    done = subprocess.run(argv, cwd=cwd, env=env_for("tool", os.environ), check=False, capture_output=True, text=True)
     return done.returncode, done.stdout + done.stderr
 
 
@@ -60,9 +63,13 @@ def prepare(lease: Lease, *, run: Run = _run, inputs: tuple[str, ...] = INPUTS) 
     return True
 
 
-def _digest(root: Path, inputs: tuple[str, ...]) -> str:
+def fingerprint(files: Mapping[str, bytes]) -> str:
+    """The digest of named input files (a missing one is empty bytes); the same value a ready marker records."""
     h = hashlib.sha256()
-    for name in inputs:
-        path = root / name
-        h.update(name.encode() + b"\0" + (path.read_bytes() if path.is_file() else b"") + b"\0")
+    for name, data in files.items():
+        h.update(name.encode() + b"\0" + data + b"\0")
     return h.hexdigest()
+
+
+def _digest(root: Path, inputs: tuple[str, ...]) -> str:
+    return fingerprint({name: (root / name).read_bytes() if (root / name).is_file() else b"" for name in inputs})

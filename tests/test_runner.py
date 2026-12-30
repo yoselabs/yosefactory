@@ -140,6 +140,19 @@ async def test_the_same_failure_twice_in_a_row_stops_the_run_as_stuck(tmp_path: 
     assert result.state == "stuck"
 
 
+async def test_a_launch_that_reached_its_money_cap_is_not_tried_again(tmp_path: Path) -> None:
+    fakes = Fakes()
+
+    def capped(node: Node, ctx: Context) -> Outcome:
+        fakes.calls.append((node.id, ctx.attempt, ctx.feedback))
+        return Outcome(ok=False, output=f"budget: the cap of this launch was reached, try {ctx.attempt}")
+
+    fakes.shell = capped  # type: ignore[method-assign]
+    result = await _run(tmp_path, fakes)
+    assert (result.state, result.failed_node) == ("failed", "checks")
+    assert [c[0] for c in fakes.calls].count("checks") == 1
+
+
 async def test_a_killed_run_resumes_without_redoing_finished_nodes(tmp_path: Path) -> None:
     journal = SqliteJournal(tmp_path / "j.sqlite")
     pool = _pool(tmp_path)
@@ -257,3 +270,33 @@ async def test_the_failed_node_is_the_one_that_stopped_the_run_and_empty_when_a_
     assert (recovered.state, recovered.failed_node) == ("done", "")
     stopped = await _run(tmp_path, Fakes(reds=9), run_id="run-2", pool=_pool(_fresh(tmp_path)))
     assert (stopped.state, stopped.failed_node) == ("failed", "checks")
+
+
+async def test_a_node_that_must_wait_stops_the_run_unjournaled_and_runs_on_resume(tmp_path: Path) -> None:
+    pool, journal, fakes = _pool(tmp_path), MemoryJournal(), Fakes()
+    waits = [4e9]
+
+    def prompt(node: Node, ctx: Context) -> Outcome:
+        if node.id == "implement" and waits:
+            return Outcome(ok=False, output="waiting for quota", wait_until=waits.pop())
+        return fakes.prompt(node, ctx)
+
+    async def go() -> RunResult:
+        return await run_plan(
+            _plan(),
+            task="t1",
+            run_id="run-1",
+            pool=pool,
+            base="HEAD",
+            journal=journal,
+            guard=lambda: None,
+            executors={"prompt": prompt, "shell": fakes.shell},
+        )
+
+    first = await go()
+    assert (first.state, first.failed_node, first.wake_at) == ("waiting", "implement", 4e9)
+    assert [c[0] for c in fakes.calls] == ["plan"]  # the final node waits too: the run is not over
+    assert pool.status()[0].state == "free"
+    second = await go()
+    assert second.state == "done"
+    assert [c[:2] for c in fakes.calls] == [("plan", 1), ("implement", 1), ("checks", 1), ("reflect", 1)]  # no attempt was spent

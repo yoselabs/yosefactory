@@ -6,12 +6,18 @@ it again with the same ``run_id``: a node whose input is unchanged is read back 
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import re
 import time
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Protocol
 
 from any_pipeline import Entry, Journal, fingerprint
+
+from yosefactory import flow, writers
+from yosefactory.place import Place
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -19,12 +25,43 @@ if TYPE_CHECKING:
 
     from any_workflow import Node, Plan
 
-    from yosefactory.slots import Lease, Pool
+    from yosefactory.events import EventLog
+    from yosefactory.slots import Lease
 
-__all__ = ["Context", "Executor", "Outcome", "RunResult", "UnsupportedError", "run_plan"]
+__all__ = [
+    "Context",
+    "Executor",
+    "Outcome",
+    "RunChangedError",
+    "RunResult",
+    "Slots",
+    "UnsupportedError",
+    "check_run_id",
+    "recorded_slot",
+    "run_plan",
+]
 
 _CAPPED = 4000
+_HEAD = 500
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SLOT_NODE = "__slot__"
+START_NODE = "__start__"
+
+
+class Slots(Protocol):
+    """Where a run gets its working folder: ``Pool`` (shared worktrees) or a case's isolated checkouts."""
+
+    def acquire(self, base: str, *, label: str) -> Lease: ...
+
+    def reacquire(self, name: str, *, label: str) -> Lease: ...
+
+    def park(self, lease: Lease, label: str, why: str) -> str: ...
+
+    def shelve(self, lease: Lease, label: str) -> str: ...
+
+    def resume(self, name: str, base: str, *, label: str) -> Lease: ...
+
+    def settled(self, label: str) -> None: ...
 
 
 class UnsupportedError(Exception):
@@ -33,13 +70,24 @@ class UnsupportedError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
+    """``wait_until`` (epoch seconds) says the node could not start yet (no license has quota): nothing is journaled, no attempt is
+    spent, and the run stops as ``waiting``. ``final`` says another attempt cannot change this failure (it was there before the
+    run touched anything): the node's retry is not taken and the run ends ``failed``."""
+
     ok: bool
     output: str
+    wait_until: float | None = None
+    final: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Context:
-    """What an executor is given: the task, the slot it works in, earlier outputs and what the last failure said."""
+    """What an executor is given: the task, the slot it works in, earlier outputs and what the last failure said.
+
+    ``events`` is where an executor records what it does as it happens; ``None`` records nothing. ``place`` is where the project's
+    agents and checks run. ``home`` is the folder the workflow file is in: its prompts and check scripts are read from there, not
+    from the slot, so the agent working in the slot cannot edit what instructs or judges it; ``None`` means the slot.
+    """
 
     task: str
     slot: Path
@@ -48,6 +96,10 @@ class Context:
     attempt: int
     run: str
     budget_usd: float | None = None
+    events: EventLog | None = None
+    place: Place = field(default_factory=Place)
+    home: Path | None = None
+    receipts: Mapping[str, str] = field(default_factory=dict)  # what earlier checks recorded (``flow.receipts``), for the next check
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -55,13 +107,18 @@ type Executor = Callable[[Node, Context], Outcome]
 
 @dataclass(frozen=True, slots=True)
 class RunResult:
-    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row).
+    """``state``: done | failed (a node failed with no retry left) | stuck (two identical failures in a row) | waiting (a node
+    could not start before ``wake_at``; run again with the same run id then).
     ``failed_node`` is the node that stopped the run; it is empty when every failure was retried away."""
 
     state: str
     ran: tuple[tuple[str, int, bool], ...]  # (node id, attempt, ok), in order, journal hits excluded
     outputs: Mapping[str, str] = field(default_factory=dict)
     failed_node: str = ""
+    wake_at: float | None = None
+    parked: str = ""  # the branch that holds what the run left uncommitted in its slot; empty when it left nothing
+    skipped: tuple[str, ...] = ()  # nodes off the branch the run took (their ``when`` was false, or all they depend on was skipped)
+    failure: str = ""  # what ``failed_node`` said when it stopped the run: the reason a caller shows
 
 
 async def run_plan(
@@ -69,39 +126,89 @@ async def run_plan(
     *,
     task: str,
     run_id: str,
-    pool: Pool,
+    pool: Slots,
     base: str,
     journal: Journal,
     guard: Callable[[], None],
     executors: Mapping[str, Executor],
     budget_usd: float | None = None,
+    events: EventLog | None = None,
+    place: Place | None = None,
+    home: Path | None = None,
 ) -> RunResult:
     """Run ``plan`` for ``task`` in a leased slot and release the slot at the end, however the run ends.
 
-    ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap.
+    ``budget_usd`` caps what one attempt of an agent node may spend; ``None`` sets no cap. ``events``, ``place`` and ``home`` reach
+    every executor through its :class:`Context`.
     """
+    check_run_id(run_id)
     for step in plan.steps:
-        if step.node.when or step.node.foreach:
-            message = f"node {step.node.id}: when/foreach are not run yet"
+        if step.node.foreach:
+            message = f"node {step.node.id}: foreach is not run yet"
             raise UnsupportedError(message)
         if step.node.exec not in executors:
             message = f"node {step.node.id}: no executor for {step.node.exec!r}"
             raise UnsupportedError(message)
-    with await _lease(pool, base, run_id, journal, guard) as lease:
-        return await _loop(
-            plan, task=task, run_id=run_id, lease=lease, journal=journal, guard=guard, executors=executors, budget_usd=budget_usd
-        )
-
-
-async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
-    """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
-    fp = fingerprint(SLOT_NODE, "", run_id)
-    for entry in await journal.read(run_id):
-        if entry.fingerprint == fp:
-            return pool.reacquire(entry.value, label=run_id)
-    lease = pool.acquire(base, label=run_id)
     try:
-        await journal.append(Entry(run_id, fp, lease.name, time.time()), guard=guard)
+        flow.check(plan)
+    except ValueError as err:
+        raise UnsupportedError(str(err)) from err
+    with await _lease(pool, base, run_id, journal, guard) as lease:
+        writers.lift(lease.path)
+        await _same_start(journal, guard, run_id, plan.digest, task)
+        shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
+        result = await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
+        if result.state == "waiting":
+            # It may wait for hours and comes back in whatever slot is free then: its work is saved first, the slot is free meanwhile.
+            pool.shelve(lease, run_id)
+            return result
+        # The run has ended and will not come back for what it left: park it on a branch, so the slot is free for the next run.
+        return replace(result, parked=pool.park(lease, run_id, result.state))
+
+
+def check_run_id(run_id: str) -> None:
+    """Refuse a run id that could be read as shell, a path or an option: it names a branch and a file and is put into commands."""
+    if not _RUN_ID.fullmatch(run_id):
+        message = f"run id (run_id) {run_id!r}: use letters, digits, '.', '_' and '-', at most 64, starting with a letter or digit"
+        raise ValueError(message)
+
+
+class RunChangedError(Exception):
+    """A run id is being resumed with another workflow or task than it started with; nothing was run."""
+
+
+async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, digest: str, task: str) -> None:
+    """Record what the run started with, or refuse a resume that differs.
+
+    The journal key of every node holds the plan digest and the task, so a resume with either changed would miss every
+    entry and run all nodes again in the slot the first start already worked in.
+    """
+    fp = fingerprint(START_NODE, "", run_id)
+    now = json.dumps({"plan": digest, "task": hashlib.sha256(task.encode()).hexdigest()})
+    was = next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+    if was is None:
+        await journal.append(Entry(run_id, fp, now, time.time()), guard=guard)
+    elif was != now:
+        what = "workflow" if json.loads(was)["plan"] != digest else "task"
+        message = f"run {run_id} started with another {what}; resume it with the same one, or start a new run id"
+        raise RunChangedError(message)
+
+
+async def recorded_slot(journal: Journal, run_id: str) -> str | None:
+    """The slot the journal holds for ``run_id``, or None for a run that never leased one."""
+    fp = fingerprint(SLOT_NODE, "", run_id)
+    held = [entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp]
+    return held[-1] if held else None  # the last one: a run that waited may have come back in another slot
+
+
+async def _lease(pool: Slots, base: str, run_id: str, journal: Journal, guard: Callable[[], None]) -> Lease:
+    """The run's slot: the one it recorded if it has one (a resume keeps its own work), else a fresh lease, recorded."""
+    recorded = await recorded_slot(journal, run_id)
+    lease = pool.acquire(base, label=run_id) if recorded is None else pool.resume(recorded, base, label=run_id)
+    try:
+        if lease.name != recorded:
+            await journal.append(Entry(run_id, fingerprint(SLOT_NODE, "", run_id), lease.name, time.time()), guard=guard)
+        pool.settled(run_id)  # only now: a kill before the slot is recorded must find the saved work again
     except BaseException:
         lease.release()
         raise
@@ -109,29 +216,25 @@ async def _lease(pool: Pool, base: str, run_id: str, journal: Journal, guard: Ca
 
 
 async def _loop(
-    plan: Plan,
-    *,
-    task: str,
-    run_id: str,
-    lease: Lease,
-    journal: Journal,
-    guard: Callable[[], None],
-    executors: Mapping[str, Executor],
-    budget_usd: float | None,
+    plan: Plan, shared: Context, *, journal: Journal, guard: Callable[[], None], executors: Mapping[str, Executor]
 ) -> RunResult:
+    """``shared`` carries what every node of the run gets; outputs, feedback and attempt are set per node."""
+    task, run_id = shared.task, shared.run
     kept = {e.fingerprint: e for e in await journal.read(run_id)}
     steps = plan.steps
     index_of = {s.node.id: i for i, s in enumerate(steps)}
     outputs: dict[str, str] = {}
     ran: list[tuple[str, int, bool]] = []
     attempts: dict[str, int] = {}
+    failures: dict[str, int] = {}
     last_failure: dict[str, str] = {}
-    feedback, failure_state, failed_node = "", "", ""
+    skipped: list[str] = []
+    feedback, failure_state, failed_node, why = "", "", "", ""
     i = 0
     while i < len(steps):
         step = steps[i]
         node = step.node
-        if failure_state and not node.final:
+        if (failure_state and not node.final) or _off_branch(node, outputs, skipped, shared.events):
             i += 1
             continue
         attempt = attempts.get(node.id, 0) + 1
@@ -141,29 +244,80 @@ async def _loop(
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
         else:
-            outcome = executors[node.exec](node, Context(task, lease.path, dict(outputs), feedback, attempt, run_id, budget_usd))
-            await journal.append(Entry(run_id, fp, json.dumps({"ok": outcome.ok, "output": outcome.output}), time.time()), guard=guard)
+            guard()  # fenced out since the last node: stop before a launch that could not be recorded, in a slot no longer ours
+            outcome = await _execute(
+                executors[node.exec],
+                node,
+                replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt, receipts=flow.receipts(plan, outputs)),
+            )
+            if outcome.wait_until is not None:
+                return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
+            await journal.append(Entry(run_id, fp, _kept(outcome), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
+            last_failure.pop(node.id, None)  # "the same failure twice in a row" ends at a pass
             outputs[node.id] = outcome.output
             feedback = ""
             i += 1
             continue
-        if step.back_to and attempt < step.max_tries:
-            if last_failure.get(node.id) == outcome.output and node.retry and node.retry.stop_if_same:
-                failure_state, failed_node = failure_state or "stuck", failed_node or node.id
-            else:
-                last_failure[node.id] = outcome.output
-                feedback = _feedback(node, outcome.output)
-                i = index_of[step.back_to]
-                outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
-                continue
-        else:
-            failure_state, failed_node = failure_state or "failed", failed_node or node.id
+        failures[node.id] = failures.get(node.id, 0) + 1  # a retry is spent by a failure, not by a visit another node's retry caused
+        same = last_failure.get(node.id) == outcome.output and node.retry is not None and node.retry.stop_if_same
+        # The launch's money cap was reached (a retry spends again), or the failure was there before the run: the owner decides.
+        capped = outcome.output.startswith("budget:") or outcome.final
+        if step.back_to and failures[node.id] < step.max_tries and not same and not capped:
+            last_failure[node.id] = outcome.output
+            feedback = _feedback(node, outcome.output)
+            i = index_of[step.back_to]
+            outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
+            skipped = [name for name in skipped if index_of[name] < i]
+            continue
+        state = "stuck" if step.back_to and failures[node.id] < step.max_tries and not capped else "failed"
+        failure_state, failed_node, why = failure_state or state, failed_node or node.id, why or outcome.output
         i += 1
-    return RunResult(failure_state or "done", tuple(ran), outputs, failed_node)
+    return RunResult(failure_state or "done", tuple(ran), outputs, failed_node, skipped=tuple(skipped), failure=why)
+
+
+def _kept(outcome: Outcome) -> str:
+    """An outcome as the journal keeps it; ``final`` is written only when set, so older entries read the same."""
+    return json.dumps({"ok": outcome.ok, "output": outcome.output, **({"final": True} if outcome.final else {})})
+
+
+def _off_branch(node: Node, outputs: Mapping[str, str], skipped: list[str], events: EventLog | None) -> bool:
+    """True, and noted in ``skipped``, when the run took another branch than the one ``node`` is on. Nothing is journaled: the
+    same outputs decide it the same way on a resume."""
+    if not flow.skips(node, outputs, skipped):
+        return False
+    skipped.append(node.id)
+    if events:
+        events.write("node", node=node.id, attempt=0, state="skipped")
+    return True
+
+
+async def _execute(executor: Executor, node: Node, ctx: Context) -> Outcome:
+    """One attempt of one node, in a worker thread (a node takes minutes: the event loop stays free), with its events."""
+    events = ctx.events
+    if events:
+        events.write("node", node=node.id, attempt=ctx.attempt, state="start")
+    try:
+        outcome = await asyncio.to_thread(executor, node, ctx)
+    except asyncio.CancelledError:
+        # The thread cannot be cancelled; what it launched can be stopped, and then the thread returns by itself.
+        writers.halt(ctx.slot)
+        if events:
+            events.write("node", node=node.id, attempt=ctx.attempt, state="end", ok=False, cancelled=True)
+        raise
+    if events and outcome.wait_until is not None:
+        events.write("node", node=node.id, attempt=ctx.attempt, state="waiting", until=outcome.wait_until)
+    elif events:
+        events.write("node", node=node.id, attempt=ctx.attempt, state="end", ok=outcome.ok)
+    return outcome
 
 
 def _feedback(node: Node, output: str) -> str:
     mode = node.retry.feedback if node.retry else "none"
-    return "" if mode == "none" else output if mode == "full" else output[-_CAPPED:]
+    if mode == "none":
+        return ""
+    if mode == "full" or len(output) <= _CAPPED:
+        return output
+    cut = f"\n[... {len(output) - _CAPPED} characters cut ...]\n"  # the start names what failed, the end holds the last error
+    return output[:_HEAD] + cut + output[-(_CAPPED - _HEAD) :]

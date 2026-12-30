@@ -1,0 +1,56 @@
+case: plan-runner
+base: ded3ecc3a74f3abe59b0ecb354a4f07a7a74ef33
+solution: 1867684bbacb836a779a8759294fc86dc9a13b49
+hidden tests applied to base: tests/test_runner.py
+command (run from the checkout root, PATH has the uv 0.14 wrapper, UV_PROJECT_ENVIRONMENT=/tmp/ve-plan-runner-<side>):
+  uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider tests/test_runner.py
+result: base exit=2 (1 error); solution exit=0 (7 passed)
+verdict: VALIDATED fail-then-pass
+output below is the last 30 lines of each real run, unedited.
+
+##### base = ded3ecc3a74f3abe59b0ecb354a4f07a7a74ef33 + hidden tests from solution
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_runner.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/w/wt/plan-runner-base
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, platformdirs-4.14.9, xdist-3.8.0, timeout-2.4.0, anyio-4.16.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: signal
+timeout func_only: False
+collected 0 items / 1 error
+
+==================================== ERRORS ====================================
+____________________ ERROR collecting tests/test_runner.py _____________________
+ImportError while importing test module '/tmp/w/wt/plan-runner-base/tests/test_runner.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_runner.py:15: in <module>
+    from yosefactory.runner import Context, Outcome, UnsupportedError, run_plan
+E   ModuleNotFoundError: No module named 'yosefactory.runner'
+=========================== short test summary info ============================
+ERROR tests/test_runner.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.50s ===============================
+exit=2 wall=2s
+##### sol = 1867684bbacb836a779a8759294fc86dc9a13b49
+$ uv sync --frozen -q && uv run --frozen pytest -p no:cacheprovider  tests/test_runner.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/w/wt/plan-runner-sol
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, platformdirs-4.14.9, xdist-3.8.0, timeout-2.4.0, anyio-4.16.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: signal
+timeout func_only: False
+collected 7 items
+
+tests/test_runner.py .......                                             [100%]
+
+============================== 7 passed in 1.90s ===============================
+exit=0 wall=3s

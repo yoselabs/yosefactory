@@ -1,0 +1,46 @@
+# The baseline every other workflow must beat: one agent session with the task, then the gate, a retry on red.
+# It keeps the same seal, frozen gate files, size limit and publish step as the others, so a comparison differs only in the stages.
+schema: factory.workflow/2
+name: direct
+version: 1
+defaults:
+  model: tier:mid  # a tier, not a model: routing picks the license and model, and waits when a quota window is closed
+  timeout_s: 1800
+nodes:
+  - id: install
+    kind: tool
+    exec: python
+    call: yosefactory.steps:install
+    timeout_s: 1200
+  - id: seal
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, "{home}/checks/seal.sh", "{run}"]
+  - id: implement
+    kind: agent
+    prompt: prompts/implement.md
+    depends_on: [seal]
+  - id: scope
+    kind: gate
+    exec: shell
+    depends_on: [implement]
+    argv: [bash, "{home}/checks/scope.sh", "400", justfile, .config, .github]
+    retry: {max: 2, goto: implement}
+  - id: checks
+    kind: gate
+    exec: shell
+    depends_on: [scope]
+    argv: [just, check]
+    timeout_s: 3000
+    retry: {max: 2, goto: implement}
+  - id: publish
+    kind: tool
+    exec: shell
+    depends_on: [checks]
+    argv: [bash, "{home}/checks/publish.sh", "{run}", direct, main]
+  - id: findings
+    kind: tool
+    exec: shell
+    argv: [bash, "{home}/checks/findings.sh"]
+    final: true

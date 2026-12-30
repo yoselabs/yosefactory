@@ -1,0 +1,46 @@
+# A message, not a change: the owner's words go in verbatim, one agent session turns them into a shaped record (intents, decisions, tickets),
+# then the shape gate judges the record's form against the words a script stored. Only docs/intake/<run>/ may change.
+# A ticket held behind a question does not fail the run: the question is in the draft PR for the owner to answer.
+# No `just check` gate (no code changed): whether the reading of his intent is right is for the person who reads the draft PR.
+schema: factory.workflow/2
+name: shape
+version: 1
+defaults:
+  model: tier:mid  # a tier, not a model: routing picks the license and model, and waits when a quota window is closed
+  timeout_s: 1800
+nodes:
+  - id: install
+    kind: tool
+    exec: python
+    call: yosefactory.steps:install
+    timeout_s: 1200
+  - id: seal
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, "{home}/checks/seal.sh", "{run}"]
+  - id: source
+    kind: tool
+    exec: shell
+    depends_on: [seal]
+    argv: [bash, "{home}/checks/source.sh", "{run}", "{task}"]
+  - id: shape
+    kind: agent
+    prompt: prompts/shape.md
+    depends_on: [source]
+  - id: shape_check
+    kind: gate
+    exec: shell
+    depends_on: [shape]
+    argv: [bash, "{home}/checks/shape.sh", "{run}"]
+    retry: {max: 2, goto: shape}
+  - id: publish
+    kind: tool
+    exec: shell
+    depends_on: [shape_check]
+    argv: [bash, "{home}/checks/publish.sh", "{run}", shape, main, no-gate]
+  - id: findings
+    kind: tool
+    exec: shell
+    argv: [bash, "{home}/checks/findings.sh"]
+    final: true

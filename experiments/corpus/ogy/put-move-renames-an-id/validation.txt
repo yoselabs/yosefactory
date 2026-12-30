@@ -1,0 +1,72 @@
+Case put-move-renames-an-id (yoselabs/ogy)
+base     P = 463ddcd4d3f6abcac724e961244f64d2e935fa7a
+solution C = fa7a849c369c7734539a2749120d6e4e8cb0edd0
+Method: git worktree at P, `git checkout C -- <hidden files>` (only the files listed in case.json hidden_tests), `uv sync --frozen`,
+then the check command; the same command in a clean worktree at C. uv 0.14.0, CPython 3.15.3, Linux. Output below is the real output;
+the per-test tracebacks of the base run are cut where marked, nothing else is edited.
+
+===== BASE (P + hidden tests): expected FAIL =====
+$ git rev-parse HEAD
+463ddcd4d3f6abcac724e961244f64d2e935fa7a
+$ git status --short
+A  tests/test_v3_id_move.py
+$ uv run --frozen --no-sync pytest tests/test_v3_id_move.py -q --basetemp="$(mktemp -d)/bt"
+FFFFFFFFFFFFFFFFFFFFFFF                                                  [100%]
+=================================== FAILURES ===================================
+_______________ test_move_changes_the_id_and_keeps_kind_and_area _______________
+
+kb = PosixPath('/tmp/tmp.ohIrangklK/bt/test_move_changes_the_id_and_k0/entries')
+
+    def test_move_changes_the_id_and_keeps_kind_and_area(kb):
+        before = record_data(load(kb).entries["decision/first"])
+>       assert rename(kb, **{"decision/first": "primary"}).can_save
+E       AssertionError: assert False
+E        +  where False = BatchPreview(snapshot=None, findings=(Finding(variant=<Rule.BATCH_SHAPE: 'R1.batch-shape'>, subject='decision/first', ...n='.', requested_revision='.'), obligation_subject='decision/first'),), preview_only=True, members=(), allocated=False).can_save
+[... 884 lines of tracebacks cut ...]
+=========================== short test summary info ============================
+FAILED tests/test_v3_id_move.py::test_move_changes_the_id_and_keeps_kind_and_area
+FAILED tests/test_v3_id_move.py::test_every_citation_in_the_snapshot_is_rewritten_in_the_same_write
+FAILED tests/test_v3_id_move.py::test_renamed_entries_that_cite_each_other_are_rewritten_in_one_pass
+FAILED tests/test_v3_id_move.py::test_answers_follow_the_move_and_nothing_reopens
+FAILED tests/test_v3_id_move.py::test_a_moved_answer_still_protects_what_it_prescribed
+FAILED tests/test_v3_id_move.py::test_a_second_move_composes_with_the_first
+FAILED tests/test_v3_id_move.py::test_the_old_id_is_never_given_out_again - A...
+FAILED tests/test_v3_id_move.py::test_a_move_is_not_a_loss - AssertionError: ...
+FAILED tests/test_v3_id_move.py::test_refusals_leave_every_file_as_it_was[moves0-already used or reserved]
+FAILED tests/test_v3_id_move.py::test_refusals_leave_every_file_as_it_was[moves1-changed or is missing]
+FAILED tests/test_v3_id_move.py::test_refusals_leave_every_file_as_it_was[moves2-already used or reserved]
+FAILED tests/test_v3_id_move.py::test_refusals_leave_every_file_as_it_was[moves3-new id]
+FAILED tests/test_v3_id_move.py::test_refusals_leave_every_file_as_it_was[moves4-bare id]
+FAILED tests/test_v3_id_move.py::test_refusals_leave_every_file_as_it_was[moves5-already used or reserved]
+FAILED tests/test_v3_id_move.py::test_refusals_leave_every_file_as_it_was[moves6-already used or reserved]
+FAILED tests/test_v3_id_move.py::test_a_removed_id_is_reserved_against_a_rename
+FAILED tests/test_v3_id_move.py::test_an_id_move_stands_alone_and_needs_a_fresh_inspection
+FAILED tests/test_v3_id_move.py::test_stored_history_is_only_added_to - Asser...
+FAILED tests/test_v3_id_move.py::test_a_move_event_names_one_entry_unchanged_and_the_kind_it_keeps[change0]
+FAILED tests/test_v3_id_move.py::test_a_move_event_names_one_entry_unchanged_and_the_kind_it_keeps[change1]
+FAILED tests/test_v3_id_move.py::test_a_move_event_names_one_entry_unchanged_and_the_kind_it_keeps[change2]
+FAILED tests/test_v3_id_move.py::test_a_move_event_names_one_entry_unchanged_and_the_kind_it_keeps[change3]
+FAILED tests/test_v3_id_move.py::test_a_move_event_names_one_entry_unchanged_and_the_kind_it_keeps[change4]
+23 failed in 16.27s
+ogy-test-time: tests wall 16.315s, cpu user 13.730s sys 2.880s
+
+real	0m17.591s
+user	0m14.565s
+sys	0m3.058s
+exit=1
+
+===== SOLUTION (C): expected PASS =====
+$ git rev-parse HEAD
+fa7a849c369c7734539a2749120d6e4e8cb0edd0
+$ git status --short
+$ uv run --frozen --no-sync pytest tests/test_v3_id_move.py -q --basetemp="$(mktemp -d)/bt"
+.......................                                                  [100%]
+23 passed in 19.09s
+ogy-test-time: tests wall 19.131s, cpu user 16.060s sys 3.140s
+
+real	0m20.161s
+user	0m16.856s
+sys	0m3.278s
+exit=0
+
+RESULT: base exit 1 (23 failed); solution exit 0 (23 passed).

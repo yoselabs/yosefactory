@@ -1,0 +1,51 @@
+Case removal-after-return-stays-out (yoselabs/ogy)
+base     P = 1b8dfa5486daf12760dc66972212c026d22a1f2e
+solution C = 9b0810eaf0f88d55d9f1bad6e2cb839cf87e7215
+Method: git worktree at P, `git checkout C -- <hidden files>` (only the files listed in case.json hidden_tests), `uv sync --frozen`,
+then the check command; the same command in a clean worktree at C. uv 0.14.0, CPython 3.15.3, Linux. Output below is the real output;
+the per-test tracebacks of the base run are cut where marked, nothing else is edited.
+
+===== BASE (P + hidden tests): expected FAIL =====
+$ git rev-parse HEAD
+1b8dfa5486daf12760dc66972212c026d22a1f2e
+$ git status --short
+M  tests/write/test_v3_switches.py
+$ uv run --frozen --no-sync pytest tests/write/test_v3_switches.py -q --basetemp="$(mktemp -d)/bt"
+........................................FF                               [100%]
+=================================== FAILURES ===================================
+___________ test_what_came_back_can_still_be_removed_for_good[null] ____________
+
+tmp_path = PosixPath('/tmp/tmp.9HtubZPM3p/bt/test_what_came_back_can_still_0')
+capsys = <_pytest.capture.CaptureFixture object at 0x7ff83ced89d0>
+removal = 'null'
+
+    @pytest.mark.parametrize("removal", ["null", "set_by"])
+    def test_what_came_back_can_still_be_removed_for_good(tmp_path, capsys, removal):
+        # Given b created an entry, was undone and chosen again
+[... 58 lines of tracebacks cut ...]
+=========================== short test summary info ============================
+FAILED tests/write/test_v3_switches.py::test_what_came_back_can_still_be_removed_for_good[null]
+FAILED tests/write/test_v3_switches.py::test_what_came_back_can_still_be_removed_for_good[set_by]
+2 failed, 40 passed in 70.83s (0:01:10)
+ogy-test-time: tests wall 70.913s, cpu user 63.100s sys 7.670s
+
+real	1m12.306s
+user	1m4.310s
+sys	0m7.790s
+exit=1
+
+===== SOLUTION (C): expected PASS =====
+$ git rev-parse HEAD
+9b0810eaf0f88d55d9f1bad6e2cb839cf87e7215
+$ git status --short
+$ uv run --frozen --no-sync pytest tests/write/test_v3_switches.py -q --basetemp="$(mktemp -d)/bt"
+..........................................                               [100%]
+42 passed in 79.73s (0:01:19)
+ogy-test-time: tests wall 79.808s, cpu user 69.790s sys 9.360s
+
+real	1m21.119s
+user	1m10.918s
+sys	0m9.493s
+exit=0
+
+RESULT: base exit 1 (2 failed, 40 passed); solution exit 0 (42 passed).
