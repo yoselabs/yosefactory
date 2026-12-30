@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 _BOX_DENIED = 126
 
-__all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "proc", "read_summary", "verify"]
+__all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "proc", "protected_changes", "read_summary", "verify"]
 
 GATE = ("uv", "run", "just", "check")
 _TAIL = 40
@@ -173,7 +173,7 @@ def snapshot_tree(repo: Path) -> dict[str, str]:
     return state
 
 
-def _protected_changes(repo: Path, base: str) -> tuple[str, ...]:
+def protected_changes(repo: Path, base: str) -> tuple[str, ...]:
     paths = b""
     for refs in ((base, "HEAD"), ("--cached",), ()):
         paths += git_command(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", *refs, "--", check=True)
@@ -207,7 +207,7 @@ def _time_left(deadline: float | None, options: VerifyOptions) -> float | None:
 def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
     deadline = None if options.timeout is None else time.monotonic() + options.timeout
     try:
-        changed = _protected_changes(repo, options.base)
+        changed = protected_changes(repo, options.base)
     except subprocess.CalledProcessError as err:
         message = "could not compare protected paths against the trusted base"
         raise VerifyError(message) from err

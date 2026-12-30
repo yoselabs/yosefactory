@@ -5,13 +5,15 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import any_yaml
+
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator, Mapping
     from pathlib import Path
 
     from any_workflow import Node, Plan
 
-__all__ = ["RECEIPTS", "check", "pinned", "receipts", "result_of", "retry_scope", "skips", "version_id"]
+__all__ = ["RECEIPTS", "check", "declared_budget", "pinned", "receipts", "result_of", "retry_scope", "skips", "version_id"]
 
 _WHEN = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(==|!=)\s*(\S(?:.*\S)?)\s*")
 _HOME = re.compile(r"\{home\}/([^/{}]+)(/?)")
@@ -118,3 +120,10 @@ def _ancestors(node_id: str, by_id: Mapping[str, Node]) -> set[str]:
             seen.add(name)
             todo.extend(by_id[name].depends_on)
     return seen
+
+
+def declared_budget(text: str) -> float | None:
+    document = any_yaml.load_plain(text)
+    defaults = document.get("defaults") if isinstance(document, dict) else None
+    value = defaults.get("budget_usd") if isinstance(defaults, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None

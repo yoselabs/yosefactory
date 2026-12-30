@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -163,16 +164,16 @@ def test_a_group_is_recorded_before_ps_is_asked_about_it(
 ) -> None:
     slot = tmp_path / "slot-1"
     slot.mkdir()
-    seen: list[tuple[int, ...]] = []
-
-    def slow_born(pid: int) -> str:
-        seen.append(tuple(pgid for pgid, _ in writers._read(slot)))  # noqa: SLF001
-        return ""
-
-    monkeypatch.setattr(writers, "_born", slow_born)
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    seen = tmp_path / "seen"
+    spy = folder / "ps"
+    spy.write_text(f'#!/bin/sh\ncp "{tmp_path}/slot-1.writers" "{seen}" 2>/dev/null\nexec {shutil.which("ps")} "$@"\n', encoding="utf-8")
+    spy.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     try:
         writers.note(slot, sleeper.pid)
-        assert seen == [(sleeper.pid,)]
+        assert seen.read_text(encoding="utf-8").split()[0] == str(sleeper.pid)
         assert writers.alive(slot) == (sleeper.pid,)
     finally:
         _end(sleeper)

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import subprocess
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -8,7 +10,7 @@ import pytest
 from any_workflow import compile_plan, load
 
 from yosefactory import agent as agent_module
-from yosefactory import usage
+from yosefactory import flow, review, usage
 from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.agent import compose, routed, session_id
 from yosefactory.place import env_for
@@ -44,8 +46,7 @@ def _ctx(tmp_path: Path, **kw: object) -> Context:
     slot = tmp_path / "slot"
     (slot / "prompts").mkdir(parents=True, exist_ok=True)
     (slot / "prompts" / "implement.md").write_text("Implement.\n", encoding="utf-8")
-    base: dict[str, object] = {"task": "t", "slot": slot, "outputs": {}, "feedback": "", "attempt": 1, "run": "run-1", "home": slot}
-    return Context(**(base | kw))  # type: ignore[arg-type]
+    return replace(Context("t", slot, {}, "", 1, "run-1", home=slot), **kw)
 
 
 def _done(cost: float | None = 0.3) -> AgentReport:
@@ -137,7 +138,7 @@ def test_a_tier_no_license_offers_is_refused_before_any_step_runs() -> None:
     assert "no license offers tier 'mid'" in problem
 
 
-def test_a_retry_resumes_the_nodes_last_claude_session_with_only_the_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_retry_resumes_the_nodes_last_claude_session_with_only_the_failure(tmp_path: Path) -> None:
     ledger = tmp_path / "usage.jsonl"
     usage.append(ledger, _row())
     got: dict[str, object] = {}
@@ -146,16 +147,15 @@ def test_a_retry_resumes_the_nodes_last_claude_session_with_only_the_failure(tmp
         got.update(prompt=prompt, resume=choice.resume)
         return _done()
 
-    monkeypatch.setattr(agent_module, "launch_agent", fake)
     ctx = _ctx(tmp_path, attempt=2, feedback="gate red: lint")
-    assert routed(ROUTES, ledger)(_node(), ctx).ok
+    assert routed(ROUTES, ledger, launch=fake)(_node(), ctx).ok
     assert got["resume"] == "sess-0"
     assert "gate red: lint" in str(got["prompt"])
     assert "Implement." not in str(got["prompt"]), "the original prompt is already in the session"
     assert "Implement." in compose(_node(), ctx)
 
 
-def test_a_missing_session_falls_back_to_a_fresh_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_missing_session_falls_back_to_a_fresh_start(tmp_path: Path) -> None:
     ledger = tmp_path / "usage.jsonl"
     usage.append(ledger, _row())
     calls: list[str | None] = []
@@ -166,8 +166,7 @@ def test_a_missing_session_falls_back_to_a_fresh_start(tmp_path: Path, monkeypat
             return AgentReport(kind="claude", state="failed", verdict="failed", detail="No conversation found with session ID")
         return _done()
 
-    monkeypatch.setattr(agent_module, "launch_agent", fake)
-    assert routed(ROUTES, ledger)(_node(), _ctx(tmp_path, attempt=2, feedback="x")).ok
+    assert routed(ROUTES, ledger, launch=fake)(_node(), _ctx(tmp_path, attempt=2, feedback="x")).ok
     assert calls == ["sess-0", None]
 
 
@@ -199,9 +198,9 @@ def test_the_api_key_goes_to_the_launching_agent_only(monkeypatch: pytest.Monkey
     lic = License("k", "claude", {}, credits=True, auth="api_key", api_key_env="MY_KEY")
     monkeypatch.delenv("MY_KEY", raising=False)
     with pytest.raises(ValueError, match="MY_KEY is not set"):
-        agent_module._own_key(lic)  # noqa: SLF001
+        agent_module.own_key(lic)
     monkeypatch.setenv("MY_KEY", "secret")
-    assert agent_module._own_key(lic) == {"MY_KEY": "secret"}  # noqa: SLF001
+    assert agent_module.own_key(lic) == {"MY_KEY": "secret"}
     assert "MY_KEY" not in env_for("agent", {"MY_KEY": "secret", "PATH": "/bin"})
     assert "MY_KEY" not in env_for("tool", {"MY_KEY": "secret", "PATH": "/bin"})
 
@@ -217,24 +216,18 @@ def test_a_claude_worker_gets_a_fixed_tool_list_and_no_web_agents_or_mcp(tmp_pat
 
 
 def test_only_a_budget_the_workflow_file_sets_counts_as_its_own() -> None:
-    from yosefactory.app import declared_budget  # noqa: PLC0415
-
-    assert declared_budget(WORKFLOW) is None
+    assert flow.declared_budget(WORKFLOW) is None
     assert load(WORKFLOW).defaults.budget_usd == pytest.approx(2.0), "any-workflow fills 2.0 in; that is no choice"
-    assert declared_budget(WORKFLOW.replace("nodes:", "defaults:\n  budget_usd: 7.5\nnodes:")) == pytest.approx(7.5)
+    assert flow.declared_budget(WORKFLOW.replace("nodes:", "defaults:\n  budget_usd: 7.5\nnodes:")) == pytest.approx(7.5)
 
 
 def test_a_review_is_not_asked_once_the_run_budget_is_spent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import subprocess  # noqa: PLC0415
-
-    from yosefactory import review  # noqa: PLC0415
-
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     usage.append(usage.ledger_path(repo, {"XDG_STATE_HOME": str(tmp_path / "state")}), _row(cost_usd=1.2))
     ctx = Context("t", repo, {}, "", 1, "run-1", budget_usd=1.0)
-    verdict = review._ask("p", _node(), ctx, "sonnet")  # noqa: SLF001
+    verdict = review.ask("p", _node(), ctx, "sonnet")
     assert verdict["verdict"] == "unavailable"
     assert "budget" in str(verdict["reason"])

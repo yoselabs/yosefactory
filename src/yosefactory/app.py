@@ -14,14 +14,13 @@ from typing import TYPE_CHECKING
 
 import any_fence
 import any_workflow
-import any_yaml
 import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
 from yosefactory import flow, learn, mlflow_export, usage
 from yosefactory.agent import routed
-from yosefactory.bootstrap import wanted_slots
+from yosefactory.bootstrap import policy_ref, remote_branch, wanted_slots
 from yosefactory.case import CaptureOptions, Case, CasePool, capture, next_number, reserve_number, save_result
 from yosefactory.case import load as load_case
 from yosefactory.case import run_id as case_run_id
@@ -29,26 +28,24 @@ from yosefactory.events import EventLog
 from yosefactory.executors import shell
 from yosefactory.git_env import for_repo
 from yosefactory.github import GhCli
-from yosefactory.land import GateRun, Lander, Landing, LandingOptions
+from yosefactory.land import Lander, Landing, LandingOptions
 from yosefactory.onboard import ALIASES as ONBOARD_ALIASES
 from yosefactory.onboard import OnboardVerbs
 from yosefactory.owner_verbs import OwnerVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
-from yosefactory.publish import RunLanding
+from yosefactory.publish import RunLanding, landing_environment, landing_gate
 from yosefactory.routing import DEFAULT, check_tiers, load_routes, routes_path
-from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_base, recorded_slot, run_plan
+from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_base_at, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StartOptions, StoppedError, asking, stoppable
 from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
 from yosefactory.shape import load as load_record
 from yosefactory.shape.gate import JudgeOptions
 from yosefactory.slots import Blocked, NoFreeSlotError, Pool
 from yosefactory.steps import ask_owner, named, preflight
-from yosefactory.verify import VerifyError, VerifyOptions, failure_report, verify
+from yosefactory.verify import VerifyOptions, failure_report, verify
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from any_fence import Fence
     from any_lease import Held
     from any_workflow import Node, Plan
@@ -56,7 +53,7 @@ if TYPE_CHECKING:
     from yosefactory.runner import Context, Executor, Outcome, Slots
     from yosefactory.shape import Review
 
-__all__ = ["ALIASES", "RunLiveError", "app", "declared_budget", "exit_for"]
+__all__ = ["ALIASES", "RunLiveError", "app", "exit_for"]
 
 ALIASES = {
     "case_capture": ("case", "capture"),
@@ -277,23 +274,6 @@ def _answers(file: Path) -> dict[str, str]:
     return {str(key): str(value) for key, value in answers.items()}
 
 
-def landing_gate(checkout: Path) -> GateRun:
-    try:
-        result = verify(checkout, VerifyOptions())
-    except VerifyError as exc:
-        return GateRun(ok=False, report=str(exc))
-    return GateRun(ok=result.ok, report="" if result.ok else failure_report(result))
-
-
-def landing_environment(ambient: Mapping[str, str]) -> dict[str, str]:
-    env = dict(ambient)
-    key = env.get("YOSE_LAND_SSH_KEY", "")
-    if key:
-        env["GIT_SSH_COMMAND"] = f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o IdentityAgent=none"
-        env |= git_porcelain.appended_config(env, [("url.git@github.com:.pushInsteadOf", "https://github.com/")])
-    return env
-
-
 def make_lander(repo: str) -> Lander:
     root = Path(repo).resolve()
     github = GhCli(root)
@@ -377,18 +357,8 @@ def _validate_run_start(run_id: str, base: str) -> None:
         raise ValueError(message)
 
 
-def _journal_at(repo: str) -> SqliteJournal | None:
-    path = Path(repo).resolve() / ".yose" / "journal.sqlite"
-    return SqliteJournal(path) if path.is_file() else None
-
-
-async def _recorded_base(repo: str, run_id: str) -> str | None:
-    journal = await asyncio.to_thread(_journal_at, repo)
-    return await recorded_base(journal, run_id) if journal else None
-
-
 async def setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Setup:
-    recorded = await _recorded_base(repo, run_id)
+    recorded = await recorded_base_at(repo, run_id)
     if recorded is None:
         setup = await asyncio.to_thread(setup_agent, workflow, repo, base)
     else:
@@ -397,17 +367,6 @@ async def setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Se
     if slot is not None and setup.pool.held(slot):
         raise RunLiveError(run_id, slot)
     return setup
-
-
-def _remote_branch(base: str) -> str:
-    return base.removeprefix("origin/") if base.startswith("origin/") else "main"
-
-
-def _policy_ref(root: Path, base: str) -> str:
-    if base.startswith("origin/"):
-        return base
-    has_main = subprocess.run(("git", "rev-parse", "--verify", "-q", PLACE_REF), cwd=root, env=for_repo(), capture_output=True, check=False)
-    return PLACE_REF if has_main.returncode == 0 else base
 
 
 def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resume: bool = False) -> _Setup:
@@ -420,9 +379,9 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resu
     if fetch or resume:
         with pool.setting_up():
             if not resume:
-                subprocess.run(("git", "fetch", "origin", _remote_branch(base)), cwd=root, env=for_repo(), check=True)
+                subprocess.run(("git", "fetch", "origin", remote_branch(base)), cwd=root, env=for_repo(), check=True)
             pool.ensure(wanted_slots(root), base)
-    place = load_place(root, base if resume else _policy_ref(root, base))
+    place = load_place(root, base if resume else policy_ref(root, base, PLACE_REF))
     preflight(plan, place, root)
     routes_file = routes_path(os.environ)
     routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
@@ -443,14 +402,8 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resu
         place=place,
         home=home,
         workflow=str(Path(workflow).resolve()),
-        default_budget_usd=declared_budget(text),
+        default_budget_usd=flow.declared_budget(text),
     )
-
-
-def declared_budget(text: str) -> float | None:
-    defaults = any_yaml.load_plain(text).get("defaults")
-    value = defaults.get("budget_usd") if isinstance(defaults, dict) else None
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _judged(ledger: Path) -> Executor:

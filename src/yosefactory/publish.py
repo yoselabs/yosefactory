@@ -23,13 +23,14 @@ from any_pipeline import Entry, Journal, fingerprint
 from yosefactory import flow, proc
 from yosefactory.git_env import for_repo
 from yosefactory.github import GitHubError
-from yosefactory.land import Lander, Landing
+from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.land_guard import run_clone
 from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
 from yosefactory.runner import Outcome
+from yosefactory.verify import VerifyError, VerifyOptions, failure_report, verify
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from any_workflow import Node, Plan
 
@@ -369,6 +370,7 @@ class RunLanding:
     journal: Journal
     guard: Callable[[], None]
     make: Callable[[str], Lander]
+    land: Callable[[Path, Plan, RunResult, str, Callable[[str], Lander]], dict[str, object] | None] = landing_result
 
     async def finish(self, result: RunResult) -> dict[str, object]:
         fp = fingerprint("__landing__", "", self.run)
@@ -377,7 +379,24 @@ class RunLanding:
             found: dict[str, object] = json.loads(previous)
             return found
         self.guard()
-        done = await asyncio.to_thread(landing_result, self.root, self.plan, result, self.run, self.make)
+        done = await asyncio.to_thread(self.land, self.root, self.plan, result, self.run, self.make)
         if done and not done.get("transient"):
             await self.journal.append(Entry(self.run, fp, json.dumps(done), time.time()), guard=self.guard)
         return done
+
+
+def landing_gate(checkout: Path) -> GateRun:
+    try:
+        result = verify(checkout, VerifyOptions())
+    except VerifyError as exc:
+        return GateRun(ok=False, report=str(exc))
+    return GateRun(ok=result.ok, report="" if result.ok else failure_report(result))
+
+
+def landing_environment(ambient: Mapping[str, str]) -> dict[str, str]:
+    env = dict(ambient)
+    key = env.get("YOSE_LAND_SSH_KEY", "")
+    if key:
+        env["GIT_SSH_COMMAND"] = f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o IdentityAgent=none"
+        env |= git_porcelain.appended_config(env, [("url.git@github.com:.pushInsteadOf", "https://github.com/")])
+    return env

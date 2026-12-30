@@ -3,6 +3,8 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -230,16 +232,22 @@ def test_a_gate_node_honours_its_timeout(tmp_path: Path, monkeypatch: pytest.Mon
     assert not outcome.ok
 
 
+def _slow_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
+    real = shutil.which("git")
+    folder = tmp_path / "slowbin"
+    folder.mkdir()
+    wrapper = folder / "git"
+    wrapper.write_text(
+        f'#!/bin/sh\n[ -e "{folder}/slept" ] || {{ touch "{folder}/slept"; sleep {seconds}; }}\nexec {real} "$@"\n', encoding="utf-8"
+    )
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
 def test_the_gate_limit_covers_the_work_before_the_gate_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _repo(tmp_path / "repo")
     _gate_script(monkeypatch, "sleep 30")
-    real = verify_module._protected_changes  # noqa: SLF001
-
-    def slow(*args: object, **kwargs: object) -> object:
-        time.sleep(1.5)
-        return real(*args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(verify_module, "_protected_changes", slow)
+    _slow_git(tmp_path, monkeypatch, 1.5)
     began = time.monotonic()
     with pytest.raises(VerifyError, match="ran past its 2s limit"):
         verify(repo, VerifyOptions(timeout=2))
@@ -250,13 +258,7 @@ def test_a_gate_that_cannot_start_inside_its_limit_is_not_started(tmp_path: Path
     repo = _repo(tmp_path / "repo")
     marker = tmp_path / "started"
     _gate_script(monkeypatch, f"touch '{marker}'")
-    real = verify_module._protected_changes  # noqa: SLF001
-
-    def slow(*args: object, **kwargs: object) -> object:
-        time.sleep(1.2)
-        return real(*args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(verify_module, "_protected_changes", slow)
+    _slow_git(tmp_path, monkeypatch, 1.2)
     with pytest.raises(VerifyError, match="before it could start"):
         verify(repo, VerifyOptions(timeout=1))
     assert not marker.exists()

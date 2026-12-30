@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -366,13 +366,15 @@ def test_review_refuses_a_planted_output_folder(tmp_path: Path, monkeypatch: pyt
 
 
 def test_a_commands_limit_includes_building_its_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-
-    @contextlib.contextmanager
-    def slow_command(argv: tuple[str, ...], *_a: object, **_k: object):  # noqa: ANN202
-        time.sleep(1.5)
-        yield argv, {"PATH": "/usr/bin:/bin"}
-
-    monkeypatch.setattr(repo_box, "command", slow_command)
+    real = shutil.which("git")
+    folder = tmp_path / "slowbin"
+    folder.mkdir()
+    wrapper = folder / "git"
+    wrapper.write_text(
+        f'#!/bin/sh\n[ -e "{folder}/slept" ] || {{ touch "{folder}/slept"; sleep 1.2; }}\nexec {real} "$@"\n', encoding="utf-8"
+    )
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     began = time.monotonic()
     code, _out = repo_box.run(("sleep", "30"), tmp_path, repo_box.LaunchOptions(timeout=2))
     assert code is None

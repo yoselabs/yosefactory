@@ -17,7 +17,7 @@ from yosefactory.runner import Context, Outcome
 if TYPE_CHECKING:
     from any_workflow import Node
 
-__all__ = ["MODEL", "PROMPT", "packet", "parse", "review", "summary"]
+__all__ = ["MODEL", "PROMPT", "ask", "packet", "parse", "review", "summary"]
 
 PROMPT = Path(__file__).resolve().parents[2] / "workflows" / "prompts" / "advisory-review.md"
 MODEL = "sonnet"
@@ -35,7 +35,7 @@ def review(node: Node, ctx: Context, *, base: str = "", prompt: Path = PROMPT) -
     model = node.model if node.model and not node.model.startswith("tier:") else MODEL
     try:
         text = packet(prompt.read_text(encoding="utf-8"), node, ctx, repository_diff(ctx.slot, base))
-        verdict = _ask(text, node, ctx, model)
+        verdict = ask(text, node, ctx, model)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         verdict = _unavailable(f"{type(exc).__name__}: {exc}")
     record = {"run": ctx.run, "node": node.id, "model": model, **verdict}
@@ -111,12 +111,13 @@ def _ledger(ctx: Context) -> Path | None:
     return usage.ledger_path(Path(common).parent, os.environ)
 
 
-def _ask(text: str, node: Node, ctx: Context, model: str) -> Verdict:
+def ask(text: str, node: Node, ctx: Context, model: str) -> Verdict:
     ledger = _ledger(ctx)
     spend = usage.spent(usage.read(ledger), ctx.run) if ledger is not None else None
-    left = None if ctx.budget_usd is None else ctx.budget_usd - (spend.usd if spend else 0.0)
-    if left is not None and left <= 0:
-        return _unavailable(f"budget: the run's ${ctx.budget_usd:.4f} ceiling is spent, so no review was asked for")
+    ceiling = ctx.budget_usd
+    left = None if ceiling is None else ceiling - (spend.usd if spend else 0.0)
+    if ceiling is not None and left is not None and left <= 0:
+        return _unavailable(f"budget: the run's ${ceiling:.4f} ceiling is spent, so no review was asked for")
     began = time.time()
     launch = Launch(
         cwd=ctx.slot,

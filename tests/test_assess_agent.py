@@ -259,7 +259,6 @@ def test_a_retry_resumes_the_session_of_the_attempt_it_repairs(tmp_path: Path, m
     assert second[second.index("--resume") + 1] == "5f0c2a2e-1111-4222-8333-444455556666"
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_launch_names_its_session_so_a_dead_run_can_be_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)

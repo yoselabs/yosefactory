@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 import pytest
+from any_pipeline import MemoryJournal
+from any_workflow import compile_plan, load
 from git_porcelain import Change
 
 from yosefactory import publish
@@ -18,6 +20,7 @@ from yosefactory.github import GhCli, GitHubError
 from yosefactory.land import Lander, LandingOptions
 from yosefactory.land_policy import FACTORY, POLICY_PATH, parse
 from yosefactory.protected import PATTERNS, protected
+from yosefactory.runner import RunResult
 
 from .test_app import PushDeclaration, PushVerb
 from .test_land import ENV, ON, FakeGitHub, World, _git
@@ -379,20 +382,21 @@ def test_undo_refuses_a_commit_the_factory_log_does_not_show_as_a_run_landing(tm
     assert world.main() == before
 
 
-def test_a_transient_landing_failure_is_not_saved_so_a_resume_tries_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    saved: list[object] = []
-
-    class FakeJournal:
-        async def read(self, _run: str) -> list[object]:
-            return list(saved)
-
-        async def append(self, entry: object, *, guard: object) -> None:
-            saved.append(entry)
-
+def test_a_transient_landing_failure_is_not_saved_so_a_resume_tries_again() -> None:
     answers = iter([{"state": "held", "transient": True}, {"state": "landed"}])
-    monkeypatch.setattr(publish, "landing_result", lambda *_a, **_k: next(answers))
-    landing = publish.RunLanding(root=Path(), plan=None, run="r", journal=FakeJournal(), guard=lambda: None, make=lambda _r: None)  # type: ignore[arg-type]
-    assert asyncio.run(landing.finish(None))["state"] == "held"  # type: ignore[arg-type]
-    assert saved == []
-    assert asyncio.run(landing.finish(None))["state"] == "landed"  # type: ignore[arg-type]
-    assert len(saved) == 1
+
+    def next_answer(*_args: object) -> dict[str, object]:
+        return next(answers)
+
+    def no_lander(_run: str) -> Lander:
+        raise AssertionError
+
+    plan = compile_plan(
+        load('schema: factory.workflow/2\nname: w\nversion: 1\nnodes:\n  - {id: a, kind: tool, exec: shell, argv: ["true"]}\n')
+    )
+    journal = MemoryJournal()
+    landing = publish.RunLanding(root=Path(), plan=plan, run="r", journal=journal, guard=lambda: None, make=no_lander, land=next_answer)
+    done = RunResult("done", ())
+    assert asyncio.run(landing.finish(done))["state"] == "held"
+    assert asyncio.run(landing.finish(done))["state"] == "landed"
+    assert len(asyncio.run(journal.read("r"))) == 1

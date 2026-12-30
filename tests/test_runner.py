@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from typing import TYPE_CHECKING, override
 
@@ -10,7 +11,6 @@ from any_pipeline import Entry, Journal, MemoryJournal, fingerprint
 from any_workflow import Plan, compile_plan, load
 from sqlite_journal import SqliteJournal
 
-from yosefactory import bootstrap
 from yosefactory import verify as verify_module
 from yosefactory.agent import compose
 from yosefactory.executors import shell
@@ -340,13 +340,13 @@ async def test_an_agent_commit_cannot_replace_the_runs_trusted_gate(
             raise RuntimeError(message)
         return shell(node, ctx)
 
-    def spawn(*args: object, **kwargs: object) -> None:
+    real_run = verify_module.proc.run
+
+    def spawn(argv: tuple[str, ...], *args: object, **kwargs: object) -> tuple[int | None, str]:
+        if argv == ("just", "--summary"):
+            return real_run(argv, *args, **kwargs)
         pytest.fail("the rewritten gate must never be spawned")
 
-    def no_recipes(_slot: Path) -> set[str]:
-        return set()
-
-    monkeypatch.setattr("yosefactory.runner.recipes", no_recipes)
     monkeypatch.setattr(verify_module.proc, "run", spawn)
 
     async def go() -> RunResult:
@@ -467,17 +467,14 @@ async def test_a_prompt_created_by_a_step_was_not_present_at_start(tmp_path: Pat
 
 
 @pytest.mark.parametrize("recipe", ["", "check:\n    true\n"])
-async def test_a_run_without_bootstrap_skips_preparation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recipe: str) -> None:
+async def test_a_run_without_bootstrap_skips_preparation(tmp_path: Path, recipe: str) -> None:
     pool = _pool(tmp_path)
     repo = tmp_path / "repo"
     (repo / "justfile").write_text(recipe, encoding="utf-8")
     _commit(repo)
 
-    def unexpected(*_args: object) -> bool:
-        pytest.fail("no bootstrap recipe")
-
-    monkeypatch.setattr(bootstrap, "prepare", unexpected)
     assert (await _run(tmp_path, Fakes(), pool=pool)).state == "done"
+    assert not list((repo / ".yose" / "slots").glob("*.ready"))
 
 
 async def test_a_failed_bootstrap_is_recorded_released_and_retried(tmp_path: Path) -> None:
@@ -513,18 +510,15 @@ async def test_bootstrap_cannot_write_outside_the_slot(tmp_path: Path) -> None:
 
 async def test_missing_just_skips_bootstrap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pool = _pool(tmp_path)
-
-    def no_just(_name: str) -> None:
-        return None
-
-    monkeypatch.setattr("yosefactory.runner.shutil.which", no_just)
-
-    def unexpected(*_args: object) -> bool:
-        pytest.fail("just is unavailable")
-
-    monkeypatch.setattr(bootstrap, "prepare", unexpected)
-    monkeypatch.setattr("yosefactory.runner.recipes", unexpected)
+    repo = tmp_path / "repo"
+    (repo / "justfile").write_text("bootstrap:\n    touch bootstrapped\n", encoding="utf-8")
+    _commit(repo)
+    git_only = tmp_path / "bin"
+    git_only.mkdir()
+    (git_only / "git").symlink_to(shutil.which("git") or "git")
+    monkeypatch.setenv("PATH", str(git_only))
     assert (await _run(tmp_path, Fakes(), pool=pool)).state == "done"
+    assert not list((repo / ".yose" / "slots").glob("*.ready"))
 
 
 async def test_install_does_not_run_bootstrap_again_after_the_run_prepared_the_slot(tmp_path: Path) -> None:

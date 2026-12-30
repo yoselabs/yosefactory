@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-__all__ = ["alive", "forget", "note", "stop", "stop_mine"]
+__all__ = ["alive", "forget", "holders", "note", "stop", "stop_mine"]
 
 _mine: set[int] = set()
 
@@ -69,7 +69,7 @@ def _boot() -> str:
     return found
 
 
-def _read(slot: Path) -> list[tuple[int, str]]:
+def holders(slot: Path) -> list[tuple[int, str]]:
     try:
         lines = _file(slot).read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -109,21 +109,21 @@ _PENDING = "?"
 def note(slot: Path, pgid: int) -> None:
     _mine.add(pgid)
     with _exclusive(slot):
-        _write(slot, [*_read(slot), (pgid, _PENDING)])
+        _write(slot, [*holders(slot), (pgid, _PENDING)])
     born = _born(pgid)
     with _exclusive(slot):
-        _write(slot, [(pid, born if pid == pgid and noted == _PENDING else noted) for pid, noted in _read(slot)])
+        _write(slot, [(pid, born if pid == pgid and noted == _PENDING else noted) for pid, noted in holders(slot)])
 
 
 def forget(slot: Path, pgid: int) -> None:
     _mine.discard(pgid)
     with _exclusive(slot):
-        _write(slot, [row for row in _read(slot) if row[0] != pgid])
+        _write(slot, [row for row in holders(slot) if row[0] != pgid])
 
 
 def alive(slot: Path) -> tuple[int, ...]:
     out: list[int] = []
-    for pgid, born in _read(slot):
+    for pgid, born in holders(slot):
         try:
             os.killpg(pgid, 0)
         except ProcessLookupError:
@@ -143,7 +143,7 @@ def stop(slot: Path) -> tuple[int, ...]:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(pgid, signal.SIGKILL)
     with _exclusive(slot):
-        _write(slot, [row for row in _read(slot) if row[0] not in killed])
+        _write(slot, [row for row in holders(slot) if row[0] not in killed])
     return killed
 
 

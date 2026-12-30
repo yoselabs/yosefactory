@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from any_workflow import Node
 
 
-__all__ = ["agent", "compose", "routed"]
+__all__ = ["agent", "compose", "own_key", "routed"]
 
 _QUOTA_DAYS = 2
 _TAIL = 4000
@@ -153,7 +153,9 @@ def _attempt(node: Node, ctx: Context, rows: Sequence[usage.Row], state: _State)
 def _after(node: Node, ctx: Context, launched: tuple[AgentReport, usage.Row], state: _State) -> Outcome | None:
 
     report, row = launched
-    early = _early(report, row, ctx, row["at"], state.setup.routes.retry_unknown_s)  # type: ignore[arg-type]
+    stamp = row["at"]
+    at = float(stamp) if isinstance(stamp, (int, float)) else time.time()
+    early = _early(report, row, ctx, at, state.setup.routes.retry_unknown_s)
     if early is not None:
         return _measured(early, report)
     if report.verdict == "failed" and not state.crashed:
@@ -170,11 +172,10 @@ def _start(
     before: Mapping[str, object] | None,
 ) -> AgentReport | None:
     node, ctx, choice, prompt, env = args
-    if launch is not None:
-        return launch(node, ctx, choice, prompt, env)
+    fire = launch or launch_agent
     if before is None:
-        return launch_agent(node, ctx, choice, prompt, env)
-    report = launch_agent(node, ctx, replace(choice, resume=str(before["session"])), compose(node, ctx, resumed=True), env)
+        return fire(node, ctx, choice, prompt, env)
+    report = fire(node, ctx, replace(choice, resume=str(before["session"])), compose(node, ctx, resumed=True), env)
     return None if _no_such_session(report) else report
 
 
@@ -328,14 +329,14 @@ def launch_agent(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[
         box=box.policy(ctx.slot, ctx.place, lic.harness, lic.exe or chosen.exe, os.environ),
     )
     try:
-        return chosen.start(launch, os.environ, exe=lic.exe, base=env, key=_own_key(lic))
+        return chosen.start(launch, os.environ, exe=lic.exe, base=env, key=own_key(lic))
     finally:
         for pgid in started:
             if not _group_alive(pgid):
                 writers.forget(ctx.slot, pgid)
 
 
-def _own_key(lic: License) -> dict[str, str]:
+def own_key(lic: License) -> dict[str, str]:
     if lic.auth != "api_key":
         return {}
     key = os.environ.get(lic.api_key_env, "")

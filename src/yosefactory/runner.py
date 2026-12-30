@@ -7,10 +7,12 @@ import re
 import shutil
 import time
 from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import git_porcelain
 from any_pipeline import Entry, Journal, fingerprint
+from sqlite_journal import SqliteJournal
 
 from yosefactory import bootstrap, flow, writers
 from yosefactory.adapters import Usage
@@ -20,7 +22,6 @@ from yosefactory.place import Place
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
     from any_pipeline import Fingerprint
     from any_workflow import Node, Plan, Step
@@ -260,6 +261,16 @@ async def recorded_base(journal: Journal, run_id: str) -> str | None:
 
     fp = fingerprint(BASE_NODE, "", run_id)
     return next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+
+
+def _journal_at(repo: str) -> SqliteJournal | None:
+    path = Path(repo).resolve() / ".yose" / "journal.sqlite"
+    return SqliteJournal(path) if path.is_file() else None
+
+
+async def recorded_base_at(repo: str, run_id: str) -> str | None:
+    journal = await asyncio.to_thread(_journal_at, repo)
+    return await recorded_base(journal, run_id) if journal else None
 
 
 async def recorded_slot(journal: Journal, run_id: str) -> str | None:
