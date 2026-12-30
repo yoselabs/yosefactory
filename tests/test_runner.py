@@ -19,10 +19,12 @@ from yosefactory.slots import Pool
 from yosefactory.steps import install
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from any_workflow import Node
 
+    from yosefactory.proc import Ran
     from yosefactory.runner import Executor, RunResult
 
 ENV = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
@@ -342,9 +344,9 @@ async def test_an_agent_commit_cannot_replace_the_runs_trusted_gate(
 
     real_run = verify_module.proc.run
 
-    def spawn(argv: tuple[str, ...], *args: object, **kwargs: object) -> tuple[int | None, str]:
-        if argv == ("just", "--summary"):
-            return real_run(argv, *args, **kwargs)
+    def spawn(argv: Sequence[str], cwd: Path, *, env: Mapping[str, str] | None = None, timeout: float | None = None) -> Ran:
+        if tuple(argv) == ("just", "--summary"):
+            return real_run(argv, cwd, env=env, timeout=timeout)
         pytest.fail("the rewritten gate must never be spawned")
 
     monkeypatch.setattr(verify_module.proc, "run", spawn)

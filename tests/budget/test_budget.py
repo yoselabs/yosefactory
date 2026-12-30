@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import subprocess
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -42,11 +41,11 @@ def _node(text: str = WORKFLOW) -> Node:
     return compile_plan(load(text)).steps[0].node
 
 
-def _ctx(tmp_path: Path, **kw: object) -> Context:
+def _ctx(tmp_path: Path, *, attempt: int = 1, feedback: str = "", budget_usd: float | None = None) -> Context:
     slot = tmp_path / "slot"
     (slot / "prompts").mkdir(parents=True, exist_ok=True)
     (slot / "prompts" / "implement.md").write_text("Implement.\n", encoding="utf-8")
-    return replace(Context("t", slot, {}, "", 1, "run-1", home=slot), **kw)
+    return Context("t", slot, {}, feedback, attempt, "run-1", budget_usd, home=slot)
 
 
 def _done(cost: float | None = 0.3) -> AgentReport:

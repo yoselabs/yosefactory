@@ -15,17 +15,20 @@ from any_workflow import compile_plan, load
 from git_porcelain import Change
 
 from yosefactory import publish
-from yosefactory.app import Verbs, landing_gate
+from yosefactory.app import Verbs
 from yosefactory.github import GhCli, GitHubError
 from yosefactory.land import Lander, LandingOptions
 from yosefactory.land_policy import FACTORY, POLICY_PATH, parse
 from yosefactory.protected import PATTERNS, protected
+from yosefactory.publish import landing_gate
 from yosefactory.runner import RunResult
 
 from .test_app import PushDeclaration, PushVerb
 from .test_land import ENV, ON, FakeGitHub, World, _git
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from yosefactory.github import PullRequest
 
 
@@ -383,7 +386,7 @@ def test_undo_refuses_a_commit_the_factory_log_does_not_show_as_a_run_landing(tm
 
 
 def test_a_transient_landing_failure_is_not_saved_so_a_resume_tries_again() -> None:
-    answers = iter([{"state": "held", "transient": True}, {"state": "landed"}])
+    answers: Iterator[dict[str, object]] = iter([{"state": "held", "transient": True}, {"state": "landed"}])
 
     def next_answer(*_args: object) -> dict[str, object]:
         return next(answers)

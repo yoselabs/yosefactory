@@ -370,7 +370,7 @@ class RunLanding:
     journal: Journal
     guard: Callable[[], None]
     make: Callable[[str], Lander]
-    land: Callable[[Path, Plan, RunResult, str, Callable[[str], Lander]], dict[str, object] | None] = landing_result
+    land: Callable[[Path, Plan, RunResult, str, Callable[[str], Lander]], dict[str, object]] = landing_result
 
     async def finish(self, result: RunResult) -> dict[str, object]:
         fp = fingerprint("__landing__", "", self.run)
