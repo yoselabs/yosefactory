@@ -51,6 +51,7 @@ cat >"$W/bin/uv" <<SH
 #!/usr/bin/env bash
 CTL="$W/ctl"
 if [ "\${1:-}" = run ] && [ "\${2:-}" = just ] && [ "\${3:-}" = check ]; then
+  started="\$(date +%Y-%m-%dT%H:%M:%S%z)"
   G="\$(git rev-parse --absolute-git-dir)/gate-logs"; mkdir -p "\$G"
   F="\$(git rev-parse --path-format=absolute --git-common-dir)/objects/gate_fail"  # a sandboxed gate sees no control folder
   n=\$(cat "\$F" 2>/dev/null || echo 0)
@@ -61,8 +62,8 @@ if [ "\${1:-}" = run ] && [ "\${2:-}" = just ] && [ "\${3:-}" = check ]; then
     st=FAIL; state=failed; code=1
   elif "$PY" -m pytest -q -p no:cacheprovider tests >"\$G/test.log" 2>&1; then st=pass; state=ok; code=0
   else st=FAIL; state=failed; code=1; fi
-  printf '{"run":"fake-%s","state":"%s","seconds":1,"steps":{"test":{"step":"test","status":"%s",\
-"why":"exit %s","seconds":1,"log":"%s"}}}\n' "\$\$" "\$state" "\$st" "\$code" "\$G/test.log" >"\$G/summary.json"
+  printf '{"run":"fake-%s","started":"%s","state":"%s","seconds":1,"steps":{"test":{"step":"test","status":"%s",\
+"why":"exit %s","seconds":1,"log":"%s"}}}\n' "\$\$" "\$started" "\$state" "\$st" "\$code" "\$G/test.log" >"\$G/summary.json"
   exit \$code
 fi
 if [ "\${1:-}" = run ] && [ "\${2:-}" = pytest ]; then shift 2; export PYTHONDONTWRITEBYTECODE=1; exec "$PY" -m pytest "\$@"; fi

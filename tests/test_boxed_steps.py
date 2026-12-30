@@ -11,10 +11,11 @@ import pytest
 from any_sandbox import check
 from any_workflow import compile_plan, load
 
-from yosefactory import box, repo_box, steps, verify
+from yosefactory import box, proc, repo_box, steps, verify
 from yosefactory.executors import shell
 from yosefactory.place import Place
 from yosefactory.runner import Context
+from yosefactory.slots import Pool
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -82,9 +83,11 @@ git commit -qm check
         script.write_text(
             script.read_text().split("echo change > change")[0]
             + f"""
+started="$(date +%Y-%m-%dT%H:%M:%S%z)"
 logs="$(git rev-parse --absolute-git-dir)/gate-logs"
 mkdir -p "$logs"
-echo '{json.dumps({"run": "probe", "state": "ok", "steps": {"s": {"step": "s", "status": "pass"}}})}' > "$logs/summary.json"
+printf '{json.dumps({"run": "probe", "started": "%s", "state": "ok", "steps": {"s": {"step": "s", "status": "pass"}}})}' \\
+  "$started" > "$logs/summary.json"
 """
         )
         monkeypatch.setattr(verify, "GATE", ("sh", "probe.sh"))
@@ -229,3 +232,40 @@ def test_a_placeholder_git_replaced_while_the_step_ran_is_left_alone(tmp_path: P
         real.replace(replaced)
     assert not absent.exists()
     assert replaced.read_text() == "real refs"
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_settling_another_run_preserves_a_prepared_sandbox_namespace(tmp_path: Path, saved: bool) -> None:
+    if why := check():
+        pytest.skip(why)
+    repo, slot = tmp_path / "repo", tmp_path / "slot"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "commit", "-qm", "base", "--allow-empty")
+    git(repo, "worktree", "add", "-q", "--detach", str(slot))
+    waiting = "refs/heads/yose/waiting/two"
+    if saved:
+        git(repo, "update-ref", "--create-reflog", waiting, "HEAD")
+    argv = ("git", "checkout", "-q", "-B", "yose/one")
+    with repo_box.command(argv, slot) as (args, env):
+        Pool(repo, {"PATH": os.environ["PATH"]}).settled("two")
+        assert not (repo / ".git" / waiting).exists()
+        assert not (repo / ".git/logs" / waiting).exists()
+        for relative in ("refs/heads/yose", "logs/refs/heads/yose"):
+            assert (repo / ".git" / relative).is_dir()
+        code, output = proc.run(args, slot, env=env, timeout=30)
+    assert code == 0, output
+    refs = subprocess.run(("git", "for-each-ref", "--format=%(refname)"), cwd=repo, capture_output=True, text=True, check=True)
+    assert refs.stderr == ""
+    assert refs.stdout.splitlines() == ["refs/heads/main", "refs/heads/yose/one"]
+    for maintenance in (("pack-refs", "--all"), ("gc",)):
+        git(repo, *maintenance)
+        for relative in ("refs/heads/yose", "logs/refs/heads/yose"):
+            keep = repo / ".git" / relative / ".keep"
+            assert keep.is_dir() and not list(keep.iterdir())
+        checked = subprocess.run(("git", "fsck"), cwd=repo, capture_output=True, text=True, check=True)
+        assert checked.stderr == ""
+        supported = subprocess.run(("git", "refs", "-h"), cwd=repo, capture_output=True, text=True, check=False)
+        if "verify" in supported.stdout + supported.stderr:
+            checked = subprocess.run(("git", "refs", "verify"), cwd=repo, capture_output=True, text=True, check=True)
+            assert checked.stdout == checked.stderr == ""

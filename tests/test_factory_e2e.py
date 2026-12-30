@@ -51,10 +51,11 @@ UV = """\
 # `uv run just check` is the gate: run every test and leave the summary blueprint would.
 export PYTHONDONTWRITEBYTECODE=1
 shift
+started="$(date +%Y-%m-%dT%H:%M:%S%z)"
 dir="$(git rev-parse --absolute-git-dir)/gate-logs"; mkdir -p "$dir"
 if python -m pytest -q -p no:cacheprovider >"$dir/tests.log" 2>&1; then state=ok status=pass; else state=failed status=FAIL; fi
-printf '{"run":"r","state":"%s","steps":{"tests":{"step":"tests","status":"%s","why":"pytest","log":"%s"}}}' \\
-  "$state" "$status" "$dir/tests.log" >"$dir/summary.json"
+printf '{"run":"r","started":"%s","state":"%s","steps":{"tests":{"step":"tests","status":"%s","why":"pytest","log":"%s"}}}' \\
+  "$started" "$state" "$status" "$dir/tests.log" >"$dir/summary.json"
 [ "$state" = ok ]
 """
 # GitHub, kept beside the bare origin: a created pull request gets refs/pull/1/head there, as GitHub gives it.

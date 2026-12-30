@@ -52,7 +52,8 @@ Unsafe forms fail the node before launch. Pass shell data positionally: `[bash, 
 This keeps task text out of the script; it does not vet what the program that receives the argument does with it.
 
 A shell node written `just check` or `uv run just check` is the gate, with the comparison against the base commit. Any
-other command in a `kind: gate` node runs as a plain step, and its output says so.
+other command in a `kind: gate` node runs as a plain step; its output says so unless the raw command runs a
+`{home}/...` script directly or through `bash`/`sh`.
 
 These commands get no harness login or transcript folders, no tokens and no `SSH_AUTH_SOCK`. HOME, denied paths and host
 sockets stay hidden. Installed tools, the workflow folder, adjacent skills and factory Python package/venv are read-only.

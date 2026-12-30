@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import subprocess
 import time
@@ -267,7 +268,10 @@ def test_a_node_of_kind_gate_is_run_as_the_gate(tmp_path: Path, monkeypatch: pyt
 
 
 @pytest.mark.parametrize("code", [0, 1, None])
-@pytest.mark.parametrize("argv", [["just", "check-all"], ["env", "uv", "run", "just", "check"]])
+@pytest.mark.parametrize(
+    "argv",
+    [["just", "check-all"], ["env", "uv", "run", "just", "check"], ["uv", "run", "pytest"], ["bash", "-c", "just check"]],
+)
 def test_other_gate_commands_are_labelled_plain_steps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None, argv: list[str]
 ) -> None:
@@ -474,3 +478,17 @@ def test_the_shipped_shape_source_passes_the_task_as_a_whole_argument(tmp_path: 
     monkeypatch.setattr(executors.repo_box, "run", run)
     assert shell(node, Context(task, tmp_path, {}, "", 1, "r1", home=home)).ok
     assert seen == [("bash", str(home / "checks/source.sh"), "r1", task)]
+
+
+@pytest.mark.parametrize("argv", [["bash", "{home}/checks/source.sh"], ["sh", "{home}/checks/test.sh"], ["{home}/checks/test.sh"]])
+@pytest.mark.parametrize("workflow_home", [False, True])
+def test_workflow_check_scripts_have_no_plain_gate_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], workflow_home: bool
+) -> None:
+    monkeypatch.setattr(executors.repo_box, "run", _ran_fine)
+    ctx = _ctx(tmp_path)
+    if workflow_home:
+        ctx = dataclasses.replace(ctx, home=tmp_path / "workflow")
+    outcome = shell(_node(argv, kind="gate"), ctx)
+    assert outcome.ok
+    assert outcome.output == ""

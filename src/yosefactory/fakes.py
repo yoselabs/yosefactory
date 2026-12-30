@@ -32,10 +32,11 @@ UV = """\
 shift
 export PYTHONDONTWRITEBYTECODE=1  # a same-second, same-size edit must not be judged by a stale cache
 if [ "$1 $2" = "just check" ]; then
+  started="$(date +%Y-%m-%dT%H:%M:%S%z)"
   dir="$(git rev-parse --absolute-git-dir)/gate-logs"; mkdir -p "$dir"
   if python -m pytest -q -p no:cacheprovider >"$dir/tests.log" 2>&1; then state=ok status=pass; else state=failed status=FAIL; fi
-  printf '{"run":"r","state":"%s","steps":{"tests":{"step":"tests","status":"%s","why":"pytest","log":"%s"}}}' \\
-    "$state" "$status" "$dir/tests.log" >"$dir/summary.json"
+  printf '{"run":"r","started":"%s","state":"%s","steps":{"tests":{"step":"tests","status":"%s","why":"pytest","log":"%s"}}}' \\
+    "$started" "$state" "$status" "$dir/tests.log" >"$dir/summary.json"
   [ "$state" = ok ]; exit
 fi
 exec python -m "$@"
