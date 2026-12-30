@@ -7,6 +7,7 @@ closes the gap the xfail turns red and is deleted. No assertion is loosened for 
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -14,11 +15,12 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 from any_agent import events as ev
+from any_agent import procs
 
 from yosefactory.adapters import ADAPTERS, AgentReport, Launch, Place, _verdict, adapter
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 FAKES = Path(__file__).parent / "fakes"
 KINDS = tuple(ADAPTERS)
@@ -133,7 +135,12 @@ def play(kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Run:
     script = f"#!{sys.executable}\n" + "\n".join((*lines, "play(SCENARIOS, VERSION, BEFORE)")) + "\n"
     exe.write_text(script, encoding="utf-8")
     exe.chmod(0o755)
-    environ = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(tmp_path), **dict.fromkeys(SECRETS, "s3cret")}
+    environ = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "HOME": str(home),
+        "TMPDIR": str(tmp_path),
+        **dict.fromkeys((*SECRETS, "LD_LIBRARY_PATH"), "s3cret"),
+    }
 
     def run(scenario: str, **changes: Unpack[Changes]) -> tuple[AgentReport, Seen]:
         (bin_dir / "scenario").write_text(scenario, encoding="utf-8")
@@ -213,17 +220,32 @@ def test_codex_direct_means_no_sandbox_and_no_approval_prompts(play: Run, kind: 
     assert 'approval_policy="never"' in seen.argv
 
 
-# macOS itself adds this one to every process it starts (the text encoding CoreFoundation should assume); it is not passed
-# on by the factory and holds no secret. Named exactly, on macOS only: nothing wider is let through.
-_SYSTEM = ("__CF_USER_TEXT_ENCODING",) if sys.platform == "darwin" else ()
+def test_the_worker_gets_no_secret_beyond_the_allow_list(play: Run, kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    launches: list[dict[str, str]] = []
+    spawn = procs.spawn
 
+    def observed(
+        argv: list[str],
+        cwd: str | None,
+        env: Mapping[str, str],
+        *,
+        stderr: int = subprocess.PIPE,
+        registered: Callable[[procs.Worker], None] | None = None,
+    ) -> tuple[subprocess.Popen[bytes], procs.Worker]:
+        # Observe the actual launch: nix-ld and macOS can inject variables before the fake interpreter starts.
+        launches.append(dict(env))
+        return spawn(argv, cwd, env, stderr=stderr, registered=registered)
 
-def test_the_worker_gets_no_secret_beyond_the_allow_list(play: Run, kind: str) -> None:
-    _, seen = play("answer")
-    env = seen.call["env"]
-    assert isinstance(env, dict)
+    monkeypatch.setattr(procs, "spawn", observed)
+    report, seen = play("answer")
+    assert report.ok
+    runtime = seen.call["env"]
+    assert isinstance(runtime, dict)
+    assert not [name for name in SECRETS if name in runtime]
+    (env,) = launches
     assert not [name for name in SECRETS if name in env]
-    known = {*ALLOWED, *adapter(kind).keep, *_SYSTEM}
+    assert "LD_LIBRARY_PATH" not in env
+    known = {*ALLOWED, *adapter(kind).keep}
     extra = sorted(name for name in env if name not in known and not name.startswith(OWN[kind]))
     assert not extra, extra  # beyond the allow-list only what the CLI's own launch sets for itself
 
