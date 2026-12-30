@@ -65,7 +65,7 @@ def test_an_agent_cannot_read_a_token_file_in_the_home_folder(tmp_path: Path, mo
     exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(home))
-    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "run-1"))
+    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "run-1", home=slot))
     assert outcome.ok, outcome.output
     assert SECRET not in seen.read_text(encoding="utf-8")
 
@@ -82,7 +82,7 @@ def test_an_unenforceable_machine_never_starts_the_adapter(tmp_path: Path, monke
 
     monkeypatch.setattr("yosefactory.adapters.Adapter.start", unexpected)
     text = AGENT.replace("    kind: agent", f"    role: {role}\n    kind: agent")
-    outcome = agent(compile_plan(load(text)).steps[0].node, Context("t", slot, {}, "", 1, "r"))
+    outcome = agent(compile_plan(load(text)).steps[0].node, Context("t", slot, {}, "", 1, "r", home=slot))
     assert outcome.ok == (role == "advisory")
     assert "no launch: bwrap denied by the host" in outcome.output
 
@@ -158,7 +158,7 @@ echo '{RESULT}'
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("XDG_CACHE_HOME", str(home / "owner-cache"))
-    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r"))
+    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r", home=slot))
     assert outcome.ok, outcome.output
     assert (slot / "written").read_text(encoding="utf-8").strip() == "slot"
     assert not (home / "owner-cache").exists()
@@ -266,7 +266,7 @@ def test_an_agent_cannot_write_the_factory_state_beside_its_slot_or_repoint_its_
         (lease.path / "prompts").mkdir()
         (lease.path / "prompts" / "implement.md").write_text("Implement.\n", encoding="utf-8")
         pointer = (lease.path / ".git").read_text(encoding="utf-8")
-        outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", lease.path, {}, "", 1, "run-1"))
+        outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", lease.path, {}, "", 1, "run-1", home=lease.path))
         assert outcome.ok, outcome.output
         assert (lease.path / "work").is_file()
         assert (lease.path / ".git").read_text(encoding="utf-8") == pointer
@@ -331,7 +331,7 @@ echo '{json.dumps(answer)}'
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     text = AGENT if role in {"implement", "python-review"} else AGENT.replace("    kind: agent", f"    role: {role}\n    kind: agent")
     node = compile_plan(load(text)).steps[0].node
-    ctx = Context("t", slot, {}, "", 1, "r", place=Place("direct"))
+    ctx = Context("t", slot, {}, "", 1, "r", place=Place("direct"), home=slot)
     outcome = review(node, ctx) if role == "python-review" else agent(node, ctx)
     assert outcome.ok, outcome.output
     assert "approve" in outcome.output, outcome.output

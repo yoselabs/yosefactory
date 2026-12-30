@@ -82,7 +82,7 @@ def test_an_agent_run_leaves_its_commands_tokens_and_cost_in_the_event_file(tmp_
     slot = setup_agent(tmp_path, monkeypatch)
     log = EventLog(tmp_path / ".yose" / "events" / "run-1.jsonl")
     node = compile_plan(load(WORKFLOW)).steps[0].node
-    outcome = agent(node, Context("t", slot, {}, "", 2, "run-1", events=log))
+    outcome = agent(node, Context("t", slot, {}, "", 2, "run-1", home=slot, events=log))
     assert outcome.ok
     lines = [json.loads(x) for x in log.path.read_text(encoding="utf-8").splitlines()]
     assert all(x["at"] > 0 for x in lines)
@@ -103,5 +103,5 @@ def test_an_agent_run_leaves_its_commands_tokens_and_cost_in_the_event_file(tmp_
 def test_without_an_event_file_nothing_is_written_and_the_run_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     slot = setup_agent(tmp_path, monkeypatch)
     node = compile_plan(load(WORKFLOW)).steps[0].node
-    assert agent(node, Context("t", slot, {}, "", 1, "run-1")).ok
+    assert agent(node, Context("t", slot, {}, "", 1, "run-1", home=slot)).ok
     assert not (tmp_path / ".yose").exists()

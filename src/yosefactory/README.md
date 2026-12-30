@@ -169,6 +169,9 @@ stopped or interrupted launches are partial, never silently complete.
 
 ## `runner`
 
+Runs freeze prompt texts in the journal before any step and reuse them on resume;
+older slot-based runs without that record require a new run id.
+
 The runner owns order, retries and journal reuse; executors own node work. Slots may
 be pooled worktrees or isolated case checkouts. Unsupported plans fail before work
 starts. Run IDs enter commands, branches and paths, so reject shell, path and option
