@@ -16,6 +16,7 @@ from yosefactory import box
 from yosefactory.agent import agent
 from yosefactory.place import Place
 from yosefactory.runner import Context
+from yosefactory.slots import Pool
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -230,3 +231,42 @@ def test_a_codex_launch_keeps_its_sessions_in_a_home_of_its_own_with_the_owners_
     result = run(boundary, ["/bin/sh", "-c", script], cwd=slot, env=box.environment(boundary, "codex", env))
     assert result.returncode == 0, result.stderr
     assert (own / "sessions/this.jsonl").is_file()
+
+
+def test_an_agent_cannot_write_the_factory_state_beside_its_slot_or_repoint_its_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, bin_dir = tmp_path / "repo", tmp_path / "bin"
+    repo.mkdir()
+    git = ("git", "-c", "user.name=t", "-c", "user.email=t@x")
+    for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "first")):
+        subprocess.run((*git, *args), cwd=repo, check=True)
+    pool = Pool(repo, dict(os.environ))
+    pool.ensure(1, "HEAD")
+    (repo / ".yose" / "journal.sqlite").write_text("real", encoding="utf-8")
+    bin_dir.mkdir()
+    exe = bin_dir / "claude"
+    exe.write_text(
+        "#!/bin/sh\ncat >/dev/null\n"
+        "echo forged > ../../journal.sqlite\n"
+        f"echo forged > {repo}/.yose/fence.sqlite\n"
+        f"echo forged > {repo}/.git/config\n"
+        "echo 'gitdir: /tmp/elsewhere' > .git\nrm -f .git\n"
+        "echo done > work\n"
+        f"echo '{RESULT}'\n",
+        encoding="utf-8",
+    )
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    config = (repo / ".git" / "config").read_text(encoding="utf-8")
+    with pool.acquire("HEAD", label="run-1") as lease:
+        (lease.path / "prompts").mkdir()
+        (lease.path / "prompts" / "implement.md").write_text("Implement.\n", encoding="utf-8")
+        pointer = (lease.path / ".git").read_text(encoding="utf-8")
+        outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", lease.path, {}, "", 1, "run-1"))
+        assert outcome.ok, outcome.output
+        assert (lease.path / "work").is_file()
+        assert (lease.path / ".git").read_text(encoding="utf-8") == pointer
+    assert (repo / ".yose" / "journal.sqlite").read_text(encoding="utf-8") == "real"
+    assert not (repo / ".yose" / "fence.sqlite").exists()
+    assert (repo / ".git" / "config").read_text(encoding="utf-8") == config

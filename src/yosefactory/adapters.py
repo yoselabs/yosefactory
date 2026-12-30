@@ -30,7 +30,7 @@ from any_agent import (
 )
 from any_sandbox import wrap
 
-from yosefactory.box import environment
+from yosefactory.box import environment, seal
 from yosefactory.credits import CreditsAwareClaude
 
 if TYPE_CHECKING:
@@ -201,7 +201,7 @@ class Adapter:
                 boundary = replace(
                     launch.box, writable=(*launch.box.writable, Path(scratch)), reopened=(*launch.box.reopened, Path(scratch))
                 )
-                spec = replace(spec, argv=wrap(boundary, argv))
+                spec = replace(spec, argv=seal(wrap(boundary, argv), boundary))
             result = finish_attempt(
                 harness,
                 lambda: run(harness, spec, launch.timeout_s, launch.hooks or RunHooks(), live=launch.live, gone=gone),

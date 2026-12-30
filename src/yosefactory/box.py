@@ -65,6 +65,9 @@ def policy(slot: Path, place: Place, kind: str, exe: str, env: Mapping[str, str]
         if readonly:
             frozen.append(entry)
     reopened.extend(_sessions(kind, slot, home, env))
+    # The journal, leases and fences sit beside the slots. HOME's mask already covers them there; a repository in a temporary
+    # folder would be writable. The slot stays writable inside its frozen parent.
+    frozen.extend(p for p in slot.parents if p.name == ".yose")
     for harness in ("claude", "codex", "opencode", "pi"):
         hidden.extend(folder.resolve() for folder in _configs(harness, home, env))
     if sessions := env.get("PI_CODING_AGENT_SESSION_DIR"):
@@ -181,6 +184,15 @@ def _tools(home: Path, exe: str, env: Mapping[str, str]) -> tuple[Path, ...]:
         if folder is not None and folder.is_dir() and folder != home and folder.is_relative_to(home):  # outside HOME: visible already
             tools.append(folder.parent if (folder.parent / "pyvenv.cfg").is_file() else folder)
     return tuple(dict.fromkeys(p.resolve() for p in tools if p.exists()))
+
+
+def seal(argv: list[str], box: Box) -> list[str]:
+    """``argv`` with each slot's ``.git`` read-only: the factory runs git there outside the box, and obeys what it names."""
+    if sys.platform != "linux":
+        return argv
+    pins = [str(git) for folder in box.writable if (git := folder / ".git").exists()]
+    at = argv.index("--")
+    return [*argv[:at], *(word for git in pins for word in ("--ro-bind", git, git)), *argv[at:]]
 
 
 def environment(box: Box, kind: str, env: Mapping[str, str]) -> dict[str, str]:
