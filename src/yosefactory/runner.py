@@ -236,8 +236,7 @@ async def _loop(
     plan: Plan, shared: Context, *, journal: Journal, guard: Callable[[], None], executors: Mapping[str, Executor]
 ) -> RunResult:
     """``shared`` carries what every node of the run gets; outputs, feedback and attempt are set per node."""
-    task, run_id = shared.task, shared.run
-    kept = {e.fingerprint: e for e in await journal.read(run_id)}
+    kept = {e.fingerprint: e for e in await journal.read(shared.run)}
     steps = plan.steps
     index_of = {s.node.id: i for i, s in enumerate(steps)}
     outputs: dict[str, str] = {}
@@ -251,12 +250,17 @@ async def _loop(
     while i < len(steps):
         step = steps[i]
         node = step.node
-        if (failure_state and not node.final) or _off_branch(node, outputs, skipped, shared.events):
+        if (
+            (failure_state and not node.final)
+            or node.id in outputs
+            or node.id in skipped
+            or _off_branch(node, outputs, skipped, shared.events)
+        ):
             i += 1
             continue
         attempt = attempts.get(node.id, 0) + 1
         attempts[node.id] = attempt
-        fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
+        fp = fingerprint(node.id, plan.digest, {"task": shared.task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
         entry = kept.get(fp)
         if entry is not None:
             outcome = Outcome(**json.loads(entry.value))
@@ -275,7 +279,7 @@ async def _loop(
             )
             if outcome.wait_until is not None:
                 return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
-            await journal.append(Entry(run_id, fp, _kept(outcome), time.time()), guard=guard)
+            await journal.append(Entry(shared.run, fp, _kept(outcome), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
             last_failure.pop(node.id, None)  # "the same failure twice in a row" ends at a pass
@@ -291,8 +295,9 @@ async def _loop(
             last_failure[node.id] = outcome.output
             feedback = _feedback(node, outcome.output)
             i = index_of[step.back_to]
-            outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
-            skipped = [name for name in skipped if index_of[name] < i]
+            affected = flow.retry_scope(plan, step.back_to, failed=bool(failure_state))
+            outputs = {name: text for name, text in outputs.items() if name not in affected}
+            skipped = [name for name in skipped if name not in affected]
             continue
         state = "stuck" if step.back_to and failures[node.id] < step.max_tries and not capped else "failed"
         failure_state, failed_node, why = failure_state or state, failed_node or node.id, why or outcome.output
