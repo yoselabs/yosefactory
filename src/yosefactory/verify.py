@@ -45,9 +45,10 @@ class VerifyOptions:
 
 
 class VerifyError(Exception):
-    def __init__(self, message: str, output: str = "") -> None:
+    def __init__(self, message: str, output: str = "", *, timed_out: bool = False) -> None:
         super().__init__(message)
         self.output = output
+        self.timed_out = timed_out  # the gate was stopped at its time limit: another try would only meet the same limit
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,8 +231,8 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
     if code == _BOX_DENIED:
         raise VerifyError(output or "the gate could not start", output)
     if code is None:
-        message = f"the gate ran past its {options.timeout}s limit and was stopped"
-        raise VerifyError(message, output)
+        message = f"the gate ran past its {options.timeout}s limit and was stopped; its logs so far are in {gate_dir}"
+        raise VerifyError(message, output, timed_out=True)
     after = snapshot_tree(repo)
     if after != snapshot:
         moved = sorted(name for name in snapshot.keys() | after.keys() if snapshot.get(name) != after.get(name))
