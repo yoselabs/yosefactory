@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 
 from any_sandbox import Box, UnenforceableError, check
 
+from yosefactory.git_env import for_repo
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -91,7 +93,7 @@ def _git_common(slot: Path, env: Mapping[str, str]) -> Path | None:
     found = subprocess.run(
         (git, "rev-parse", "--path-format=absolute", "--git-common-dir"),
         cwd=slot,
-        env={**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"},
+        env={**for_repo(env), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"},
         capture_output=True,
         text=True,
         check=False,
