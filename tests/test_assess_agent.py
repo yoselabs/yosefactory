@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 from any_pipeline import MemoryJournal
+from any_sandbox import check
 from any_workflow import compile_plan, load
+from sqlite_journal import SqliteJournal
 
 from yosefactory.agent import agent, compose
 from yosefactory.executors import shell
@@ -371,14 +373,14 @@ def test_the_worker_is_launched_with_a_tool_guard(tmp_path: Path, monkeypatch: p
     assert argv[argv.index("--settings") + 1].strip()
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-def test_a_review_node_cannot_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("role", ["reviewer", "advisory"])
+def test_a_review_node_cannot_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str) -> None:
 
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
-    review = _nodes(TWO.replace("    depends_on: [implement]\n", "    depends_on: [implement]\n    role: reviewer\n"))[1]
+    review = _nodes(TWO.replace("    depends_on: [implement]\n", f"    depends_on: [implement]\n    role: {role}\n"))[1]
     agent(review, _ctx(_slot(tmp_path), outputs={"implement": "the diff"}))
     argv = _argvs(log)[0]
-    assert "Edit" not in argv[argv.index("--tools") + 1]
+    assert set(argv[argv.index("--tools") + 1].split(",")) == {"Bash", "Read", "Glob", "Grep"}
 
 
 def test_a_detached_child_does_not_keep_editing_the_slot_after_the_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -407,3 +409,27 @@ def test_a_failed_run_without_assistant_text_reports_the_error_not_stream_events
         assert stderr in outcome.output
     else:
         assert "worker_failed" in outcome.output
+
+
+async def test_a_read_only_review_still_reaches_the_factory_journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if why := check():
+        pytest.skip(why)
+    _fake_claude(tmp_path, f"if touch forbidden; then exit 91; fi; echo '{_result()}'", monkeypatch)
+    pool = _repo_pool(tmp_path)
+    journal = SqliteJournal(tmp_path / "repo/.yose/journal.sqlite")
+    workflow = TWO.split("  - id: review")[0].replace("    kind: agent", "    kind: agent\n    role: reviewer")
+    result = await run_plan(
+        compile_plan(load(workflow)),
+        RunRequest(
+            task="t",
+            run_id="run-1",
+            pool=pool,
+            base="HEAD",
+            journal=journal,
+            guard=lambda: None,
+            executors={"prompt": agent},
+        ),
+    )
+    assert result.state == "done"
+    assert result.outputs["implement"] == "did it"
+    assert any("did it" in entry.value for entry in await journal.read("run-1"))

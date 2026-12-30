@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from any_workflow import compile_plan, load
 
+from yosefactory import box
 from yosefactory.review import PROMPT, packet, parse, review, summary
 from yosefactory.runner import Context
 from yosefactory.steps import named
@@ -223,3 +224,18 @@ def test_the_example_workflow_compiles_with_the_review_after_the_gate() -> None:
     plan = compile_plan(load((PROMPT.parents[1] / "reviewed-change.yaml").read_text(encoding="utf-8")))
     assert [s.node.id for s in plan.steps][-2:] == ["checks", "review"]
     assert plan.steps[-1].node.call == "yosefactory.steps:review"
+
+
+def test_an_unenforceable_python_review_records_the_reason_without_launching(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    slot = _slot(tmp_path)
+    monkeypatch.setattr(box, "check", lambda: "host denies bwrap")
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        message = "an unenforceable review reached the adapter"
+        raise AssertionError(message)
+
+    monkeypatch.setattr("yosefactory.adapters.Adapter.start", unexpected)
+    outcome = review(_node(), _ctx(slot))
+    assert outcome.ok
+    assert "host denies bwrap" in outcome.output
+    assert _written(slot)["verdict"] == "unavailable"

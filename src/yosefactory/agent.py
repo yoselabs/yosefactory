@@ -195,6 +195,7 @@ def launch_agent(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[
 
     lic = choice.license
     chosen = adapter(lic.harness)
+    read_only = node.role in {"reviewer", ADVISORY}
     codex_sandbox = lic.sandbox
     if lic.harness == "codex":
         place = "direct" if lic.sandbox == "danger-full-access" and ctx.place.where != "sandbox" else "sandbox"
@@ -222,6 +223,7 @@ def launch_agent(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[
         hooks=RunHooks(started=note),
         credits=lic.credits,
         codex_sandbox="" if place == "direct" else codex_sandbox,
+        read_only=read_only,
         box=box.policy(ctx.slot, ctx.place, lic.harness, lic.exe or chosen.exe, os.environ),
     )
     try:

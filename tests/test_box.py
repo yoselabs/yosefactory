@@ -2,17 +2,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from any_sandbox import run
+from any_sandbox import check, run
 from any_workflow import compile_plan, load
 
 from yosefactory import box
 from yosefactory.agent import agent
 from yosefactory.place import Place
+from yosefactory.review import review
 from yosefactory.runner import Context
 from yosefactory.slots import Pool
 
@@ -68,7 +70,8 @@ def test_an_agent_cannot_read_a_token_file_in_the_home_folder(tmp_path: Path, mo
     assert SECRET not in seen.read_text(encoding="utf-8")
 
 
-def test_an_unenforceable_machine_never_starts_the_adapter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("role", ["implement", "reviewer", "advisory"])
+def test_an_unenforceable_machine_never_starts_the_adapter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str) -> None:
     slot = tmp_path / "slot"
     (slot / "prompts").mkdir(parents=True)
     (slot / "prompts/implement.md").write_text("Implement.\n", encoding="utf-8")
@@ -78,9 +81,10 @@ def test_an_unenforceable_machine_never_starts_the_adapter(tmp_path: Path, monke
         pytest.fail("an unenforceable launch reached the adapter")
 
     monkeypatch.setattr("yosefactory.adapters.Adapter.start", unexpected)
-    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r"))
-    assert not outcome.ok
-    assert outcome.output == "no launch: bwrap denied by the host"
+    text = AGENT.replace("    kind: agent", f"    role: {role}\n    kind: agent")
+    outcome = agent(compile_plan(load(text)).steps[0].node, Context("t", slot, {}, "", 1, "r"))
+    assert outcome.ok == (role == "advisory")
+    assert "no launch: bwrap denied by the host" in outcome.output
 
 
 @pytest.mark.parametrize(
@@ -269,3 +273,70 @@ def test_an_agent_cannot_write_the_factory_state_beside_its_slot_or_repoint_its_
     assert (repo / ".yose" / "journal.sqlite").read_text(encoding="utf-8") == "real"
     assert not (repo / ".yose" / "fence.sqlite").exists()
     assert (repo / ".git" / "config").read_text(encoding="utf-8") == config
+
+
+@pytest.mark.parametrize("role", ["reviewer", "advisory", "implement", "python-review"])
+@pytest.mark.parametrize("worktree", [False, True])
+def test_review_launches_cannot_write_the_slot_or_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, *, worktree: bool
+) -> None:
+    if why := check():
+        pytest.skip(why)
+    home, repo, slot = tmp_path / "home", tmp_path / "home/repo", tmp_path / "home/slot"
+    repo.mkdir(parents=True)
+    git = ("git", "-c", "user.name=t", "-c", "user.email=t@x")
+    for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "first")):
+        subprocess.run((*git, *args), cwd=repo, check=True)
+    if worktree:
+        subprocess.run((*git, "worktree", "add", "-q", "--detach", str(slot)), cwd=repo, check=True)
+    else:
+        slot = repo
+    (slot / "prompts").mkdir()
+    (slot / "prompts/implement.md").write_text("Review.")
+    (slot / "readable").write_text("original")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    answer = json.loads(RESULT)
+    answer["result"] = json.dumps({"verdict": "approve", "findings": []})
+    probe = (
+        "echo change > written"
+        if role == "implement"
+        else """
+if echo changed > readable; then exit 91; fi
+if touch written; then exit 92; fi
+if git -c user.name=t -c user.email=t@x commit --allow-empty -qm forbidden; then exit 93; fi
+if git update-ref refs/heads/forbidden HEAD; then exit 94; fi
+if git add readable; then exit 95; fi
+"""
+    )
+    exe = bin_dir / "claude"
+    session = re.sub(r"[^A-Za-z0-9]", "-", str(slot))
+    exe.write_text(
+        f"""#!/bin/sh
+set -eu
+cat >/dev/null
+test "$(cat readable)" = original
+git diff --exit-code
+{probe}
+mkdir -p "$CLAUDE_CONFIG_DIR/projects/{session}"
+echo transcript > "$CLAUDE_CONFIG_DIR/projects/{session}/saved"
+echo private > /tmp/review-probe
+echo '{json.dumps(answer)}'
+""",
+        encoding="utf-8",
+    )
+    exe.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    text = AGENT if role in {"implement", "python-review"} else AGENT.replace("    kind: agent", f"    role: {role}\n    kind: agent")
+    node = compile_plan(load(text)).steps[0].node
+    ctx = Context("t", slot, {}, "", 1, "r", place=Place("direct"))
+    outcome = review(node, ctx) if role == "python-review" else agent(node, ctx)
+    assert outcome.ok, outcome.output
+    assert "approve" in outcome.output, outcome.output
+    assert (slot / "readable").read_text() == "original"
+    assert (slot / "written").exists() == (role == "implement")
+    assert "forbidden" not in subprocess.check_output(("git", "show-ref", "--heads"), cwd=repo, text=True)
+    if role == "python-review":
+        assert (repo / ".yose/runs/r/implement.json").is_file()

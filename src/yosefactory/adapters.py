@@ -61,6 +61,7 @@ class Launch:
     credits: bool = True
     box: Box | None = None
     codex_sandbox: str = ""
+    read_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +162,10 @@ class Adapter:
                 resolved = path if path.parent.name == "shims" else path.resolve()
                 argv = [str(resolved), *spec.argv[1:]]
                 boundary = replace(
-                    launch.box, writable=(*launch.box.writable, Path(scratch)), reopened=(*launch.box.reopened, Path(scratch))
+                    launch.box,
+                    writable=(Path(scratch),) if launch.read_only else (*launch.box.writable, Path(scratch)),
+                    frozen=(*launch.box.frozen, launch.cwd.resolve()) if launch.read_only else launch.box.frozen,
+                    reopened=(*launch.box.reopened, Path(scratch)),
                 )
                 spec = replace(spec, argv=seal(wrap(boundary, argv), boundary))
             result = finish_attempt(
@@ -319,7 +323,7 @@ def _common(launch: Launch, env: dict[str, str], exe: str) -> LaunchInputs:
         effort=launch.effort,
         prompt=launch.prompt,
         env=env,
-        write=True,
+        write=not launch.read_only,
         resume=launch.resume,
     )
 
@@ -335,7 +339,9 @@ def _claude(launch: Launch, place: Place, env: dict[str, str], exe: str) -> Laun
 def _codex(launch: Launch, place: Place, env: dict[str, str], exe: str) -> LaunchInputs:
 
     access = (
-        CodexAccess(sandbox=CodexSandbox.DANGER_FULL_ACCESS, approval=CodexApproval.NEVER)
+        CodexAccess(sandbox=CodexSandbox.READ_ONLY, approval=CodexApproval.NEVER)
+        if launch.read_only
+        else CodexAccess(sandbox=CodexSandbox.DANGER_FULL_ACCESS, approval=CodexApproval.NEVER)
         if place == "direct"
         else CodexAccess(sandbox=CodexSandbox(launch.codex_sandbox or "workspace-write"), approval=CodexApproval.NEVER, network=False)
     )

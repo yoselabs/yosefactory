@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,7 +12,7 @@ from any_workflow import compile_plan, load
 
 from yosefactory import agent as agent_module
 from yosefactory import usage
-from yosefactory.adapters import AgentReport, Launch
+from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.agent import agent, compose, routed
 from yosefactory.place import Place
 from yosefactory.routing import Choice, License, Pick, Routes
@@ -300,3 +301,28 @@ def test_codex_routes_cannot_loosen_the_project_sandbox(tmp_path: Path, monkeypa
     else:
         assert launch.place == "sandbox"
         assert launch.codex_sandbox == sandbox
+
+
+@pytest.mark.parametrize("role", ["reviewer", "advisory"])
+@pytest.mark.parametrize("where", ["direct", "sandbox"])
+@pytest.mark.parametrize("sandbox", ["", "read-only", "workspace-write", "danger-full-access"])
+def test_codex_reviews_always_use_read_only_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, where: str, sandbox: str
+) -> None:
+    launches: list[Launch] = []
+
+    def start(_self: object, launch: Launch, *_args: object, **_kwargs: object) -> AgentReport:
+        launches.append(launch)
+        return AgentReport("codex", "done", "ok")
+
+    monkeypatch.setattr("yosefactory.adapters.Adapter.start", start)
+    monkeypatch.setattr(agent_module.box, "check", lambda: None)
+    lic = License("codex", "codex", {"mid": (Choice("model"),)}, sandbox=sandbox)
+    ctx = Context("t", _slot(tmp_path), {}, "", 1, "r", place=Place(where))
+    agent_module.launch_agent(replace(_node(), role=role), ctx, Pick(lic, Choice("model"), "mid", "test"), "prompt", {})
+    (launch,) = launches
+    chosen = adapter("codex")
+    spec = chosen.harness({}, tmp_path).launch_spec(chosen.inputs(launch, chosen.place(launch), {}, "codex"))
+    assert spec.argv[spec.argv.index("-s") + 1] == "read-only"
+    assert launch.box is not None
+    assert launch.read_only
