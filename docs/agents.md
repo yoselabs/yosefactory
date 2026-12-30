@@ -169,16 +169,16 @@ To check the fakes against a newer any-agent without moving the pin:
 4. Add its entries to `WRITE`, `RESUME` and `COST` in the test module, and to `SILENT` or `GAPS` for what it cannot show.
 5. Run the suite. Do not loosen an assertion for one agent.
 
-## Known gaps (2026-12-27)
+## Known gaps (2026-12-31)
 
 Research with sources, per CLI: `/mnt/project-files/agents/claude.md`, `codex.md`, `opencode.md`, `pi.md`.
 The gaps these tests prove: `/mnt/project-files/agents/gaps-from-tests.md`.
 
-- The pinned any-agent (0.40.0) has no context window and no compaction count; 0.42.0 has both for Claude and Codex.
+- Pi context window is not read (yosefactory-kve); `Launch.resume` is passed on retry only by the budget/session work (yosefactory-hw3).
 - Refusals: read for Claude by the factory (from the result's `stop_reason`); dropped by any-agent for OpenCode and Pi;
   Codex gives no signal.
 - Codex: a spent window is proven but its reset time is lost; spend-cap wordings are not credit.
 - Pi: a missing key is not `login`; compaction is not counted; the window is not read.
 - OpenCode: any-agent speaks the 1.x line only; 2.x (`@opencode/cli`) has other flags and event shapes.
 - A stop the factory asks for goes through any-agent's lane check, looked at every 10 seconds.
-- Resume: `Launch.resume` and `AgentReport.ref` work for all four; the runner does not pass a ref yet.
+- Resume: `Launch.resume` and `AgentReport.ref` work for all four.

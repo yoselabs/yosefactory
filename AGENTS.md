@@ -1,6 +1,6 @@
 # yosefactory
 
-Personal AI factory, v2. One user. Restarted from an empty repo on 2026-12-03; nothing is built yet.
+Personal AI factory, v2. One user. Restarted from an empty repo on 2026-12-03; the minimal v2 runs (runner, slots, loop, adapters; see `README.md`). Landing is off; reflection prints findings but files no tickets.
 
 ## State
 

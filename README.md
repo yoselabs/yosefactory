@@ -1,6 +1,6 @@
 # yosefactory
 
-Personal AI factory, **v2**. Restarted from scratch on 2026-12-03; nothing is built yet.
+Personal AI factory, **v2**. Restarted from scratch on 2026-12-03. Built: workflow runner, slots, agent adapters (Claude Code, Codex, OpenCode, Pi), loop, UI server, onboarding, Unity support. Not built: landing (off), reflection ticket filing, shelf routing/usage/tracker adoption.
 
 - v1 (Aug 2026, `take_turn` engine) is preserved at tag `yosefactory-v1-final`; a2sdlc (Jan–Apr 2026) at `a2sdlc-final`.
 - Design record: the a2kay vault, project `project/ai-factory`. Start with `decision/371` (the restart) and

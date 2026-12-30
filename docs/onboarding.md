@@ -92,14 +92,14 @@ Onboarding runs the repository's own commands, so treat an unknown repository as
 
 - Give a URL (`yose onboard --repo https://github.com/x/y`) so it is cloned fresh, and do it on a machine you can throw away.
 - Commands get a reduced environment: toolchain and proxy settings stay, anything named like a token, key, secret or
-  password is dropped. **That is not a sandbox**: the code can still read your home folder.
+  password is dropped. Every command also runs in the repository box (Linux only; other systems refuse), which hides your home folder.
 - `--wrap` puts a sandbox in front of every command, with `{dir}` as the clone:
   `--wrap "docker run --rm -v {dir}:{dir} -w {dir} python:3.13"`.
 
 ## What it does not do yet
 
-- The runner does not read `yose.toml`: it is a proposal for you to review. Today the settings take effect through the
-  workflow's gate node (above) and the repository's `just bootstrap`.
+- `yose.toml` is a proposal for you to review. The runner reads `[run] install` and `[run] where` from it at the run's base;
+  the rest takes effect through the workflow's gate node (above) and the repository's `just bootstrap`.
 - Per-test results are read for pytest (through any wrapper), `go test`, `cargo test`, anything that prints TAP or writes
   JUnit XML (Maven, Gradle), and Jest, Vitest and Mocha when they are the `npm test` script. Anything else is judged by its
   exit code, and the report says so.
