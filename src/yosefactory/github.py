@@ -47,7 +47,7 @@ def _name(side: dict[str, object]) -> object:
     return values.get("full_name")
 
 
-_REDIRECTS = ("GH_REPO", "GH_HOST")
+_REDIRECTS = ("GH_REPO", "GH_HOST", "YOSE_LAND_SSH_KEY")
 _REVIEWS_PER_PAGE = 100
 
 
@@ -97,6 +97,12 @@ class GhCli:
         except (ValueError, KeyError, TypeError) as exc:
             message = f"unreadable pull request {number} ({type(exc).__name__}: {exc})"
             raise GitHubError(message) from exc
+
+    def ready(self, number: int) -> None:
+        code, out = self._run(("gh", "pr", "ready", str(number)), self._repo)
+        if code != 0:
+            message = f"could not mark PR ready: {out[-400:]}"
+            raise GitHubError(message)
 
     def comment(self, number: int, body: str) -> None:
         self._api(f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}")

@@ -34,6 +34,7 @@ from yosefactory.onboard import OnboardVerbs
 from yosefactory.owner_verbs import OwnerVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
+from yosefactory.publish import RunLanding
 from yosefactory.routing import DEFAULT, load_routes, routes_path
 from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StartOptions, StoppedError, asking, stoppable
@@ -274,7 +275,7 @@ def _answers(file: Path) -> dict[str, str]:
     return {str(key): str(value) for key, value in answers.items()}
 
 
-def _gate(checkout: Path) -> GateRun:
+def landing_gate(checkout: Path) -> GateRun:
     try:
         result = verify(checkout, VerifyOptions())
     except VerifyError as exc:
@@ -293,7 +294,9 @@ def landing_environment(ambient: Mapping[str, str]) -> dict[str, str]:
 
 def make_lander(repo: str) -> Lander:
     root = Path(repo).resolve()
-    return Lander(root, LandingOptions(github=GhCli(root), gate=_gate, ambient=os.environ, configure_git=landing_environment))
+    github = GhCli(root)
+    options = LandingOptions(github=github, gate=landing_gate, ambient=os.environ, configure_git=landing_environment, ready=github.ready)
+    return Lander(root, options)
 
 
 def _plain(done: Landing) -> Plain:
@@ -481,7 +484,11 @@ async def _run(setup: _Setup, pool: Slots, inputs: _RunInputs) -> Plain:
     if result.state == "waiting":
         asked = await asyncio.to_thread(record.asked, result.failed_node)
         waiting_on = "owner" if any(answer is None for _, answer in asked.values()) else "quota"
+    landing = await RunLanding(
+        root=setup.root, plan=setup.plan, run=run_id, journal=setup.journal, guard=lambda: setup.fence.check(claim), make=make_lander
+    ).finish(result)
     return {
+        **({"landing": landing} if landing else {}),
         "state": result.state,
         "ran": [list(r) for r in result.ran],
         "failed_node": result.failed_node,

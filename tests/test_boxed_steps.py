@@ -275,3 +275,13 @@ def test_settling_another_run_preserves_a_prepared_sandbox_namespace(tmp_path: P
         if "verify" in supported.stdout + supported.stderr:
             checked = subprocess.run(("git", "refs", "verify"), cwd=repo, capture_output=True, text=True, check=True)
             assert checked.stdout == checked.stderr == ""
+
+
+def test_the_land_key_is_hidden_even_when_configured_outside_the_owners_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = tmp_path / "outside" / "landing-key"
+    monkeypatch.setenv("YOSE_LAND_SSH_KEY", str(key))
+    hidden = box.hidden_paths(tmp_path / "home", Place(), {})
+    assert key in hidden
+    assert key in box.private_paths(tmp_path / "home", {})
+    for role in ("agent", "tool", "check"):
+        assert "YOSE_LAND_SSH_KEY" not in steps.env_for(role, os.environ)
