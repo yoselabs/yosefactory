@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,7 +20,7 @@ from any_lease import Leases
 
 from yosefactory.bootstrap import INPUTS, fingerprint, prepare
 from yosefactory.git_env import for_repo
-from yosefactory.slots import Lease, NoFreeSlotError
+from yosefactory.slots import Lease, NoFreeSlotError, SlotReusedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -107,8 +108,8 @@ def restore(
     A trial's checkout is a separate repository holding only the case's commit and what led to it, never a worktree of ``repo``: a
     worktree shares branches and objects with the real repository, so an agent could read other trials' work or the later solution.
     The checkout is kept between trials of the same case so installed packages stay; ignored files are not part of the check (the
-    environment is pinned by the digest of the bootstrap inputs). Untracked output and stray refs are cleared on each restore, so
-    collect a trial's result before releasing its lease.
+    environment is pinned by the digest of the bootstrap inputs). Only a checkout with a saved result is reset in place. An
+    unfinished checkout is moved under ``kept`` before the slot is reused; its files and repository remain available for collection.
     """
     folder = root / case.id
     number = next_number(root, case) if number is None else reserve_number(root, case, number)
@@ -120,6 +121,7 @@ def restore(
             continue
         lease = Lease(name, folder / "slots" / name, held)
         try:
+            _start(folder, lease, number)
             _isolate(repo, case, lease.path, git)
             _check(case, lease.path, git)
             ran = prepare(lease, inputs=case.inputs) if run is None else prepare(lease, run=run, inputs=case.inputs)
@@ -138,8 +140,11 @@ def _isolate(repo: Path, case: Case, path: Path, git: Git) -> None:
         git(("init", "-q"), path)
     _own_repository(path, git)
     git(("fetch", "-q", "--no-tags", "--no-write-fetch-head", str(repo), case.base), path)
+    _own_repository(path, git)
     git(("checkout", "-q", "--detach", "-f", case.base), path)
+    _own_repository(path, git)
     git(("reset", "-q", "--hard", case.base), path)
+    _own_repository(path, git)
     git(("clean", "-q", "-fd"), path)  # untracked output goes, ignored files (installed packages) stay
     for ref in git(("for-each-ref", "--format=%(refname)"), path).split():
         _own_repository(path, git)
@@ -243,13 +248,48 @@ class CasePool:
         """Nothing was saved."""
 
     def reacquire(self, name: str, *, label: str) -> Lease:
-        """Take back the checkout ``name`` as the dead run left it (a resumed trial keeps its own work)."""
+        """Take back this trial's checkout, or refuse if another trial has taken the slot since."""
         folder = self._root / self._case.id
         path = folder / "slots" / name
         held = Leases(folder / "leases").try_claim(f"case/{self._case.id}/{name}", label=label) if path.is_dir() else None
         if held is None:
             raise NoFreeSlotError(())
-        return Lease(name, path, held)
+        lease = Lease(name, path, held)
+        owner = _owner(path)
+        if owner != self._number:
+            lease.release()
+            raise SlotReusedError(name, run_id(self._case, self._number), f"trial {owner or 'unknown'}")
+        return lease
+
+
+def _owner(path: Path) -> int | None:
+    marker = path.parent / f"{path.name}.trial"
+    text = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
+    return int(text) if text.isdecimal() else None
+
+
+def _start(folder: Path, lease: Lease, number: int) -> None:
+    """Retain unfinished work, then mark ownership before any checkout or bootstrap can fail."""
+    path = lease.path
+    owner = _owner(path)
+    ready = path.parent / f"{path.name}.ready"
+    marker = path.parent / f"{path.name}.trial"
+    saved = owner is not None and (folder / "trials" / f"{owner:03d}.result.json").is_file()
+    if path.exists() and not saved:
+        kept = folder / "kept"
+        kept.mkdir(parents=True, exist_ok=True)
+        destination = Path(tempfile.mkdtemp(prefix=f"trial-{owner or 'unknown'}-", dir=kept))
+        path.rename(destination / path.name)
+        for metadata in (ready, marker):
+            if metadata.exists():
+                metadata.rename(destination / metadata.name)
+    if not path.exists():
+        ready.unlink(missing_ok=True)  # a death between moving the checkout and its marker must not skip bootstrap
+    result = folder / "trials" / f"{number:03d}.result.json"
+    if result.exists():
+        result.replace(result.with_suffix(".previous"))  # an explicit rerun is unsaved until it finishes, the old result stays
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(str(number), encoding="utf-8")
 
 
 def _record(folder: Path, trial: Trial) -> Trial:

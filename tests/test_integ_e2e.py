@@ -355,11 +355,15 @@ def test_a_failed_run_does_not_exit_zero(world: World) -> None:
     assert done.returncode != 0
 
 
-@OPEN
 def test_a_failed_run_says_on_stdout_why_its_node_failed(world: World) -> None:
     """The result names the node and nothing else: the reason is only in the journal (the event file has no output of an agent node)."""
-    world.knob("claude_fail", 1)
-    assert "worker_failed" in world.run("f1").stdout
+    world.knob("claude_fail", 100)
+    done = world.run("f1")
+    result = json.loads(done.stdout)
+    assert done.returncode != 0
+    assert (result["state"], result["failed_node"]) == ("failed", "implement")
+    assert "worker_failed" in result["failure"]
+    assert "fake claude: forced crash" in result["failure"]
 
 
 def test_an_agent_that_crashed_once_is_tried_again(world: World) -> None:
@@ -418,7 +422,6 @@ def test_the_gate_node_leaves_its_verdict_in_the_event_file(world: World) -> Non
     assert any(e["type"] == "tool" and e["node"] == "checks" for e in world.events("g1"))
 
 
-@OPEN
 def test_an_error_over_mcp_names_its_reason(world: World) -> None:
     """A supervising agent sees ``internal error; trace_id=...`` for every refusal; the reason is on the server's stderr only."""
     from fastmcp import Client  # noqa: PLC0415
@@ -428,17 +431,16 @@ def test_an_error_over_mcp_names_its_reason(world: World) -> None:
         transport = StdioTransport(command=sys.executable, args=["-m", "yosefactory", "mcp"], cwd=str(ROOT), env=world.env)
         args = {"workflow": str(WORKFLOWS / "direct.yaml"), "repo": str(world.repo), "task": "t", "run_id": "a/b"}
         async with Client(transport) as client:
-            try:
-                await client.call_tool("run", args)
-            except Exception as exc:  # noqa: BLE001
-                return str(exc)
-        return ""
+            result = await client.call_tool("run", args)
+            return "\n".join(block.text for block in result.content if block.type == "text")
 
     assert "use letters, digits" in asyncio.run(call())
 
 
-@OPEN
 def test_the_command_the_docs_name_exists() -> None:
     """``workflows/README.md`` and both skills say ``yose run ...``; the package installs no ``yose`` command."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert "yose" in project.get("scripts", {})
+    done = subprocess.run(("yose", "--help"), capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    assert "run" in done.stdout

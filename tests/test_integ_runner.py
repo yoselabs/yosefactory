@@ -325,7 +325,6 @@ def test_the_event_files_token_lines_add_up_to_the_output_the_result_reported(tm
     assert sum(_int(x["output"]) for x in lines if x["type"] == "tokens") == 800
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_the_ledger_row_tells_cache_writes_from_fresh_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``input`` is fresh + cache read + cache write (2420) and ``cached`` is the read (2000): the 400 written (the dearest input)
     and the 20 fresh cannot be told apart, so a cap or a capacity view computed from the ledger cannot price a launch."""
@@ -334,7 +333,6 @@ def test_the_ledger_row_tells_cache_writes_from_fresh_input(tmp_path: Path, monk
     assert row.get("cache_write") == 400
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_row_appended_after_a_torn_line_is_still_read(tmp_path: Path) -> None:
     """A writer died inside a line (no newline). The next append continues that line: the new row is lost with the torn one, and if
     it was a refusal the license reads open."""
@@ -342,11 +340,20 @@ def test_a_row_appended_after_a_torn_line_is_still_read(tmp_path: Path) -> None:
     usage.append(path, {"license": "claude", "exhaustion": "none"})
     with path.open("a", encoding="utf-8") as stream:
         stream.write('{"at": 1, "lic')
-    usage.append(path, {"at": NOW, "license": "claude", "model": "sonnet", "exhaustion": "window_exhausted", "resets_at": NOW + 900})
+    usage.append(
+        path,
+        {
+            "at": NOW,
+            "license": "claude",
+            "model": "sonnet",
+            "window": "five_hour",
+            "exhaustion": "window_exhausted",
+            "resets_at": NOW + 900,
+        },
+    )
     assert usage.blocked(usage.read(path), NOW, 1800) == {"claude": NOW + 900}
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_budget_is_not_dropped_without_a_word_on_a_codex_license(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``budget_usd`` reaches only a claude launch. With a codex license in the routes the same run is launched with no cap at all and
     nothing says so: not the outcome, not the ledger row, not the event file."""
@@ -360,5 +367,9 @@ def test_a_budget_is_not_dropped_without_a_word_on_a_codex_license(tmp_path: Pat
     routes = Routes(licenses=(License("codex", "codex", {"mid": (Choice("gpt-mid", "medium"),)}),))
     ledger, log = tmp_path / ".yose" / usage.LEDGER, EventLog(tmp_path / "events.jsonl")
     outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", budget_usd=0.5, events=log))
-    said = outcome.output + ledger.read_text(encoding="utf-8") + (log.path.read_text(encoding="utf-8") if log.path.is_file() else "")
-    assert _launches(count) == 0 or "budget" in said or "uncapped" in said
+    assert _launches(count) == 1
+    assert outcome.ok
+    assert "did it" in outcome.output
+    assert "budget" in outcome.output.lower()
+    assert "0.5" in outcome.output
+    assert "cannot enforce" in outcome.output.lower()

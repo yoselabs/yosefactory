@@ -128,27 +128,39 @@ async def _run(tmp_path: Path, workflow: str, budget_usd: float | None) -> None:
 # -- 1. measurement -------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_usage_cost_turns_and_session_reach_the_outcome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A finished run's cost, token counts, turns and session id are kept in what the executor returns (they are all dropped)."""
+    """A finished run keeps its measured usage and the session a retry could resume."""
     _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
     outcome = agent(_nodes()[0], _ctx(_slot(tmp_path)))
-    kept = repr(outcome)
-    assert "0.4242" in kept  # total_cost_usd
-    assert "90000" in kept  # cache_read_input_tokens
-    assert "5f0c2a2e-1111-4222-8333-444455556666" in kept  # the session a retry could resume
+    assert outcome.ok
+    assert outcome.output == "did it"
+    assert outcome.cost_usd == 0.4242
+    assert outcome.usage.input == 98200
+    assert outcome.usage.cached == 90000
+    assert outcome.usage.cache_write == 7000
+    assert outcome.usage.output == 345
+    assert outcome.usage.incomplete is False
+    assert outcome.turns == 7
+    assert outcome.session == "5f0c2a2e-1111-4222-8333-444455556666"
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_killed_run_still_reports_what_it_spent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A run stopped at its timeout paid for the requests it made; that partial usage is in the failed outcome (it is dropped)."""
+    """A timeout retains exact partial counts without inventing a final cost or turn count."""
     step = json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "working"}], "usage": USAGE}})
     _fake_claude(tmp_path, f"echo '{step}'\nsleep 30", monkeypatch)
     node = _nodes(TWO.replace("timeout_s: 60", "timeout_s: 1"))[0]
     outcome = agent(node, _ctx(_slot(tmp_path)))
     assert not outcome.ok
-    assert outcome.output.startswith("failed: timeout")
-    assert any(hasattr(outcome, name) for name in ("usage", "tokens", "cost_usd"))
+    assert outcome.output.startswith("timeout:")
+    assert "(used before it ended: 98200 input and 345 output tokens (partial: the run was stopped), cost unknown)" in outcome.output
+    assert outcome.usage.input == 98200
+    assert outcome.usage.cached == 90000
+    assert outcome.usage.cache_write == 7000
+    assert outcome.usage.output == 345
+    assert outcome.usage.requests == 1
+    assert outcome.usage.incomplete is True
+    assert outcome.cost_usd is None
+    assert outcome.turns is None
 
 
 # -- 2. budget ------------------------------------------------------------------------------------------------------------
@@ -219,13 +231,15 @@ def test_a_result_with_an_error_subtype_is_not_ok(tmp_path: Path, monkeypatch: p
     assert not outcome.ok
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_refused_tool_calls_are_not_a_silent_green(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A run whose edits were refused by the permission check says so in its outcome (the denials any-agent parsed are dropped)."""
     denials = [{"tool_name": "Edit", "tool_use_id": "t1", "tool_input": {"file_path": "src/x.py"}}]
     _fake_claude(tmp_path, f"echo '{_result(result='Done.', permission_denials=denials)}'", monkeypatch)
     outcome = agent(_nodes()[0], _ctx(_slot(tmp_path)))
-    assert not outcome.ok or "Edit" in outcome.output
+    assert outcome.ok
+    assert "Done." in outcome.output
+    assert "Edit" in outcome.output
+    assert "denied" in outcome.output.lower()
 
 
 # -- 4. retries start from nothing ----------------------------------------------------------------------------------------
@@ -289,19 +303,19 @@ def test_a_missing_prompt_file_is_a_failed_node_not_a_crash(tmp_path: Path, monk
     assert not outcome.ok
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_retry_after_a_silent_failure_still_says_the_last_attempt_failed(tmp_path: Path) -> None:
     """Attempt 2 is told attempt 1 failed even when the failure printed nothing (an empty feedback drops the whole section)."""
     text = compose(_nodes()[0], _ctx(_slot(tmp_path), feedback="", attempt=2))
-    assert "previous attempt failed" in text
+    assert "previous attempt failed (attempt 1)" in text
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_cut_dependency_output_says_it_was_cut(tmp_path: Path) -> None:
     """An earlier output longer than the cap is marked as cut, so the model does not read a tail as the whole (it is cut silently)."""
     long = "HEAD-OF-THE-PLAN " + "x" * 5000
     text = compose(_nodes()[1], _ctx(_slot(tmp_path), outputs={"implement": long}))
-    assert "HEAD-OF-THE-PLAN" in text or "cut" in text or "truncated" in text or "…" in text
+    assert "HEAD-OF-THE-PLAN" not in text
+    assert "cut" in text
+    assert "x" * 4000 in text
 
 
 # -- 6. the failure text --------------------------------------------------------------------------------------------------

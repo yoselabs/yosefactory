@@ -35,8 +35,6 @@ OWN = {
 # A signal the CLI gives and any-agent drops: strict, so the day shelf closes the gap the test turns red and the entry is deleted.
 GAPS: dict[tuple[str, str], str] = {
     ("window", "pi"): "pi.py: the window is on Pi's model object (RPC get_state, --list-models); no probe reads it (pi.md G3)",
-    ("refusal", "opencode"): "opencode.py: ContentFilterError / step_finish reason content-filter is not told apart (opencode.md G16)",
-    ("refusal", "pi"): "pi.py: rawStopReason is dropped, so a refusal is a plain error (pi.md G7)",
 }
 # The CLI itself says nothing a harness could read: nothing to fix in any-agent, the factory has to live with it.
 SILENT: dict[tuple[str, str], str] = {

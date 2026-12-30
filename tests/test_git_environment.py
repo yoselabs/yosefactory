@@ -157,7 +157,7 @@ def test_every_reported_local_variable_is_removed_without_mutating_ambient() -> 
     assert set(names) <= ambient.keys()
 
 
-@pytest.mark.parametrize("redirect_after", ["for-each-ref", "update-ref", "reflog"])
+@pytest.mark.parametrize("redirect_after", ["fetch", "checkout", "reset", "clean", "for-each-ref", "update-ref", "reflog"])
 def test_trial_rechecks_repository_before_each_destructive_stage(tmp_path: Path, redirect_after: str) -> None:
     repo, decoy = repository(tmp_path / "repo"), repository(tmp_path / "decoy")
     before = snapshot(decoy)
