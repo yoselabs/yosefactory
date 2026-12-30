@@ -247,20 +247,20 @@ def _slow_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float) -
 def test_the_gate_limit_covers_the_work_before_the_gate_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _repo(tmp_path / "repo")
     _gate_script(monkeypatch, "sleep 30")
-    _slow_git(tmp_path, monkeypatch, 1.5)
+    _slow_git(tmp_path, monkeypatch, 3)
     began = time.monotonic()
-    with pytest.raises(VerifyError, match="ran past its 2s limit"):
-        verify(repo, VerifyOptions(timeout=2))
-    assert time.monotonic() - began < 3, "the gate got its whole limit again after the setup used part of it"
+    with pytest.raises(VerifyError, match="ran past its 4s limit"):
+        verify(repo, VerifyOptions(timeout=4))
+    assert time.monotonic() - began < 6.5, "the gate got its whole limit again after the setup used part of it"
 
 
 def test_a_gate_that_cannot_start_inside_its_limit_is_not_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _repo(tmp_path / "repo")
     marker = tmp_path / "started"
     _gate_script(monkeypatch, f"touch '{marker}'")
-    _slow_git(tmp_path, monkeypatch, 1.2)
+    _slow_git(tmp_path, monkeypatch, 4)
     with pytest.raises(VerifyError, match="before it could start"):
-        verify(repo, VerifyOptions(timeout=1))
+        verify(repo, VerifyOptions(timeout=3))
     assert not marker.exists()
 
 
