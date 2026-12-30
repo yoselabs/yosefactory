@@ -14,6 +14,7 @@ from any_pipeline import MemoryJournal
 from any_workflow import compile_plan, load
 from sqlite_journal import SqliteJournal
 
+from yosefactory import runner
 from yosefactory.executors import shell
 from yosefactory.runner import Context, Outcome, run_plan
 from yosefactory.slots import Pool
@@ -226,25 +227,35 @@ async def test_a_failed_result_carries_the_failure_report(tmp_path: Path) -> Non
     assert "boom 3" in repr(result)
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_final_node_retry_keeps_the_outputs_of_nodes_that_will_not_run_again(tmp_path: Path) -> None:
     """L6/L8: a final node that goes back after a failure prunes the outputs of nodes the failed run then skips, so they are lost."""
     text = HEAD + PLAN + IMPLEMENT + CHECKS.replace(", retry: {max: 2, goto: implement}", "")
     text += "  - {id: reflect, kind: agent, prompt: r.md, final: true, depends_on: [implement], retry: {max: 1, goto: implement}}\n"
     script = Script(checks=["red"], reflect=["reflect broke"])
-    result = await _run(text, _pool(tmp_path), script)
+    result = await runner._loop(
+        compile_plan(load(text)),
+        Context("t1", tmp_path, {}, "", 0, "run-1"),
+        journal=MemoryJournal(),
+        guard=lambda: None,
+        executors={"prompt": script, "shell": script},
+    )
     assert script.ids().count("reflect") == 2
     assert "implement" in script.ctx("reflect").outputs  # the node it depends on
     assert "implement" in result.outputs
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_retry_does_not_run_again_a_node_that_does_not_depend_on_the_node_gone_back_to(tmp_path: Path) -> None:
     """L8: going back re-runs every step after the target in plan order, also ones whose inputs did not change (wasted model runs)."""
     text = HEAD + PLAN + IMPLEMENT + "  - {id: docs, kind: agent, prompt: d.md, depends_on: [plan]}\n"
     text += CHECKS.replace("depends_on: [implement]", "depends_on: [implement, docs]")
     script = Script(checks=["red"])
-    result = await _run(text, _pool(tmp_path), script)
+    result = await runner._loop(
+        compile_plan(load(text)),
+        Context("t1", tmp_path, {}, "", 0, "run-1"),
+        journal=MemoryJournal(),
+        guard=lambda: None,
+        executors={"prompt": script, "shell": script},
+    )
     assert result.state == "done"
     assert script.ids().count("docs") == 1
 

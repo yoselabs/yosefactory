@@ -15,6 +15,7 @@ import datetime as dt
 import os
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -96,15 +97,21 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
             _record(memory, ledger, row)
             early = _early(report, row, ctx, now, routes.retry_unknown_s)
             if early is not None:
-                return early
+                return _measured(early, report)
             if report.verdict == "failed" and not crashed:
                 crashed = True  # the CLI died or the API failed: one more launch of the same agent before the node fails
                 continue
             if row["exhaustion"] == "none" or pinned is not None or report.state == "done":
-                return _final(node, ctx, report, row, env)  # work that finished is kept, even when its last request closed the license
+                # Work that finished is kept, even when its last request closed the license.
+                return _measured(_final(node, ctx, report, row, env), report)
         return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
     return _advisory(execute)
+
+
+def _measured(outcome: Outcome, report: AgentReport) -> Outcome:
+    """Keep the terminal launch's measurements independent of how its verdict is presented."""
+    return replace(outcome, usage=report.usage, cost_usd=report.cost_usd, turns=report.turns, session=report.ref)
 
 
 def _record(memory: list[usage.Row], ledger: Path | None, row: usage.Row) -> None:
@@ -170,7 +177,7 @@ def _advisory(run: Executor) -> Executor:
     def execute(node: Node, ctx: Context) -> Outcome:
         outcome = run(node, ctx)
         if node.role == ADVISORY and not outcome.ok and outcome.wait_until is None:
-            return Outcome(ok=True, output=f"advisory step failed, no findings: {outcome.output}")
+            return replace(outcome, ok=True, output=f"advisory step failed, no findings: {outcome.output}")
         return outcome
 
     return execute

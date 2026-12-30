@@ -12,13 +12,14 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
 import git_porcelain
 from any_pipeline import Entry, Journal, fingerprint
 
 from yosefactory import flow, writers
+from yosefactory.adapters import Usage
 from yosefactory.git_env import for_repo
 from yosefactory.place import Place
 
@@ -76,12 +77,18 @@ class UnsupportedError(Exception):
 class Outcome:
     """``wait_until`` (epoch seconds) says the node could not start yet (no license has quota): nothing is journaled, no attempt is
     spent, and the run stops as ``waiting``. ``final`` says another attempt cannot change this failure (it was there before the
-    run touched anything): the node's retry is not taken and the run ends ``failed``."""
+    run touched anything): the node's retry is not taken and the run ends ``failed``.
+    Measurements describe the terminal agent launch, with None for figures it did not report; other launches stay in the ledger.
+    """
 
     ok: bool
     output: str
     wait_until: float | None = None
     final: bool = False
+    usage: Usage = field(default_factory=Usage)
+    cost_usd: float | None = None
+    turns: int | None = None
+    session: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,8 +244,7 @@ async def _loop(
     plan: Plan, shared: Context, *, journal: Journal, guard: Callable[[], None], executors: Mapping[str, Executor]
 ) -> RunResult:
     """``shared`` carries what every node of the run gets; outputs, feedback and attempt are set per node."""
-    task, run_id = shared.task, shared.run
-    kept = {e.fingerprint: e for e in await journal.read(run_id)}
+    kept = {e.fingerprint: e for e in await journal.read(shared.run)}
     steps = plan.steps
     index_of = {s.node.id: i for i, s in enumerate(steps)}
     outputs: dict[str, str] = {}
@@ -252,14 +258,19 @@ async def _loop(
     while i < len(steps):
         step = steps[i]
         node = step.node
-        if (failure_state and not node.final) or _off_branch(node, outputs, skipped, shared.events):
+        if (
+            (failure_state and not node.final)
+            or node.id in outputs
+            or node.id in skipped
+            or _off_branch(node, outputs, skipped, shared.events)
+        ):
             i += 1
             continue
         attempt = attempts.get(node.id, 0) + 1
         attempts[node.id] = attempt
-        fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
+        fp = fingerprint(node.id, plan.digest, {"task": shared.task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
         entry = kept.get(fp)
-        outcome = Outcome(**json.loads(entry.value)) if entry is not None else None
+        outcome = _restored(entry.value) if entry is not None else None
         if outcome is not None and not outcome.ok and _failure_state(step, outcome, failures.get(node.id, 0) + 1, last_failure):
             outcome = None  # Replay the retry history, but give the failure that stopped it another try.
         if outcome is None:
@@ -277,7 +288,7 @@ async def _loop(
             )
             if outcome.wait_until is not None:
                 return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
-            await journal.append(Entry(run_id, fp, _kept(outcome), time.time()), guard=guard)
+            await journal.append(Entry(shared.run, fp, _kept(outcome), time.time()), guard=guard)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
             last_failure.pop(node.id, None)  # "the same failure twice in a row" ends at a pass
@@ -291,8 +302,9 @@ async def _loop(
             last_failure[node.id] = outcome.output
             feedback = _feedback(node, outcome.output)
             i = index_of[step.back_to]
-            outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
-            skipped = [name for name in skipped if index_of[name] < i]
+            affected = flow.retry_scope(plan, step.back_to, failed=bool(failure_state))
+            outputs = {name: text for name, text in outputs.items() if name not in affected}
+            skipped = [name for name in skipped if name not in affected]
             continue
         failure_state, failed_node, why = failure_state or state, failed_node or node.id, why or outcome.output
         i += 1
@@ -310,8 +322,24 @@ def _failure_state(step: Step, outcome: Outcome, failures: int, last_failure: Ma
 
 
 def _kept(outcome: Outcome) -> str:
-    """An outcome as the journal keeps it; ``final`` is written only when set, so older entries read the same."""
-    return json.dumps({"ok": outcome.ok, "output": outcome.output, **({"final": True} if outcome.final else {})})
+    """Keep reported measurements; outcomes without them retain the old journal shape."""
+    return json.dumps(
+        {
+            "ok": outcome.ok,
+            "output": outcome.output,
+            **({"final": True} if outcome.final else {}),
+            **({"usage": asdict(outcome.usage)} if outcome.usage != Usage() else {}),
+            **{name: getattr(outcome, name) for name in ("cost_usd", "turns", "session") if getattr(outcome, name) is not None},
+        }
+    )
+
+
+def _restored(value: str) -> Outcome:
+    """Old entries have no measurements; new entries restore the typed token counts."""
+    data = json.loads(value)
+    if "usage" in data:
+        data["usage"] = Usage(**data["usage"])
+    return Outcome(**data)
 
 
 def _off_branch(node: Node, outputs: Mapping[str, str], skipped: list[str], events: EventLog | None) -> bool:

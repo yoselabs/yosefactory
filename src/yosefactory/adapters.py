@@ -137,6 +137,7 @@ class AgentReport:
     on_credits: bool = False  # the plan billed usage credits during this launch
     notice: str = ""
     raw: AttemptResult | None = field(default=None, repr=False, compare=False)  # any-agent's own result, for a caller's ledger
+    turns: int | None = None
 
     @property
     def ok(self) -> bool:
@@ -265,6 +266,7 @@ class Adapter:
             ref=_text(summary.res.get("ref")) or (evidence.ref if evidence else None),
             model=summary.model,
             harness_version=summary.harness_version,
+            turns=_whole(summary.res.get("turns")),
         )
 
 

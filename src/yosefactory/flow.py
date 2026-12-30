@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
     from any_workflow import Node, Plan
 
-__all__ = ["RECEIPTS", "check", "pinned", "receipts", "result_of", "skips", "version_id"]
+__all__ = ["RECEIPTS", "check", "pinned", "receipts", "result_of", "retry_scope", "skips", "version_id"]
 
 _WHEN = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(==|!=)\s*(\S(?:.*\S)?)\s*")
 _HOME = re.compile(r"\{home\}/([^/{}]+)(/?)")
@@ -62,6 +62,27 @@ def skips(node: Node, outputs: Mapping[str, str], skipped: Collection[str]) -> b
         if (result_of(outputs[match[1]]) == match[3]) != (match[2] == "=="):
             return True
     return bool(node.depends_on) and not node.final and all(dep in skipped for dep in node.depends_on)
+
+
+def retry_scope(plan: Plan, target: str, *, failed: bool = False) -> set[str]:
+    """Nodes to revisit after a retry, including checks of shared slot files.
+
+    Shell and named steps can judge the slot without consuming a dependency output (the shipped scope/proof/review scripts
+    do this). Keep their existing rerun behaviour, as well as agents with an explicit role. Only unrelated plain work agents
+    are reusable. Once the run has failed, ordinary nodes cannot run again, so their outputs and branch decisions stay valid.
+    """
+    affected = {target}
+    after_target = False
+    for step in plan.steps:
+        node = step.node
+        after_target = after_target or node.id == target
+        if after_target and (node.exec != "prompt" or node.kind != "agent" or node.role):
+            affected.add(node.id)
+        if affected.intersection(node.depends_on):
+            affected.add(node.id)
+    if failed:
+        affected.intersection_update(step.node.id for step in plan.steps if step.node.final)
+    return affected
 
 
 def receipts(plan: Plan, outputs: Mapping[str, str]) -> dict[str, str]:
