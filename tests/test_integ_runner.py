@@ -104,7 +104,7 @@ def test_a_refusal_whose_reset_is_already_past_is_not_launched_again_at_once(tmp
     count = tmp_path / "claude.launches"
     body = f"if [ $(wc -l < {count}) -ge 8 ]; then echo '{OK}'; exit 0; fi\necho '{_limit(time.time() - 5)}'; echo '{REFUSED}'; exit 1"
     _fake(tmp_path, body, monkeypatch)
-    routed(CLAUDE, tmp_path / ".yose" / usage.LEDGER)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    routed(CLAUDE, tmp_path / ".yose" / usage.LEDGER)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot"))
     assert _launches(count) <= 2
 
 
@@ -113,7 +113,9 @@ def test_a_node_with_a_pinned_model_waits_for_quota_instead_of_failing(tmp_path:
 
     _fake(tmp_path, f"echo '{_limit(4e9)}'; echo '{REFUSED}'; exit 1", monkeypatch)
     pinned = _node(ONE.replace("    timeout_s: 60\n", "    model: sonnet\n    timeout_s: 60\n"))
-    outcome = routed(DEFAULT, tmp_path / ".yose" / usage.LEDGER)(pinned, Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    outcome = routed(DEFAULT, tmp_path / ".yose" / usage.LEDGER)(
+        pinned, Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot")
+    )
     assert outcome.wait_until == 4e9
 
 
@@ -125,7 +127,7 @@ def test_a_pinned_node_is_not_launched_on_a_license_the_ledger_says_is_exhausted
     pinned = _node(ONE.replace("    timeout_s: 60\n", "    model: sonnet\n    timeout_s: 60\n"))
     slot = _slot(tmp_path)
     for attempt in (1, 2, 3):
-        routed(DEFAULT, ledger)(pinned, Context("t", slot, {}, "", attempt, "run-1"))
+        routed(DEFAULT, ledger)(pinned, Context("t", slot, {}, "", attempt, "run-1", home=tmp_path / "slot"))
     assert _launches(count) == 1
 
 
@@ -287,7 +289,7 @@ STREAM = [
 def _spend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, object]], dict[str, object]]:
     _fake(tmp_path, "\n".join(f"echo '{json.dumps(line)}'" for line in STREAM), monkeypatch)
     ledger, log = tmp_path / ".yose" / usage.LEDGER, EventLog(tmp_path / ".yose" / "events" / "run-1.jsonl")
-    assert routed(CLAUDE, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", events=log)).ok
+    assert routed(CLAUDE, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot", events=log)).ok
     (row,) = usage.read(ledger)
     return [json.loads(x) for x in log.path.read_text(encoding="utf-8").splitlines()], row
 
@@ -338,7 +340,9 @@ def test_a_budget_is_not_dropped_without_a_word_on_a_codex_license(tmp_path: Pat
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     routes = Routes(licenses=(License("codex", "codex", {"mid": (Choice("gpt-mid", "medium"),)}),))
     ledger, log = tmp_path / ".yose" / usage.LEDGER, EventLog(tmp_path / "events.jsonl")
-    outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", budget_usd=0.5, events=log))
+    outcome = routed(routes, ledger)(
+        _node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot", budget_usd=0.5, events=log)
+    )
     assert _launches(count) == 1
     assert outcome.ok
     assert "did it" in outcome.output

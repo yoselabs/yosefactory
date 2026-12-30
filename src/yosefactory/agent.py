@@ -16,7 +16,7 @@ from yosefactory import box, proc, usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.place import claude_settings, env_for
 from yosefactory.routing import DEFAULT, Choice, Pick, Routes, Wait, pick, spare, tier_of
-from yosefactory.runner import Context, Executor, Outcome
+from yosefactory.runner import Context, Executor, Outcome, read_prompt
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -43,12 +43,17 @@ class Timing:
 
 def compose(node: Node, ctx: Context) -> str:
 
-    folder = (ctx.home or ctx.slot).resolve()
-    path = (folder / node.prompt).resolve()
-    if not path.is_relative_to(folder):
-        message = f"prompt {node.prompt!r} is outside {'the workflow folder' if ctx.home else 'the slot'}"
+    if ctx.prompts is not None:
+        if node.id not in ctx.prompts:
+            message = f"no fixed prompt for node {node.id!r}"
+            raise ValueError(message)
+        prompt = ctx.prompts[node.id]
+    elif ctx.home is not None:
+        prompt = read_prompt(node, ctx.home, home=True)
+    else:
+        message = "no fixed prompts or workflow home; refusing to read slot prompts"
         raise ValueError(message)
-    parts = [path.read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
+    parts = [prompt.strip(), f"## Task\n{ctx.task}"]
     for name, text in ctx.outputs.items():
         if name in node.depends_on and text.strip():
             cut = f"[... {len(text) - _TAIL} characters cut ...]\n" if len(text) > _TAIL else ""

@@ -77,7 +77,7 @@ def _fake_claude(tmp_path: Path, body: str, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_the_prompt_is_the_file_then_the_task_the_earlier_outputs_and_the_last_failure(tmp_path: Path) -> None:
-    ctx = Context("fix the bug", _slot(tmp_path), {"implement": "step one"}, "gate red: lint", 2, "run-1")
+    ctx = Context("fix the bug", _slot(tmp_path), {"implement": "step one"}, "gate red: lint", 2, "run-1", home=tmp_path / "slot")
     text = compose(_review(), ctx)
     assert text.startswith("Implement the task.")
     assert text.index("## Task\nfix the bug") < text.index("## Output of implement\nstep one") < text.index("gate red: lint")
@@ -86,20 +86,20 @@ def test_the_prompt_is_the_file_then_the_task_the_earlier_outputs_and_the_last_f
 
 def test_a_run_that_finishes_is_ok_and_its_answer_is_the_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_claude(tmp_path, f"echo '{RESULT}'", monkeypatch)
-    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot"))
     assert outcome.ok
     assert "did it" in outcome.output
 
 
 def test_a_run_that_dies_is_not_ok_and_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_claude(tmp_path, "echo boom >&2; exit 3", monkeypatch)
-    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot"))
     assert not outcome.ok
     assert outcome.output
 
 
 def test_the_prompt_carries_only_the_outputs_of_the_nodes_it_depends_on(tmp_path: Path) -> None:
-    ctx = Context("t", _slot(tmp_path), {"implement": "the diff", "unrelated": "noise " * 500}, "", 1, "run-1")
+    ctx = Context("t", _slot(tmp_path), {"implement": "the diff", "unrelated": "noise " * 500}, "", 1, "run-1", home=tmp_path / "slot")
     text = compose(_review(), ctx)
     assert "## Output of implement\nthe diff" in text
     assert "noise" not in text
@@ -109,7 +109,7 @@ def test_a_long_failure_keeps_its_state_and_reason_and_loses_the_middle_of_the_t
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _fake_claude(tmp_path, "yes x | head -c 9000 >&2; exit 3", monkeypatch)
-    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot"))
     assert not outcome.ok
     assert outcome.output.startswith("failed")
     assert len(outcome.output) <= 4000
@@ -118,7 +118,7 @@ def test_a_long_failure_keeps_its_state_and_reason_and_loses_the_middle_of_the_t
 def test_the_budget_cap_reaches_the_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = tmp_path / "argv.txt"
     _fake_claude(tmp_path, f"echo \"$@\" > {seen}\necho '{RESULT}'", monkeypatch)
-    agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", budget_usd=0.5))
+    agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot", budget_usd=0.5))
     assert "--max-budget-usd 0.5" in seen.read_text(encoding="utf-8")
 
 
@@ -128,7 +128,7 @@ def test_a_sandbox_place_reaches_the_cli_as_settings_and_the_agent_gets_no_ssh_a
     seen = tmp_path / "argv.txt"
     monkeypatch.setenv("SSH_AUTH_SOCK", "/run/agent.sock")
     _fake_claude(tmp_path, f'echo "$@" > {seen}\necho "ssh=$SSH_AUTH_SOCK" >> {seen}\necho \'{RESULT}\'', monkeypatch)
-    agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", place=Place("sandbox")))
+    agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot", place=Place("sandbox")))
     text = seen.read_text(encoding="utf-8")
     assert '"failIfUnavailable": true' in text
     assert "ssh=\n" in text
@@ -164,7 +164,7 @@ def _second_claude(tmp_path: Path, body: str) -> None:
 def test_the_routed_model_and_effort_reach_the_cli_and_the_launch_is_a_ledger_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen, ledger = tmp_path / "argv.txt", tmp_path / ".yose" / usage.LEDGER
     _fake_claude(tmp_path, f"echo \"$@\" > {seen}\necho '{USED}'", monkeypatch)
-    outcome = routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    outcome = routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot"))
     assert outcome.ok
     assert "--model sonnet --effort medium" in seen.read_text(encoding="utf-8")
     (row,) = usage.read(ledger)
@@ -177,18 +177,18 @@ def test_an_exhausted_license_hands_the_node_to_the_next_and_stays_closed(tmp_pa
     _fake_claude(tmp_path, f"echo '{LIMIT}'; echo '{REFUSED}'; exit 1", monkeypatch)
     _second_claude(tmp_path, f"echo '{RESULT}'")
     execute = routed(TWO, ledger)
-    assert execute(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
+    assert execute(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot")).ok
     first, second = usage.read(ledger)
     assert (first["license"], first["exhaustion"], first["window"], first["resets_at"]) == ("first", "window_exhausted", "five_hour", SOON)
     assert (second["license"], second["state"]) == ("second", "done")
     assert "first is exhausted" in str(second["why"])
-    assert routed(TWO, ledger)(_node(), Context("t", tmp_path / "slot", {}, "", 1, "run-2")).ok
+    assert routed(TWO, ledger)(_node(), Context("t", tmp_path / "slot", {}, "", 1, "run-2", home=tmp_path / "slot")).ok
     assert [r["license"] for r in usage.read(ledger)] == ["first", "second", "second"]
 
 
 def test_with_no_license_open_the_node_asks_to_wait_until_the_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_claude(tmp_path, f"echo '{LIMIT}'; echo '{REFUSED}'; exit 1", monkeypatch)
-    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot"))
     assert not outcome.ok
     assert outcome.wait_until == SOON
     assert "waiting for quota" in outcome.output
@@ -209,7 +209,7 @@ def test_a_codex_license_runs_codex_exec_with_its_model_effort_and_sandbox(tmp_p
     exe.chmod(0o755)
     monkeypatch.setenv("HOME", str(tmp_path))
     routes = Routes(licenses=(License("codex", "codex", {"mid": (Choice("gpt-mid", "medium"),)}),))
-    outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
+    outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot"))
     assert outcome.ok
     assert "did it" in outcome.output
     argv = seen.read_text(encoding="utf-8")
@@ -238,7 +238,7 @@ def test_a_license_without_credits_is_stopped_when_the_plan_starts_billing_them(
     ledger = tmp_path / ".yose" / usage.LEDGER
     _fake_claude(tmp_path, f"echo '{CREDITS}'; sleep 50; echo '{RESULT}'", monkeypatch)
     _second_claude(tmp_path, f"echo '{RESULT}'")
-    assert routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
+    assert routed(TWO, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot")).ok
     first, second = usage.read(ledger)
     assert (first["license"], first["exhaustion"], first["on_credits"], first["resets_at"]) == ("first", "usage_credits", True, SOON)
     assert first["state"] != "done"
@@ -251,7 +251,7 @@ def test_a_license_that_allows_credits_runs_on_and_the_row_says_so(tmp_path: Pat
     ledger = tmp_path / ".yose" / usage.LEDGER
     paid = Routes(licenses=(License("first", "claude", {"mid": (Choice("sonnet"),)}, credits=True),))
     _fake_claude(tmp_path, f"echo '{CREDITS}'; echo '{RESULT}'", monkeypatch)
-    assert routed(paid, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")).ok
+    assert routed(paid, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot")).ok
     (row,) = usage.read(ledger)
     assert (row["state"], row["exhaustion"], row["on_credits"]) == ("done", "none", True)
     assert usage.report([row], 1.0)[0]["on_credits"] == 1
@@ -263,7 +263,7 @@ def test_a_refusal_whose_reset_is_already_over_is_not_launched_again(tmp_path: P
     _fake_claude(tmp_path, f"echo x >> {count}; echo '{over}'; echo '{REFUSED}'; exit 1", monkeypatch)
     one = Routes(licenses=(License("first", "claude", {"mid": (Choice("sonnet"),)}),), retry_unknown_s=600)
     outcome = routed(one, tmp_path / "state" / usage.LEDGER, clock=lambda: 1000.0)(
-        _node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1")
+        _node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot")
     )
     assert outcome.wait_until == 1600.0
     assert len(count.read_text(encoding="utf-8").splitlines()) == 1

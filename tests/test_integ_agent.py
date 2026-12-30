@@ -96,6 +96,7 @@ def _fake(tmp_path: Path, name: str, body: str, monkeypatch: pytest.MonkeyPatch)
 
 
 def _ctx(tmp_path: Path, **more: Unpack[ContextOptions]) -> Context:
+    more.setdefault("home", tmp_path / "slot")
     return Context("t", _slot(tmp_path), {}, "", 1, "run-1", **more)
 
 
