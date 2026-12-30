@@ -330,10 +330,12 @@ def test_the_reason_a_run_died_is_in_the_failure_output(tmp_path: Path, monkeypa
     assert "ENOSPC" in outcome.output
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-def test_a_failed_run_does_not_hand_raw_stream_json_to_the_next_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("length", [100, 3000])
+def test_a_failed_run_does_not_hand_raw_stream_json_to_the_next_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, length: int
+) -> None:
     """What a failed run returns (and a retry is fed) is words, not up to 2000 characters of stream-json events."""
-    step = json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "reading " + "y" * 3000}]}})
+    step = json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "reading " + "y" * length}]}})
     _fake_claude(tmp_path, f"echo '{step}'\nexit 3", monkeypatch)
     outcome = agent(_nodes()[0], _ctx(_slot(tmp_path)))
     assert not outcome.ok
@@ -414,3 +416,19 @@ def test_a_detached_child_does_not_keep_editing_the_slot_after_the_timeout(tmp_p
     assert not outcome.ok
     time.sleep(5)
     assert not (slot / "late.txt").exists()
+
+
+@pytest.mark.parametrize("stderr", ["", "ENOSPC: cannot write"])
+def test_a_failed_run_without_assistant_text_reports_the_error_not_stream_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stderr: str
+) -> None:
+    step = json.dumps({"type": "system", "subtype": "init"})
+    _fake_claude(tmp_path, f"echo '{step}'\necho '{stderr}' >&2\nexit 3", monkeypatch)
+    outcome = agent(_nodes()[0], _ctx(_slot(tmp_path)))
+    assert not outcome.ok
+    assert outcome.output.startswith("failed:")
+    assert '"type"' not in outcome.output
+    if stderr:
+        assert stderr in outcome.output
+    else:
+        assert "worker_failed" in outcome.output

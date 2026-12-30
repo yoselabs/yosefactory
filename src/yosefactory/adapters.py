@@ -239,6 +239,8 @@ class Adapter:
         errors = _errors(final)  # an error result of Claude has ``errors`` and no answer: any-agent's text is then raw stream
         subtype = _text(final.get("subtype"))
         capped = subtype == "error_max_budget_usd"
+        # Without a final result Claude's summary.text is raw stdout; evidence.last is the parsed assistant message.
+        text = evidence.last if self.kind == "claude" and evidence is not None and not evidence.final else summary.text
         early = subtype.startswith("error_") and not capped and state == "done"  # Claude says it stopped early, whatever is_error says
         if early:
             state = "failed"
@@ -248,7 +250,7 @@ class Adapter:
             verdict="budget"
             if capped and not asked
             else _verdict(state, outcome.reason, exhaustion, refused=bool(summary.refusal) or _refused(evidence)),
-            text="" if errors else summary.text,
+            text="" if errors else text,
             reason="" if asked else "budget_exhausted" if capped else subtype if early else outcome.reason,
             detail="" if asked else errors or outcome.detail,
             usage=Usage(
