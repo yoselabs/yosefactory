@@ -110,8 +110,9 @@ def cases(root: Path, runs: Mapping[str, RunFold], states: Mapping[str, str]) ->
     for folder in sorted(root.glob("*/case.json")) if root.is_dir() else ():
         frozen = _json(folder)
         trials: list[Row] = []
-        for path in sorted((folder.parent / "trials").glob("[0-9][0-9][0-9].json")):  # the trial record: there from the start
-            number = int(path.name[:3])
+        records = (path for path in (folder.parent / "trials").glob("*.json") if path.stem.isdecimal())
+        for path in sorted(records, key=lambda path: int(path.stem)):
+            number = int(path.stem)
             run_id = f"case-{folder.parent.name}-t{number:03d}"  # case.run_id
             if RUN_ID.fullmatch(run_id):
                 trials.append(trial(runs.get(run_id), run_id, number, states.get(run_id, "")))

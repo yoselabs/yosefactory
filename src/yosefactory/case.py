@@ -26,7 +26,19 @@ if TYPE_CHECKING:
 
     from yosefactory.bootstrap import Run
 
-__all__ = ["Case", "CasePool", "DriftError", "Trial", "capture", "load", "next_number", "restore", "run_id", "save_result"]
+__all__ = [
+    "Case",
+    "CasePool",
+    "DriftError",
+    "Trial",
+    "capture",
+    "load",
+    "next_number",
+    "reserve_number",
+    "restore",
+    "run_id",
+    "save_result",
+]
 
 CASES = "cases"
 SLOTS = 4  # checkouts a case keeps; a trial takes the first free one
@@ -99,6 +111,7 @@ def restore(
     collect a trial's result before releasing its lease.
     """
     folder = root / case.id
+    number = next_number(root, case) if number is None else reserve_number(root, case, number)
     leases = Leases(folder / "leases")
     for n in range(1, SLOTS + 1):
         name = f"slot-{n}"
@@ -110,7 +123,7 @@ def restore(
             _isolate(repo, case, lease.path, git)
             _check(case, lease.path, git)
             ran = prepare(lease, inputs=case.inputs) if run is None else prepare(lease, run=run, inputs=case.inputs)
-            trial = _record(folder, Trial(case.id, number or next_number(root, case), lease.name, ran))
+            trial = _record(folder, Trial(case.id, number, lease.name, ran))
         except BaseException:
             lease.release()
             raise
@@ -160,8 +173,33 @@ def _check(case: Case, path: Path, git: Git) -> None:
 
 
 def next_number(root: Path, case: Case) -> int:
-    """The number the next trial of ``case`` takes."""
-    return len(list((root / case.id / "trials").glob("[0-9][0-9][0-9].json"))) + 1
+    """Reserve the next trial number atomically; a failed start or deleted record never releases it.
+
+    Permanent ``NNN.reserve`` files also cover starts that die before writing their trial record. Existing records and results
+    count too, so cases captured before reservations were introduced keep their numbering.
+    """
+    trials = root / case.id / "trials"
+    trials.mkdir(parents=True, exist_ok=True)
+    numbers = (path.name.partition(".")[0] for path in trials.iterdir())
+    number = max((int(n) for n in numbers if n.isdecimal()), default=0) + 1
+    while True:
+        try:
+            (trials / f"{number:03d}.reserve").touch(exist_ok=False)
+        except FileExistsError:
+            number += 1
+        else:
+            return number
+
+
+def reserve_number(root: Path, case: Case, number: int) -> int:
+    """Keep an explicit trial's number reserved, including when resuming or re-running it."""
+    if number < 1:
+        message = "trial number must be positive"
+        raise ValueError(message)
+    trials = root / case.id / "trials"
+    trials.mkdir(parents=True, exist_ok=True)
+    (trials / f"{number:03d}.reserve").touch(exist_ok=True)
+    return number
 
 
 def run_id(case: Case, number: int) -> str:
