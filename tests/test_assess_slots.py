@@ -387,7 +387,6 @@ async def test_a_failed_run_does_not_leave_the_factory_without_a_slot(repo: Path
     assert second.parked == ""
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_running_a_failed_run_id_again_runs_the_failed_node_again(repo: Path, tmp_path: Path) -> None:
     """`run it again with the same run_id` after a failure retries the failed node; it does not read the failure back forever."""
     pool = Pool(repo, ENV)

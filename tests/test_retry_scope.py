@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 from any_pipeline import MemoryJournal
@@ -271,3 +271,45 @@ async def test_a_second_retry_target_invalidates_work_retained_by_the_first_retr
     assert result.outputs["sibling"] == "sibling 2"
     assert executor.ctx("sibling_check", 3).outputs["sibling"] == "sibling 2"
     assert result.outputs["grandchild"] == "grandchild 2"
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_interrupted_rerun_replays_its_new_failure_even_when_the_output_is_identical(tmp_path: Path, persistent: bool) -> None:
+    class FailingTail(Recording):
+        @override
+        def __call__(self, node: Node, ctx: Context) -> Outcome:
+            outcome = super().__call__(node, ctx)
+            return Outcome(ok=False, output="tail failed") if node.id == "tail" else outcome
+
+    text = HEAD + (
+        "  - {id: root, kind: agent, prompt: p.md}\n"
+        "  - {id: judge, kind: gate, exec: shell, argv: [check], depends_on: [root]}\n"
+        "  - {id: reflect, kind: agent, prompt: p.md, final: true}\n"
+        "  - {id: tail, kind: agent, prompt: p.md, final: true}\n"
+    )
+    journal = SqliteJournal(tmp_path / "rerun.sqlite") if persistent else MemoryJournal()
+    first = FailingTail()
+    assert (await run(text, tmp_path, first, journal)).state == "failed"
+    rerun = FailingTail(die_at=("tail", 1))
+    with pytest.raises(RuntimeError, match="interrupted"):
+        await run(text, tmp_path, rerun, journal)
+    assert rerun.ids() == ["judge", "tail"]
+    resumed = Recording()
+    result = await run(text, tmp_path, resumed, journal)
+    assert result.state == "failed"
+    assert resumed.ids() == ["tail"]
+    assert result.failure == "red"
+
+
+async def test_a_legacy_journal_without_an_end_marker_replays_its_terminal_failure(tmp_path: Path) -> None:
+    text = HEAD + "  - {id: judge, kind: gate, exec: shell, argv: [check]}\n"
+    journal = MemoryJournal()
+    assert (await run(text, tmp_path, Recording(), journal)).state == "failed"
+    legacy = MemoryJournal()
+    for entry in await journal.read("retry"):
+        if entry.fingerprint.stage == "judge":
+            await legacy.append(entry, guard=lambda: None)
+    resumed = Recording()
+    result = await run(text, tmp_path, resumed, legacy)
+    assert (result.state, result.failure) == ("failed", "red")
+    assert resumed.ids() == []
