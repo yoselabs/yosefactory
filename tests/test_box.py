@@ -63,7 +63,7 @@ def test_an_agent_cannot_read_a_token_file_in_the_home_folder(tmp_path: Path, mo
     exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(home))
-    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "run-1"))
+    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "run-1", home=slot))
     assert outcome.ok, outcome.output
     assert SECRET not in seen.read_text(encoding="utf-8")
 
@@ -78,7 +78,7 @@ def test_an_unenforceable_machine_never_starts_the_adapter(tmp_path: Path, monke
         pytest.fail("an unenforceable launch reached the adapter")
 
     monkeypatch.setattr("yosefactory.adapters.Adapter.start", unexpected)
-    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r"))
+    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r", home=slot))
     assert not outcome.ok
     assert outcome.output == "no launch: bwrap denied by the host"
 
@@ -154,7 +154,7 @@ echo '{RESULT}'
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("XDG_CACHE_HOME", str(home / "owner-cache"))
-    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r"))
+    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r", home=slot))
     assert outcome.ok, outcome.output
     assert (slot / "written").read_text(encoding="utf-8").strip() == "slot"
     assert not (home / "owner-cache").exists()
@@ -262,7 +262,7 @@ def test_an_agent_cannot_write_the_factory_state_beside_its_slot_or_repoint_its_
         (lease.path / "prompts").mkdir()
         (lease.path / "prompts" / "implement.md").write_text("Implement.\n", encoding="utf-8")
         pointer = (lease.path / ".git").read_text(encoding="utf-8")
-        outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", lease.path, {}, "", 1, "run-1"))
+        outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", lease.path, {}, "", 1, "run-1", home=lease.path))
         assert outcome.ok, outcome.output
         assert (lease.path / "work").is_file()
         assert (lease.path / ".git").read_text(encoding="utf-8") == pointer

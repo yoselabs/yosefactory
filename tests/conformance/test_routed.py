@@ -53,7 +53,7 @@ def ctx(tmp_path: Path, kind: str) -> Context:
     slot = tmp_path / "slot"
     (slot / "prompts").mkdir(parents=True)
     (slot / "prompts" / "implement.md").write_text("Implement the task.\n", encoding="utf-8")
-    return Context("t", slot, {}, "", 1, "run-1", place=Place(PLACES[kind]))
+    return Context("t", slot, {}, "", 1, "run-1", home=slot, place=Place(PLACES[kind]))
 
 
 @pytest.fixture
@@ -105,7 +105,7 @@ def test_an_agent_that_cannot_run_in_the_projects_place_is_not_started(
     if wrong is None:
         pytest.skip(f"{kind} runs direct and sandboxed")
     _scenario(ctx, "answer")
-    outcome = play(node, Context("t", ctx.slot, {}, "", 1, "run-1", place=Place(wrong)))
+    outcome = play(node, Context("t", ctx.slot, {}, "", 1, "run-1", home=ctx.slot, place=Place(wrong)))
     assert not outcome.ok
     assert outcome.output.startswith("no launch:")
     assert f"{kind} cannot run {wrong}" in outcome.output

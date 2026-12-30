@@ -51,7 +51,7 @@ def test_terminal_paths_keep_the_launch_measurements(tmp_path: Path, monkeypatch
     monkeypatch.setattr(agent_module, "_left_work", left_work)
     if case == "halted":
         writers.halt(tmp_path)
-    outcome = routed(launch=launch)(node, Context("task", tmp_path, {}, "", 1, "run-1"))
+    outcome = routed(launch=launch)(node, Context("task", tmp_path, {}, "", 1, "run-1", home=tmp_path))
     assert outcome.ok is (case in _CONTEXT_OUTCOMES)
     assert (outcome.wait_until is not None) is (case == "throttled")
     assert outcome.usage == MEASURED
@@ -97,7 +97,7 @@ async def test_a_measured_journal_entry_is_replayed_without_executing(tmp_path: 
         calls.append(args)
         return Outcome(ok=True, output="answer", usage=MEASURED, cost_usd=0.25, turns=2, session="session-1")
 
-    ctx = Context("task", tmp_path, {}, "", 1, "run-1")
+    ctx = Context("task", tmp_path, {}, "", 1, "run-1", home=tmp_path)
     first = await runner.execute_nodes(plan, ctx, journal=journal, guard=lambda: None, executors={"prompt": execute})
     resumed = await runner.execute_nodes(plan, ctx, journal=journal, guard=lambda: None, executors={"prompt": execute})
     assert len(calls) == 1

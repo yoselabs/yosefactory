@@ -45,6 +45,7 @@ _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SLOT_NODE = "__slot__"
 START_NODE = "__start__"
 BASE_NODE = "__base__"
+PROMPTS_NODE = "__prompts__"
 
 
 class Slots(Protocol):
@@ -91,6 +92,7 @@ class Context:
     home: Path | None = None
     receipts: Mapping[str, str] = field(default_factory=dict)
     base: str = "HEAD"
+    prompts: Mapping[str, str] | None = None
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -131,9 +133,6 @@ async def run_plan(plan: Plan, request: RunRequest) -> RunResult:
     journal = request.journal
     guard = request.guard
     executors = request.executors
-    budget_usd = request.budget_usd
-    events = request.events
-    place = request.place
     home = request.home
     check_run_id(run_id)
     for step in plan.steps:
@@ -148,10 +147,24 @@ async def run_plan(plan: Plan, request: RunRequest) -> RunResult:
     except ValueError as err:
         raise UnsupportedError(str(err)) from err
     with await _lease(pool, base, run_id, journal, guard) as lease:
+        prompts = await _starting_prompts(plan, request, lease.path)
         trusted_base = await _starting_base(journal, guard, run_id, lease.path)
         writers.lift(lease.path)
         await _same_start(journal, guard, run_id, plan.digest, task)
-        shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home, base=trusted_base)
+        shared = Context(
+            task,
+            lease.path,
+            {},
+            "",
+            0,
+            run_id,
+            request.budget_usd,
+            request.events,
+            request.place or Place(),
+            home,
+            base=trusted_base,
+            prompts=prompts,
+        )
         result = await execute_nodes(plan, shared, journal=journal, guard=guard, executors=executors)
         if result.state == "waiting":
             pool.shelve(lease, run_id)
@@ -182,6 +195,37 @@ async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, 
         what = "workflow" if json.loads(was)["plan"] != digest else "task"
         message = f"run {run_id} started with another {what}; resume it with the same one, or start a new run id"
         raise RunChangedError(message)
+
+
+def read_prompt(node: Node, folder: Path, *, home: bool) -> str:
+    folder = folder.resolve()
+    path = (folder / node.prompt).resolve()
+    if not path.is_relative_to(folder):
+        message = f"prompt {node.prompt!r} is outside {'the workflow folder' if home else 'the slot'}"
+        raise ValueError(message)
+    return path.read_text(encoding="utf-8")
+
+
+async def _starting_prompts(plan: Plan, request: RunRequest, slot: Path) -> dict[str, str]:
+    journal, guard, run_id, home = request.journal, request.guard, request.run_id, request.home
+    entries = await journal.read(run_id)
+    fp = fingerprint(PROMPTS_NODE, "", run_id)
+    recorded = next((entry.value for entry in entries if entry.fingerprint == fp), None)
+    if recorded is not None:
+        kept: dict[str, str] = json.loads(recorded)
+        return kept
+    if home is None and any(entry.fingerprint == fingerprint(START_NODE, "", run_id) for entry in entries):
+        message = f"run {run_id} started without fixed prompts; start a new run id"
+        raise RunChangedError(message)
+    prompts: dict[str, str] = {}
+    for step in plan.steps:
+        if step.node.prompt:
+            try:
+                prompts[step.node.id] = read_prompt(step.node, home or slot, home=home is not None)
+            except (OSError, ValueError):
+                continue
+    await journal.append(Entry(run_id, fp, json.dumps(prompts), time.time()), guard=guard)
+    return prompts
 
 
 async def _starting_base(journal: Journal, guard: Callable[[], None], run_id: str, slot: Path) -> str:
