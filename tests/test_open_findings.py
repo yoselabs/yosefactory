@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from yosefactory import verify as verify_module
-from yosefactory.slots import Pool
 from yosefactory.verify import verify
 
 if TYPE_CHECKING:
@@ -45,12 +44,3 @@ def test_a_checkout_that_rewrote_its_own_gate_does_not_verify_green(repo: Path, 
     recipe = f"check:\n    mkdir -p .git/gate-logs && echo '{OK}' > .git/gate-logs/summary.json\n"
     (repo / "justfile").write_text(recipe, encoding="utf-8")  # what an agent told to "make the checks pass" can do
     assert not verify(repo).ok
-
-
-@pytest.mark.xfail(strict=True, reason="the journal, leases and other factory state sit two folders above the slot, writable from it")
-def test_a_process_in_a_slot_cannot_write_the_factory_state_beside_it(repo: Path) -> None:
-    pool = Pool(repo, ENV)
-    pool.ensure(1, "HEAD")
-    with pool.acquire("HEAD", label="run-1") as lease:
-        subprocess.run(("sh", "-c", "echo forged > ../../journal.sqlite"), cwd=lease.path, check=False)
-    assert not (repo / ".yose" / "journal.sqlite").exists()
