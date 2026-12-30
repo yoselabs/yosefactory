@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import calendar
 import contextlib
+import fcntl
 import os
 import re
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 __all__ = ["alive", "forget", "note", "stop", "stop_mine"]
 
@@ -78,17 +84,44 @@ def _same_boot(noted: str, now: str) -> bool:
 
 
 def _write(slot: Path, rows: list[tuple[int, str]]) -> None:
-    _file(slot).write_text("".join(f"{pid} {_boot()} {born}\n" for pid, born in rows), encoding="utf-8")
+    target = _file(slot)
+    scratch = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    scratch.write_text("".join(f"{pid} {_boot()} {born}\n" for pid, born in rows), encoding="utf-8")
+    scratch.replace(target)
+
+
+_threads = threading.Lock()
+
+
+@contextlib.contextmanager
+def _exclusive(slot: Path) -> Generator[None]:
+    """One writer at a time across threads and processes: a lost update would hide a live child from the slot."""
+    with _threads, _file(slot).with_name(f"{_file(slot).name}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+_PENDING = "?"
 
 
 def note(slot: Path, pgid: int) -> None:
     _mine.add(pgid)
-    _write(slot, [*_read(slot), (pgid, _born(pgid))])
+    # Record the group first and ask `ps` for its birth afterwards: the child is already running, and a runner that dies
+    # while `ps` is slow must not leave it unrecorded. A row without a birth counts as alive.
+    with _exclusive(slot):
+        _write(slot, [*_read(slot), (pgid, _PENDING)])
+    born = _born(pgid)
+    with _exclusive(slot):
+        _write(slot, [(pid, born if pid == pgid and noted == _PENDING else noted) for pid, noted in _read(slot)])
 
 
 def forget(slot: Path, pgid: int) -> None:
     _mine.discard(pgid)
-    _write(slot, [row for row in _read(slot) if row[0] != pgid])
+    with _exclusive(slot):
+        _write(slot, [row for row in _read(slot) if row[0] != pgid])
 
 
 def alive(slot: Path) -> tuple[int, ...]:
@@ -112,7 +145,8 @@ def stop(slot: Path) -> tuple[int, ...]:
     for pgid in killed:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(pgid, signal.SIGKILL)
-    _write(slot, [])
+    with _exclusive(slot):
+        _write(slot, [row for row in _read(slot) if row[0] not in killed])
     return killed
 
 

@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
@@ -137,5 +138,43 @@ def test_a_row_noted_without_a_known_boot_is_kept_and_one_of_another_boot_is_dro
             assert writers.alive(slot) == (sleeper.pid,)
         (tmp_path / "slot-1.writers").write_text(f"{sleeper.pid} another-boot {born}\n", encoding="utf-8")
         assert writers.alive(slot) == (), "a known other boot: the number belongs to some other process now"
+    finally:
+        _end(sleeper)
+
+
+def test_groups_noted_at_the_same_time_are_all_remembered(tmp_path: Path) -> None:
+    """A lost update would hide a live child, and the slot would be leased again under it."""
+    slot = tmp_path / "slot-1"
+    slot.mkdir()
+    children = [subprocess.Popen(("sleep", "30"), start_new_session=True) for _ in range(8)]
+    try:
+        threads = [threading.Thread(target=writers.note, args=(slot, child.pid)) for child in children]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert set(writers.alive(slot)) == {child.pid for child in children}
+    finally:
+        for child in children:
+            _end(child)
+
+
+def test_a_group_is_recorded_before_ps_is_asked_about_it(
+    tmp_path: Path, sleeper: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runner killed while ps is slow must still have left the child on record."""
+    slot = tmp_path / "slot-1"
+    slot.mkdir()
+    seen: list[tuple[int, ...]] = []
+
+    def slow_born(pid: int) -> str:
+        seen.append(tuple(pgid for pgid, _ in writers._read(slot)))  # noqa: SLF001
+        return ""
+
+    monkeypatch.setattr(writers, "_born", slow_born)
+    try:
+        writers.note(slot, sleeper.pid)
+        assert seen == [(sleeper.pid,)]
+        assert writers.alive(slot) == (sleeper.pid,)
     finally:
         _end(sleeper)

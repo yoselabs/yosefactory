@@ -230,6 +230,39 @@ def test_a_gate_node_honours_its_timeout(tmp_path: Path, monkeypatch: pytest.Mon
     assert not outcome.ok
 
 
+def test_the_gate_limit_covers_the_work_before_the_gate_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Setup subprocesses stretch with load, so the node's limit is for the whole check, not only the gate process."""
+    repo = _repo(tmp_path / "repo")
+    _gate_script(monkeypatch, "sleep 30")
+    real = verify_module._protected_changes  # noqa: SLF001
+
+    def slow(*args: object, **kwargs: object) -> object:
+        time.sleep(1.5)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(verify_module, "_protected_changes", slow)
+    began = time.monotonic()
+    with pytest.raises(VerifyError, match="ran past its 2s limit"):
+        verify(repo, VerifyOptions(timeout=2))
+    assert time.monotonic() - began < 3, "the gate got its whole limit again after the setup used part of it"
+
+
+def test_a_gate_that_cannot_start_inside_its_limit_is_not_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(tmp_path / "repo")
+    marker = tmp_path / "started"
+    _gate_script(monkeypatch, f"touch '{marker}'")
+    real = verify_module._protected_changes  # noqa: SLF001
+
+    def slow(*args: object, **kwargs: object) -> object:
+        time.sleep(1.2)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(verify_module, "_protected_changes", slow)
+    with pytest.raises(VerifyError, match="before it could start"):
+        verify(repo, VerifyOptions(timeout=1))
+    assert not marker.exists()
+
+
 def test_the_gate_gets_the_same_small_environment_as_a_shell_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     repo = _repo(tmp_path / "repo")

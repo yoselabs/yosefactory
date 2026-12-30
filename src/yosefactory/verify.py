@@ -194,7 +194,20 @@ def _protected_changes(repo: Path, base: str) -> tuple[str, ...]:
     return protected.touched(sorted({raw.decode("utf-8", errors="surrogateescape") for raw in paths.split(b"\0") if raw}))
 
 
+def _time_left(deadline: float | None, options: VerifyOptions) -> float | None:
+    if deadline is None:
+        return None
+    left = deadline - time.monotonic()
+    if left <= 0:
+        message = f"the gate ran past its {options.timeout}s limit before it could start and was not run"
+        raise VerifyError(message)
+    return left
+
+
 def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
+    # The limit is for the whole check, not only the gate process: comparing protected paths, snapshotting and setting up the
+    # box are dozens of subprocesses that stretch with load, and a node's timeout_s must hold however busy the machine is.
+    deadline = None if options.timeout is None else time.monotonic() + options.timeout
     try:
         changed = _protected_changes(repo, options.base)
     except subprocess.CalledProcessError as err:
@@ -214,6 +227,7 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
         raise VerifyError(message)
     before = summary.stat().st_mtime_ns if summary.exists() else 0
     snapshot = snapshot_tree(repo)
+    remaining = _time_left(deadline, options)
     started = int(time.time() if options.clock is None else options.clock())
     code, output = (
         (options.spawn(GATE, repo), "")
@@ -222,7 +236,7 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
             GATE,
             repo,
             options=repo_box.LaunchOptions(
-                env=env_for("check", os.environ), timeout=options.timeout, slot=options.slot, place=options.place, home=options.home
+                env=env_for("check", os.environ), timeout=remaining, slot=options.slot, place=options.place, home=options.home
             ),
         )
     )

@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING
 
 import pytest
 from any_sandbox import run
 from any_workflow import compile_plan, load
 
-from yosefactory import box
+from yosefactory import box, repo_box
 from yosefactory.agent import agent
 from yosefactory.place import Place
 from yosefactory.review import review
@@ -361,3 +363,18 @@ def test_review_refuses_a_planted_output_folder(tmp_path: Path, monkeypatch: pyt
     outcome = agent(compile_plan(load(text)).steps[0].node, Context("t", slot, {}, "", 1, "r", home=slot))
     assert not outcome.ok
     assert "review folder must be a directory" in outcome.output
+
+
+def test_a_commands_limit_includes_building_its_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The box's probes are subprocesses that stretch with load; the command must not get its whole limit after them."""
+
+    @contextlib.contextmanager
+    def slow_command(argv: tuple[str, ...], *_a: object, **_k: object):  # noqa: ANN202
+        time.sleep(1.5)
+        yield argv, {"PATH": "/usr/bin:/bin"}
+
+    monkeypatch.setattr(repo_box, "command", slow_command)
+    began = time.monotonic()
+    code, _out = repo_box.run(("sleep", "30"), tmp_path, repo_box.LaunchOptions(timeout=2))
+    assert code is None
+    assert time.monotonic() - began < 3
