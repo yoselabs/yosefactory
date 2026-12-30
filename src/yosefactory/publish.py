@@ -1,31 +1,45 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import os
 import re
 import shlex
 import shutil
 import stat
+import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 from urllib.parse import SplitResult, urlsplit
 
-from yosefactory import proc
+import git_porcelain
+from any_lease import LeaseTimeoutError
+from any_pipeline import Entry, Journal, fingerprint
+
+from yosefactory import flow, proc
 from yosefactory.git_env import for_repo
+from yosefactory.github import GitHubError
+from yosefactory.land import Lander, Landing
+from yosefactory.land_guard import run_clone
+from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
 from yosefactory.runner import Outcome
 
 if TYPE_CHECKING:
-    from any_workflow import Node
+    from collections.abc import Callable
 
-    from yosefactory.runner import Context
+    from any_workflow import Node, Plan
 
-_GH_ENVIRONMENT_KEYS = ("GH_REPO", "GH_HOST")
+    from yosefactory.runner import Context, RunResult
+
+_GH_ENVIRONMENT_KEYS = ("GH_REPO", "GH_HOST", "YOSE_LAND_SSH_KEY")
 _SPACE_CODEPOINT = 32
 _PR_NOT_FOUND_CODES = (2, 3)
 _PR_NOT_FOUND = 3
+_PUBLISH_WORDS = 3
 
 _LIMIT = 1024 * 1024
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -290,3 +304,80 @@ def _unsupported_scheme(scheme: str) -> str | bool:
 
 def _unsafe_url_options(parsed: SplitResult) -> str | bool | None:
     return parsed.query or parsed.fragment or parsed.password or (parsed.scheme == "https" and parsed.username)
+
+
+def landing_result(root: Path, plan: Plan, result: RunResult, run: str, make: Callable[[str], Lander]) -> dict[str, object]:
+    publishes = [
+        step.node
+        for step in plan.steps
+        if step.node.exec == "python" and step.node.call.startswith("yosefactory.steps:publish ") and step.node.id in result.outputs
+    ]
+    if not publishes:
+        return {}
+    node = publishes[-1]
+    url = result.outputs[node.id].strip()
+    before = {step.node.id for step in plan.steps[: next(i for i, step in enumerate(plan.steps) if step.node.id == node.id)]}
+    head = flow.receipts(plan, {name: out for name, out in result.outputs.items() if name in before}).get("verified", "")
+    try:
+        done = _land_published(root, node, (result, head), run, make)
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        GitHubError,
+        PolicyError,
+        git_porcelain.GitError,
+        subprocess.SubprocessError,
+        LeaseTimeoutError,
+    ) as exc:
+        done = Landing(
+            "held", url, head, detail=f"landing failed ({type(exc).__name__}); the change may already be delivered, a resume checks"
+        )
+        return {**asdict(done), "reasons": list(done.reasons), "transient": True}
+    return {**asdict(done), "reasons": list(done.reasons)}
+
+
+def _land_published(root: Path, node: Node, published: tuple[RunResult, str], run: str, make: Callable[[str], Lander]) -> Landing:
+    result, head = published
+    url = result.outputs[node.id].strip()
+    words = node.call.split()
+    if len(words) < _PUBLISH_WORDS:
+        return Landing("held", url, head, detail="the publish step names no target branch")
+    target = words[2]
+    env = _ambient()
+    repo = git_porcelain.RealRepo(root, ambient={**env, **git_porcelain.hardened_env(env)})
+    policy = parse(repo.read_regular(repo.commit(f"refs/remotes/origin/{target}"), POLICY_PATH))
+    if not policy.enabled:
+        return Landing("off", url, detail=f"no enabled {POLICY_PATH} on {target}")
+    if result.state != "done" or len(words) != _PUBLISH_WORDS or not _SHA.fullmatch(head):
+        return Landing("held", url, head, detail="the run did not finish with a gated publication")
+    number = int(urlsplit(url).path.rstrip("/").split("/")[-1])
+    clone = run_clone(root, os.environ)
+    done = make(str(clone)).land_run(number, head, f"yose/{run}")
+    return (
+        done
+        if done.state in {"landed", "off", "held"}
+        else Landing("held", url, head, reasons=done.reasons, detail=done.detail or done.state)
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunLanding:
+    root: Path
+    plan: Plan
+    run: str
+    journal: Journal
+    guard: Callable[[], None]
+    make: Callable[[str], Lander]
+
+    async def finish(self, result: RunResult) -> dict[str, object]:
+        fp = fingerprint("__landing__", "", self.run)
+        previous = next((entry.value for entry in await self.journal.read(self.run) if entry.fingerprint == fp), None)
+        if previous is not None:
+            found: dict[str, object] = json.loads(previous)
+            return found
+        self.guard()
+        done = await asyncio.to_thread(landing_result, self.root, self.plan, result, self.run, self.make)
+        if done and not done.get("transient"):
+            await self.journal.append(Entry(self.run, fp, json.dumps(done), time.time()), guard=self.guard)
+        return done

@@ -85,7 +85,31 @@ the `.yose` directory or `pr.md` symlinks. A clean temporary bare repository pus
 SSH commands, URL rewrites, global git config and replacement objects do not participate. HTTPS authentication uses only
 the factory-selected `gh auth git-credential` helper. `gh` runs outside the slot with an explicit repository and a factory
 body file, finding the existing draft on retries. Failure output never repeats subprocess output or credential-bearing URLs.
-Publishing keeps the node's overall time limit. This enables no merging or landing.
+Publishing keeps the node's overall time limit and always opens a draft.
+
+After workflow execution, the coordinator hands successful gated publications to the lander. Landing ships off: no policy,
+or a disabled policy on the target branch, leaves the draft and makes exactly the existing publication GitHub calls.
+The coordinator uses `<repo>/.yose/landing`, a separate clone with independent objects, outside every run slot. It checks
+that clone's origin and existing own-clone guard before use. Agents cannot write it. The lander reads policy again from
+the fetched target, applies owner holds and checks reviews before marking a draft ready. The run's `landing` result says
+`landed`, `off`, or `held`, with reasons or detail. Publication remains successful when landing is held or fails.
+
+Run landing fast-forwards to the exact commit in the publication's verified receipt. A diverged target is held; no rebase
+or new merge commit substitutes for that head. The landing gate executes the change through `verify` and `repo_box`.
+A saved handoff result is reused on resume. If delivery succeeded before that result was saved, target ancestry lets the
+lander recognize delivery without another gate, ready call or push. An off or held result remains recorded, except a failure that may have come after delivery (network, lease, git error): that
+is reported as held and not saved, so a resume checks target ancestry again. Manual `yose land pr` and batch retain their
+checked merge behavior. `land undo` takes a merge commit it recognized, or the head of a run landing that the landing clone's
+`land.jsonl` records with the target tip it was delivered onto; it reverts that whole range as one new commit through the
+usual holds, gate and delivery. A landing recovered from ancestry has no recorded base and is not undone by the tool.
+
+Before enabling landing, the owner must configure the GitHub ruleset to protect the target and authorize only the landing
+deploy key to bypass it, authenticate `gh` for PR/review/status operations and publication, and set `YOSE_LAND_SSH_KEY` in
+the coordinator's environment to that key's path. Keep the key outside slots and tool installations; overlapping paths
+fail closed. Worker environments never receive the variable, and both sandbox policies hide its path. Publication and
+GitHub subprocesses also drop the variable. The host must support the repository sandbox, Git identity and SSH host trust,
+and the dedicated clone must be able to prepare and execute the project's gate. Only the owner changes target-branch
+landing policy; this change enables no repository.
 
 Unboxed operations remain: hardened Git metadata/status/diff and checkout administration; installed `gh` API queries and
 factory publishing; installed `ps`, copy and system probes; and isolated Python (`-I`) launches of the factory itself.

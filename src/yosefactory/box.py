@@ -62,6 +62,8 @@ def policy(slot: Path, place: Place, kind: str, exe: str, env: Mapping[str, str]
     reopened.extend(tools)
     frozen.extend(tools)
     denied = tuple(resolve_path(p, home) for p in place.deny)
+    if key := _overrides(env).get("YOSE_LAND_SSH_KEY"):
+        denied += (Path(key).resolve(),)
     if any(p.is_relative_to(root) or root.is_relative_to(p) for p in denied for root in reopened):
         message = "a required launch path overlaps a denied path; cannot reopen it safely"
         raise UnenforceableError(message)
@@ -218,6 +220,7 @@ def _overrides(env: Mapping[str, str]) -> dict[str, str]:
         "XDG_DATA_HOME",
         "XDG_STATE_HOME",
         "SSH_AUTH_SOCK",
+        "YOSE_LAND_SSH_KEY",
     )
     return {**{name: os.environ[name] for name in names if name in os.environ}, **env}
 
@@ -231,12 +234,15 @@ def private_paths(home: Path, env: Mapping[str, str]) -> tuple[Path, ...]:
     private.append(home / ".claude.json")
     if sessions := env.get("PI_CODING_AGENT_SESSION_DIR"):
         private.append(Path(sessions))
+    if key := env.get("YOSE_LAND_SSH_KEY"):
+        private.append(Path(key))
     return tuple(path.resolve() for path in private)
 
 
 def hidden_paths(home: Path, place: Place, env: Mapping[str, str]) -> list[Path]:
     env = _overrides(env)
-    hidden = [home, *(resolve_path(p, home) for p in place.denied)]
+    hidden = [Path(env["YOSE_LAND_SSH_KEY"]).resolve()] if env.get("YOSE_LAND_SSH_KEY") else []
+    hidden += [home, *(resolve_path(p, home) for p in place.denied)]
     if sys.platform == "linux":
         hidden += [
             Path(p)

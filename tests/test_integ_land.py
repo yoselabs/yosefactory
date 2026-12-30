@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import subprocess
+from dataclasses import replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING, override
@@ -10,8 +12,9 @@ from typing import TYPE_CHECKING, override
 import pytest
 from git_porcelain import Change
 
-from yosefactory.app import Verbs
-from yosefactory.github import GhCli
+from yosefactory import publish
+from yosefactory.app import Verbs, landing_gate
+from yosefactory.github import GhCli, GitHubError
 from yosefactory.land import Lander, LandingOptions
 from yosefactory.land_policy import FACTORY, POLICY_PATH, parse
 from yosefactory.protected import PATTERNS, protected
@@ -140,6 +143,12 @@ def test_what_instructs_and_judges_agents_is_held_for_the_owner(path: str) -> No
             "protected",
             "land_policy",
             "land",
+            "land_guard",
+            "git_env",
+            "case",
+            "install",
+            "resume",
+            "loop/child",
             "box",
             "repo_box",
             "git_view",
@@ -237,3 +246,153 @@ def test_gh_is_not_started_with_the_callers_whole_environment(tmp_path: Path, mo
         GhCli(tmp_path / "r").pull(1)
     assert "stranger/elsewhere" not in str(caught.value)
     assert "evil.example" not in str(caught.value)
+
+
+def _run_lander(world: World, readied: list[int]) -> Lander:
+    def ready(number: int) -> None:
+        readied.append(number)
+        world.github.pulls[number] = replace(world.github.pulls[number], draft=False)
+
+    return Lander(world.repo, LandingOptions(github=world.github, gate=world.gate, ambient=ENV, ready=ready))
+
+
+def test_run_landing_recovers_after_delivery_before_the_coordinator_records_it(tmp_path: Path) -> None:
+    world = World(tmp_path, policy=ON)
+    pr = world.branch("yose/r", {"b.n": "1\n"}, draft=True)
+    ready: list[int] = []
+    lander = _run_lander(world, ready)
+    first = lander.land_run(pr.number, pr.head_sha, "yose/r")
+    assert first.state == "landed"
+    assert first.sha == world.main() == pr.head_sha
+    assert world.gates == [pr.head_sha]
+    again = lander.land_run(pr.number, pr.head_sha, "yose/r")
+    assert again.state == "landed"
+    assert world.gates == [pr.head_sha]
+    assert ready == [pr.number]
+    assert len(world.github.statuses) == 1
+
+
+@pytest.mark.parametrize("failure", ["red", "moved head", "moved target", "target during gate", "review", "ready failed"])
+def test_a_run_landing_failure_leaves_the_published_pr_open(tmp_path: Path, failure: str) -> None:
+    world = World(tmp_path, policy=ON)
+    pr = world.branch("yose/r", {"b.n": "10\n" if failure == "red" else "1\n"}, draft=True)
+    ready: list[int] = []
+    lander = _run_lander(world, ready)
+    if failure == "moved target":
+        world.write({"c.n": "1\n"})
+        world.commit_main("target advanced")
+    elif failure == "moved head":
+        _git(world.origin, "update-ref", f"refs/pull/{pr.number}/head", world.main())
+    elif failure == "target during gate":
+
+        def advance() -> None:
+            world.write({"c.n": "1\n"})
+            world.commit_main("target advanced during gate")
+
+        world.on_gate = advance
+    elif failure == "review":
+        world.on_gate = lambda: world.github.asked.update({pr.number: ("owner",)})
+    elif failure == "ready failed":
+
+        def refused(_number: int) -> None:
+            message = "ready failed"
+            raise GitHubError(message)
+
+        lander = Lander(world.repo, LandingOptions(github=world.github, gate=world.gate, ambient=ENV, ready=refused))
+    before = world.main()
+    done = lander.land_run(pr.number, pr.head_sha, "yose/r")
+    assert done.state in {"held", "rejected", "red"}
+    assert done.detail or done.reasons
+    if failure != "target during gate":
+        assert world.main() == before
+    assert world.main() != pr.head_sha
+    assert world.github.pull(pr.number).state == "open"
+    assert world.github.pull(pr.number).draft
+    assert ready == []
+
+
+def test_a_run_cannot_hand_another_branch_to_the_lander(tmp_path: Path) -> None:
+    world = World(tmp_path, policy=ON)
+    pr = world.branch("owner-work", {"b.n": "1\n"}, draft=True)
+    ready: list[int] = []
+    done = _run_lander(world, ready).land_run(pr.number, pr.head_sha, "yose/r")
+    assert done.state == "held"
+    assert ready == []
+    assert world.gates == []
+
+
+def test_the_landing_gate_runs_the_changed_code_in_repo_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = World(tmp_path, policy=ON)
+    key = tmp_path / "outside-key"
+    key.write_text("synthetic fixture")
+    script = f"""set -eu
+    test -z "${{YOSE_LAND_SSH_KEY:-}}"
+    test ! -s {key}
+    if echo unsafe >> {world.repo}/.git/config; then exit 91; fi
+    logs="$(git rev-parse --absolute-git-dir)/gate-logs"
+    mkdir -p "$logs"
+    echo sandboxed >"$logs/probe"
+    echo '{{"run":"probe","state":"ok","steps":{{"probe":{{"step":"probe","status":"pass"}}}}}}' >"$logs/summary.json"
+    """
+    pr = world.branch("yose/r", {"probe.sh": script})
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    uv = bin_dir / "uv"
+    uv.write_text("#!/bin/sh\nexec sh probe.sh\n")
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{ENV['PATH']}")
+    monkeypatch.setenv("YOSE_LAND_SSH_KEY", str(key))
+    done = Lander(world.repo, LandingOptions(github=world.github, gate=landing_gate, ambient=ENV)).land_run(
+        pr.number, pr.head_sha, "yose/r"
+    )
+    assert done.state == "landed", done
+    probes = list((world.repo / ".git/worktrees").glob("*/gate-logs/probe"))
+    assert len(probes) == 1
+    assert probes[0].read_text().strip() == "sandboxed"
+
+
+def test_a_run_landing_is_undone_as_one_revert_of_its_whole_range(tmp_path: Path) -> None:
+    world = World(tmp_path, policy=ON)
+    first = world.branch("yose/r1", {"b.n": "1\n"}, draft=True)
+    lander = _run_lander(world, [])
+    landed = lander.land_run(first.number, first.head_sha, "yose/r1")
+    assert landed.state == "landed"
+    second = world.branch("yose/r2", {"c.n": "1\n"}, draft=True)
+    assert lander.land_run(second.number, second.head_sha, "yose/r2").state == "landed"
+    done = lander.undo(landed.sha)
+    assert done.state == "landed", done
+    assert world.main() == done.sha
+    names = _git(world.origin, "ls-tree", "--name-only", "main").split()
+    assert "b.n" not in names
+    assert "c.n" in names
+    assert _git(world.origin, "merge-base", "--is-ancestor", landed.sha, "main") == "", "reverted, not rewritten"
+
+
+def test_undo_refuses_a_commit_the_factory_log_does_not_show_as_a_run_landing(tmp_path: Path) -> None:
+    world = World(tmp_path, policy=ON)
+    pr = world.branch("yose/r", {"b.n": "1\n"}, draft=True)
+    landed = _run_lander(world, []).land_run(pr.number, pr.head_sha, "yose/r")
+    (world.repo / ".yose" / "land.jsonl").unlink()
+    before = world.main()
+    done = _run_lander(world, []).undo(landed.sha)
+    assert done.state == "rejected"
+    assert world.main() == before
+
+
+def test_a_transient_landing_failure_is_not_saved_so_a_resume_tries_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    saved: list[object] = []
+
+    class FakeJournal:
+        async def read(self, _run: str) -> list[object]:
+            return list(saved)
+
+        async def append(self, entry: object, *, guard: object) -> None:
+            saved.append(entry)
+
+    answers = iter([{"state": "held", "transient": True}, {"state": "landed"}])
+    monkeypatch.setattr(publish, "landing_result", lambda *_a, **_k: next(answers))
+    landing = publish.RunLanding(root=Path(), plan=None, run="r", journal=FakeJournal(), guard=lambda: None, make=lambda _r: None)  # type: ignore[arg-type]
+    assert asyncio.run(landing.finish(None))["state"] == "held"  # type: ignore[arg-type]
+    assert saved == []
+    assert asyncio.run(landing.finish(None))["state"] == "landed"  # type: ignore[arg-type]
+    assert len(saved) == 1
