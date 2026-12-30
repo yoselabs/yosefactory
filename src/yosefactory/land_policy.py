@@ -25,7 +25,8 @@ __all__ = ["FACTORY", "OFF", "POLICY_PATH", "TESTS", "Policy", "PolicyError", "p
 POLICY_PATH = "yose.toml"
 _TABLE = "land"
 
-#: The factory's own rules wherever they are kept: what agents are asked to do, the steps a run takes, and the code that lands.
+#: The factory's own rules wherever they are kept: what agents are asked to do, the steps a run takes, the code that lands, and the
+#: code that sandboxes, runs, places and publishes a run.
 FACTORY = (
     "workflows/*",
     "prompts/*",
@@ -35,6 +36,25 @@ FACTORY = (
     "*/yosefactory/protected.py",
     "*/yosefactory/github.py",
     "*/yosefactory/verify.py",
+    "*/yosefactory/adapters.py",
+    "*/yosefactory/agent.py",
+    "*/yosefactory/app.py",
+    "*/yosefactory/bootstrap.py",
+    "*/yosefactory/box.py",
+    "*/yosefactory/executors.py",
+    "*/yosefactory/flow.py",
+    "*/yosefactory/git_env.py",
+    "*/yosefactory/git_view.py",
+    "*/yosefactory/land_guard.py",
+    "*/yosefactory/place.py",
+    "*/yosefactory/prior.py",
+    "*/yosefactory/proc.py",
+    "*/yosefactory/publish.py",
+    "*/yosefactory/repo_box.py",
+    "*/yosefactory/runner.py",
+    "*/yosefactory/slots.py",
+    "*/yosefactory/steps.py",
+    "*/yosefactory/serve/landing.py",
 )
 #: Where tests live: a change to a test that exists is the owner's to decide, since the tests are what judges the change.
 #: A new test file lands.

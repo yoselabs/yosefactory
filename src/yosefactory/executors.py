@@ -8,7 +8,7 @@ import re
 import time
 from typing import TYPE_CHECKING
 
-from yosefactory import proc
+from yosefactory import proc, repo_box
 from yosefactory.place import env_for
 from yosefactory.prior import gate
 from yosefactory.runner import Context, Outcome
@@ -16,7 +16,7 @@ from yosefactory.runner import Context, Outcome
 if TYPE_CHECKING:
     from any_workflow import Node
 
-__all__ = ["shell"]
+__all__ = ["proc", "shell"]
 
 _TAIL = 4000
 _GATE_ARGV = ("just", "check")
@@ -39,7 +39,7 @@ def shell(node: Node, ctx: Context) -> Outcome:
         return gate(node, ctx)
     env = {**env_for("tool", os.environ), "YOSE_RECEIPTS": json.dumps(dict(ctx.receipts))}  # the checks' receipts, from the journal
     started = time.monotonic()
-    code, output = proc.run(argv, ctx.slot, env=env, timeout=node.timeout_s, slot=ctx.slot)
+    code, output = repo_box.run(argv, ctx.slot, env=env, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home)
     if ctx.events:
         ctx.events.write(
             "tool",

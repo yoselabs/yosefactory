@@ -13,6 +13,7 @@ import time
 import tomllib
 from typing import TYPE_CHECKING
 
+from yosefactory.git_env import for_repo
 from yosefactory.serve.sources import Row, num, text
 
 if TYPE_CHECKING:
@@ -120,7 +121,13 @@ def gh_pulls(repo: Path, *, every: float = 60.0, clock: Callable[[], float] = ti
     def fetch(number: int) -> None:
         try:
             done = subprocess.run(
-                ("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{number}"), cwd=repo, check=False, capture_output=True, text=True, timeout=20
+                ("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{number}"),
+                cwd=repo,
+                env=for_repo(),
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=20,
             )
             found = json.loads(done.stdout) if done.returncode == 0 else None
         except (OSError, ValueError, subprocess.TimeoutExpired):

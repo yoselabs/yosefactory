@@ -484,7 +484,7 @@ def test_the_factorys_own_rules_are_held_without_any_policy_entry() -> None:
         "src/yosefactory/verify.py",
     ):
         assert policy.holds([Change(path, "M", 1, 1)])
-    assert policy.holds([Change("src/yosefactory/runner.py", "M", 1, 1)]) == ()
+    assert policy.holds([Change("src/yosefactory/history.py", "M", 1, 1)]) == ()
 
 
 def test_a_pull_request_from_a_fork_is_rejected(world: World) -> None:

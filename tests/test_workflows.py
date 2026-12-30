@@ -111,3 +111,13 @@ def test_direct_rejects_a_change_to_the_gate_files(world: World) -> None:
     result = world.run("direct", EDITS_GATE)
     assert world.ran(result)[2:6] == ["implement", "scope!", "implement", "scope"]
     assert result["state"] == "done"
+
+
+def test_publication_uses_the_factory_and_shell_has_no_escape_flag() -> None:
+    for path in WORKFLOWS.glob("*.yaml"):
+        plan = compile_plan(load(path.read_text()))
+        for step in plan.steps:
+            if step.node.id == "publish":
+                assert step.node.exec == "python"
+                assert step.node.call.startswith("yosefactory.steps:publish ")
+            assert not any("publish.sh" in arg for arg in step.node.argv)

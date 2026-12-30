@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from gate_runner.runlog import RunLog
 
+from yosefactory import box
 from yosefactory.verify import GATE, VerifyError, failure_report, read_summary, verify
 
 if TYPE_CHECKING:
@@ -210,3 +211,19 @@ def test_ignored_dependency_configuration_does_not_block_the_gate(tmp_path: Path
         return 0
 
     assert verify(repo, spawn=spawn).ok
+
+
+def test_gate_summary_symlinks_are_refused_before_reading(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    folder = repo / ".git/gate-logs"
+    folder.mkdir()
+    (folder / "summary.json").symlink_to(tmp_path / "outside")
+    with pytest.raises(VerifyError, match="symlink"):
+        verify(repo, spawn=lambda *_: pytest.fail("must not launch"))
+
+
+def test_unenforceable_gate_retains_the_reason_for_all_callers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(box, "check", lambda: "host denies bwrap")
+    with pytest.raises(VerifyError, match="host denies bwrap"):
+        verify(repo)

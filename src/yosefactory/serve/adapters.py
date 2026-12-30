@@ -65,7 +65,7 @@ def relaunch(repo: Path, model: ReadModel) -> Callable[[Intent], bool]:
         fold = model.run(intent.run)
         if fold is None or not fold.workflow or not fold.task:
             return False
-        argv = [sys.executable, "-m", "yosefactory", "run", f"--workflow={fold.workflow}", f"--repo={repo}"]
+        argv = [sys.executable, "-I", "-m", "yosefactory", "run", f"--workflow={fold.workflow}", f"--repo={repo}"]
         argv += [f"--task={fold.task}", f"--run-id={fold.run}"]
         if fold.base:
             argv.append(f"--base={fold.base}")

@@ -40,7 +40,48 @@ The CLI's own sandbox nests inside this boundary. Codex's network-off policy sti
 sandbox and Claude's command sandbox may depend on host support for nested namespaces. If nesting fails, the launch fails;
 there is no unboxed fallback. A real Claude and a real Codex launch both ran shell commands inside the box on Linux.
 macOS is untried.
-Gate, tool and install steps are **not boxed**.
+Repository commands use `repo_box.run` / `repo_box.command`: every shell node, the gate, install, bootstrap (including
+`just --evaluate`), recipe discovery, onboarding measurements, and Unity Editor/confirmation launches. There is no workflow
+flag or script-path exemption. Enforcement failure fails the step with its reason. Linux is supported; other systems fail
+closed until they can enforce the same git metadata pins.
+
+These commands get no harness login or transcript folders, no tokens and no `SSH_AUTH_SOCK`. HOME, denied paths and host
+sockets stay hidden. Installed tools, the workflow folder, adjacent skills and factory Python package/venv are read-only.
+The slot and its own git admin directory are writable, along with common objects and the `refs/heads/yose` and corresponding
+reflog namespaces. Control files, hooks, info (including object alternates), packed refs and every other ref are pinned read-only after other mounts,
+including absent control-file names and ordinary `.git` directories inside a checkout. Missing mount destinations use
+factory-created placeholders, removed when the command ends. The factory adds `.yose/` to `info/exclude` before boxing;
+`seal.sh` cannot edit that file.
+
+Temporary files use a private tmpfs, never writable host `/tmp`. Caches persist under `~/.local/state/yose/cache`
+(`UV_LINK_MODE=copy`), while `GATE_LEASE_ROOT` uses the account's existing gate lease namespace. Git author/committer identity
+is read outside the box. Onboarding additionally opens its probe output for writing and its probe plugin for reading;
+Unity opens its requested log/evidence directories. These are the only extra write grants.
+
+Publishing is `yosefactory.steps:publish <workflow> <base> [no-gate]`. It checks journaled commit receipts, ancestry, the
+reproduction digest, HEAD and clean-tree state. The report is bounded regular plain data, opened without following either
+the `.yose` directory or `pr.md` symlinks. A clean temporary bare repository pushes exactly the verified object to
+`refs/heads/yose/<run>` without force. The remote URL comes from the main git config with includes disabled; slot hooks,
+SSH commands, URL rewrites, global git config and replacement objects do not participate. HTTPS authentication uses only
+the factory-selected `gh auth git-credential` helper. `gh` runs outside the slot with an explicit repository and a factory
+body file, finding the existing draft on retries. Failure output never repeats subprocess output or credential-bearing URLs.
+Publishing keeps the node's overall time limit. This enables no merging or landing.
+
+Unboxed operations remain: hardened Git metadata/status/diff and checkout administration; installed `gh` API queries and
+factory publishing; installed `ps`, copy and system probes; and isolated Python (`-I`) launches of the factory itself.
+They administer the factory or read data rather than invoke project recipes. Git calls run no hook and no fsmonitor, also
+for nested repositories, and do not look inside a submodule's worktree. Review diffs disable external diff drivers and text
+conversion. Filters and signing still come from the owner's own git config; a box cannot write the repository's. Test-only fakes are test harnesses. The standalone Unity confirmation harness boxes Editor runs too.
+
+Residual boundaries: network is enabled, including localhost, and host sockets outside the masked paths remain reachable; repository code can contact services that authenticate
+without a token. Shared object storage, caches, gate leases and all `yose/*` refs are intentionally writable, so a hostile
+command can damage or block other runs through those shared grants. Git object files remain attacker-controlled input to
+unboxed Git parsers; existing external object alternates and symlinks are not a separate object-store isolation boundary. An ordinary checkout uses a disposable writable git admin view: only HEAD, index and HEAD's reflog are copied back
+(with concurrent-change detection), alongside the explicitly shared object/ref/log/receipt paths. Temporary absent-name pins
+assume a checkout is used by one factory launch at a time; an abrupt factory kill can leave harmless empty placeholders.
+The host's installed tools, factory package, main repository transport configuration and operating-system sandbox remain
+trusted. This does not isolate CPU, memory or disk exhaustion. Live GitHub authentication and a real licensed Unity Editor
+are not covered by the local fake-service tests.
 
 A refused tool call does not set the verdict: it is listed in `denials`, and the run may still finish.
 

@@ -95,7 +95,7 @@ def _run(repo: Path, args: argparse.Namespace) -> object:
     try:
         loop = build(repo, config)
         if not args.no_ui and not args.once:  # the UI server lives and ends with the loop: one command starts the factory
-            ui = subprocess.Popen((sys.executable, "-m", "yosefactory.serve", str(repo), "--port", str(args.ui_port)))
+            ui = subprocess.Popen((sys.executable, "-I", "-m", "yosefactory.serve", str(repo), "--port", str(args.ui_port)))
         return {"ended": loop.run(once=args.once)}
     except AlreadyRunningError:
         sys.stderr.write(f"a loop already runs in {repo}\n")

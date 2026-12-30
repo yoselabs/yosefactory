@@ -87,7 +87,7 @@ class Procs:
         run_dir = self._root / run_id
         with (run_dir / "out.log").open("ab") as log:
             self._children[run_id] = subprocess.Popen(
-                (sys.executable, "-m", "yosefactory.loop.child", str(run_dir)),
+                (sys.executable, "-I", "-m", "yosefactory.loop.child", str(run_dir)),
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,

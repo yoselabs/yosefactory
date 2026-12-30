@@ -122,11 +122,11 @@ def test_the_gate_is_spawned_with_the_check_environment(tmp_path: Path, monkeypa
     summary = json.dumps({"run": "r", "state": "ok", "seconds": 1, "steps": steps})
     uv = tmp_path / "bin" / "uv"  # the gate command is `uv run just check`: this one writes down the environment it was given
     uv.parent.mkdir()
-    uv.write_text(f"#!/bin/sh\nenv > {tmp_path}/env.txt\nmkdir -p .git/gate-logs\necho '{summary}' > .git/gate-logs/summary.json\n")
+    uv.write_text(f"#!/bin/sh\nmkdir -p .git/gate-logs\nenv > .git/gate-logs/env.txt\necho '{summary}' > .git/gate-logs/summary.json\n")
     uv.chmod(0o755)
     monkeypatch.setenv("PATH", f"{uv.parent}{os.pathsep}{os.environ['PATH']}")
     assert verify(repo).ok
-    seen = (tmp_path / "env.txt").read_text(encoding="utf-8")
+    seen = (repo / ".git/gate-logs/env.txt").read_text(encoding="utf-8")
     assert "PATH=" in seen
     assert "GH_TOKEN" not in seen
     assert "SSH_AUTH_SOCK" not in seen

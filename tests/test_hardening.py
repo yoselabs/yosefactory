@@ -12,9 +12,8 @@ from any_workflow import compile_plan, load
 
 from yosefactory import verify as verify_module
 from yosefactory.app import Verbs
-from yosefactory.executors import shell
 from yosefactory.protected import protected, touched
-from yosefactory.runner import Context
+from yosefactory.review import _diff
 from yosefactory.slots import Pool
 from yosefactory.verify import failure_report, read_summary, verify
 
@@ -121,11 +120,10 @@ def test_git_config_and_hooks_planted_from_a_slot_run_nothing_in_the_factory(rep
     assert not marker.exists()
 
 
-def test_a_run_id_with_shell_in_it_would_run_as_shell_in_a_workflow_command(tmp_path: Path) -> None:
-    """Why the id is refused: the first workflow puts ``{run}`` inside ``bash -c`` text."""
+def test_first_run_no_longer_embeds_run_id_in_shell_source() -> None:
     commit = next(s.node for s in compile_plan(load(FIRST_RUN.read_text(encoding="utf-8"))).steps if s.node.id == "commit")
-    shell(commit, Context("t", tmp_path, {}, "", 1, "x; touch pwned; #"))
-    assert (tmp_path / "pwned").exists()
+    assert "-c" not in commit.argv
+    assert all("{run}" not in argument for argument in commit.argv)
 
 
 @pytest.mark.parametrize("run_id", ["x; touch pwned; #", "../../outside", "-rf", "", "a" * 65, "a/b", "$(id)"])
@@ -168,3 +166,13 @@ def test_paths_that_decide_a_verdict_or_instruct_an_agent_are_protected(path: st
 def test_ordinary_source_and_tests_are_not_protected() -> None:
     paths = ["src/yosefactory/app.py", "tests/test_app.py", "docs/justfile.md", "src/config/x.py", "justfile"]
     assert touched(paths) == ("justfile",)
+
+
+def test_review_diff_never_runs_repository_diff_drivers(repo: Path, tmp_path: Path) -> None:
+    script = tmp_path / "diff-driver"
+    script.write_text(f"#!/bin/sh\ntouch {tmp_path}/executed\n")
+    script.chmod(0o755)
+    _git(repo, "config", "diff.external", str(script))
+    (repo / "a.txt").write_text("two")
+    assert "+two" in _diff(repo, "HEAD")
+    assert not (tmp_path / "executed").exists()

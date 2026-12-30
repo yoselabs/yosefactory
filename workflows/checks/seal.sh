@@ -4,9 +4,6 @@ set -euo pipefail
 export NODE=seal
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
-exclude="$(git rev-parse --git-common-dir)/info/exclude"
-mkdir -p "$(dirname "$exclude")"
-grep -qx '.yose/' "$exclude" 2>/dev/null || printf '.yose/\n' >>"$exclude"
 rm -rf "$R" .yose
 mkdir -p "$R" .yose
 [ -z "$(git status --porcelain)" ] || die "the slot is not clean" "$(git status --porcelain)"

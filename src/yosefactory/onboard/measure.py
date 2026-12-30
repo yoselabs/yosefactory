@@ -3,7 +3,7 @@
 Repeating the tests separates a test that always fails here (already broken) from one that changes its mind (flaky). A
 canary is a source file replaced with text that cannot compile or import: a check that stays green with it does not look at
 that file. The code is someone else's: it runs with a small environment that leaves out anything that looks like a secret,
-and behind ``Options.wrap`` when a sandbox is given. A small environment is not a sandbox.
+and inside the mandatory repository process box. ``Options.wrap`` is an additional inner wrapper.
 """
 
 from __future__ import annotations
@@ -11,19 +11,18 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import signal
-import subprocess
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from any_repo_detect import SOURCE_SUFFIXES, Command, Detection
 from any_test_results import PROBE_DIR_ENV, PROBE_PLUGIN, PROBE_ROOT_ENV, collect
 
+from yosefactory import repo_box
 from yosefactory.onboard.model import Canary, Measurement, Options, Step, TestRun
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
 __all__ = ["Run", "environment", "instrument", "measure", "pick_canaries", "run_tests"]
 
@@ -60,20 +59,10 @@ _NODE_EXTRA = {
 
 def _run(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout: float, log: Path) -> tuple[int | None, float]:
     started = time.monotonic()
-    with log.open("wb") as sink:
-        try:
-            child = subprocess.Popen(
-                argv, cwd=cwd, env=dict(env), stdin=subprocess.DEVNULL, stdout=sink, stderr=sink, start_new_session=True
-            )
-        except OSError as exc:
-            sink.write(f"could not start {argv[0]}: {exc}\n".encode())
-            return 127, time.monotonic() - started
-        try:
-            code: int | None = child.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)  # the whole group: a test runner's children outlive it otherwise
-            child.wait()
-            code = None
+    probe = Path(env[PROBE_DIR_ENV]) if PROBE_DIR_ENV in env else None
+    plugins = tuple(Path(p) for p in env.get("PYTHONPATH", "").split(os.pathsep) if p)
+    code, output = repo_box.run(argv, cwd, env=env, timeout=timeout, writable=(probe,) if probe else (), readable=plugins)
+    log.write_text(output, encoding="utf-8")
     return code, time.monotonic() - started
 
 

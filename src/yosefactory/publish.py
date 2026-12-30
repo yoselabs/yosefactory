@@ -1,0 +1,272 @@
+"""Publish journaled commits without executing a slot's configuration or scripts."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shlex
+import shutil
+import stat
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, NoReturn
+from urllib.parse import urlsplit
+
+from yosefactory import proc
+from yosefactory.git_env import for_repo
+from yosefactory.runner import Outcome
+
+if TYPE_CHECKING:
+    from any_workflow import Node
+
+    from yosefactory.runner import Context
+
+_LIMIT = 1024 * 1024
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+class PublishError(Exception):
+    """Only factory-authored reasons are safe to return; subprocess output may contain credentials."""
+
+
+def _refuse(reason: str) -> NoReturn:
+    raise PublishError(reason)
+
+
+def _data(parent: Path, name: str) -> str:
+    directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                _refuse(f"{name} must be a regular file")
+            data = stream.read(_LIMIT + 1)
+            if len(data) > _LIMIT:
+                _refuse(f"{name} is too large")
+            return data.decode("utf-8")
+    finally:
+        os.close(directory)
+
+
+def _ambient() -> dict[str, str]:
+    env = for_repo({k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in ("GH_REPO", "GH_HOST")})
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
+    return env
+
+
+def _program(name: str, slot: Path) -> str:
+    path = shutil.which(name)
+    if path is None or Path(path).resolve().is_relative_to(slot.resolve()):
+        _refuse(f"no trusted {name} executable")
+    return str(Path(path).resolve())
+
+
+@dataclass(frozen=True)
+class _Commands:
+    git: str
+    env: dict[str, str]
+    until: float
+    slot: Path
+
+    def run(self, cwd: Path, argv: tuple[str, ...]) -> tuple[int | None, str]:
+        left = self.until - time.monotonic()
+        if left <= 0:
+            _refuse("publication time limit reached")
+        return proc.run(argv, cwd, env=self.env, timeout=left, slot=self.slot)
+
+    def read(self, cwd: Path, *args: str) -> str:
+        code, output = self.run(cwd, (self.git, *args))
+        if code != 0:
+            _refuse("publication git operation failed or timed out")
+        return output.strip()
+
+
+@dataclass(frozen=True)
+class _Inputs:
+    common: Path
+    gitdir: Path
+    report: str
+    receipts: dict[str, str]
+    repro_text: str
+
+
+def _inputs(ctx: Context, git: _Commands) -> _Inputs:
+    common = Path(git.read(ctx.slot, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    gitdir = Path(git.read(ctx.slot, "rev-parse", "--absolute-git-dir"))
+    report = _data(ctx.slot / ".yose", "pr.md")
+    if not report.splitlines() or not report.splitlines()[0].strip():
+        _refuse("pr.md has no title")
+    receipts: dict[str, str] = {}
+    for name in ("base", "verified", "repro"):
+        value = ctx.receipts.get(name)
+        if value is None and name == "repro":
+            continue
+        if not value or not _SHA.fullmatch(value):
+            _refuse("invalid commit receipt")
+        receipts[name] = value
+    if git.read(ctx.slot, "rev-parse", "HEAD") != receipts["verified"]:
+        _refuse("HEAD is not verified")
+    if git.read(ctx.slot, "status", "--porcelain", "--untracked-files=all"):
+        _refuse("tree changed after verification")
+    repro_text = ""
+    if "repro" in receipts:
+        repro_text = _data(gitdir / "yose", "repro.txt")
+        if hashlib.sha256(repro_text.encode()).hexdigest() != ctx.receipts.get("repro.txt"):
+            _refuse("repro.txt changed")
+    return _Inputs(common, gitdir, report, receipts, repro_text)
+
+
+def _remote(common: Path, cwd: Path, git: _Commands) -> str:
+    url = git.read(cwd, "config", "--no-includes", "--file", str(common / "config"), "--get", "remote.origin.url")
+    parsed = urlsplit(url)
+    if (
+        not url
+        or url.startswith("-")
+        or any(ord(c) < 32 for c in url)
+        or "::" in url
+        or (parsed.scheme and parsed.scheme not in {"https", "ssh", "file"})
+        or parsed.query
+        or parsed.fragment
+        or parsed.password
+        or (parsed.scheme == "https" and parsed.username)
+    ):
+        _refuse("origin URL is not a supported credential-free transport")
+    if not parsed.scheme and not (Path(url).is_absolute() or re.fullmatch(r"[\w.-]+@[\w.-]+:[\w./-]+", url)):
+        _refuse("origin URL must be absolute or an SSH repository")
+    return url
+
+
+def _repo_arg(remote: str) -> str:
+    parsed = urlsplit(remote)
+    if parsed.scheme in {"https", "ssh"}:
+        return f"{parsed.hostname}/{parsed.path.lstrip('/').removesuffix('.git')}"
+    if match := re.fullmatch(r"[\w.-]+@([\w.-]+):([\w./-]+)", remote):
+        return f"{match[1]}/{match[2].removesuffix('.git')}"
+    return remote  # local remotes, used by offline publication tests
+
+
+def _push(root: Path, data: _Inputs, branch: str, gh: str, git: _Commands) -> str:
+    remote = _remote(data.common, root, git)
+    bare = root / "publish.git"
+    algorithm = git.read(git.slot, "rev-parse", "--show-object-format")
+    if algorithm not in {"sha1", "sha256"}:
+        _refuse("unsupported git object format")
+    git.read(root, "init", "-q", "--bare", f"--object-format={algorithm}", str(bare))
+    (bare / "objects/info/alternates").write_text(str(data.common / "objects") + "\n")
+    verified = data.receipts["verified"]
+    for value in data.receipts.values():
+        if git.read(bare, "cat-file", "-t", value) != "commit":
+            _refuse("receipt is not a commit")
+        git.read(bare, "merge-base", "--is-ancestor", value, verified)
+    if "repro" in data.receipts:
+        git.read(bare, "merge-base", "--is-ancestor", data.receipts["base"], data.receipts["repro"])
+    helper = f"credential.helper=!{shlex.quote(gh)} auth git-credential"
+    git.read(
+        bare,
+        "-c",
+        "credential.helper=",
+        "-c",
+        helper,
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.file.allow=always",
+        "-c",
+        "protocol.https.allow=always",
+        "-c",
+        "protocol.ssh.allow=always",
+        "push",
+        "-q",
+        remote,
+        f"{verified}:refs/heads/{branch}",
+    )
+    return remote
+
+
+def _body(data: _Inputs, run: str, workflow: str, *, no_gate: bool) -> str:
+    body = "".join(data.report.splitlines(keepends=True)[1:])
+    body += f"\n## Receipts\n\n| what | commit |\n|---|---|\n| base | {data.receipts['base']} |\n"
+    if "repro" in data.receipts:
+        body += f"| failing test committed (red) | {data.receipts['repro']} |\n"
+    body += f"| checked and green | {data.receipts['verified']} |\n"
+    if "repro" in data.receipts:
+        body += f"\nRed before the fix, green after: `{' '.join(data.repro_text.splitlines())}`\n"
+    body += f"\nMade by `yose run {run}`, workflow `{workflow}`."
+    return body + (" No code changed, so the gate was not run.\n" if no_gate else " The gate (`just check`) passed on the last commit.\n")
+
+
+def publish(node: Node, ctx: Context) -> Outcome:
+    """Publish takes only run, journaled receipts, plain report data and the node's workflow/base/no-gate arguments."""
+    try:
+        return _publish(node, ctx)
+    except PublishError as exc:
+        return Outcome(ok=False, output=f"publish refused: {exc}")
+    except (OSError, UnicodeError, ValueError):
+        return Outcome(ok=False, output="publish refused: unsafe or unreadable publication data")
+
+
+def _publish(node: Node, ctx: Context) -> Outcome:
+    if len(node.argv) not in (2, 3) or (len(node.argv) == 3 and node.argv[2] != "no-gate"):
+        _refuse("publish expects workflow, base branch, optional no-gate")
+    workflow, into = node.argv[:2]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ctx.run) or ".." in ctx.run or into.startswith("-") or not into:
+        _refuse("invalid branch")
+    branch = f"yose/{ctx.run}"
+    git = _Commands(_program("git", ctx.slot), for_repo(_ambient()), time.monotonic() + node.timeout_s, ctx.slot)
+    gh = _program("gh", ctx.slot)
+    data = _inputs(ctx, git)
+    with tempfile.TemporaryDirectory(prefix="yose-publish-") as temporary:
+        root = Path(temporary)
+        remote = _push(root, data, branch, gh, git)
+        repo = _repo_arg(remote)
+        code, url = git.run(root, (gh, "pr", "view", branch, "--json", "url", "--jq", ".url", "--repo", repo))
+        if code == 0 and url.strip():
+            return _published(data.gitdir, url.strip())
+        if code is None:
+            _refuse("publication time limit reached")
+        title = re.sub(r"^#+ *", "", data.report.splitlines()[0])[:72]
+        body_file = root / "body.md"
+        body_file.write_text(_body(data, ctx.run, workflow, no_gate=len(node.argv) == 3))
+        code, url = git.run(
+            root,
+            (
+                gh,
+                "pr",
+                "create",
+                "--draft",
+                "--base",
+                into,
+                "--head",
+                branch,
+                "--title",
+                title,
+                "--body-file",
+                str(body_file),
+                "--repo",
+                repo,
+            ),
+        )
+        if code != 0:
+            _refuse("could not create draft PR or publication timed out")
+        return _published(data.gitdir, url.strip())
+
+
+def _published(gitdir: Path, url: str) -> Outcome:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or any(ord(c) < 32 for c in url):
+        _refuse("gh returned an invalid PR URL")
+    folder = gitdir / "yose"
+    folder.mkdir(exist_ok=True)
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open("ledger.tsv", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
+        with os.fdopen(fd, "w") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                _refuse("ledger must be a regular file")
+            stream.write(f"publish\tpass\t{url}\n")
+    finally:
+        os.close(directory)
+    return Outcome(ok=True, output=url)

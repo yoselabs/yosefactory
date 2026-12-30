@@ -13,6 +13,8 @@ from yosefactory.loop import Procs
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
     from yosefactory.loop.procs import Seen
 
 
@@ -129,3 +131,14 @@ def test_a_run_that_dies_on_its_own_does_not_leave_what_it_started(tmp_path: Pat
     while proctable.alive(pid) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not proctable.alive(pid)
+
+
+def test_factory_child_ignores_project_python_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "sitecustomize.py").write_text("from pathlib import Path\nPath('escaped').touch()\n")
+    monkeypatch.chdir(tmp_path)
+    procs = _procs(tmp_path)
+    procs.prepare("r", 1, [sys.executable, "-I", "-c", "import json; print(json.dumps({'state': 'done'}))"])
+    procs.spawn("r")
+    seen = _until(procs, "r", 1, done=True)
+    assert seen.result is not None and seen.result.state == "done"
+    assert not (tmp_path / "escaped").exists()

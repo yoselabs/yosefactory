@@ -34,7 +34,7 @@ def xml(total: int, failed: int) -> str:
 
 
 def main(args: list[str]) -> int:  # noqa: C901, PLR0911, PLR0912, PLR0915
-    scenario = os.environ.get("FAKE_UNITY", "ok")
+    scenario = flag(args, "-fakeScenario") or os.environ.get("FAKE_UNITY", "ok")
     project = Path(flag(args, "-projectPath"))
     log_path = flag(args, "-logFile")
     lines: list[str] = []
@@ -63,7 +63,7 @@ def main(args: list[str]) -> int:  # noqa: C901, PLR0911, PLR0912, PLR0915
     if scenario in {"hang", "killed"}:
         end(0)
         time.sleep(600)
-    time.sleep(float(os.environ.get("FAKE_UNITY_SLEEP", "0")))
+    time.sleep(float(flag(args, "-fakeSleep") or os.environ.get("FAKE_UNITY_SLEEP", "0")))
     (library / "ArtifactDB").write_text("done", encoding="utf-8")
 
     broken = [p for p in (project / "Assets").rglob("*.cs") if "COMPILE_ERROR" in p.read_text(encoding="utf-8", errors="replace")]
