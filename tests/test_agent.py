@@ -284,8 +284,14 @@ def test_codex_routes_cannot_loosen_the_project_sandbox(tmp_path: Path, monkeypa
             launches.append(launch)
             return report
 
-    monkeypatch.setattr(agent_module, "adapter", lambda _kind: FakeAdapter())
-    monkeypatch.setattr(agent_module.box, "policy", lambda *_args: Box(writable=(tmp_path,)))
+    def fake_adapter(_kind: str) -> FakeAdapter:
+        return FakeAdapter()
+
+    def fake_policy(*_args: object) -> Box:
+        return Box(writable=(tmp_path,))
+
+    monkeypatch.setattr(agent_module, "adapter", fake_adapter)
+    monkeypatch.setattr(agent_module.box, "policy", fake_policy)
     lic = License("codex", "codex", {"mid": (Choice("model"),)}, sandbox=sandbox)
     ctx = Context("t", tmp_path, {}, "", 1, "run-1", place=Place(where))
     assert agent_module._launch(_node(), ctx, Pick(lic, Choice("model"), "mid", "test"), "prompt", {}) is report

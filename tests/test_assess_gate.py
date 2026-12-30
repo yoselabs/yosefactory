@@ -55,12 +55,7 @@ def _summary(state: str, steps: dict[str, tuple[str, str]], **more: object) -> s
 
 def _gate_script(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
     """Make the gate command a shell script, so the real ``_spawn`` runs it."""
-    run = verify_module.repo_box.run
-
-    def scripted(_argv: tuple[str, ...], cwd: Path, **kwargs: object) -> tuple[int | None, str]:
-        return run(("sh", "-c", script), cwd, **kwargs)
-
-    monkeypatch.setattr(verify_module.repo_box, "run", scripted)
+    monkeypatch.setattr(verify_module, "GATE", ("sh", "-c", script))
 
 
 # --- a red gate the next attempt cannot act on -------------------------------------------------------------------------------
@@ -281,7 +276,11 @@ def test_other_gate_commands_are_labelled_plain_steps(
 
     monkeypatch.setattr(prior, "verify", forbidden)
     raw = "x" * 5000 + "\n--- receipts ---\nreceipt\tbase\tabcdef123\npass"
-    monkeypatch.setattr(executors.repo_box, "run", lambda *a, **k: (code, raw))
+
+    def ran(*_args: object, **_kwargs: object) -> tuple[int | None, str]:
+        return code, raw
+
+    monkeypatch.setattr(executors.repo_box, "run", ran)
     node = _node(argv, kind="gate")
     outcome = shell(node, _ctx(tmp_path))
     assert outcome.ok == (code == 0)
