@@ -3,10 +3,9 @@
 
 setup() {
     # A git hook exports GIT_DIR and friends; without this every git call below would write into that repository.
-    # shellcheck disable=SC2046
-    unset $(git rev-parse --local-env-vars)
+    while read -r var; do unset "$var"; done < <(git rev-parse --local-env-vars)
     SCRIPT="$BATS_TEST_DIRNAME/../../workflows/checks/findings.sh"
-    cd "$BATS_TEST_TMPDIR"
+    cd "$BATS_TEST_TMPDIR" || return 1
     git init -q -b main .
     LEDGER="$(git rev-parse --absolute-git-dir)/yose/ledger.tsv"
     mkdir -p "$(dirname "$LEDGER")"
