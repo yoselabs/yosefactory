@@ -1,29 +1,55 @@
-"""Trial identities are reserved before work starts, even when no record is ever written."""
-
 from __future__ import annotations
 
+import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import asdict
 from pathlib import Path
 from threading import Barrier
 
 import pytest
 
-from yosefactory.app import _open_case
-from yosefactory.case import Case, next_number, run_id, save_result
+from yosefactory.app import Verbs
+from yosefactory.case import Case, load, next_number, run_id, save_result
 from yosefactory.mlflow_export import collect
 from yosefactory.serve.views import cases
 
+RESERVED: ContextVar[list[int] | None] = ContextVar("reserved_trial", default=None)
+
 
 @pytest.fixture
-def frozen(tmp_path: Path) -> tuple[Path, Case]:
+def frozen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Case]:
+    touch = Path.touch
+
+    def reserve(path: Path, mode: int = 0o666, *, exist_ok: bool = True) -> None:
+        touch(path, mode=mode, exist_ok=exist_ok)
+        if path.suffix == ".reserve":
+            numbers = RESERVED.get()
+            if numbers is not None:
+                numbers.append(int(path.stem))
+
+    monkeypatch.setattr(Path, "touch", reserve)
     root = tmp_path / ".yose" / "cases"
     case = Case("abc123", "b" * 40, "fix the bug", "e", ())
     folder = root / case.id
     folder.mkdir(parents=True)
     (folder / "case.json").write_text(json.dumps(asdict(case)), encoding="utf-8")
     return root, case
+
+
+def _start_trial(repo: str, case: str, trial: int) -> tuple[Path, Case, int]:
+    reserved: list[int] = []
+    token = RESERVED.set(reserved)
+    try:
+        result = asyncio.run(Verbs().case_run(case, str(Path(repo) / "missing-workflow.yaml"), repo, trial=trial))
+        assert (result["state"], result["kind"]) == ("refused", "FileNotFoundError"), result
+        assert reserved, "even a failed app start must reserve its trial"
+        number = reserved[-1]
+        root = Path(repo) / ".yose" / "cases"
+        return root, load(case, root=root), number
+    finally:
+        RESERVED.reset(token)
 
 
 def test_gaps_in_records_do_not_reuse_a_trial(frozen: tuple[Path, Case]) -> None:
@@ -50,7 +76,7 @@ def test_simultaneous_app_starts_reserve_distinct_trials(
 
     def open_trial() -> tuple[int, str]:
         start.wait(timeout=5)
-        _, opened, number = _open_case(str(tmp_path), case.id, 0)
+        _, opened, number = _start_trial(str(tmp_path), case.id, 0)
         return number, run_id(opened, number)
 
     monkeypatch.setattr(Path, "touch", simultaneous_touch)
@@ -61,7 +87,7 @@ def test_simultaneous_app_starts_reserve_distinct_trials(
 
 def test_fresh_case_reserves_sequential_numbers_and_run_ids(tmp_path: Path, frozen: tuple[Path, Case]) -> None:
     _, case = frozen
-    opened = [_open_case(str(tmp_path), case.id, 0) for _ in range(3)]
+    opened = [_start_trial(str(tmp_path), case.id, 0) for _ in range(3)]
     assert [(number, run_id(case, number)) for _, case, number in opened] == [
         (1, "case-abc123-t001"),
         (2, "case-abc123-t002"),
@@ -71,9 +97,9 @@ def test_fresh_case_reserves_sequential_numbers_and_run_ids(tmp_path: Path, froz
 
 def test_explicit_trial_can_be_reopened_and_advances_new_trials(tmp_path: Path, frozen: tuple[Path, Case]) -> None:
     _, case = frozen
-    assert _open_case(str(tmp_path), case.id, 7)[2] == 7
-    assert _open_case(str(tmp_path), case.id, 7)[2] == 7
-    assert _open_case(str(tmp_path), case.id, 0)[2] == 8
+    assert _start_trial(str(tmp_path), case.id, 7)[2] == 7
+    assert _start_trial(str(tmp_path), case.id, 7)[2] == 7
+    assert _start_trial(str(tmp_path), case.id, 0)[2] == 8
 
 
 def test_a_deleted_record_and_its_results_do_not_release_the_number(frozen: tuple[Path, Case]) -> None:
@@ -120,8 +146,9 @@ def test_numbers_beyond_three_digits_are_not_reused_or_lost_by_readers(tmp_path:
     save_result(root, case, number, {"run_id": run_id(case, number), "trial": number, "state": "done"})
     assert next_number(root, case) == 1001
     (view,) = cases(root, {}, {})
-    listed = view["trials"]
-    assert isinstance(listed, list)
+    raw = view["trials"]
+    assert isinstance(raw, list)
+    listed: list[dict[str, object]] = raw
     assert [row["n"] for row in listed] == [999, 1000]
     (row,) = collect(tmp_path)
     assert row.trial == 1000

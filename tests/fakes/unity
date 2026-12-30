@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""A fake Unity Editor command for tests: it honours the lock file, the log file, the probe and the test-result contract.
 
-Scenario comes from the environment: FAKE_UNITY (default ``ok``) and FAKE_UNITY_SLEEP (seconds to hold the lock).
-Scenarios: ok, licence, hang, killed, compile_error, compile_error_exit0, no_proof, stale_proof, tests_fail, tests_none,
-no_results, tests_exit1, no_png.
-"""
 
 import json
 import os
@@ -33,7 +28,56 @@ def xml(total: int, failed: int) -> str:
     )
 
 
-def main(args: list[str]) -> int:  # noqa: C901, PLR0911, PLR0912, PLR0915
+def prepare_library(project: Path, lines: list[str]) -> Path:
+    library = project / "Library"
+    if not library.exists():
+        library.mkdir()
+        assets = project / "Assets"
+        lines.extend(f"Start importing {p.relative_to(project)} using Guid(fake)" for p in sorted(assets.rglob("*")) if p.is_file())
+    (library / "ArtifactDB").write_text("half", encoding="utf-8")
+    return library
+
+
+def compiler_errors(project: Path, scenario: str, lines: list[str]) -> bool:
+    broken = [p for p in (project / "Assets").rglob("*.cs") if "COMPILE_ERROR" in p.read_text(encoding="utf-8", errors="replace")]
+    if not broken and not scenario.startswith("compile_error"):
+        return False
+    name = broken[0].relative_to(project) if broken else "Assets/Broken.cs"
+    lines += [f"{name}(1,1): error CS1002: ; expected", f"{name}(1,1): error CS1002: ; expected", "Scripts have compiler errors."]
+    return True
+
+
+def write_probe(args: list[str], scenario: str) -> None:
+    method, out, nonce = flag(args, "-executeMethod"), flag(args, "-yoseOut"), flag(args, "-yoseNonce")
+    if method == "YoseFactory.Probe.Ready" and scenario != "no_proof":
+        proof = {
+            "nonce": "old" if scenario == "stale_proof" else nonce,
+            "editor": "fake",
+            "target": "x",
+            "compiling": False,
+            "failed": False,
+        }
+        Path(out).write_text(json.dumps(proof), encoding="utf-8")
+    if method == "YoseFactory.Probe.Shot" and scenario != "no_png":
+        Path(out).write_bytes(PNG)
+
+
+def run_tests(args: list[str], scenario: str) -> int:
+    code = 0
+    if "-runTests" in args:
+        results = Path(flag(args, "-testResults"))
+        if scenario == "tests_fail":
+            results.write_text(xml(3, 1), encoding="utf-8")
+            code = 2
+        elif scenario == "tests_none":
+            results.write_text(xml(0, 0), encoding="utf-8")
+        elif scenario != "no_results":
+            results.write_text(xml(3, 0), encoding="utf-8")
+            code = 1 if scenario == "tests_exit1" else 0
+    return code
+
+
+def main(args: list[str]) -> int:
     scenario = flag(args, "-fakeScenario") or os.environ.get("FAKE_UNITY", "ok")
     project = Path(flag(args, "-projectPath"))
     log_path = flag(args, "-logFile")
@@ -54,45 +98,22 @@ def main(args: list[str]) -> int:  # noqa: C901, PLR0911, PLR0912, PLR0915
         return end(1)
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.write_text("", encoding="utf-8")
-    library = project / "Library"
-    if not library.exists():
-        library.mkdir()
-        assets = project / "Assets"
-        lines.extend(f"Start importing {p.relative_to(project)} using Guid(fake)" for p in sorted(assets.rglob("*")) if p.is_file())
-    (library / "ArtifactDB").write_text("half", encoding="utf-8")
+    library = prepare_library(project, lines)
     if scenario in {"hang", "killed"}:
         end(0)
         time.sleep(600)
     time.sleep(float(flag(args, "-fakeSleep") or os.environ.get("FAKE_UNITY_SLEEP", "0")))
     (library / "ArtifactDB").write_text("done", encoding="utf-8")
 
-    broken = [p for p in (project / "Assets").rglob("*.cs") if "COMPILE_ERROR" in p.read_text(encoding="utf-8", errors="replace")]
-    if broken or scenario.startswith("compile_error"):
-        name = broken[0].relative_to(project) if broken else "Assets/Broken.cs"
-        lines += [f"{name}(1,1): error CS1002: ; expected", f"{name}(1,1): error CS1002: ; expected", "Scripts have compiler errors."]
+    if compiler_errors(project, scenario, lines):
         lock.unlink()
         if scenario == "compile_error_exit0":
             return end(0)
         lines.append("Aborting batchmode due to failure:")
         return end(1)
 
-    method, out, nonce = flag(args, "-executeMethod"), flag(args, "-yoseOut"), flag(args, "-yoseNonce")
-    if method == "YoseFactory.Probe.Ready" and scenario != "no_proof":
-        proof = {"nonce": "old" if scenario == "stale_proof" else nonce, "editor": "fake", "target": "x", "compiling": False, "failed": False}
-        Path(out).write_text(json.dumps(proof), encoding="utf-8")
-    if method == "YoseFactory.Probe.Shot" and scenario != "no_png":
-        Path(out).write_bytes(PNG)
-    code = 0
-    if "-runTests" in args:
-        results = Path(flag(args, "-testResults"))
-        if scenario == "tests_fail":
-            results.write_text(xml(3, 1), encoding="utf-8")
-            code = 2
-        elif scenario == "tests_none":
-            results.write_text(xml(0, 0), encoding="utf-8")
-        elif scenario != "no_results":
-            results.write_text(xml(3, 0), encoding="utf-8")
-            code = 1 if scenario == "tests_exit1" else 0
+    write_probe(args, scenario)
+    code = run_tests(args, scenario)
     lines.append("Exiting batchmode successfully now!")
     lock.unlink()
     return end(code)

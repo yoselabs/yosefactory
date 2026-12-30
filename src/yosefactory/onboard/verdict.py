@@ -1,10 +1,3 @@
-"""Turn what was detected and measured into a verdict and an ordered list of what to fix first.
-
-A test that fails every time here is *already failing*: it is set aside by name so a later run is judged on new failures
-only. A test that both passed and failed is *flaky*. Neither blocks a repository; a check that cannot tell a new failure
-from an old one does.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -16,6 +9,8 @@ if TYPE_CHECKING:
 
     from any_repo_detect import Detection
 
+_MIN_FLAKINESS_RUNS = 2
+
 __all__ = ["classify", "judge"]
 
 _SLOW_S = 600
@@ -24,12 +19,11 @@ _ORDER = {"blocker": 0, "warning": 1, "info": 2}
 
 
 def classify(runs: Sequence[TestRun]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """(already failing, flaky): failed in every run; or failed in some, or missing from some, of the runs."""
     names = set().union(*(r.tests for r in runs)) if runs else set()
     failing: list[str] = []
     flaky: list[str] = []
     most = max((len(r.tests) for r in runs), default=0)
-    whole = [r for r in runs if len(r.tests) * 10 >= most * 9]  # a run that died early, or skipped what it had passed, says nothing
+    whole = [r for r in runs if len(r.tests) * 10 >= most * 9]
     for name in sorted(names):
         seen = [r.tests.get(name, "missing") for r in runs]
         if all(outcome == "failed" for outcome in seen):
@@ -68,7 +62,6 @@ def _setup_findings(found: Detection, measured: Measurement | None) -> list[Find
 
 
 def _red_findings(runs: Sequence[TestRun], tests: int) -> list[Finding]:
-    """A run that was red, or was killed, without naming a failing test: nothing explains it, so nothing can set it aside."""
     out: list[Finding] = []
     log = runs[0].step.log
     unexplained = [r for r in runs if r.step.exit_code is None or (r.step.exit_code != 0 and not r.failed)]
@@ -131,7 +124,7 @@ def _run_findings(runs: Sequence[TestRun], failing: tuple[str, ...], flaky: tupl
             "skips it. Those runs measured nothing, so flaky tests were looked for in the remaining run(s) only."
         )
         out.append(Finding("warning", "repeats-skipped", "The check skips tests that already passed", detail))
-    if len(full) < 2:
+    if len(full) < _MIN_FLAKINESS_RUNS:
         fix = "Give a command that always runs every test, or a larger --budget-s."
         out.append(Finding("warning", "one-run", "The tests ran in full once, so flakiness was not measured", "", fix))
     slowest = max(r.step.seconds for r in runs)
@@ -176,7 +169,6 @@ def _canary_findings(measured: Measurement) -> list[Finding]:
 
 
 def judge(found: Detection, measured: Measurement | None, options: Options) -> Verdict:
-    """The verdict for a repository; with ``measured`` None (look only) it is ``not_measured`` unless something already blocks."""
     findings = _setup_findings(found, measured)
     failing: tuple[str, ...] = ()
     flaky: tuple[str, ...] = ()

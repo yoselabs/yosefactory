@@ -1,5 +1,3 @@
-"""The event file: a fake ``claude`` that runs a command and answers, read back as lines a UI can follow. No model, no network."""
-
 from __future__ import annotations
 
 import json
@@ -66,7 +64,7 @@ STREAM = [
 ]
 
 
-def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def setup_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     slot = tmp_path / "slot"
     (slot / "prompts").mkdir(parents=True)
     (slot / "prompts" / "implement.md").write_text("Implement.\n", encoding="utf-8")
@@ -81,7 +79,7 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_an_agent_run_leaves_its_commands_tokens_and_cost_in_the_event_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    slot = _setup(tmp_path, monkeypatch)
+    slot = setup_agent(tmp_path, monkeypatch)
     log = EventLog(tmp_path / ".yose" / "events" / "run-1.jsonl")
     node = compile_plan(load(WORKFLOW)).steps[0].node
     outcome = agent(node, Context("t", slot, {}, "", 2, "run-1", events=log))
@@ -91,7 +89,7 @@ def test_an_agent_run_leaves_its_commands_tokens_and_cost_in_the_event_file(tmp_
     assert lines[0]["type"] == "start"
     assert lines[-1]["type"] == "end"
     assert lines[-1]["status"] == "done"
-    assert lines[-1]["cost_usd"] == 0.0123
+    assert lines[-1]["cost_usd"].hex() == (0.0123).hex(), "JSON event serialization preserves the exact cost"
     assert {x["node"] for x in lines} == {"implement"}
     assert {x["attempt"] for x in lines} == {2}
     tools = [x for x in lines if x["type"] == "tool"]
@@ -103,7 +101,7 @@ def test_an_agent_run_leaves_its_commands_tokens_and_cost_in_the_event_file(tmp_
 
 
 def test_without_an_event_file_nothing_is_written_and_the_run_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    slot = _setup(tmp_path, monkeypatch)
+    slot = setup_agent(tmp_path, monkeypatch)
     node = compile_plan(load(WORKFLOW)).steps[0].node
     assert agent(node, Context("t", slot, {}, "", 1, "run-1")).ok
     assert not (tmp_path / ".yose").exists()

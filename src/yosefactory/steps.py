@@ -1,10 +1,3 @@
-"""Steps coded in the factory, which a workflow calls by name: ``exec: python`` with ``call: yosefactory.steps:<name>``, and ``kind: ask``.
-
-A named step is for what a script in the workflow's folder cannot do: it needs the factory's own parts (the gate's verdict, the
-owner's answer). Each one is a plain executor. Only names in :data:`STEPS` can be called: a workflow file cannot make the factory
-import a module of its choosing.
-"""
-
 from __future__ import annotations
 
 import os
@@ -37,7 +30,7 @@ _ANSWERED = "The owner answered:"
 
 
 def install(node: Node, ctx: Context) -> Outcome:
-    """Make the slot ready to work in, with the project's own command (:func:`install_command`)."""
+
     try:
         argv = install_command(ctx.place, ctx.slot)
     except ValueError as exc:
@@ -45,20 +38,20 @@ def install(node: Node, ctx: Context) -> Outcome:
     if not argv:
         return Outcome(ok=True, output="nothing to install: no [run] install in yose.toml, no install or bootstrap recipe, no uv.lock")
     code, output = repo_box.run(
-        argv, ctx.slot, env=env_for("tool", os.environ), timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home
+        argv,
+        ctx.slot,
+        options=repo_box.LaunchOptions(
+            env=env_for("tool", os.environ), timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home
+        ),
     )
     note = "" if code is not None else f"\n(stopped: ran past its {node.timeout_s}s limit)"
     return Outcome(ok=code == 0, output=f"{output[-3000:]}{note}\n{' '.join(argv)}: {'ok' if code == 0 else 'failed'}")
 
 
 def preflight(plan: Plan, place: Place, repo: Path) -> None:
-    """Refuse, before a slot is leased, a run whose commands name a ``just`` recipe the repository does not have.
 
-    Checked in the repository's own checkout: the workflow's ``[just, <recipe>]`` steps and a ``just`` command in ``[run] install``.
-    A repository whose recipes cannot be listed (no justfile, no ``just``) is not judged here: the step itself will say.
-    """
     steps = [step.node for step in plan.steps if len(step.node.argv) > 1 and step.node.argv[0] == "just"]
-    wanted = {node.id: node.argv[1] for node in steps if node.argv != ("just", "check")}  # the gate runs through blueprint
+    wanted = {node.id: node.argv[1] for node in steps if node.argv != ("just", "check")}
     if len(place.install) > 1 and place.install[0] == "just":
         wanted["[run] install"] = place.install[1]
     have = recipes(repo) if wanted else set()
@@ -69,13 +62,13 @@ def preflight(plan: Plan, place: Place, repo: Path) -> None:
 
 
 def task_type(_node: Node, ctx: Context) -> Outcome:
-    """What kind of work the task says it is: its ``type: <kind>`` line (the type a shaped ticket carries), else ``unknown``."""
+
     match = _TYPE.search(ctx.task)
     return Outcome(ok=True, output=match[1].lower() if match else "unknown")
 
 
 def changed(_node: Node, ctx: Context) -> Outcome:
-    """``changed`` when an earlier step left anything in the slot that git sees, else ``unchanged``."""
+
     code, output = proc.run(("git", "status", "--porcelain"), ctx.slot, env=env_for("check", os.environ), timeout=60, slot=ctx.slot)
     if code != 0:
         return Outcome(ok=False, output=output[-2000:])
@@ -88,7 +81,7 @@ STEPS: MappingProxyType[str, Executor] = MappingProxyType(
 
 
 def named(node: Node, ctx: Context) -> Outcome:
-    """The ``python`` executor: run the factory step the node's ``call`` names. An unknown name fails the node, nothing is imported."""
+
     target, *args = node.call.split() or [""]
     module, _, name = target.partition(":")
     if args:
@@ -104,14 +97,7 @@ def named(node: Node, ctx: Context) -> Outcome:
 
 
 def ask_owner(node: Node, ctx: Context) -> Outcome:
-    """The executor of a ``kind: ask`` node: put a question to the owner; the run stops as ``waiting`` until it is answered.
 
-    The question is the last line the nodes it depends on printed (so a script or an agent words it), and a line
-    ``OPTIONS: a | b`` after it names the answers to pick from. The asking itself is the factory's one path for it
-    (``serve.hooks.asking``, which wraps this executor): the reply ends in ``ASK-OWNER:``, the run waits without its lease, and
-    when it is started again the answer arrives as feedback. The answer is then this node's output, so a later ``when`` can
-    branch on it.
-    """
     if _ANSWERED in ctx.feedback:
         return Outcome(ok=True, output=ctx.feedback.rsplit(_ANSWERED, 1)[1].strip())
     lines = [line.strip() for dep in node.depends_on for line in ctx.outputs.get(dep, "").splitlines() if line.strip()]

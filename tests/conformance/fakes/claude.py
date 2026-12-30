@@ -1,12 +1,3 @@
-"""A fake ``claude -p --output-format stream-json --verbose``: the message shapes of Claude Code 2.1.358, no model.
-
-Shapes follow the published SDK types (``sdk.d.ts`` 0.3.358: SDKSystemMessage, SDKResultSuccess, SDKResultError,
-SDKRateLimitEvent, SDKCompactBoundaryMessage); no full captured line is published. Two things a reader must know:
-an API failure (sign-in, limit, 5xx) ends as ``subtype: "success"`` with ``is_error: true`` and ``api_error_status``, and an
-error subtype carries ``errors`` and no ``result`` string. The usage-limit and credit wordings are not documented; they are the
-words any-agent's ladder knows.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -105,7 +96,6 @@ WORK = [
 
 
 def result(text: str | None, *, error: bool = False, subtype: str = "success", **more: object) -> dict[str, object]:
-    """An SDKResultSuccess, or with ``text=None`` an SDKResultError (no ``result`` key; the caller passes ``errors``)."""
     base: dict[str, object] = {
         "type": "result",
         "subtype": subtype,
@@ -127,7 +117,6 @@ def result(text: str | None, *, error: bool = False, subtype: str = "success", *
 
 
 def api_failure(text: str, status: int, kind: str) -> list[Line]:
-    """How an API failure ends a run: a synthetic assistant message with the typed ``error``, then a "success" that is an error."""
     zero = {"input_tokens": 0, "output_tokens": 0}
     said = {"id": "m-e", "model": "<synthetic>", "stop_reason": "stop_sequence", "usage": zero, "content": [{"type": "text", "text": text}]}
     return [
@@ -171,7 +160,6 @@ SCENARIOS: dict[str, Scenario] = {
     "login": ([INIT, *api_failure("Not logged in · Please run /login", 401, "authentication_failed")], "", 1),
     "refusal": ([INIT, REFUSED, result("", stop_reason="refusal", total_cost_usd=0.01)], "", 0),
     "budget": ([*WORK[:-1], BUDGET], "", 1),
-    # the stream says the model call failed and the process still exits 0: the exit code must never decide alone
     "softfail": ([INIT, *api_failure("API Error: 500 Internal server error", 500, "server_error")], "", 0),
     "crash": ([INIT], "boom: the CLI fell over\n", 3),
 }

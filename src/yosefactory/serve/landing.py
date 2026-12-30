@@ -1,9 +1,3 @@
-"""The landing queue as the lander's own log tells it (``.yose/land.jsonl``), plus what GitHub says about a held change.
-
-A held change is never landed by the factory: the owner merges it on GitHub. So a held row carries the pull request's address,
-and it leaves the needs-you list when GitHub reports the pull request merged or closed, not when anything here says so.
-"""
-
 from __future__ import annotations
 
 import json
@@ -22,7 +16,6 @@ if TYPE_CHECKING:
 
 __all__ = ["Pulls", "gh_pulls", "landing", "needs"]
 
-#: Pull request number -> ``{state: open | closed, merged: bool, title, url}``, or ``None`` when GitHub could not be asked.
 type Pulls = Callable[[int], Row | None]
 
 _SENT_BACK = ("conflict", "red", "base_red", "moved", "rejected", "refused")
@@ -34,7 +27,6 @@ def _number(change: str) -> int | None:
 
 
 def _policy(repo: Path) -> tuple[bool, str]:
-    """(enabled, target) from the ``[land]`` table of the checkout's ``yose.toml``: a hint for the view, not the lander's verdict."""
     try:
         table = tomllib.loads((repo / "yose.toml").read_text(encoding="utf-8")).get("land", {})
     except (OSError, ValueError):
@@ -46,7 +38,6 @@ def _policy(repo: Path) -> tuple[bool, str]:
 
 
 def landing(repo: Path, log: Sequence[Row], pulls: Pulls | None) -> Row:
-    """The landing cube's ``LandingState``: the newest log line of each pull request, newest first."""
     newest: dict[int, Row] = {}
     undone: set[str] = set()
     for line in log:
@@ -55,8 +46,8 @@ def landing(repo: Path, log: Sequence[Row], pulls: Pulls | None) -> Row:
             undone.add(change[5:])
             continue
         number = _number(change)
-        again = state == "rejected" and number in newest and text(newest[number], "state") == "landed"  # asked again after it landed
-        if number is not None and state not in ("off", "busy") and not again:
+        again = state == "rejected" and number in newest and text(newest[number], "state") == "landed"
+        if number is not None and state not in {"off", "busy"} and not again:
             newest[number] = line
     items = [item for number, line in newest.items() if (item := _item(number, line, undone, pulls)) is not None]
     enabled, target = _policy(repo)
@@ -86,7 +77,6 @@ def _item(number: int, line: Row, undone: set[str], pulls: Pulls | None) -> Row 
 
 
 def needs(state: Row) -> list[Row]:
-    """A ``HoldQuestion`` per held landing. It has no options: the only way to approve is to merge it on GitHub (``url``)."""
     out: list[Row] = []
     for item in _list(state.get("items")):
         if isinstance(item, dict) and item.get("state") == "held":
@@ -110,10 +100,6 @@ def _list(value: object) -> list[object]:
 
 
 def gh_pulls(repo: Path, *, every: float = 60.0, clock: Callable[[], float] = time.monotonic) -> Pulls:
-    """GitHub through the ``gh`` command in ``repo``, asked in the background, each pull request at most once per ``every`` seconds.
-
-    The answer is always the last one known (``None`` before the first arrives): the read model never waits for GitHub.
-    """
     kept: dict[int, Row | None] = {}
     asked: dict[int, float] = {}
     lock = threading.Lock()
@@ -133,11 +119,12 @@ def gh_pulls(repo: Path, *, every: float = 60.0, clock: Callable[[], float] = ti
         except (OSError, ValueError, subprocess.TimeoutExpired):
             found = None
         if isinstance(found, dict):
+            pull: Row = found
             kept[number] = {
-                "state": str(found.get("state", "")),
-                "merged": found.get("merged") is True,
-                "title": str(found.get("title", "")),
-                "url": str(found.get("html_url", "")),
+                "state": str(pull.get("state", "")),
+                "merged": pull.get("merged") is True,
+                "title": str(pull.get("title", "")),
+                "url": str(pull.get("html_url", "")),
             }
 
     def ask(number: int) -> Row | None:

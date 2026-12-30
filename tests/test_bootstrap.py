@@ -1,5 +1,3 @@
-"""Bootstrap runs once per slot, again when its inputs change, and a failure leaves the slot unready."""
-
 from __future__ import annotations
 
 import os
@@ -10,7 +8,8 @@ import pytest
 from any_sandbox import check
 
 from yosefactory import bootstrap, repo_box
-from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, _run, prepare, wanted_slots
+from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, prepare, wanted_slots
+from yosefactory.bootstrap import run_bootstrap as _run
 from yosefactory.slots import Pool
 
 if TYPE_CHECKING:
@@ -42,9 +41,9 @@ def test_bootstrap_runs_once_per_slot_and_again_when_its_inputs_change(tmp_path:
 
     with pool.acquire("HEAD", label="r1") as lease:
         assert prepare(lease, run=run) is True
-        assert prepare(lease, run=run) is False  # same inputs: ready
+        assert prepare(lease, run=run) is False, "same inputs: ready"
         (lease.path / "uv.lock").write_text("v2", encoding="utf-8")
-        assert prepare(lease, run=run) is True  # lock changed: invalidated
+        assert prepare(lease, run=run) is True, "lock changed: invalidated"
     assert [argv for argv, _ in calls] == [BOOTSTRAP, BOOTSTRAP]
     assert all(cwd == lease.path for _, cwd in calls)
 
@@ -57,7 +56,7 @@ def test_a_failed_bootstrap_raises_and_leaves_the_slot_unready(tmp_path: Path) -
         with pytest.raises(BootstrapError) as caught:
             prepare(lease, run=lambda _argv, _cwd: (1, "no network"))
         assert caught.value.output == "no network"
-        assert prepare(lease, run=lambda _argv, _cwd: (0, "")) is True  # nothing was recorded by the failure
+        assert prepare(lease, run=lambda _argv, _cwd: (0, "")) is True, "nothing was recorded by the failure"
 
 
 def test_the_repo_says_how_many_slots_it_wants(tmp_path: Path) -> None:
@@ -76,12 +75,13 @@ def test_evaluation_is_boxed_and_cannot_read_home(tmp_path: Path, monkeypatch: p
     (repo / "justfile").write_text(f"yose_slots := `cat {home}/private`\nbootstrap:\n    true\n")
     monkeypatch.setenv("HOME", str(home))
     code, output = _run(("just", "--evaluate", "yose_slots"), repo)
-    assert code != 0 and "secret" not in output
+    assert code != 0
+    assert "secret" not in output
 
 
 @pytest.mark.parametrize("missing_just", [False, True])
 def test_slot_evaluation_never_falls_back_when_the_sandbox_is_unenforceable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_just: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, missing_just: bool
 ) -> None:
     if missing_just:
         monkeypatch.setenv("PATH", str(tmp_path))

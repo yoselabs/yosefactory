@@ -1,5 +1,3 @@
-"""A slot's Library is seeded, warmed and stamped once, and a launch that did not end by itself leaves it suspect, not ready."""
-
 from __future__ import annotations
 
 import json
@@ -54,7 +52,7 @@ def test_a_killed_launch_leaves_the_slot_suspect_and_twice_sets_the_library_asid
         killed = slot.prepare(make_editor(root, "killed"), where, 0.5, ps=nobody)
         assert (killed.ready, killed.outcome.kind if killed.outcome else "") == (False, "timeout")
         assert slot.state(find_project(root), where, TARGET, ps=nobody) == "suspect"
-    assert (root / "Temp" / "UnityLockfile").exists()  # the dead Editor's lock; the next launch clears it
+    assert (root / "Temp" / "UnityLockfile").exists()
     healed = slot.prepare(make_editor(root), where, 30, ps=nobody)
     assert healed.ready
     assert healed.set_aside.startswith(str(root / "Library.broken-"))
@@ -83,7 +81,7 @@ def test_seed_copies_a_warm_library_and_refuses_one_that_is_open(
     assert (done.seeded, done.ready) == (True, True)
     assert not (root / "Library.seeding").exists()
     log = next(slot.state_dir(editor.project).glob("compile-*.log")).read_text(encoding="utf-8")
-    assert "Start importing" not in log  # the seeded Library was used: the fake imports only when there is none
+    assert "Start importing" not in log
     other = find_project(make_project(tmp_path / "other"))
     (warm / "Temp").mkdir(exist_ok=True)
     (warm / "Temp" / "UnityLockfile").write_text("", encoding="utf-8")
@@ -148,7 +146,7 @@ def test_command_line_refuses_checks_until_prepared_then_reports(
     assert main([*base, "test"]) == 1
     scenario("no_results")
     assert main([*base, "test"]) == EXIT_ERROR
-    assert main([*base, "compile"]) == EXIT_ERROR  # the run that proved nothing left the slot suspect
+    assert main([*base, "compile"]) == EXIT_ERROR
     assert main(["--project", str(tmp_path), "state"]) == EXIT_ERROR
     assert main([*base, "preflight"]) == 1
 

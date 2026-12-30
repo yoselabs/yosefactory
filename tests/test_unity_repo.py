@@ -1,5 +1,3 @@
-"""File-level guards for a Unity project: settings, meta files, LFS pointers, big files and the Smart Merge driver."""
-
 from __future__ import annotations
 
 import os

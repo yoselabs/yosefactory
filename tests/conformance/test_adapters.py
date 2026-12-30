@@ -1,9 +1,3 @@
-"""The behaviour every agent adapter must show, asserted once and run against each CLI's fake.
-
-A case an adapter cannot pass because any-agent lacks something is a strict xfail in ``GAPS``, named by its reason: when shelf
-closes the gap the xfail turns red and is deleted. No assertion is loosened for one agent.
-"""
-
 from __future__ import annotations
 
 import json
@@ -14,10 +8,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
+from any_agent import AttemptOutcome, AttemptResult, Summary, procs
 from any_agent import events as ev
-from any_agent import procs
+from any_agent.classify import Outcome as Classification
 
-from yosefactory.adapters import ADAPTERS, AgentReport, Launch, Place, _verdict, adapter
+from yosefactory.adapters import ADAPTERS, AgentReport, Launch, Place, adapter
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -32,11 +27,9 @@ OWN = {
     "opencode": ("OPENCODE_", "XDG_", "SHELL", "LC_", "MISE_", "UV_CACHE"),
     "pi": ("PI_", "LC_"),
 }
-# A signal the CLI gives and any-agent drops: strict, so the day shelf closes the gap the test turns red and the entry is deleted.
 GAPS: dict[tuple[str, str], str] = {
     ("window", "pi"): "pi.py: the window is on Pi's model object (RPC get_state, --list-models); no probe reads it (pi.md G3)",
 }
-# The CLI itself says nothing a harness could read: nothing to fix in any-agent, the factory has to live with it.
 SILENT: dict[tuple[str, str], str] = {
     ("window", "opencode"): "run --format json carries no context window (it is in the models.dev catalog and the V2 HTTP API)",
     ("compactions", "opencode"): "run --format json carries no compaction event (only the server's event bus does)",
@@ -56,8 +49,6 @@ SILENT: dict[tuple[str, str], str] = {
 
 
 class Seen:
-    """What the fake CLI recorded about its launch, and the events any-agent parsed from its stream."""
-
     def __init__(self, bin_dir: Path) -> None:
         self.bin = bin_dir
         self.events: list[ev.HarnessEvent] = []
@@ -83,15 +74,14 @@ class Seen:
     def argv(self) -> list[str]:
         argv = self.call["argv"]
         assert isinstance(argv, list)
-        return [str(a) for a in argv]
+        args: list[object] = argv
+        return [str(a) for a in args]
 
     def pids(self) -> list[int]:
         return [int(p) for p in (self.bin / "pids").read_text(encoding="utf-8").split()]
 
 
 class Changes(TypedDict, total=False):
-    """What a test changes about the launch."""
-
     timeout_s: float
     place: Place
     resume: str
@@ -110,7 +100,6 @@ def kind(request: pytest.FixtureRequest) -> str:
 
 @pytest.fixture
 def gap(kind: str, request: pytest.FixtureRequest) -> Callable[[str], None]:
-    """``gap("refusal")``: skip when this CLI gives no signal for the case; expect a failure while any-agent drops the signal."""
 
     def mark(case: str) -> None:
         silent = SILENT.get((case, kind))
@@ -173,7 +162,6 @@ def _gone(pids: list[int]) -> bool:
     return not any(_alive(p) for p in pids)
 
 
-# ---- starting --------------------------------------------------------------------------------------------------------------------------
 def test_it_starts_headless_in_the_slot_with_the_prompt_on_stdin(play: Run, tmp_path: Path) -> None:
     report, seen = play("answer")
     assert report.ok
@@ -184,7 +172,8 @@ def test_it_starts_headless_in_the_slot_with_the_prompt_on_stdin(play: Run, tmp_
 def _opencode_may_edit(seen: Seen) -> bool:
     env = seen.call["env"]
     assert isinstance(env, dict)
-    permission = json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]
+    launch_env: dict[str, str] = env
+    permission = json.loads(launch_env["OPENCODE_CONFIG_CONTENT"])["permission"]
     return bool(permission["*"] == "allow" and permission.get("edit") != "deny")
 
 
@@ -230,7 +219,6 @@ def test_the_worker_gets_no_secret_beyond_the_allow_list(play: Run, kind: str, m
         stderr: int = subprocess.PIPE,
         registered: Callable[[procs.Worker], None] | None = None,
     ) -> tuple[subprocess.Popen[bytes], procs.Worker]:
-        # Observe the actual launch: nix-ld and macOS can inject variables before the fake interpreter starts.
         launches.append(dict(env))
         return spawn(argv, cwd, env, stderr=stderr, registered=registered)
 
@@ -245,7 +233,7 @@ def test_the_worker_gets_no_secret_beyond_the_allow_list(play: Run, kind: str, m
     assert "LD_LIBRARY_PATH" not in env
     known = {*ALLOWED, *adapter(kind).keep}
     extra = sorted(name for name in env if name not in known and not name.startswith(OWN[kind]))
-    assert not extra, extra  # beyond the allow-list only what the CLI's own launch sets for itself
+    assert not extra, extra
 
 
 RESUME: dict[str, Callable[[list[str]], bool]] = {
@@ -261,7 +249,6 @@ def test_resume_passes_the_earlier_session_in_the_clis_own_form(play: Run, kind:
     assert RESUME[kind](seen.argv), seen.argv
 
 
-# ---- a run that finishes ---------------------------------------------------------------------------------------------------------------
 def test_an_answer_is_ok_with_its_text_and_a_session_to_resume(play: Run, kind: str) -> None:
     report, _ = play("answer")
     assert (report.state, report.verdict, report.text, report.kind) == ("done", "ok", "all done", kind)
@@ -271,12 +258,13 @@ def test_an_answer_is_ok_with_its_text_and_a_session_to_resume(play: Run, kind: 
 def test_a_command_and_a_tool_call_are_seen_as_events(play: Run) -> None:
     _, seen = play("answer")
     assert any(isinstance(e, ev.Cmd | ev.CmdEnd) and e.text == "ls" for e in seen.events)
-    assert any(isinstance(e, ev.Tool | ev.ToolEnd) and "x.py" in (*e.paths, e.arg) for e in seen.events)
+    assert any(isinstance(e, ev.Tool | ev.ToolEnd) and "x.py" in {*e.paths, e.arg} for e in seen.events)
 
 
 def test_tokens_are_reported(play: Run) -> None:
     report, _ = play("answer")
-    assert report.usage.input and report.usage.output
+    assert report.usage.input
+    assert report.usage.output
     assert report.usage.incomplete is not True
 
 
@@ -312,7 +300,6 @@ def test_compactions_are_counted(play: Run, gap: Callable[[str], None]) -> None:
     assert report.context.compactions is not None
 
 
-# ---- a run that does not finish, each way told apart -----------------------------------------------------------------------------------
 def test_a_limit_is_not_a_plain_failure(play: Run) -> None:
     report, _ = play("limit")
     assert (report.state, report.verdict) == ("failed", "limit")
@@ -397,7 +384,7 @@ def test_a_stop_we_ask_for_ends_the_run_as_stopped_and_its_tree_is_gone(play: Ru
 
 
 def test_a_stop_asked_in_the_middle_of_a_run_ends_it_too(play: Run, tmp_path: Path) -> None:
-    pids = tmp_path / "bin" / "pids"  # the fake writes it once its first event is out: only then do we ask
+    pids = tmp_path / "bin" / "pids"
     began = time.monotonic()
     report, seen = play("stop", stop=pids.exists)
     assert (report.state, report.verdict) == ("stopped", "stopped")
@@ -405,15 +392,55 @@ def test_a_stop_asked_in_the_middle_of_a_run_ends_it_too(play: Run, tmp_path: Pa
     assert time.monotonic() - began < 30
 
 
-# ---- what a review of the first version found ---------------------------------------------------------------------------------
 def test_a_refused_call_does_not_explain_a_later_failure() -> None:
-    assert _verdict("failed", "worker_failed", "none", refused=False) == "failed"
+    assert (
+        adapter("claude").report(AttemptResult(outcome=AttemptOutcome(state="failed", reason="worker_failed"), summary=Summary())).verdict
+        == "failed"
+    )
 
 
 def test_a_timeout_with_a_spent_window_on_record_is_still_a_timeout() -> None:
-    assert _verdict("failed", "timeout", "window_exhausted", refused=False) == "timeout"
-    assert _verdict("failed", "logged_out", "window_exhausted", refused=False) == "login"
-    assert _verdict("failed", "worker_failed", "window_exhausted", refused=False) == "limit"
+    assert (
+        adapter("claude")
+        .report(
+            AttemptResult(
+                outcome=AttemptOutcome(
+                    state="failed", reason="timeout", classification=Classification("failed", "", "test", exhaustion="window_exhausted")
+                ),
+                summary=Summary(),
+            )
+        )
+        .verdict
+        == "timeout"
+    )
+    assert (
+        adapter("claude")
+        .report(
+            AttemptResult(
+                outcome=AttemptOutcome(
+                    state="failed", reason="logged_out", classification=Classification("failed", "", "test", exhaustion="window_exhausted")
+                ),
+                summary=Summary(),
+            )
+        )
+        .verdict
+        == "login"
+    )
+    assert (
+        adapter("claude")
+        .report(
+            AttemptResult(
+                outcome=AttemptOutcome(
+                    state="failed",
+                    reason="worker_failed",
+                    classification=Classification("failed", "", "test", exhaustion="window_exhausted"),
+                ),
+                summary=Summary(),
+            )
+        )
+        .verdict
+        == "limit"
+    )
 
 
 def test_claude_does_not_run_direct_when_a_sandbox_was_asked_without_settings(play: Run, kind: str) -> None:

@@ -1,4 +1,4 @@
-# rendered by `blueprint gate render` sha256=8bffaadd9f95ce6d: never edit
+# rendered by `blueprint gate render` sha256=41f3810abd9ca34b: never edit
 # Rendered by `blueprint gate render` -- never edit; a recipe of the same name in the repo's justfile replaces it only through a declared override (gate.recipe-shadowing).
 # The python+uv stack: its linter (ruff and codespell), type, dependency and test steps.
 
@@ -18,10 +18,18 @@ lint-changed:
 format:
     uv run blueprint gate format
 
-# A type warning fails the build (pyrefly's config). No slow rot.
+# Once after a worker finishes, before the gate: ruff's safe fixes and the formatter over the files changed against the base only, then one line per file
+# it touched. Never the whole tree (format is that); the gate stays a check.
 [group('gate')]
-typecheck:
-    uv run pyrefly check
+fix:
+    uv run blueprint gate fix
+
+# A type warning fails the build (pyrefly's config). No slow rot. Every Python file is named to pyrefly under the stack's one config, so
+# no folder is skipped. In a workspace only the packages the change reaches are read, and the files outside them (`blueprint gate typecheck`).
+[arg('scope', pattern='changed|all')]
+[group('gate')]
+typecheck scope="changed":
+    uv run blueprint gate typecheck --scope '{{ scope }}'
 
 # Typos in code, docstrings and docs (`lint` runs this too; here it is alone).
 [group('gate')]
@@ -41,19 +49,20 @@ spell-changed:
 [script]
 deps scope="changed":
     env -u UV_FROZEN uv lock --check
-    if [ -d packages ]; then
-        every=$(cd packages && printf '%s\n' */ | tr -d /)
-        if [ "{{ scope }}" = all ]; then pkgs=$every; else pkgs=$(uv run python -m gate_runner_python packages 2>/dev/null) || pkgs=$every; fi
+    every=$(uv run python -c 'from pathlib import Path; from blueprint.projects import python_members; print("\n".join(python_members(Path.cwd()).values()))')
+    if [ -n "$every" ]; then
+        names=$(printf '%s\n' "$every" | sed 's|.*/||')
+        if [ "{{ scope }}" = all ]; then reached=$names; else reached=$(uv run python -m gate_runner_python packages 2>/dev/null) || reached=$names; fi
+        reached=$(printf '%s\n' "$reached" | tr '\n' ' ')
+        pkgs=$(printf '%s\n' "$every" | while IFS= read -r p; do case " $reached " in *" ${p##*/} "*) printf '%s\n' "$p" ;; esac; done)
         [ -n "$pkgs" ] || { echo "skipped deps: no package reached"; exit 0; }
-        # The package names are a word list: split on purpose.
-        # shellcheck disable=SC2086
-        echo "gate-note: $(echo $pkgs | wc -w | tr -d ' ')/$(echo $every | wc -w | tr -d ' ') packages"
-        # $pkgs is a word list; $p and $imp expand in the inner bash, not here.
-        # shellcheck disable=SC2086,SC2016
-        printf 'packages/%s/\0' $pkgs | xargs -0 -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c \
-            'p={}; imp=$(ls "$p/src"); out=$(cd "$p" && uv run deptry . --known-first-party "$imp" 2>&1) || { printf -- "-- deptry %s\n%s\n" "$p" "$out"; exit 1; }'
+        echo "gate-note: $(printf '%s\n' "$pkgs" | wc -w | tr -d ' ')/$(printf '%s\n' "$every" | wc -w | tr -d ' ') packages"
+        # The inner bash's own variables are escaped here: they expand there, once per package.
+        # One `uv run` for the whole fan-out: the project environment is resolved once, not once per package (about 0.2 CPU s each).
+        one="p={}; imp=\$(ls \"\$p/src\"); out=\$(cd \"\$p\" && blueprint gate run-tool deptry -- . --known-first-party \"\$imp\" 2>&1) || { printf -- '-- deptry %s\\n%s\\n' \"\$p\" \"\$out\"; exit 1; }"
+        printf '%s\n' "$pkgs" | tr '\n' '\0' | uv run xargs -0 -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c "$one"
     else
-        uv run deptry .
+        uv run blueprint gate run-tool deptry -- .
     fi
 
 # No tracked `*.py` file or package folder is named like a standard library module where a script run puts it first on sys.path (a
@@ -71,9 +80,8 @@ dep-audit:
     uv run python -I -m blueprint.dep_audit
 
 # The tests the change reaches, through gate-runner (`blueprint gate test`): suites that already passed on this input are skipped, the rest
-# queue for one test slot. Declared test units combine cached coverage before enforcing their whole-repo floor. With
-# `[tool.blueprint.test] marks = "not slow"` a suite's `slow` tests run in a second pass, only when that suite's key changed since they last
-# passed (a docs-only change runs none). Arguments go to pytest: `just test -m slow`, `just test -k name`.
+# queue for one test slot. Every reached test runs together. Declared test units combine cached coverage before enforcing their
+# whole-repo floor. Arguments go to pytest: `just test -k name`.
 # A run with arguments is an override: it writes no receipt, so a later plain run cannot skip a unit this one never ran in full.
 [group('gate')]
 [positional-arguments]
@@ -87,8 +95,9 @@ cov:
 sync:
     uv sync
 
-# The import graph against the contracts in [tool.importlinter] (pyproject.toml) or `.importlinter`. A violation prints the importing line.
+# The import graph against the contracts in [tool.importlinter] (pyproject.toml) or `.importlinter`. A violation prints the importing line. Then no two modules may import each other.
 # Rendered only when the repo declares contracts: the node twin of this slot is `arch` in the node folder's module (dependency-cruiser).
 [group('gate')]
 arch:
     uv run lint-imports --cache-dir {{ justfile_directory() }}/.cache/import_linter
+    uv run blueprint gate cycles

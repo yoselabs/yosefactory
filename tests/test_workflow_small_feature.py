@@ -1,5 +1,3 @@
-"""``small-feature`` end to end with a fake agent: real runner, slot, check scripts and git; no model, no network."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -10,7 +8,6 @@ if TYPE_CHECKING:
 TASK = "Add triple(a) to calc.py. AC-1: triple(2) returns 6."
 START = ["install", "seal", "implement", "accept", "checks", "pack", "review", "review_check"]
 
-# The fake agent's moves. ``prompt`` and ``again`` (this is a retry) are given by the fake claude.
 SETUP = """
 import json, pathlib, re
 test, source, yose = pathlib.Path("tests/test_triple.py"), pathlib.Path("calc.py"), pathlib.Path(".yose")

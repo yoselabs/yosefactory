@@ -1,5 +1,3 @@
-"""Repository execution has one real process boundary, including scratch checkouts."""
-
 from __future__ import annotations
 
 import json
@@ -27,7 +25,7 @@ def git(repo: Path, *args: str) -> str:
 
 @pytest.mark.parametrize("entry", ["shell", "gate", "install"])
 @pytest.mark.parametrize("worktree", [False, True])
-def test_repository_code_is_confined_and_can_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, worktree: bool) -> None:
+def test_repository_code_is_confined_and_can_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, *, worktree: bool) -> None:
     if why := check():
         pytest.skip(why)
     home, repo, slot = tmp_path / "home", tmp_path / "repo", tmp_path / "scratch/slot"
@@ -61,7 +59,7 @@ git commit -qm check
     git(slot, "commit", "-qm", "probe")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SSH_AUTH_SOCK", str(tmp_path / "owner-agent"))
-    # Identity is read by the factory outside the box.
+
     git(slot, "config", "user.name", "Test")
     git(slot, "config", "user.email", "test@example.com")
     plan = compile_plan(
@@ -79,7 +77,6 @@ git commit -qm check
         result = steps.install(node, ctx)
         assert result.ok, result.output
     else:
-        # verify checks for mutation; the probe exercises the sandbox without committing in a gate.
         script.write_text(
             script.read_text().split("echo change > change")[0]
             + f"""
@@ -99,7 +96,8 @@ printf '{json.dumps({"run": "probe", "started": "%s", "state": "ok", "steps": {"
 def test_unenforceable_command_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(box, "check", lambda: "host denies bwrap")
     code, output = repo_box.run(("sh", "-c", "touch escaped"), tmp_path)
-    assert code != 0 and "host denies bwrap" in output
+    assert code != 0
+    assert "host denies bwrap" in output
     assert not (tmp_path / "escaped").exists()
 
 
@@ -124,7 +122,11 @@ def test_external_harness_folders_are_hidden_even_when_role_env_omits_overrides(
     (config / "marker").write_text("private")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("CODEX_HOME", str(config))
-    code, output = repo_box.run(("sh", "-c", f"test ! -r {config}/marker"), work, env={"HOME": str(home), "PATH": os.environ["PATH"]})
+    code, output = repo_box.run(
+        ("sh", "-c", f"test ! -r {config}/marker"),
+        work,
+        options=repo_box.LaunchOptions(env={"HOME": str(home), "PATH": os.environ["PATH"]}),
+    )
     assert code == 0, output
 
 
@@ -137,8 +139,9 @@ def test_a_tool_path_cannot_reopen_a_login_tree(tmp_path: Path, monkeypatch: pyt
     work.mkdir()
     monkeypatch.setenv("HOME", str(home))
     env = {"HOME": str(home), "PATH": str(home / ".codex") + os.pathsep + os.environ["PATH"]}
-    code, output = repo_box.run(("sh", "-c", "touch launched"), work, env=env)
-    assert code == 126 and "login or session" in output
+    code, output = repo_box.run(("sh", "-c", "touch launched"), work, options=repo_box.LaunchOptions(env=env))
+    assert code == 126
+    assert "login or session" in output
     assert not (work / "launched").exists()
 
 
@@ -168,10 +171,10 @@ def test_workflow_and_plugin_grants_cannot_reopen_logins(tmp_path: Path, monkeyp
     code, output = repo_box.run(
         ("sh", "-c", "touch launched"),
         work,
-        home=config if grant == "workflow" else None,
-        readable=(config,) if grant == "plugin" else (),
+        options=repo_box.LaunchOptions(home=config if grant == "workflow" else None, readable=(config,) if grant == "plugin" else ()),
     )
-    assert code == 126 and "login or session" in output
+    assert code == 126
+    assert "login or session" in output
     assert not (work / "launched").exists()
 
 
@@ -181,16 +184,17 @@ def test_unreadable_repository_metadata_fails_closed(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q", "-b", "main")
     (tmp_path / ".git/config").write_text("[invalid\n")
     code, output = repo_box.run(("sh", "-c", "touch launched"), tmp_path)
-    assert code == 126 and "git metadata" in output
+    assert code == 126
+    assert "git metadata" in output
     assert not (tmp_path / "launched").exists()
 
 
 @pytest.mark.parametrize("worktree", [False, True])
-def test_the_issue_tracker_can_be_read_and_never_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool) -> None:
+def test_the_issue_tracker_can_be_read_and_never_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, worktree: bool) -> None:
     if why := check():
         pytest.skip(why)
     home = tmp_path / "home"
-    repo = home / "repo"  # hidden with the rest of HOME, as a real checkout is
+    repo = home / "repo"
     repo.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     git(repo, "init", "-q", "-b", "main")
@@ -220,13 +224,14 @@ def test_a_gate_never_writes_the_shared_coverage_data(tmp_path: Path, monkeypatc
     shared.mkdir()
     (shared / "data").write_text("owner")
     code, output = repo_box.run(("sh", "-c", "echo planted > .git/gate-coverage/data; cat .git/gate-coverage/data"), repo)
-    assert code == 0 and "planted" in output, output
+    assert code == 0, output
+    assert "planted" in output, output
     assert (shared / "data").read_text() == "owner"
 
 
 def test_a_placeholder_git_replaced_while_the_step_ran_is_left_alone(tmp_path: Path) -> None:
     absent, replaced = tmp_path / "config.worktree", tmp_path / "packed-refs"
-    with repo_box._pins([absent, replaced]):
+    with repo_box.control_pins([absent, replaced]):
         real = tmp_path / "packed-refs.lock"
         real.write_text("real refs")
         real.replace(replaced)
@@ -235,7 +240,7 @@ def test_a_placeholder_git_replaced_while_the_step_ran_is_left_alone(tmp_path: P
 
 
 @pytest.mark.parametrize("saved", [False, True])
-def test_settling_another_run_preserves_a_prepared_sandbox_namespace(tmp_path: Path, saved: bool) -> None:
+def test_settling_another_run_preserves_a_prepared_sandbox_namespace(tmp_path: Path, *, saved: bool) -> None:
     if why := check():
         pytest.skip(why)
     repo, slot = tmp_path / "repo", tmp_path / "slot"
@@ -262,7 +267,8 @@ def test_settling_another_run_preserves_a_prepared_sandbox_namespace(tmp_path: P
         git(repo, *maintenance)
         for relative in ("refs/heads/yose", "logs/refs/heads/yose"):
             keep = repo / ".git" / relative / ".keep"
-            assert keep.is_dir() and not list(keep.iterdir())
+            assert keep.is_dir()
+            assert not list(keep.iterdir())
         checked = subprocess.run(("git", "fsck"), cwd=repo, capture_output=True, text=True, check=True)
         assert checked.stderr == ""
         supported = subprocess.run(("git", "refs", "-h"), cwd=repo, capture_output=True, text=True, check=False)

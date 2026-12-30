@@ -1,10 +1,9 @@
-"""The gate: judge the form of a shaped record. A wrong reading of the owner's intent it learns only from a second reader's review."""
-
 from __future__ import annotations
 
 import hashlib
 import re
 from collections import Counter
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from yosefactory.shape.render import ticket_body
@@ -20,11 +19,19 @@ __all__ = ["Finding", "TicketState", "Verdict", "judge"]
 
 MAX_BODY_LINES = 60
 MAX_WORDS = 25
+_MIN_DECISION_OPTIONS = 2
 _VAGUE = re.compile(
     r"\b(?:works|working|properly|correctly|as\s+expected|good|nicely|appropriate|appropriately|etc|looks\s+right)\b", re.IGNORECASE
 )
 _LOCAL = ("/Users/", "/home/", "~/", "C:\\")
 _ALWAYS_ASK = frozenset({"money", "outside", "authority", "irreversible", "target"})
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class JudgeOptions:
+    max_questions: int = 3
+    review: Review | None = None
+    record_sha256: str = ""
 
 
 def _fold(text: str) -> str:
@@ -126,8 +133,7 @@ def _reference(record: Record) -> Iterator[Finding]:
         yield from (Finding("reference", ticket.key, f"machine-local path ({m})") for m in _LOCAL if any(m in t for t in texts))
 
 
-def _loop(start: str, edges: Mapping[str, tuple[str, ...]]) -> tuple[str, ...]:
-    """A path from ``start`` back to itself, or nothing."""
+def execute_nodes(start: str, edges: Mapping[str, tuple[str, ...]]) -> tuple[str, ...]:
     stack: list[tuple[str, tuple[str, ...]]] = [(start, (start,))]
     seen: set[str] = set()
     while stack:
@@ -143,11 +149,10 @@ def _loop(start: str, edges: Mapping[str, tuple[str, ...]]) -> tuple[str, ...]:
 
 def _cycle(record: Record) -> Iterator[Finding]:
     keys = {t.key for t in record.tickets}
-    # a ticket naming itself or an unknown ticket is a `reference` finding
     edges = {t.key: tuple(k for k in t.start_after if k in keys and k != t.key) for t in record.tickets}
     told: set[str] = set()
     for ticket in record.tickets:
-        loop = () if ticket.key in told else _loop(ticket.key, edges)
+        loop = () if ticket.key in told else execute_nodes(ticket.key, edges)
         if loop:
             told.update(loop)
             yield Finding("cycle", ticket.key, f"start_after cycle: {' -> '.join((*loop, ticket.key))}")
@@ -166,7 +171,7 @@ def _size(record: Record) -> Iterator[Finding]:
 
 def _decision(decision: Decision) -> Iterator[Finding]:
     ids = [o.id for o in decision.options]
-    if len(ids) < 2:
+    if len(ids) < _MIN_DECISION_OPTIONS:
         yield Finding("decision", decision.id, "fewer than 2 options")
     if len(set(ids)) < len(ids):
         yield Finding("decision", decision.id, "duplicate option ids")
@@ -181,7 +186,6 @@ def _decision(decision: Decision) -> Iterator[Finding]:
 
 
 def _stakes(decision: Decision) -> Iterator[Finding]:
-    """A question must cost the owner less than a wrong default would."""
     low = decision.undo == "low"
     costly = decision.class_ in _ALWAYS_ASK or (decision.class_ != "none" and not low)
     if decision.kind == "default":
@@ -225,20 +229,10 @@ def _review(record: Record, review: Review, source_text: str, record_sha256: str
     yield from (Finding("intent", d.id, f"{d.verdict}: {d.why}") for d in review.decisions if d.verdict != "fine")
 
 
-def judge(
-    record: Record,
-    source_text: str,
-    answers: Mapping[str, str] | None = None,
-    *,
-    max_questions: int = 3,
-    review: Review | None = None,
-    record_sha256: str = "",
-) -> Verdict:
-    """Every finding against the record's form, each ticket ready or held, and which questions reach the owner.
-
-    An answer counts when it names an option of its decision; an answer for a decision the record lacks is ignored.
-    ``review`` adds the second reader's objections as ``intent`` findings; ``record_sha256`` is the digest of the record it must be of.
-    """
+def judge(record: Record, source_text: str, answers: Mapping[str, str] | None = None, options: JudgeOptions = JudgeOptions()) -> Verdict:
+    max_questions = options.max_questions
+    review = options.review
+    record_sha256 = options.record_sha256
     gating = Counter(d for t in record.tickets for d in set(t.gated_by))
     findings = [*_source(record, source_text), *_coverage(record), *_acceptance(record), *_reference(record)]
     findings += [*_cycle(record), *_size(record)]

@@ -1,9 +1,3 @@
-"""The loop killed at every stage, with real processes: real git, real slots, the real runner, a fake ``claude`` on PATH.
-
-Each test ends with the same questions: is every ticket closed once, did every finished node do its work once, did two runs of
-one ticket ever overlap, and is any process left behind.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -28,8 +22,11 @@ from yosefactory.loop.faults import POINTS
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+_ENV_KEYS = ("PATH", "HOME")
+_UNFINISHED_POINTS = ("park.released", "wait.before")
+
 ENV = {
-    **{k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
+    **{k: v for k, v in os.environ.items() if k in _ENV_KEYS},
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@x",
     "GIT_COMMITTER_NAME": "t",
@@ -57,7 +54,7 @@ nodes:
     argv: [bash, -c, "git checkout -q -B yose/{run} && \
 cd {slot}/../../../.git/objects && echo \\"$(date +%s%N) $(cat names/{run}) commit\\" >> effects"]
 """
-# The fake agent: says which ticket it works on, refuses to overlap with another run of the same ticket, and can be slow, fail or hang.
+
 CLAUDE = """\
 #!{python}
 import fcntl, json, re, sys, time
@@ -106,7 +103,7 @@ class Rig:
         origin.mkdir()
         _git(origin, "init", "-q", "-b", "main")
         _git(origin, "commit", "-q", "--allow-empty", "-m", "first")
-        (tmp_path / "prompts").mkdir()  # a workflow's prompts sit beside its file
+        (tmp_path / "prompts").mkdir()
         (tmp_path / "prompts" / "implement.md").write_text("Implement the task.\n", encoding="utf-8")
         _git(tmp_path, "clone", "-q", str(origin), "repo")
         self.repo = tmp_path / "repo"
@@ -114,7 +111,7 @@ class Rig:
         self.workflow.write_text(WORKFLOW, encoding="utf-8")
         (self.repo / ".yose").mkdir()
         (self.repo / ".yose" / "loop.toml").write_text(SETTINGS + settings, encoding="utf-8")
-        (self.repo / ".git" / "objects" / "names").mkdir()  # a sandboxed step reads and writes here, not the checkout
+        (self.repo / ".git" / "objects" / "names").mkdir()
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         (bin_dir / "claude").write_text(CLAUDE.format(python=sys.executable, root=str(self.repo)), encoding="utf-8")
@@ -126,9 +123,7 @@ class Rig:
     def add(self, *names: str) -> list[str]:
         ids = [self.tracker.add(name, acceptance="it works") for name in names]
         for task_id, name in zip(ids, names, strict=True):
-            (self.repo / ".git" / "objects" / "names" / f"{task_id}-1").write_text(
-                name, encoding="utf-8"
-            )  # run id -> ticket name, for the shell nodes
+            (self.repo / ".git" / "objects" / "names" / f"{task_id}-1").write_text(name, encoding="utf-8")
         return ids
 
     def slow(self, seconds: float) -> None:
@@ -149,7 +144,7 @@ class Rig:
         return loop.returncode, out, err
 
     def effects(self) -> list[str]:
-        files = (self.repo / "effects.txt", self.repo / ".git" / "objects" / "effects")  # the agent's lines and the shell steps'
+        files = (self.repo / "effects.txt", self.repo / ".git" / "objects" / "effects")
         lines = [line for path in files if path.exists() for line in path.read_text(encoding="utf-8").split("\n")[:-1]]
         return [line.split(" ", 1)[1] for line in sorted(lines, key=lambda line: int(line.split(" ", 1)[0]))]
 
@@ -160,7 +155,7 @@ class Rig:
             time.sleep(0.02)
 
     def run_pids(self) -> list[int]:
-        """The live run processes, found the way the loop finds them: by the holder of each run's lock."""
+
         leases = Leases(self.repo / ".yose" / "leases")
         probes = [leases.probe_claim(f"run/{row['run_id']}") for row in self.rows()]
         return [p.holder.pid for p in probes if p.held and p.holder is not None]
@@ -174,9 +169,9 @@ class Rig:
         return {str(r["ticket"]): str(r["state"]) for r in self.rows()}
 
     def kill_everything(self) -> None:
-        """What a power cut does: the loop and every run die at the same instant, with no chance to write anything."""
+
         pids = self.run_pids()
-        doomed = {p.pid for pid in pids for p in proctable.descendants(pid)} | set(pids)  # the agent sits in a session of its own
+        doomed = {p.pid for pid in pids for p in proctable.descendants(pid)} | set(pids)
         for loop in self.started:
             if loop.poll() is None:
                 loop.kill()
@@ -195,7 +190,7 @@ class Rig:
             time.sleep(0.02)
 
     def settled(self, names: list[str], ids: list[str]) -> None:
-        """Every ticket closed once, each node's work done once per ticket, no overlap, nothing alive."""
+
         effects = self.effects()
         assert "OVERLAP" not in " ".join(effects), effects
         for name in names:
@@ -222,21 +217,21 @@ def test_two_tickets_run_one_after_the_other_and_the_loop_ends_idle(rig: Rig) ->
     assert code == 0, err
     assert json.loads(out) == {"ended": "idle"}
     rig.settled(["alpha", "beta"], ids)
-    assert rig.effects()[:3] == ["alpha prepare", "alpha implement-start", "alpha implement-end"]  # in the tracker's order
+    assert rig.effects()[:3] == ["alpha prepare", "alpha implement-start", "alpha implement-end"]
 
 
-DONE_POINTS = [p for p in POINTS if p not in ("park.released", "wait.before")]
+DONE_POINTS = [p for p in POINTS if p not in _UNFINISHED_POINTS]
 
 
 @pytest.mark.parametrize("stage", DONE_POINTS)
 def test_a_loop_killed_at_any_stage_goes_on_and_does_no_work_twice(rig: Rig, stage: str) -> None:
     ids = rig.add("alpha", "beta")
     code, _, err = rig.run(die_at=stage)
-    assert code == 70, (stage, err)  # it really died there
+    assert code == 70, (stage, err)
     code, _, err = rig.run()
     assert code == 0, err
     rig.settled(["alpha", "beta"], ids)
-    assert rig.effects().count("alpha implement-start") == 1  # the run the dead loop left alive was adopted, not started again
+    assert rig.effects().count("alpha implement-start") == 1
 
 
 @pytest.mark.parametrize("stage", ["launch.after-spawn", "finish.before"])
@@ -262,7 +257,7 @@ def test_a_power_cut_in_the_middle_of_the_agent_redoes_only_the_node_that_was_cu
     code, _, err = rig.run()
     assert code == 0, err
     rig.settled(["alpha"], ids)
-    assert rig.effects().count("alpha implement-start") == 2  # the cut node ran again; prepare, finished before the cut, did not
+    assert rig.effects().count("alpha implement-start") == 2
     assert rig.rows()[0]["crashes"] == 1
 
 
@@ -272,10 +267,10 @@ def test_an_agent_that_dies_is_started_again_by_the_loop_that_watched_it(rig: Ri
     loop = rig.start()
     rig.wait_for("alpha implement-start")
     rig.slow(0)
-    time.sleep(1)  # the agent is noted within a fraction of a second of its start; one orphaned sooner would be missed
+    time.sleep(1)
     (wrapper,) = rig.run_pids()
     run = next(p for p in proctable.descendants(wrapper) if p.ppid == wrapper)
-    os.kill(run.pid, signal.SIGKILL)  # the runner dies (as when the system runs out of memory); its agent, in its own session, lives
+    os.kill(run.pid, signal.SIGKILL)
     _, err = loop.communicate(timeout=120)
     assert loop.returncode == 0, err
     rig.settled(["alpha"], ids)
@@ -290,9 +285,9 @@ def test_a_stop_ends_the_runs_and_the_next_start_resumes_them(rig: Rig) -> None:
     request_stop(rig.repo)
     out, err = loop.communicate(timeout=30)
     assert json.loads(out) == {"ended": "stopped"}, err
-    assert rig.run_pids() == []  # nothing left running in the slot
+    assert rig.run_pids() == []
     row = rig.rows()[0]
-    assert (row["state"], row["wait"], row["crashes"]) == ("queued", "stopped", 0)  # a stop is not a crash
+    assert (row["state"], row["wait"], row["crashes"]) == ("queued", "stopped", 0)
     rig.slow(0)
     code, _, err = rig.run()
     assert code == 0, err
@@ -341,17 +336,17 @@ def test_a_ticket_that_fails_is_parked_with_the_reason_and_never_started_again_u
     assert rig.states() == {"t-1": "parked"}
     assert "failed at implement" in str(rig.rows()[0]["note"])
     assert any("yose stopped working on this" in n for n in rig.tracker.notes("t-1"))
-    assert [h.id for h in rig.tracker.ready("factory")] == ["t-1"]  # given back: a person can see nobody works on it
+    assert [h.id for h in rig.tracker.ready("factory")] == ["t-1"]
     before = rig.effects()
     code, _, _ = rig.run()
     assert code == 0
-    assert rig.effects() == before  # ready in the tracker, and still not started: no loop of failures
+    assert rig.effects() == before
     (rig.repo / ".git" / "objects" / "names" / "t-1-2").write_text("fixed", encoding="utf-8")
     rig.tracker.edit("t-1", title="fixed")
     code, _, err = rig.run()
     assert code == 0, err
     assert rig.states() == {"t-1": "done"}
-    assert rig.rows()[0]["run_id"] == "t-1-2"  # new text is a new run
+    assert rig.rows()[0]["run_id"] == "t-1-2"
 
 
 def test_a_loop_killed_while_parking_parks_once_more_and_does_not_run_the_ticket_again(rig: Rig) -> None:
@@ -361,7 +356,7 @@ def test_a_loop_killed_while_parking_parks_once_more_and_does_not_run_the_ticket
     code, _, err = rig.run()
     assert code == 0, err
     assert rig.states() == {"t-1": "parked"}
-    assert rig.effects().count("fail-one implement-start") == 2  # one run: an agent that dies gets one more launch inside its node
+    assert rig.effects().count("fail-one implement-start") == 2
 
 
 def test_an_agent_that_hangs_is_stopped_and_after_two_tries_the_ticket_is_parked(tmp_path: Path) -> None:
@@ -376,14 +371,14 @@ def test_an_agent_that_hangs_is_stopped_and_after_two_tries_the_ticket_is_parked
         assert rig.effects().count("hang-forever implement-start") >= 1
         assert rig.run_pids() == []
         alive = subprocess.run(("pgrep", "-f", str(tmp_path / "bin" / "claude")), capture_output=True, text=True, check=False).stdout
-        assert alive.strip() == "", alive  # the hung agent itself is gone, not only the process that started it
+        assert alive.strip() == "", alive
     finally:
         rig.kill_everything()
 
 
 @pytest.mark.parametrize("seed", range(4))
 def test_a_loop_killed_at_random_moments_again_and_again_still_does_every_ticket_once(rig: Rig, seed: int) -> None:
-    rng = random.Random(seed)  # noqa: S311
+    rng = random.Random(seed)
     names = ["alpha", "beta", "gamma"]
     ids = rig.add(*names)
     rig.slow(0.3)
@@ -392,7 +387,7 @@ def test_a_loop_killed_at_random_moments_again_and_again_still_does_every_ticket
         try:
             loop.communicate(timeout=rng.uniform(0.2, 2.5))
         except subprocess.TimeoutExpired:
-            loop.kill()  # only the loop dies; its runs live on and the next loop must adopt them
+            loop.kill()
             loop.communicate()
         else:
             break
@@ -405,11 +400,11 @@ def test_a_loop_killed_at_random_moments_again_and_again_still_does_every_ticket
 
 @pytest.mark.parametrize("seed", range(3))
 def test_power_cuts_at_random_moments_never_redo_a_finished_node_or_close_a_ticket_twice(rig: Rig, seed: int) -> None:
-    rng = random.Random(100 + seed)  # noqa: S311
+    rng = random.Random(100 + seed)
     names = ["alpha", "beta"]
     ids = rig.add(*names)
     rig.slow(0.4)
-    (rig.repo / ".yose" / "loop.toml").write_text(SETTINGS + "max_crashes = 50\n", encoding="utf-8")  # a power cut counts as a dead launch
+    (rig.repo / ".yose" / "loop.toml").write_text(SETTINGS + "max_crashes = 50\n", encoding="utf-8")
     for _ in range(6):
         loop = rig.start()
         try:

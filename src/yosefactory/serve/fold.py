@@ -1,9 +1,3 @@
-"""One run folded from its event lines and journal entries into what the UI contract shows.
-
-The token and command arithmetic follows ``RunFollow`` in shelf's ``ui-contract`` line for line, so the board and the
-single-run view agree. A figure no line reported stays ``None``: unknown is never drawn as zero.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -22,21 +16,17 @@ _FAILURES_KEPT = 50
 
 @dataclass(slots=True)
 class StageFold:
-    """One node of the run across its attempts: what the stage stepper and a trial comparison show."""
-
     attempts: int = 0
     fails: int = 0
     skipped: bool = False
     ms: float = 0.0
     cost: float | None = None
-    since: float | None = None  # set while an attempt is in flight
+    since: float | None = None
     last_ok: bool | None = None
 
 
 @dataclass(slots=True)
 class Question:
-    """A question the runner asked the owner. It is answered only once the runner confirms an intent for it."""
-
     id: str
     prompt: str
     options: list[str]
@@ -59,39 +49,36 @@ def _unknown(*keys: str) -> dict[str, float | None]:
 @dataclass(slots=True)
 class RunFold:
     run: str
-    # the run record: what `yose run` was asked, and how the runner said it ended
     task: str = ""
     workflow: str = ""
     base: str = ""
     budget_usd: float | None = None
-    result: str = ""  # done | failed | stuck | stopped, "" while the runner has not said
+    result: str = ""
     failed_node: str = ""
     ended_at: float | None = None
-    run_started_at: float | None = None  # the newest `run start`: a resume counts
-    steps: list[str] = field(default_factory=list)  # the plan's node ids, in order
+    run_started_at: float | None = None
+    steps: list[str] = field(default_factory=list)
     stages: dict[str, StageFold] = field(default_factory=dict)
-    wait: tuple[str, float | None] | None = None  # (node, until) while the run waits for quota or for the owner
+    wait: tuple[str, float | None] | None = None
     plan_name: str = ""
     plan_version: int | None = None
     plan_digest: str = ""
-    plan_id: str = ""  # the workflow's version id, `<name>@<version>+<digest>`, when the runner wrote one
-    uses: list[Row] = field(default_factory=list)  # one per attempt of a node, in order: the briefing's ``StageUse``
-    waits: list[Row] = field(default_factory=list)  # {node, from, to?}: stretches the run spent ended as waiting
+    plan_id: str = ""
+    uses: list[Row] = field(default_factory=list)
+    waits: list[Row] = field(default_factory=list)
     went_back: int = 0
-    # the journal
     slot: str = ""
     slot_at: float | None = None
     attempts: dict[str, int] = field(default_factory=dict)
-    last_failed: tuple[str, float] | None = None  # (node, at) of the newest failed entry, cleared by a later pass
-    # the event file
+    last_failed: tuple[str, float] | None = None
     started_at: float | None = None
     last_at: float | None = None
     model: str = ""
     cost_usd: float | None = None
-    node: str = ""  # the node in flight
+    node: str = ""
     attempt: int = 0
     node_since: float | None = None
-    running: tuple[str, float] | None = None  # the command in flight and when it began
+    running: tuple[str, float] | None = None
     commands: int = 0
     failed: int = 0
     failures: list[Row] = field(default_factory=list)
@@ -100,7 +87,7 @@ class RunFold:
     context: dict[str, float | None] = field(default_factory=lambda: _unknown("used", "max"))
     compactions: float | None = None
     questions: dict[str, Question] = field(default_factory=dict)
-    acks: dict[str, tuple[str, str, float]] = field(default_factory=dict)  # intent id -> (applied | rejected, note, at)
+    acks: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     _counted: set[str] = field(default_factory=set)
 
     def journal(self, row: JournalRow) -> None:
@@ -115,12 +102,21 @@ class RunFold:
         at = num(line, "at")
         if at is not None:
             self._seen(at)
-        handler = _HANDLERS.get(text(line, "type"))
+        handler = {
+            "run": self._run,
+            "node": self._node,
+            "start": self._agent,
+            "end": self._agent,
+            "tool": self._tool,
+            "tokens": self._tokens,
+            "question": self._question,
+            "intent": self._intent,
+        }.get(text(line, "type"))
         if handler is not None:
             try:
-                handler(self, line, at or 0.0)
+                handler(line, at or 0.0)
             except (ValueError, TypeError, OverflowError):
-                return  # one line with a value of the wrong kind is skipped; the lines after it still count
+                return
 
     def _seen(self, at: float) -> None:
         self.started_at = at if self.started_at is None else min(self.started_at, at)
@@ -131,7 +127,7 @@ class RunFold:
             self.task, self.workflow = text(line, "task") or self.task, text(line, "workflow") or self.workflow
             self.base = text(line, "base") or self.base
             self.budget_usd = num(line, "budget_usd")
-            self.result, self.failed_node, self.ended_at = "", "", None  # a resumed run is running again
+            self.result, self.failed_node, self.ended_at = "", "", None
             self.run_started_at, self.wait = at, None
             if self.waits and "to" not in self.waits[-1]:
                 self.waits[-1]["to"] = at
@@ -144,7 +140,8 @@ class RunFold:
                 self.plan_version = version if isinstance(version, int) else self.plan_version
             steps = line.get("steps")
             if isinstance(steps, list) and steps:
-                self.steps = [str(step) for step in steps]
+                recorded_steps: list[object] = steps
+                self.steps = [str(step) for step in recorded_steps]
         else:
             self.result, self.failed_node, self.ended_at = text(line, "result") or "failed", text(line, "failed_node"), at
             self.node, self.running = "", None
@@ -160,7 +157,7 @@ class RunFold:
             started: Row = {"stage": name, "attempt": self.attempt, "state": "running", "from": at}
             self.uses.append({**started, "activeSec": None, "freshTokens": None, "costUsd": None})
             return
-        if state == "skipped":  # a step off the branch the run took: it never ran, so it is neither passed nor failed
+        if state == "skipped":
             stage.skipped = True
             self.uses.append(
                 {
@@ -183,7 +180,7 @@ class RunFold:
             use |= {"to": at, "activeSec": at - began if isinstance(began, float) else None}
             use["state"] = "skipped" if state == "waiting" else "failed" if line.get("ok") is False else "ok"
         if state == "waiting":
-            stage.attempts = max(0, stage.attempts - 1)  # the node could not start: no attempt was spent
+            stage.attempts = max(0, stage.attempts - 1)
             self.wait = (name, num(line, "until"))
             self.waits.append({"node": name, "from": at})
         else:
@@ -244,20 +241,20 @@ class RunFold:
         if not (qid := text(line, "id")):
             return
         options = line.get("options")
+        choices: list[object] = options if isinstance(options, list) else []
         self.questions[qid] = Question(
             qid,
             text(line, "text"),
-            [str(o) for o in options] if isinstance(options, list) else [],
+            [str(o) for o in choices],
             text(line, "kind") or "question",
             at,
         )
 
     def _intent(self, line: Row, at: float) -> None:
-        if (iid := text(line, "id")) and (state := text(line, "state")) in ("applied", "rejected"):
+        if (iid := text(line, "id")) and (state := text(line, "state")) in {"applied", "rejected"}:
             self.acks[iid] = (state, text(line, "note"), at)
 
     def status(self) -> Row:
-        """The contract's ``RunStatus``."""
         started = self.started_at or 0.0
         out: Row = {
             "harness": "?",
@@ -281,15 +278,3 @@ class RunFold:
         if self.budget_usd is not None:
             out["budgetUsd"] = self.budget_usd
         return out
-
-
-_HANDLERS = {
-    "run": RunFold._run,  # noqa: SLF001
-    "node": RunFold._node,  # noqa: SLF001
-    "start": RunFold._agent,  # noqa: SLF001
-    "end": RunFold._agent,  # noqa: SLF001
-    "tool": RunFold._tool,  # noqa: SLF001
-    "tokens": RunFold._tokens,  # noqa: SLF001
-    "question": RunFold._question,  # noqa: SLF001
-    "intent": RunFold._intent,  # noqa: SLF001
-}

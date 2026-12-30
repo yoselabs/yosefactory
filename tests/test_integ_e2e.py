@@ -1,13 +1,3 @@
-"""The whole path through the real command line: ``python -m yosefactory run`` on a throwaway repo with an on-disk ``origin``.
-
-Nothing here reaches a model or a network: ``claude``, ``codex``, ``gh``, ``just`` and ``uv`` are fakes first on PATH.
-The fake ``uv run just check`` stands in for blueprint's gate-runner (it runs pytest and writes ``summary.json`` under the
-git dir); the fake ``claude`` reads the prompt on stdin, makes a small real edit by prompt kind and prints stream-json.
-Knobs are files in ``<world>/ctl`` because every child gets an allow-listed environment.
-
-The tests guard what an operator or a supervising agent of an unattended run meets, including both workflows ending in a draft PR.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -24,6 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
 
 from yosefactory.slots import Pool
 from yosefactory.usage import ledger_path
@@ -152,14 +144,14 @@ class World:
         )
 
     def start(self, run_id: str, *, keep: bool = False) -> subprocess.Popen[str]:
-        """Start a run and go on; with ``keep`` what it prints is kept for ``communicate``, so a failure shows both sides."""
+
         out = subprocess.PIPE if keep else subprocess.DEVNULL
         child = subprocess.Popen(self.argv(run_id), cwd=ROOT, env=self.env, stdout=out, stderr=out, text=True)
         self._started.append(child)
         return child
 
     def close(self) -> None:
-        """Reap every runner this world started, then stop what is still running in (or was started from) this world's folder."""
+
         for child in self._started:
             if child.poll() is None:
                 child.kill()
@@ -179,7 +171,7 @@ class World:
             time.sleep(0.05)
 
     def usage(self) -> list[dict[str, object]]:
-        """The agent rows of the ledger; gate and run rows are left out."""
+
         rows = [json.loads(line) for line in ledger_path(self.repo, self.env).read_text(encoding="utf-8").splitlines()]
         return [row for row in rows if row.get("kind") not in {"gate", "run"}]
 
@@ -194,7 +186,7 @@ class World:
 
 
 def _left_under(root: Path) -> list[int]:
-    """The processes whose folder is inside ``root`` or whose command line names it: only this test's world can have started them."""
+
     here = str(root.resolve())
     found: list[int] = []
     for entry in Path("/proc").glob("[0-9]*"):
@@ -223,29 +215,28 @@ def world(tmp_path: Path) -> Iterator[World]:
 
 
 def _typed(done: subprocess.CompletedProcess[str]) -> None:
-    """What a supervisor needs from a refusal: no traceback, no 'internal error', and the reason where it reads results."""
+
     assert "Traceback" not in done.stderr, done.stderr[-600:]
     assert "internal error" not in done.stderr, done.stderr[-300:]
-
-
-# What works today: kept green so a later change that breaks the whole path is seen.
 
 
 def test_direct_ends_in_a_pushed_branch_and_one_draft_pr(world: World) -> None:
     done = world.run("d1")
     result = json.loads(done.stdout)
-    assert done.returncode == 0 and result["state"] == "done", done.stderr[-800:]
+    assert done.returncode == 0, done.stderr[-800:]
+    assert result["state"] == "done", done.stderr[-800:]
     assert [name for name, _, _ in result["ran"]] == ["install", "seal", "implement", "scope", "checks", "publish", "findings"]
     assert world.pushed() == {"main", "yose/d1"}
     assert (world.ctl / "gh.calls").read_text(encoding="utf-8").count("pr create --draft --base main --head yose/d1") == 1
     assert [(r["run"], r["node"], r["cost_usd"], r["output"]) for r in world.usage()] == [("d1", "implement", 0.25, 10)]
-    assert sum(_number(e["cost_usd"]) for e in world.events("d1") if e["type"] == "end") == 0.25  # the event file and the ledger agree
+    assert sum(_number(e["cost_usd"]) for e in world.events("d1") if e["type"] == "end") == 0.25
 
 
 def test_bugfix_ends_in_red_then_green_commits_and_one_draft_pr(world: World) -> None:
     done = world.run("b1", "bugfix")
     result = json.loads(done.stdout)
-    assert done.returncode == 0 and result["state"] == "done", done.stderr[-800:]
+    assert done.returncode == 0, done.stderr[-800:]
+    assert result["state"] == "done", done.stderr[-800:]
     assert [name for name, _, _ in result["ran"]] == [
         "install",
         "seal",
@@ -258,12 +249,13 @@ def test_bugfix_ends_in_red_then_green_commits_and_one_draft_pr(world: World) ->
         "findings",
     ]
     body = (world.ctl / "gh" / "body.md").read_text(encoding="utf-8")
-    assert "failing test committed (red)" in body and "tests/test_add.py::test_add_adds" in body
+    assert "failing test committed (red)" in body
+    assert "tests/test_add.py::test_add_adds" in body
     assert [r["node"] for r in world.usage()] == ["reproduce", "fix"]
 
 
 def test_a_gate_red_twice_then_green_still_publishes(world: World) -> None:
-    world.knob("gate_fail", 3)  # two red gates in the slot, and the one run on the untouched base after the first of them
+    world.knob("gate_fail", 3)
     result = json.loads(world.run("g1").stdout)
     assert result["state"] == "done"
     assert [ok for name, _, ok in result["ran"] if name == "checks"] == [False, False, True]
@@ -279,7 +271,7 @@ def test_a_runner_killed_mid_agent_resumes_and_publishes_once(world: World) -> N
     (world.ctl / "claude_sleep").unlink()
     result = json.loads(world.run("k1").stdout)
     assert result["state"] == "done"
-    assert next(name for name, _, _ in result["ran"]) == "implement"  # install and seal come from the journal
+    assert next(name for name, _, _ in result["ran"]) == "implement"
     assert (world.ctl / "gh.calls").read_text(encoding="utf-8").count("pr create") == 1
 
 
@@ -298,7 +290,7 @@ def test_the_same_run_id_started_twice_at_once_launches_one_agent(tmp_path: Path
         both = [world.start("dup", keep=True), world.start("dup", keep=True)]
         said = [p.communicate(timeout=120) for p in both]
         codes = sorted(p.returncode for p in both)
-        assert codes == [0, 2], said  # one ran to the end, the other was told the run is going
+        assert codes == [0, 2], said
         refused = next(json.loads(out) for p, (out, _) in zip(both, said, strict=True) if p.returncode == 2)
         assert (refused["state"], refused["kind"]) == ("refused", "RunLiveError"), said
         assert len(list((world.ctl / "prompts").glob("*.stdin"))) == 1, said
@@ -307,17 +299,17 @@ def test_the_same_run_id_started_twice_at_once_launches_one_agent(tmp_path: Path
 
 
 def _held_setup(world: World) -> contextlib.AbstractContextManager[None]:
-    """The pool's setup lock, held by the test: every start of a run in this world stops just before it touches git."""
+
     return Pool(world.repo, world.env).setting_up()
 
 
 def test_two_starts_of_one_run_id_that_overlap_before_git_leave_one_going_and_one_told_so(tmp_path: Path) -> None:
-    """Forced, not timed: the first start holds the run and waits to set up; the second arrives while it waits."""
+
     world = World(tmp_path / "w", slots=2)
     try:
         with _held_setup(world):
             first = world.start("dup", keep=True)
-            time.sleep(1.5)  # the first has the run's lock and waits for the setup lock the test holds
+            time.sleep(1.5)
             second = world.run("dup")
             assert first.poll() is None
         out, err = first.communicate(timeout=120)
@@ -329,7 +321,7 @@ def test_two_starts_of_one_run_id_that_overlap_before_git_leave_one_going_and_on
 
 
 def test_two_different_runs_that_reach_git_at_the_same_moment_both_run(tmp_path: Path) -> None:
-    """Both starts wait at the setup lock and are let go together: neither meets the other's git lock, each gets a slot."""
+
     world = World(tmp_path / "w", slots=2)
     try:
         with _held_setup(world):
@@ -343,11 +335,8 @@ def test_two_different_runs_that_reach_git_at_the_same_moment_both_run(tmp_path:
         world.close()
 
 
-# Open findings.
-
-
 def test_a_failed_run_does_not_exit_zero(world: World) -> None:
-    """A supervisor (cron, a shell ``&&``, an agent reading the exit status) takes exit 0 as success: no PR was opened."""
+
     world.knob("claude_fail", 2)
     done = world.run("f1")
     assert json.loads(done.stdout)["state"] == "failed"
@@ -355,7 +344,7 @@ def test_a_failed_run_does_not_exit_zero(world: World) -> None:
 
 
 def test_a_failed_run_says_on_stdout_why_its_node_failed(world: World) -> None:
-    """The result names the node and nothing else: the reason is only in the journal (the event file has no output of an agent node)."""
+
     world.knob("claude_fail", 100)
     done = world.run("f1")
     result = json.loads(done.stdout)
@@ -366,7 +355,7 @@ def test_a_failed_run_says_on_stdout_why_its_node_failed(world: World) -> None:
 
 
 def test_an_agent_that_crashed_once_is_tried_again(world: World) -> None:
-    """One transient crash of the CLI (a dropped connection, a 529) ends the whole run: agent nodes have no retry of their own."""
+
     world.knob("claude_fail", 1)
     assert json.loads(world.run("f1").stdout)["state"] == "done"
 
@@ -408,22 +397,19 @@ def test_an_operator_mistake_is_a_typed_refusal(world: World, case: str) -> None
 
 
 def test_publish_gets_the_token_gh_is_authenticated_with(world: World) -> None:
-    """Factory Python publishes with the GH_TOKEN that authenticates gh on a headless host."""
+
     assert world.run("t1", GH_TOKEN="tok-123").returncode == 0
     assert "GH_TOKEN=tok-123" in (world.ctl / "gh.env").read_text(encoding="utf-8")
 
 
 def test_the_gate_node_leaves_its_verdict_in_the_event_file(world: World) -> None:
-    """Every shell node writes a ``tool`` event with its output; the gate, the one a watcher most needs, writes none."""
+
     world.knob("gate_fail", 1)
     world.run("g1")
     assert any(e["type"] == "tool" and e["node"] == "checks" for e in world.events("g1"))
 
 
 def test_an_error_over_mcp_names_its_reason(world: World) -> None:
-    """A supervising agent sees ``internal error; trace_id=...`` for every refusal; the reason is on the server's stderr only."""
-    from fastmcp import Client  # noqa: PLC0415
-    from fastmcp.client.transports import StdioTransport  # noqa: PLC0415
 
     async def call() -> str:
         transport = StdioTransport(command=sys.executable, args=["-m", "yosefactory", "mcp"], cwd=str(ROOT), env=world.env)
@@ -436,7 +422,7 @@ def test_an_error_over_mcp_names_its_reason(world: World) -> None:
 
 
 def test_the_command_the_docs_name_exists() -> None:
-    """``workflows/README.md`` and both skills say ``yose run ...``; the package installs no ``yose`` command."""
+
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert "yose" in project.get("scripts", {})
     done = subprocess.run(("yose", "--help"), capture_output=True, text=True, check=False)

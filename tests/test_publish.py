@@ -1,5 +1,3 @@
-"""Publishing trusts receipts and main-repository data, never slot executable configuration."""
-
 from __future__ import annotations
 
 import os
@@ -82,7 +80,7 @@ def test_only_verified_commit_is_pushed_and_slot_commands_never_run(publication:
     (tmp_path / "pre-push").symlink_to(evil)
     git(slot, "config", "core.sshCommand", str(evil))
     git(slot, "config", f"url.ext::{evil}.insteadOf", str(remote))
-    # Another branch is never published, even if it points beyond the verified commit.
+
     newer = git(slot, "commit-tree", f"{verified}^{{tree}}", "-p", verified, "-m", "unverified")
     git(slot, "branch", "yose/unverified", newer)
     git(slot, "checkout", "-q", "--detach", verified)
@@ -121,7 +119,8 @@ def test_moved_head_is_never_pushed(publication: Publication) -> None:
     _repo, remote, slot, _verified, node, ctx = publication
     git(slot, "commit", "-qm", "after verification", "--allow-empty")
     result = named(node, ctx)
-    assert not result.ok and "HEAD" in result.output
+    assert not result.ok
+    assert "HEAD" in result.output
     assert not git(remote, "for-each-ref", "--format=%(refname)")
 
 
@@ -132,7 +131,8 @@ def test_repro_digest_is_checked_before_pushing(publication: Publication) -> Non
     (gitdir / "yose/repro.txt").write_text("changed")
     ctx = replace(ctx, receipts={**ctx.receipts, "repro": verified, "repro.txt": "0" * 64})
     result = named(node, ctx)
-    assert not result.ok and "repro.txt changed" in result.output
+    assert not result.ok
+    assert "repro.txt changed" in result.output
     assert not git(remote, "for-each-ref", "--format=%(refname)")
 
 
@@ -145,12 +145,15 @@ def test_repeated_publication_finds_the_same_pr(publication: Publication, tmp_pa
         )
     )
     first, again = named(node, ctx), named(node, ctx)
-    assert first.ok and again.ok and first.output == again.output
-    assert not (tmp_path / "gh.json").exists()  # create was never called
+    assert first.ok
+    assert again.ok
+    assert first.output == again.output
+    assert not (tmp_path / "gh.json").exists()
 
 
 def test_push_failure_output_cannot_leak_url_credentials(publication: Publication) -> None:
     repo, _remote, _slot, _verified, node, ctx = publication
     git(repo, "config", "remote.origin.url", "https://user:made-up-secret@example.test/repo.git")
     result = named(node, ctx)
-    assert not result.ok and "made-up-secret" not in result.output
+    assert not result.ok
+    assert "made-up-secret" not in result.output

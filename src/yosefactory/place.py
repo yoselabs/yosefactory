@@ -1,30 +1,10 @@
-"""Where a project's agents and checks run, and what environment each of them is given.
-
-The project says where in ``yose.toml`` at its root::
-
-    [run]
-    where = "direct"   # CLI permission mode (the default); or "sandbox"
-    protect = false    # true: also apply Claude Code's tool-level deny rules
-    deny = []          # additional paths hidden from the whole agent process
-
-Every factory agent CLI, including its file tools, runs inside shelf's any-sandbox. HOME is hidden except for the slot,
-the launching harness's own login/config entries, the folder its transcript goes to and read-only tool installs. The git
-common directory is read-only. The agent can read its own model login. ``sandbox`` additionally enables the CLI's own
-sandbox; it is nested inside the process box and cannot relax it. If the host cannot enforce the process box, the node
-is refused before launch.
-
-Gate, tool, install and other repository commands use the stricter repo_box.run boundary without logins. macOS is untried.
-Each role gets an allow-listed environment, never the
-caller's whole one. The place setting is read from a git ref, never from the slot: a run cannot loosen it for itself.
-"""
-
 from __future__ import annotations
 
 import json
 import subprocess
 import tomllib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
 import child_env
 
@@ -39,7 +19,7 @@ __all__ = ["DENY", "FILE", "ROLES", "WHERE", "Place", "PlaceError", "claude_sett
 FILE = "yose.toml"
 WHERE = ("direct", "sandbox")
 
-# Personal places an agent has no business reading. One list for every agent; ``deny`` in yose.toml adds to it.
+
 DENY: tuple[str, ...] = (
     "~/.ssh",
     "~/.aws",
@@ -59,10 +39,8 @@ DENY: tuple[str, ...] = (
 )
 
 _BASE = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "XDG_CONFIG_HOME", *child_env.NETWORK_NAMES)
-# check: no credential variable, no ssh agent, and git without the user's config, so no credential helper answers it.
-# tool: repository steps; repo_box.run additionally strips the SSH agent. Publishing is a factory Python step.
-# agent: its login (Claude Code's folder or headless token, Codex's folder), and no ssh agent: publishing is a workflow
-# step, not something the agent does.
+
+
 ROLES: Mapping[str, tuple[str, ...]] = {
     "check": _BASE,
     "tool": (*_BASE, "SSH_AUTH_SOCK"),
@@ -73,13 +51,11 @@ _NO_USER_GIT = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "G
 
 
 class PlaceError(Exception):
-    """The project's place setting is unreadable or unknown, or the ref it is read from does not exist; nothing was started."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
 class Place:
-    """``install`` is the command that makes a fresh checkout ready to work in; empty means the factory picks one (``steps.install``)."""
-
     where: str = "direct"
     install: tuple[str, ...] = ()
     protect: bool = False
@@ -87,38 +63,38 @@ class Place:
 
     @property
     def denied(self) -> tuple[str, ...]:
-        """The default list plus the project's own, without repeats."""
+
         return tuple(dict.fromkeys((*DENY, *self.deny)))
 
 
 def parse(text: str) -> Place:
-    """The place a ``yose.toml`` names; a file without ``[run] where`` means ``direct``."""
+
     try:
-        run = tomllib.loads(text).get("run", {})
+        run: object = tomllib.loads(text).get("run", {})
     except tomllib.TOMLDecodeError as exc:
         message = f"{FILE} is not TOML ({exc})"
         raise PlaceError(message) from exc
-    where = run.get("where", "direct") if isinstance(run, dict) else None
+    if isinstance(run, dict):
+        fields: dict[str, object] = run
+        run = fields
+    where: object = run.get("where", "direct") if isinstance(run, dict) else None
     if where not in WHERE:
         message = f"{FILE}: [run] where must be one of {', '.join(WHERE)}, not {where!r}"
         raise PlaceError(message)
     install = run.get("install", []) if isinstance(run, dict) else []
-    if not isinstance(install, list) or not all(isinstance(part, str) and part for part in install):
+    if not _words(install):
         message = f'{FILE}: [run] install must be a command as a list of words, such as ["just", "bootstrap"]'
         raise PlaceError(message)
     protect = run.get("protect", False) if isinstance(run, dict) else None
     deny = run.get("deny", []) if isinstance(run, dict) else None
-    if not isinstance(protect, bool) or not isinstance(deny, list) or not all(isinstance(d, str) and d for d in deny):
+    if not isinstance(protect, bool) or not _words(deny):
         message = f"{FILE}: [run] protect must be true or false and deny a list of paths"
         raise PlaceError(message)
     return Place(where, tuple(install), protect, tuple(deny))
 
 
 def load(repo: Path, ref: str) -> Place:
-    """The place ``repo`` sets at git ``ref`` (never the slot's working files); a ref without the file means ``direct``.
 
-    A ref that does not resolve is a :class:`PlaceError`, not ``direct``: only a file that is really absent is a default.
-    """
     found = subprocess.run(
         ("git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"), cwd=repo, env=for_repo(), check=False, capture_output=True
     )
@@ -135,14 +111,11 @@ def load(repo: Path, ref: str) -> Place:
     )
 
 
-# Cost settings every agent launch gets unless the owner's own environment already sets them (Claude Code reads them; other
-# agents ignore them). A long test log in one tool result is re-read from the cache on every later turn, so the cap on what a
-# command may return pays on each turn after it; auto memory is the owner's personal notes, not the task's context.
 AGENT_COST_ENV: Mapping[str, str] = {"BASH_MAX_OUTPUT_LENGTH": "15000", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
 
 def env_for(role: str, ambient: Mapping[str, str]) -> dict[str, str]:
-    """The environment a ``role`` (``agent``, ``check`` or ``tool``) starts with: only its listed names of ``ambient``."""
+
     env = child_env.allow(ambient, ROLES[role], extra=_NO_USER_GIT if role == "check" else None)
     if role == "agent":
         for name, value in AGENT_COST_ENV.items():
@@ -151,17 +124,20 @@ def env_for(role: str, ambient: Mapping[str, str]) -> dict[str, str]:
 
 
 def claude_settings(place: Place) -> str:
-    """The ``--settings`` JSON a Claude Code run gets in this place; empty when direct and not protected (it runs as the user set it up).
 
-    Sandboxed or protected: its shell commands run in Claude Code's own sandbox, and a run fails when the sandbox cannot start.
-    Protected adds the deny list: sandboxed commands cannot read it (``sandbox.filesystem.denyRead``), Claude's file tools are
-    denied it (``Read`` rules) and reads outside the slot are blocked. A protected run cannot ask for an unsandboxed retry.
-    """
     if place.where != "sandbox" and not place.protect:
         return ""
-    settings: dict[str, object] = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}}
+    sandbox = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
+    settings: dict[str, object] = {"sandbox": sandbox}
     if place.protect:
         paths = place.denied
-        settings["sandbox"] = {**settings["sandbox"], "filesystem": {"denyRead": list(paths)}}  # type: ignore[dict-item]
+        settings["sandbox"] = {**sandbox, "filesystem": {"denyRead": list(paths)}}
         settings["permissions"] = {"deny": [f"Read({p}/**)" for p in paths], "blockReadsOutsideWorkingDirectories": True}
     return json.dumps(settings)
+
+
+def _words(value: object) -> TypeGuard[list[str]]:
+    if not isinstance(value, list):
+        return False
+    entries: list[object] = value
+    return all(isinstance(part, str) and part for part in entries)

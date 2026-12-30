@@ -1,5 +1,3 @@
-"""Routing is pure: the tier a node asks for, and the license that serves it given what is exhausted."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -87,10 +85,10 @@ def test_spare_weekly_quota_runs_a_mid_node_on_the_strong_model() -> None:
 
 
 def test_a_week_is_spare_when_it_is_nearly_over_and_usage_is_far_behind() -> None:
-    assert spare(40.0, 10080, NOW + 0.2 * WEEK, NOW)  # 80% gone, 40% used
-    assert not spare(70.0, 10080, NOW + 0.2 * WEEK, NOW)  # on pace
-    assert not spare(10.0, 10080, NOW + 0.6 * WEEK, NOW)  # too early to tell
-    assert not spare(10.0, 300, NOW + 600, NOW)  # a five-hour window never is
+    assert spare(40.0, 10080, NOW + 0.2 * WEEK, NOW), "80% gone, 40% used"
+    assert not spare(70.0, 10080, NOW + 0.2 * WEEK, NOW), "on pace"
+    assert not spare(10.0, 10080, NOW + 0.6 * WEEK, NOW), "too early to tell"
+    assert not spare(10.0, 300, NOW + 600, NOW), "a five-hour window never is"
     assert not spare(10.0, 10080, None, NOW)
 
 

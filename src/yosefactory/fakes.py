@@ -1,9 +1,3 @@
-"""A world for trying a workflow with no model: a small repo with a bug, a bare origin, and fakes on PATH.
-
-``claude`` runs the Python it is handed (``prompt`` and ``again`` are given, ``answer`` is read back); ``uv`` stands in for the gate
-and ``gh`` for GitHub. Used by this repo's workflow tests; a workflow author can use it the same way.
-"""
-
 from __future__ import annotations
 
 import json
@@ -12,6 +6,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 
 from yosefactory.git_env import for_repo
 
@@ -55,6 +50,16 @@ SEED = {
 }
 
 
+class RunResult(TypedDict):
+    ran: list[tuple[str, int, bool]]
+    state: str
+    failed_node: str
+    outputs: dict[str, object]
+    skipped: list[str]
+    workflow: object
+    failure: object
+
+
 @dataclass(frozen=True, slots=True)
 class World:
     workflows: Path
@@ -66,8 +71,8 @@ class World:
     def git(self, cwd: Path, *args: str) -> str:
         return subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True, text=True, env=for_repo(self.env)).stdout.strip()
 
-    def run(self, workflow: str, agent: str, *, task: str = "add(2, 3) returns -1", run_id: str = "run-1") -> dict[str, object]:
-        """Run a shipped workflow with ``agent`` (Python source) as every agent step; the run's result as ``yose run`` prints it."""
+    def run(self, workflow: str, agent: str, *, task: str = "add(2, 3) returns -1", run_id: str = "run-1") -> RunResult:
+
         (self.home.parent / "bin" / "agent.py").write_text(agent, encoding="utf-8")
         argv = (
             sys.executable,
@@ -80,18 +85,18 @@ class World:
             str(self.repo),
         )
         done = subprocess.run((*argv, "--task", task, "--run-id", run_id), env=self.env, check=False, capture_output=True, text=True)
-        if done.returncode not in {0, 1, 75}:  # 1 is a run that ended failed or stuck, 75 one that waits: the result is still on stdout
+        if done.returncode not in {0, 1, 75}:
             raise RuntimeError(done.stderr)
-        result: dict[str, object] = json.loads(done.stdout)
+        result: RunResult = json.loads(done.stdout)
         return result
 
     @staticmethod
-    def ran(result: dict[str, object]) -> list[str]:
-        """Node ids in the order they ran; a failed visit ends in ``!``."""
-        return [f"{node}{'' if ok else '!'}" for node, _, ok in result["ran"]]  # pyrefly: ignore[not-iterable]
+    def ran(result: RunResult) -> list[str]:
+
+        return [f"{node}{'' if ok else '!'}" for node, _, ok in result["ran"]]
 
     def published(self) -> list[str]:
-        """Subjects of the commits the run pushed, newest first."""
+
         return self.git(self.origin, "log", "--format=%s", "yose/run-1").splitlines()
 
     def pr_body(self) -> str:
@@ -100,7 +105,7 @@ class World:
 
 
 def make_world(tmp_path: Path, workflows: Path) -> World:
-    """Build the repo, its origin and the fakes under ``tmp_path``; ``workflows`` is the folder the workflow files are in."""
+
     home, bin_dir, seed = tmp_path / "home", tmp_path / "bin", tmp_path / "seed"
     home.mkdir()
     bin_dir.mkdir()

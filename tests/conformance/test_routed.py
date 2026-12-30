@@ -1,5 +1,3 @@
-"""The factory's own executor with each agent behind a license: the same node runs on all four, and the ledger row says how it went."""
-
 from __future__ import annotations
 
 import sys
@@ -32,7 +30,7 @@ nodes:
     prompt: prompts/implement.md
     timeout_s: 60
 """
-PLACES = {"claude": "direct", "codex": "direct", "opencode": "sandbox", "pi": "direct"}  # the project's [run] where
+PLACES = {"claude": "direct", "codex": "direct", "opencode": "sandbox", "pi": "direct"}
 
 
 @pytest.fixture(params=sorted(PLACES))
@@ -60,7 +58,6 @@ def ctx(tmp_path: Path, kind: str) -> Context:
 
 @pytest.fixture
 def play(kind: str, tmp_path: Path, ledger: Path, monkeypatch: pytest.MonkeyPatch) -> Executor:
-    """The routed executor with one license for ``kind``, whose program is the conformance fake; the scenario is a file beside it."""
     bin_dir, home = tmp_path / "bin", tmp_path / "home"
     bin_dir.mkdir()
     home.mkdir()
@@ -96,7 +93,7 @@ def test_a_failure_leads_with_its_verdict_on_any_agent(play: Executor, node: Nod
     _scenario(ctx, "login")
     outcome = play(node, ctx)
     assert not outcome.ok
-    row = usage.read(ledger)[-1]  # a launch that died is tried once more: the last row is the one the outcome reports
+    row = usage.read(ledger)[-1]
     assert outcome.output.startswith(f"{row['verdict']}:")
     assert row["verdict"] != "ok"
 

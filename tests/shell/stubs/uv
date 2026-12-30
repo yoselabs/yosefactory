@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# A stand-in for `uv run pytest ...`: prints what STUB_PYTEST_OUT says and exits with STUB_PYTEST_CODE (default 0).
 set -euo pipefail
 printf '%s\n' "${STUB_PYTEST_OUT:-1 passed in 0.01s}"
 exit "${STUB_PYTEST_CODE:-0}"

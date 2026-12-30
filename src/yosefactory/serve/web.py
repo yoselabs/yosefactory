@@ -1,26 +1,3 @@
-"""The HTTP face of the read model, for a browser on this machine only (standard library, no framework).
-
-    GET  /api/session               the token a page needs to post an intent
-    GET  /api/state                 the whole snapshot
-    GET  /api/stream                server-sent events: a ``state`` event with the snapshot whenever it changes
-    GET  /api/runs/<run>/events     new event lines of one run from ``?offset=`` (the answer ``tools/follow.py`` gives)
-    GET  /api/runs/<run>/journal    the run's journal entries in the contract's ``JournalEntry`` shape
-    GET  /events                    the same as the run's events, for ``?run=`` or the newest run: the page PR 41 ships follows it
-    POST /api/intents               ``{run, kind: answer | approve | stop | retry, question?, value?}``
-
-Protection against other websites, since a page anywhere can make a browser call ``127.0.0.1``:
-
-- the socket listens on the loopback address only;
-- the ``Host`` header must name this server (a DNS-rebinding page arrives with its own host name);
-- a request that carries a foreign ``Origin``, or that the browser marks as cross-site, is refused, reads included;
-- no CORS header is ever sent, so a foreign page cannot read any answer;
-- a write needs ``Content-Type: application/json`` and the session token in ``X-Yose-Token``; the token is new on every start and
-  is readable only by a same-origin page;
-- pages may not be framed.
-
-Other programs of the same user are not defended against: they can already write the runner's files.
-"""
-
 from __future__ import annotations
 
 import json
@@ -45,6 +22,7 @@ if TYPE_CHECKING:
 
 __all__ = ["Config", "Hub", "Server", "serve"]
 
+_RUN_ROUTE_PARTS = 4
 _BODY_MAX = 16 * 1024
 _HEARTBEAT_S = 15.0
 _RELAUNCH_AFTER_S = 30.0
@@ -52,8 +30,6 @@ _RELAUNCH_AFTER_S = 30.0
 
 @dataclass(slots=True)
 class Config:
-    """``launch`` is called for a recorded retry intent; without one a retry waits for the owner to run the run again."""
-
     model: ReadModel
     inbox: Inbox
     ui: Path | None = None
@@ -64,8 +40,6 @@ class Config:
 
 
 class Hub:
-    """Refreshes the model on a timer and wakes the streams when the snapshot changes."""
-
     def __init__(self, model: ReadModel, interval: float) -> None:
         self._model, self._interval = model, interval
         self._changed = threading.Condition()
@@ -77,7 +51,7 @@ class Hub:
 
     def refresh(self) -> None:
         self._model.refresh()
-        snapshot = self._model.snapshot()
+        snapshot = self._model.snapshot_tree()
         digest = self._model.digest(snapshot)
         with self._changed:
             self.snapshot = snapshot
@@ -90,11 +64,10 @@ class Hub:
         while not self._stop.wait(self._interval):
             try:
                 self.refresh()
-            except Exception:  # noqa: BLE001, S112  # a file caught mid-write must not end the watcher: the next tick reads it
+            except Exception:
                 continue
 
     def wait(self, seen: int, timeout: float) -> tuple[int, Row] | None:
-        """The next snapshot after version ``seen``, or ``None`` after ``timeout`` or once the server is closing."""
         with self._changed:
             if self.version == seen and not self._stop.is_set():
                 self._changed.wait(timeout)
@@ -116,7 +89,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, config: Config) -> None:
         self.config = config
         self.hub = Hub(config.model, config.interval)
-        self.launched: dict[str, float] = {}  # run -> when this server last started it: two asks close together are one start
+        self.launched: dict[str, float] = {}
         super().__init__(("127.0.0.1", config.port), Handler)
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -132,24 +105,28 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server: Server  # pyrefly: ignore[bad-override]
     protocol_version = "HTTP/1.1"
     _JSON: ClassVar[str] = "application/json"
+
+    @property
+    def _server(self) -> Server:
+        server = self.server
+        if not isinstance(server, Server):
+            message = "serve.Handler requires a serve.Server"
+            raise TypeError(message)
+        return server
 
     @override
     def log_message(self, format: str, *args: object) -> None:
         pass
 
-    # ---- the guard every request passes ----
-
     def _foreign(self) -> str:
-        """Why this request is not from this server's own page, or ``""``."""
-        if self.headers.get("Host", "") not in self.server.hosts:
+        if self.headers.get("Host", "") not in self._server.hosts:
             return "unknown host"
         origin = self.headers.get("Origin")
-        if origin is not None and origin not in self.server.origins:
+        if origin is not None and origin not in self._server.origins:
             return "foreign origin"
-        if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+        if self.headers.get("Sec-Fetch-Site", "same-origin") not in {"same-origin", "none"}:
             return "cross-site request"
         return ""
 
@@ -175,8 +152,6 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         self._json(status, {"error": why})
 
-    # ---- reads ----
-
     def do_GET(self) -> None:
         if why := self._foreign():
             self._refuse(403, why)
@@ -184,14 +159,14 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         query = parse_qs(url.query)
         parts = [p for p in url.path.split("/") if p]
-        model = self.server.config.model
+        model = self._server.config.model
         if parts == ["api", "session"]:
-            self._json(200, {"token": self.server.config.token})
+            self._json(200, {"token": self._server.config.token})
         elif parts == ["api", "state"]:
-            self._json(200, self.server.hub.snapshot)
+            self._json(200, self._server.hub.snapshot)
         elif parts == ["api", "stream"]:
             self._stream()
-        elif len(parts) == 4 and parts[:2] == ["api", "runs"] and parts[3] in ("events", "journal"):
+        elif len(parts) == _RUN_ROUTE_PARTS and parts[:2] == ["api", "runs"] and parts[3] in {"events", "journal"}:
             self._run(parts[2], parts[3], query)
         elif parts == ["events"]:
             self._run(query.get("run", [model.newest()])[0], "events", query)
@@ -201,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
             self._static(url.path)
 
     def _run(self, run: str, what: str, query: dict[str, list[str]]) -> None:
-        model = self.server.config.model
+        model = self._server.config.model
         if not RUN_ID.fullmatch(run) or not model.has(run):
             self._refuse(404, "no such run")
         elif what == "events":
@@ -216,39 +191,40 @@ class Handler(BaseHTTPRequestHandler):
         self._common()
         self.end_headers()
         self.close_connection = True
-        hub, seen = self.server.hub, -1
+        hub, seen = self._server.hub, -1
         try:
-            while not hub.closed:
-                got = hub.wait(seen, _HEARTBEAT_S)
-                if got is None:
-                    self.wfile.write(b": ping\n\n")
-                else:
-                    seen, snapshot = got
-                    data = json.dumps(snapshot, ensure_ascii=False, default=str)
-                    self.wfile.write(f"id: {seen}\nevent: state\ndata: {data}\n\n".encode())
-                self.wfile.flush()
+            self._stream_updates(hub, seen)
         except OSError:
-            return  # the page went away
+            return
+
+    def _stream_updates(self, hub: Hub, seen: int) -> None:
+        while not hub.closed:
+            got = hub.wait(seen, _HEARTBEAT_S)
+            if got is None:
+                self.wfile.write(b": ping\n\n")
+            else:
+                seen, snapshot = got
+                data = json.dumps(snapshot, ensure_ascii=False, default=str)
+                self.wfile.write(f"id: {seen}\nevent: state\ndata: {data}\n\n".encode())
+            self.wfile.flush()
 
     def _static(self, path: str) -> None:
-        root = self.server.config.ui
+        root = self._server.config.ui
         if root is None:
             self._send(200, b"yose serve: no UI build given (--ui); the API is under /api/\n", "text/plain; charset=utf-8")
             return
         root = root.resolve()
         target = (root / path.lstrip("/")).resolve()
         if target.is_dir():
-            target = target / "index.html"
+            target /= "index.html"
         if not target.is_relative_to(root) or not target.is_file():
             self._refuse(404, "not found")
             return
         kind = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         self._send(200, target.read_bytes(), kind)
 
-    # ---- the one write ----
-
     def do_POST(self) -> None:
-        config = self.server.config
+        config = self._server.config
         if why := self._foreign():
             self._refuse(403, why)
         elif urlparse(self.path).path != "/api/intents":
@@ -277,16 +253,15 @@ class Handler(BaseHTTPRequestHandler):
         except IntentError as refused:
             self._refuse(refused.status, str(refused))
             return
-        # a retry asked again after a while is launched again: the first launch may have died before it could say so
-        last = self.server.launched.get(intent.run, 0.0)
+        last = self._server.launched.get(intent.run, 0.0)
         due = time.time() - last > _RELAUNCH_AFTER_S and (new or time.time() - intent.at > _RELAUNCH_AFTER_S)
         launched = False
-        resumes = intent.kind == "retry" or not config.model.live(intent.run)  # an answer to a run that stopped to wait
+        resumes = intent.kind == "retry" or not config.model.live(intent.run)
         if resumes and config.launch is not None and due:
             launched = config.launch(intent)
             if launched:
-                self.server.launched[intent.run] = time.time()
-        self.server.hub.refresh()
+                self._server.launched[intent.run] = time.time()
+        self._server.hub.refresh()
         self._json(202, {"id": intent.id, "state": "pending", "new": new, "launched": launched})
 
 
@@ -296,5 +271,4 @@ def _offset(query: dict[str, list[str]]) -> int:
 
 
 def serve(config: Config) -> Server:
-    """A server bound to the loopback address, its watcher already running; the caller runs ``serve_forever``."""
     return Server(config)

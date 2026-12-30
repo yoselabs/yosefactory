@@ -105,3 +105,102 @@ Other programs of the same user are not defended against: they can already write
 - A trial's `sec` is first line to last line, so it includes time spent waiting for the owner or for quota.
 - A stop mid-node leaves that attempt's time out of the stage's total, and the attempt is counted again on resume.
 - `writers` (PR 49) reads and rewrites its file without a lock; the stop watcher is now a second thread calling it.
+
+## Reader and runner constraints
+
+### File readers and folds
+
+`sources.read_from` returns whole lines after a byte offset. A partial final line waits for the next read; damaged lines are
+skipped. `JsonlTail.poll` returns `(replaced, rows)` and restarts from zero when a file shrinks. `JournalTail` opens SQLite
+read-only and never creates a file or table; a missing table or a writer lock waits for the next poll. `num` accepts finite
+numbers, excluding booleans: missing, NaN and infinity remain unknown.
+
+`RunFold` follows the token and command arithmetic of `RunFollow` in shelf's `ui-contract`, so the board and single-run view
+agree. Malformed event values skip that line without losing later lines. A skipped branch never ran, so it is neither passed
+nor failed; waiting before a node could start spends no attempt. A resume clears the old verdict and counts as a new start.
+
+| Fold field | Meaning |
+|--|--|
+| `StageFold.since` | Set only while an attempt is in flight |
+| `result` | Runner's verdict (`done`, `failed`, `stuck`, `stopped`, or `waiting`); empty before a verdict |
+| `run_started_at` | Newest run start, including a resume |
+| `steps` | Plan node ids in order |
+| `wait` | `(node, until)` while waiting for quota or the owner |
+| `plan_id` | Workflow version id, `<name>@<version>+<digest>`, when recorded |
+| `uses` | One `StageUse` per node attempt, in order |
+| `waits` | `{node, from, to?}` intervals spent ended as waiting |
+| `last_failed` | Newest failed journal `(node, at)`, cleared by a later pass |
+| `node`, `running` | Node in flight; command in flight and its start time |
+| `acks` | Intent id to `(applied | rejected, note, at)` |
+
+### Read model and views
+
+`refresh` reads forward and consults external sources; `snapshot` uses only that state and its clock. GitHub is consulted in
+`refresh`, never in `snapshot`. A replaced event file is folded again from its journal and new lines. Only launch rows from
+the usage ledger belong here; gate and run rows have other readers. The ledger can live outside the repository through
+`usage.ledger_path`.
+
+Slot ownership selects the newest start among unfinished runs naming a currently leased slot. A resume writes no new slot
+entry, so its run start counts as much as the entry. A run ended as waiting holds no process and is not live. No verdict and
+no slot holder means the runner is gone; restarting resumes it. A run that has never started a node or leased a slot is
+`ready`. A quota wait resumes when a license opens; an owner wait has blocked health. Quiet/stuck thresholds measure seconds
+of silence, with three times the patience for a command in flight.
+
+Questions count as answered only when the applied intent is newer than the last asking. Warning callbacks return
+`{warnings: [...], by_run: {...}}`; warnings for ended runs are omitted because nothing remains to act on. A dismissal is the
+owner's own statement and needs no runner confirmation; the newest statement per warning wins. Snapshot digests omit the
+clock, so equal digests mean the UI has nothing new to draw.
+
+`briefing.run_line` receives the model's state, health, title, slot, plan, asks and warnings. Active seconds exclude waits for
+owner, quota or slot. Baselines require at least `MIN_HISTORY` finished runs of the same workflow name and version; missing
+history never invents a usual. Stages list planned nodes first, then unplanned nodes that ran. Quota views exclude owner
+waits. Case views include cases with trials, ordered by trial number; absent run files leave trial figures unknown. Their run
+ids follow `case.run_id` (`case-<case>-t<number:03d>`). Loop status is the loop's atomically replaced
+`{tripped, tickets: [...]}` file, or `None` before any loop runs. License status uses the newest launch, or an empty license
+when there was none. Capacity lanes cannot infer utilization from the ledger; an exhausted window's reset is known only
+when the latest launch reports it.
+
+### Intents and runner hooks
+
+`append_line` uses one append-mode write for a whole line so concurrent writers do not interleave within it. Submission holds
+one process-local check-and-append lock, refreshes the model before validation, and returns an existing pending intent for a
+double click. `IntentError.status` describes a refusal that wrote nothing. Pending intents are reread from files oldest first;
+`all` also includes confirmed ones.
+
+`dismiss_warning {id}` records an expected warning; `confirm_warning {id, action}` records a real one and validates its
+`stop` or `retry` action like any other intent. Other actions are refused; confirming cannot itself clear a detector warning.
+
+`RunRecord.start` records plan node ids in order, the workflow version id (name, version and digest of workflow, prompts and
+scripts), and the plan's own name/version/digest. Calling it again is the requested retry. Its injectable clock supports
+tests. `answer` confirms an available answer as it takes it (`approve` for approvals), otherwise returns `None`; `asked`
+returns questions oldest first as id to `(prompt, confirmed answer or None)`. `stop_requested` confirms a stop once, and its
+caller must then stop. A stop arriving during the last node is refused at run end so it cannot remain pending forever.
+
+`StoppedError` is raised between nodes, preserving finished journal entries and releasing the slot. A stop arriving as a
+node finishes keeps that work and stops before the next node. Mid-node polling kills process groups on every poll because
+a node may start another process after the first kill. Questions consume newly arrived answers before checking whether to
+wait. Only closing `ASK-OWNER` / `OPTIONS` lines count: quoted markers earlier in a reply do not ask a question.
+
+### Adapters and HTTP lifecycle
+
+Pool status runs Git in every slot, so answers are cached for `every` seconds. Warning scans read every event file and use
+the same caching policy; the warning source is absent when its module is unavailable. File tickets remain the fallback until
+a tracker adapter replaces them.
+
+Relaunch requires a recorded workflow and task; otherwise it returns `False`. The new runner confirms the intent when it
+starts. Arguments use `--name=value` so a task beginning with `--` remains a value. The server remembers the last launch per
+run so two nearby asks start it once. A retry can launch again after the delay because the earlier process may have died
+before recording its start. An answer to an ended waiting run can also resume it.
+
+Landing policy is a display hint, not the lander's verdict. The newest log line per pull request wins, except a rejection of
+an already landed request cannot undo its landing. `Pulls` maps PR number to `{state: open | closed, merged, title, url}`, or
+`None` when unavailable. GitHub answers are fetched in the background at most once per `every` seconds per PR; readers
+immediately receive the latest cached answer, initially `None`.
+
+The HTTP watcher retries after refresh exceptions: a file caught mid-write must not end it. `Hub.wait` returns the next
+snapshot after the seen version or `None` after timeout/shutdown. Stream disconnects end only that stream. `serve` returns a
+loopback server with its watcher already running; callers run `serve_forever`. The handler requires this module's `Server`,
+whose configuration and hub supply every endpoint.
+
+`FakeRun.release` drops a lease without a verdict to model a dead runner. Fake slots need no Git repository; their named
+leases are held only while fake runs own them.

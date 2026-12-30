@@ -1,5 +1,3 @@
-"""Retry traversal against a real journal, without leasing or mutating a Git repository."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, override
@@ -64,7 +62,7 @@ class Recording:
 async def run(text: str, slot: Path, executor: Recording, journal: Journal | None = None) -> runner.RunResult:
     plan = compile_plan(load(text))
     flow.check(plan)
-    return await runner._loop(
+    return await runner.execute_nodes(
         plan,
         Context("task", slot, {}, "", 0, "retry"),
         journal=journal if journal is not None else MemoryJournal(),
@@ -175,7 +173,7 @@ async def test_resume_replays_retry_scope_and_only_executes_missing_work(tmp_pat
 @pytest.mark.parametrize("resume", [False, True])
 @pytest.mark.parametrize("target", ["edit", "reflect"])
 async def test_final_retry_preserves_terminal_work_and_receipts_and_reruns_final_dependents(
-    tmp_path: Path, resume: bool, target: str
+    tmp_path: Path, *, resume: bool, target: str
 ) -> None:
     text = (
         HEAD
@@ -199,7 +197,7 @@ async def test_final_retry_preserves_terminal_work_and_receipts_and_reruns_final
         return outcome
 
     async def go() -> runner.RunResult:
-        return await runner._loop(
+        return await runner.execute_nodes(
             compile_plan(load(text)),
             Context("task", tmp_path, {}, "", 0, "final"),
             journal=journal,
@@ -227,7 +225,8 @@ async def test_final_retry_preserves_terminal_work_and_receipts_and_reruns_final
     assert ctx.receipts == {"base": A, "verified": A}
     assert ctx.outputs["edit"] == "edit 1"
     assert ctx.outputs["reflect"] == "reflect 2"
-    assert "judge" in ctx.feedback and "red" in ctx.feedback
+    assert "judge" in ctx.feedback
+    assert "red" in ctx.feedback
 
 
 async def test_a_second_retry_target_invalidates_work_retained_by_the_first_retry(tmp_path: Path) -> None:
@@ -244,7 +243,7 @@ async def test_a_second_retry_target_invalidates_work_retained_by_the_first_retr
             return Outcome(ok=False, output="sibling needs repair")
         return outcome
 
-    result = await runner._loop(
+    result = await runner.execute_nodes(
         compile_plan(load(text)),
         Context("task", tmp_path, {}, "", 0, "second-target"),
         journal=MemoryJournal(),
@@ -274,7 +273,7 @@ async def test_a_second_retry_target_invalidates_work_retained_by_the_first_retr
 
 
 @pytest.mark.parametrize("persistent", [False, True])
-async def test_interrupted_rerun_replays_its_new_failure_even_when_the_output_is_identical(tmp_path: Path, persistent: bool) -> None:
+async def test_interrupted_rerun_replays_its_new_failure_even_when_the_output_is_identical(tmp_path: Path, *, persistent: bool) -> None:
     class FailingTail(Recording):
         @override
         def __call__(self, node: Node, ctx: Context) -> Outcome:

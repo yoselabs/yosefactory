@@ -1,9 +1,3 @@
-"""``python -m yosefactory.unity <verb>``: the commands a project's own recipes call. Exit 0 pass, 1 fail, 3 error.
-
-``fail`` means the change is wrong and its author should see the output; ``error`` means the run did not hold and says
-nothing about the change. Checks refuse a slot that is not ready: run ``prepare`` first.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -62,28 +56,32 @@ def _check(args: argparse.Namespace, editor: Editor, where: Path) -> int:
     return _report(slot.guarded(editor.project, where, "shot", lambda: editor.shot(out, args.timeout, scene=args.scene)))
 
 
+def _dispatch(args: argparse.Namespace) -> int:
+    project = find_project(Path(args.project))
+    where = slot.state_dir(project)
+    if args.verb == "preflight":
+        problems = repo.preflight(project)
+        _say("\n".join(problems) if problems else "unity preflight: pass")
+        return 1 if problems else 0
+    if args.verb == "state":
+        _say(slot.state(project, where, args.target))
+        return 0
+    editor = Editor(project, editor_for(project, os.environ), dict(os.environ), where, args.target, args.workers)
+    if args.verb != "prepare":
+        return _check(args, editor, where)
+    done = slot.prepare(editor, where, args.timeout, seed_from=Path(args.seed_from).resolve() if args.seed_from else None)
+    _say(
+        f"unity prepare: was {done.before}"
+        + (", seeded" if done.seeded else "")
+        + (f", set aside {done.set_aside}" if done.set_aside else "")
+    )
+    return _report(done.outcome) if done.outcome is not None else 0
+
+
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     try:
-        project = find_project(Path(args.project))
-        where = slot.state_dir(project)
-        if args.verb == "preflight":
-            problems = repo.preflight(project)
-            _say("\n".join(problems) if problems else "unity preflight: pass")
-            return 1 if problems else 0
-        if args.verb == "state":
-            _say(slot.state(project, where, args.target))
-            return 0
-        editor = Editor(project, editor_for(project, os.environ), dict(os.environ), where, args.target, args.workers)
-        if args.verb != "prepare":
-            return _check(args, editor, where)
-        done = slot.prepare(editor, where, args.timeout, seed_from=Path(args.seed_from).resolve() if args.seed_from else None)
-        _say(
-            f"unity prepare: was {done.before}"
-            + (", seeded" if done.seeded else "")
-            + (f", set aside {done.set_aside}" if done.set_aside else "")
-        )
-        return _report(done.outcome) if done.outcome is not None else 0
+        return _dispatch(args)
     except UnityError as exc:
         _say(f"unity {args.verb}: error (refused): {exc}")
         return EXIT[ERROR]

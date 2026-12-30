@@ -1,5 +1,3 @@
-"""An agent step stopped at its time limit: work it left goes to the next check, and what it used is on record either way."""
-
 from __future__ import annotations
 
 import json
@@ -26,7 +24,6 @@ WORKFLOWS = Path(__file__).parent.parent / "workflows"
 NODE = "schema: factory.workflow/2\nname: w\nversion: 1\nnodes:\n  - {id: implement, kind: agent, prompt: p.md, timeout_s: 1}\n"
 USAGE = {"input_tokens": 1200, "cache_read_input_tokens": 90000, "cache_creation_input_tokens": 7000, "output_tokens": 345}
 STEP = json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "working"}], "usage": USAGE}})
-# The fake agent of the end-to-end test: the whole change and its report, then it waits for a background test run that never ends.
 SLOW = """
 import pathlib, time
 pathlib.Path("tests/test_add.py").write_text("from calc import add\\n\\n\\ndef test_add_sums():\\n    assert add(2, 3) == 5\\n")
@@ -37,7 +34,6 @@ time.sleep(600)
 
 
 def _stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> tuple[bool, str, usage.Row]:
-    """Run one agent step whose fake ``claude`` does ``body`` and then hangs past the step's one-second limit."""
     slot, home, bin_dir = tmp_path / "slot", tmp_path / "home", tmp_path / "bin"
     for folder in (slot, home, bin_dir):
         folder.mkdir()
@@ -87,5 +83,8 @@ def test_direct_publishes_a_finished_change_whose_agent_was_stopped_while_waitin
     result = replace(world, workflows=home).run("direct", SLOW)
     assert result["state"] == "done", result
     assert world.ran(result) == ["install", "seal", "implement", "scope", "checks", "publish", "findings"]
-    assert str(result["outputs"]["implement"]).startswith("timeout: stopped at this step's limit of 3s")  # pyrefly: ignore[bad-index]
+    outputs = result["outputs"]
+    assert isinstance(outputs, dict)
+    entries: dict[str, object] = outputs
+    assert str(entries["implement"]).startswith("timeout: stopped at this step's limit of 3s")
     assert world.published() == ["Make add return the sum", "first"]

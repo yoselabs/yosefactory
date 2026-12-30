@@ -10,7 +10,7 @@ Fix: the scorer overwrites those paths; edits to them are ignored, not punished.
 **2. (B) The gate guard cannot run.** No case validated `just check` on base or solution; the INDEX files say its tools (mise, bd, prek, shfmt, bats) were not installed, and the real commits changed catalog and ledger files no ticket asks for. As written every run fails.
 Fix: replace it with "tests that pass on base in the touched package still pass", run by the scorer.
 
-**3. (B) Solutions are readable where trials would run.** Seen in this container: `/tmp/w/wt/*-sol` (solution checkouts), full clones under `/tmp/w/`, `corpus/*/hidden/`, `case.json` (holds the solution commit id), `~/.cache/uv/git-v0` (shelf history), and `GH_TOKEN` set with network on. Rule 6.1 covers only the slot's git history.
+**3. (B) Solutions are readable where trials would run.** Seen in this container: `/tmp/w/wt/*-sol` (solution checkouts), full clones under `/tmp/w/`, `evals/fixtures/corpus/*/hidden/`, `case.json` (holds the solution commit id), `~/.cache/uv/git-v0` (shelf history), and `GH_TOKEN` set with network on. Rule 6.1 covers only the slot's git history.
 Fix: delete the `/tmp/w` trees; give the agent a copy of the base tree and the ticket only; unset GitHub tokens; scan transcripts for the solution id, `hidden/`, `-sol`, `gh `, `git fetch`, `yoselabs` and void hits.
 
 **4. (B) With subagents the validity rule voids every run.** Subagents report no per-call usage, take no enforced caps, and share HOME, memory, `/tmp` and rate limits. "Usage missing" is invalid, so the comparison is unresolved before scoring.

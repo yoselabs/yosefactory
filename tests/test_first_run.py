@@ -1,5 +1,3 @@
-"""A scripted run end to end: real git origin, real slot, real shell, a kill part way and a resume."""
-
 from __future__ import annotations
 
 import json
@@ -13,8 +11,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
+_ENV_KEYS = ("PATH", "HOME")
+
 ENV = {
-    **{k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
+    **{k: v for k, v in os.environ.items() if k in _ENV_KEYS},
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@x",
     "GIT_COMMITTER_NAME": "t",
@@ -59,7 +59,7 @@ def test_a_run_killed_in_the_middle_resumes_in_its_own_slot_without_redoing_the_
     repo = tmp_path / "repo"
     _git(tmp_path, "clone", "-q", str(origin), "repo")
     slot = repo / ".yose" / "slots" / "slot-1"
-    signals = slot / ".yose"  # a step writes only inside its slot
+    signals = slot / ".yose"
     workflow = tmp_path / "w.yaml"
     workflow.write_text(WORKFLOW, encoding="utf-8")
     first = _yose(repo, workflow, "run-1")
@@ -68,7 +68,7 @@ def test_a_run_killed_in_the_middle_resumes_in_its_own_slot_without_redoing_the_
             break
         time.sleep(0.1)
     assert (signals / "waiting").exists(), first.communicate(timeout=5)
-    os.killpg(first.pid, signal.SIGKILL)  # the whole run dies mid-node
+    os.killpg(first.pid, signal.SIGKILL)
     first.wait()
     for pipe in (first.stdout, first.stderr):
         if pipe:
@@ -79,7 +79,7 @@ def test_a_run_killed_in_the_middle_resumes_in_its_own_slot_without_redoing_the_
     assert second.returncode == 0, err
     result = json.loads(out)
     assert result["state"] == "done"
-    assert [r[0] for r in result["ran"]] == ["wait", "commit"]  # change was read back from the journal
+    assert [r[0] for r in result["ran"]] == ["wait", "commit"]
     assert (signals / "count.txt").read_text(encoding="utf-8").count("ran") == 1
     assert _git(slot, "log", "-1", "--format=%s") == "scripted"
     assert _git(slot, "rev-parse", "--abbrev-ref", "HEAD") == "yose/run-1"

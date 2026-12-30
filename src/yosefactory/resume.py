@@ -1,8 +1,7 @@
-"""A stage that resumes from the Journal: a finished stage is read back, never run twice; an interrupted one runs again."""
-
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 from any_pipeline import Entry, Journal, Limit, Stage, StageRecord, fingerprint
@@ -12,33 +11,31 @@ if TYPE_CHECKING:
 
     from any_pipeline.stage import Fn, Run
 
-__all__ = ["Journaled"]
+__all__ = ["Checkpoint", "Journaled"]
+
+
+@dataclass(frozen=True, slots=True)
+class Checkpoint[I, O]:
+    journal: Journal
+    version: str
+    guard: Callable[[], None]
+    input_of: Callable[[I], object]
+    encode: Callable[[O], str]
+    decode: Callable[[str], O]
 
 
 class Journaled[I, O](Stage[I, O]):
-    """A :class:`Stage` whose result is journaled under ``run.key`` after it finishes and read back on a later run.
-
-    A journal entry is reused only when stage name, ``version`` and the digest of ``input_of(item)`` all match. A stage the
-    journal does not hold (never started, or killed mid-way) runs again. The write goes through ``guard``, which raises when
-    this writer lost its turn (``lambda: fence.check(claim)``): that stage then fails and writes nothing.
-    """
-
     def __init__(
         self,
         name: str,
         fn: Fn[I, O],
         limit: Limit,
         *,
-        journal: Journal,
-        version: str,
-        guard: Callable[[], None],
-        input_of: Callable[[I], object],
-        encode: Callable[[O], str],
-        decode: Callable[[str], O],
+        checkpoint: Checkpoint[I, O],
     ) -> None:
         super().__init__(name, fn, limit)
-        self._journal, self._version, self._guard = journal, version, guard
-        self._input_of, self._encode, self._decode = input_of, encode, decode
+        self._journal, self._version, self._guard = checkpoint.journal, checkpoint.version, checkpoint.guard
+        self._input_of, self._encode, self._decode = checkpoint.input_of, checkpoint.encode, checkpoint.decode
 
     @override
     async def execute(self, item: I, run: Run) -> O:

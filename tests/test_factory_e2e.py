@@ -1,10 +1,3 @@
-"""The whole factory in one pass, through its command line, with a fake agent: no model, no network.
-
-A task goes in, the ``direct`` workflow runs in a slot, the runner is killed while the agent works and is started again, the
-checks pass, the change is published as a pull request and landed into a local origin, and what happened is in the usage
-ledger and the run's event file. The fakes are the three programs at the edge: ``claude``, ``uv`` (the gate) and ``gh``.
-"""
-
 from __future__ import annotations
 
 import json
@@ -19,6 +12,8 @@ import pytest
 
 from yosefactory.usage import ledger_path
 
+from .conftest import object_dict, object_list
+
 WORKFLOW = Path(__file__).parent.parent / "workflows" / "direct.yaml"
 TASK = "add(2, 3) returns -1"
 RUN = "ticket-1"
@@ -31,7 +26,6 @@ RESULT = {
     "total_cost_usd": 0.02,
     "usage": {"input_tokens": 120, "output_tokens": 30},
 }
-# The agent: the first time it is started it says so and hangs (the test kills the runner then); after that it does the work.
 CLAUDE = f"""\
 #!{sys.executable}
 import json, pathlib, sys, time
@@ -58,7 +52,6 @@ printf '{"run":"r","started":"%s","state":"%s","steps":{"tests":{"step":"tests",
   "$started" "$state" "$status" "$dir/tests.log" >"$dir/summary.json"
 [ "$state" = ok ]
 """
-# GitHub, kept beside the bare origin: a created pull request gets refs/pull/1/head there, as GitHub gives it.
 GH = f"""\
 #!{sys.executable}
 import json, pathlib, subprocess, sys
@@ -92,7 +85,6 @@ def _git(cwd: Path, env: dict[str, str], *args: str) -> str:
 
 @pytest.fixture
 def world(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    """A repository with a bug and landing switched on, cloned from a bare origin; claude, uv and gh are the fakes."""
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
     home.mkdir()
     bin_dir.mkdir()
@@ -137,7 +129,6 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     origin, home = repo.parent / "origin.git", Path(env["HOME"])
     run = ("run", "--workflow", str(WORKFLOW), "--task", TASK, "--run-id", RUN)
 
-    # The run starts, reaches the agent, and the runner dies there (kill -9: it gets no chance to tidy up).
     first = _yose(world, *run)
     deadline = time.monotonic() + 60
     while not (repo.parent / "bin" / "started").exists():
@@ -147,18 +138,40 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     first.send_signal(signal.SIGKILL)
     first.communicate(timeout=30)
 
-    # Started again with the same id: what finished is read back, the agent step runs again in the same slot, the rest follows.
     result = _result(_yose(world, *run))
     assert isinstance(result, dict)
     assert result["state"] == "done", result
-    assert [node for node, _, _ in result["ran"]] == ["implement", "scope", "checks", "publish", "findings"]  # install and seal: kept
-    assert "https://example.test/pr/1" in result["outputs"]["publish"]
+    result = object_dict(result)
+    rows = [object_list(row) for row in object_list(result["ran"])]
+    assert [node for node, _, _ in rows] == ["implement", "scope", "checks", "publish", "findings"]
+    outputs = object_dict(result["outputs"])
+    publish = outputs["publish"]
+    assert isinstance(publish, str)
+    assert "https://example.test/pr/1" in publish
     head = _git(origin, env, "rev-parse", f"refs/heads/yose/{RUN}")
     assert _git(origin, env, "rev-parse", "refs/pull/1/head") == head
-    assert _git(origin, env, "show", "main:calc.py").endswith("a - b")  # published, not merged yet
+    assert _git(origin, env, "show", "main:calc.py").endswith("a - b")
 
-    # Usage: every agent launch, gate verdict and run end is a ledger row, and the usage verb sums the launches.
-    # The ledger is the owner's, outside the repository, where no slot can write it.
+    _assert_run_records(world)
+
+    lander = repo.parent / "lander"
+    _git(repo.parent, env, "clone", "-q", str(origin), str(lander))
+    landed = _result(_yose((lander, env), "land", "pr", "--pr", "1", "--head", head))
+    assert isinstance(landed, dict)
+    assert landed["state"] == "landed", landed["detail"]
+    assert _git(origin, env, "rev-parse", "main") == landed["sha"]
+    assert _git(origin, env, "show", "main:calc.py").endswith("a + b")
+    assert _git(origin, env, "merge-base", "--is-ancestor", head, "main") == ""
+    assert "yose land: **landed**" in (home / "gh-posts.txt").read_text(encoding="utf-8")
+    assert [line["state"] for line in _lines(lander / ".yose" / "land.jsonl")] == ["landed"]
+
+    slots = _result(_yose(world, "slot", "status"))
+    assert isinstance(slots, list)
+    assert [object_dict(slot)["state"] for slot in object_list(slots)] == ["free"] * len(slots)
+
+
+def _assert_run_records(world: tuple[Path, dict[str, str]]) -> None:
+    repo, env = world
     rows = [row for row in _lines(ledger_path(repo, env)) if row["run"] == RUN]
     launches = [row for row in rows if row.get("kind", "launch") == "launch"]
     assert (launches[-1]["node"], launches[-1]["state"], launches[-1]["cost_usd"], launches[-1]["output"]) == (
@@ -171,9 +184,10 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     assert [row["state"] for row in rows if row.get("kind") == "run"] == ["done"]
     usage = _result(_yose(world, "usage"))
     assert isinstance(usage, list)
-    assert sum(line["done"] for line in usage) == 1
+    counts = [object_dict(line)["done"] for line in object_list(usage)]
+    assert all(isinstance(count, int) for count in counts)
+    assert sum(count for count in counts if isinstance(count, int)) == 1
 
-    # Events: both starts of the run, each node, the shell steps and the agent's end are in the run's own file.
     events = _lines(repo / ".yose" / "events" / f"{RUN}.jsonl")
     assert [e["state"] for e in events if e["type"] == "run"] == ["start", "start", "end"]
     assert next(e for e in events if e["type"] == "run" and e["state"] == "end")["result"] == "done"
@@ -181,21 +195,3 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     assert ended == ["install", "seal", "implement", "scope", "checks", "publish", "findings"]
     assert any(e["type"] == "tool" and e["node"] == "publish" and e["exit"] == 0 for e in events)
     assert any(e["type"] == "end" and e["node"] == "implement" and e["cost_usd"] == 0.02 for e in events)
-
-    # Landing: the pull request is merged on the target's tip, gated, and pushed to the origin; the policy on main allowed it.
-    # The lander works in a clone of its own, never in the repository the slots live in.
-    lander = repo.parent / "lander"
-    _git(repo.parent, env, "clone", "-q", str(origin), str(lander))
-    landed = _result(_yose((lander, env), "land", "pr", "--pr", "1", "--head", head))
-    assert isinstance(landed, dict)
-    assert landed["state"] == "landed", landed["detail"]
-    assert _git(origin, env, "rev-parse", "main") == landed["sha"]
-    assert _git(origin, env, "show", "main:calc.py").endswith("a + b")
-    assert _git(origin, env, "merge-base", "--is-ancestor", head, "main") == ""
-    assert "yose land: **landed**" in (home / "gh-posts.txt").read_text(encoding="utf-8")
-    assert [line["state"] for line in _lines(lander / ".yose" / "land.jsonl")] == ["landed"]
-
-    # The slot is free again for the next task.
-    slots = _result(_yose(world, "slot", "status"))
-    assert isinstance(slots, list)
-    assert [slot["state"] for slot in slots] == ["free"] * len(slots)

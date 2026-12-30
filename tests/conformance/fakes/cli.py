@@ -1,9 +1,3 @@
-"""What every fake agent CLI shares: read the scenario beside the script, record how it was called, print the stream, exit.
-
-A scenario is ``(lines, stderr, exit code)``. ``hang`` and ``stop`` print the first line, start a child and wait to be killed.
-``before`` lets a fake leave what its CLI leaves beside the stream (Codex writes a rollout file).
-"""
-
 from __future__ import annotations
 
 import json
@@ -28,7 +22,7 @@ def play(scenarios: dict[str, Scenario], version: str, before: Callable[[str], N
     if "--version" in sys.argv:
         sys.stdout.write(version + "\n")
         return
-    if sys.argv[1:2] == ["export"]:  # opencode's transcript export after a run: not a launch, and it never waits
+    if sys.argv[1:2] == ["export"]:
         sys.stdout.write("{}\n")
         return
     name = (here / "scenario").read_text(encoding="utf-8").strip()
@@ -40,7 +34,7 @@ def play(scenarios: dict[str, Scenario], version: str, before: Callable[[str], N
     if name in WAITS:
         sys.stdout.write(json.dumps(lines[0]) + "\n")
         sys.stdout.flush()
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])  # a grandchild the stop must take along
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
         (here / "pids").write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
         time.sleep(300)
     for line in lines:

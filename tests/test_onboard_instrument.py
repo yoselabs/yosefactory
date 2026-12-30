@@ -1,5 +1,3 @@
-"""Test commands are asked for a per-test report where that is known to work, and canaries are chosen the same way each time."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

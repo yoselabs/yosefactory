@@ -1,15 +1,3 @@
-"""The repository's gate as a run's step, and the question a red gate raises before the agent is sent back: was it red already?
-
-A gate that fails is run once more on the untouched base commit (the commit the runner recorded at its first lease), in a checkout
-of its own. A failed step counts as "already failing" only when the same step fails there and everything it reports in the
-slot is reported there too: the same failing tests where the log names tests, else the same lines. When every failed step is
-like that, the agent cannot fix it and is not sent back: the node fails for good with "the repository was already failing"
-and the list. A red gate is never turned green here, so nothing is published on it.
-
-Anything that cannot be told (no base commit on record, the base checkout or its install fails, a step with no readable log,
-a step that was not judged) is read as "not already failing": the run goes on as it did before.
-"""
-
 from __future__ import annotations
 
 import os
@@ -25,7 +13,7 @@ from yosefactory import proc, repo_box
 from yosefactory.install import install_command
 from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome
-from yosefactory.verify import GATE, GateResult, VerifyError, failure_report, verify
+from yosefactory.verify import GATE, GateResult, VerifyError, VerifyOptions, failure_report, verify
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -33,6 +21,8 @@ if TYPE_CHECKING:
     from any_workflow import Node
 
     from yosefactory.place import Place
+
+_BOX_DENIED = 126
 
 __all__ = ["ALREADY", "Base", "base_findings", "findings", "gate", "settle"]
 
@@ -43,13 +33,13 @@ _SHOWN = 5
 _INSTALL_S = 1200
 _EVENT_CHARS = 4000
 
-#: What each failed step of the base commit's gate reported; ``None`` for a step whose log could not be read.
+
 type Base = dict[str, frozenset[str] | None]
-_KNOWN: dict[tuple[str, str], Base | None] = {}  # this process's memory only: a file would be the agent's to rewrite
+_KNOWN: dict[tuple[str, str], Base | None] = {}
 
 
 def findings(text: str, root: Path) -> frozenset[str]:
-    """What a step's log reports: the failing tests it names, else its lines with the checkout's path and timings taken out."""
+
     named = set(_PYTEST.findall(text)) | {name for name, (outcome, _) in from_output(text).items() if outcome == "failed"}
     if named:
         return frozenset(named)
@@ -69,10 +59,7 @@ def _reported(result: GateResult, root: Path) -> Base:
 
 
 def base_findings(slot: Path, commit: str, place: Place, timeout: float | None) -> Base | None:
-    """Run the gate on ``commit`` in a checkout of its own and return what each failed step reported; ``{}`` for a green gate.
 
-    ``None`` when it could not be told: the checkout, its install or the gate itself did not run.
-    """
     env = env_for("check", os.environ)
     scratch = Path(tempfile.mkdtemp(prefix="yose-base-")).resolve()
     work = scratch / "base"
@@ -85,12 +72,14 @@ def base_findings(slot: Path, commit: str, place: Place, timeout: float | None) 
         except ValueError as exc:
             raise VerifyError(str(exc)) from exc
         if argv:
-            code, output = repo_box.run(argv, work, env=env_for("tool", os.environ), timeout=_INSTALL_S, place=place)
-            if code == 126:
+            code, output = repo_box.run(
+                argv, work, options=repo_box.LaunchOptions(env=env_for("tool", os.environ), timeout=_INSTALL_S, place=place)
+            )
+            if code == _BOX_DENIED:
                 raise VerifyError(output)
             if code != 0:
                 return None
-        result = verify(work, base=commit, timeout=timeout, place=place)
+        result = verify(work, VerifyOptions(base=commit, timeout=timeout, place=place))
         if result.unjudged or (not result.ok and not result.failed):
             return None
         return _reported(result, work)
@@ -100,7 +89,7 @@ def base_findings(slot: Path, commit: str, place: Place, timeout: float | None) 
 
 
 def settle(result: GateResult, root: Path, base: Mapping[str, frozenset[str] | None] | None, commit: str = "") -> Outcome:
-    """The node's outcome for a gate that is not green, given what the base commit's gate reported (``None``: not known)."""
+
     report = failure_report(result)
     if base is None or not result.failed or result.unjudged:
         return Outcome(ok=False, output=report)
@@ -131,9 +120,9 @@ def _few(seen: frozenset[str]) -> str:
 
 
 def gate(node: Node, ctx: Context, *, base_of: Callable[[Path, str, Place, float | None], Base | None] = base_findings) -> Outcome:
-    """The repository's own gate (``just check`` through blueprint) on the slot: each failed step's log tail is the failure."""
+
     outcome = _judged(node, ctx, base_of)
-    if ctx.events:  # the verdict in the run's own record, so a reader of the events sees why a red gate ended the run
+    if ctx.events:
         text, shown = " ".join(GATE), outcome.output[-_EVENT_CHARS:]
         ctx.events.write(
             "tool", node=node.id, attempt=ctx.attempt, id=f"{node.id}-{ctx.attempt}", text=text, done=True, ok=outcome.ok, out=shown
@@ -143,8 +132,8 @@ def gate(node: Node, ctx: Context, *, base_of: Callable[[Path, str, Place, float
 
 def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float | None], Base | None]) -> Outcome:
     try:
-        result = verify(ctx.slot, base=ctx.base, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home)
-    except VerifyError as err:  # no verdict is a failed node with the cause, never an exception out of the run
+        result = verify(ctx.slot, VerifyOptions(base=ctx.base, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home))
+    except VerifyError as err:
         return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
     if result.ok:
         return Outcome(ok=True, output=result.state)

@@ -1,5 +1,3 @@
-"""The factory's repository-code policy, shared by synchronous and diagnostic launches."""
-
 from __future__ import annotations
 
 import contextlib
@@ -11,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,13 +28,35 @@ if sys.platform == "linux":
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
 
-_PRIVATE_TEMP = "/tmp/yose-tmp"  # noqa: S108 - a private tmpfs created in the child namespace
-_TEMP = "/tmp"  # noqa: S108 - the host directory is never bound writable
+_PRIVATE_TEMP = "/tmp/yose-tmp"
+_TEMP = "/tmp"
+_DIRECTORY_CONTROLS = ("hooks", "info", "refs")
+_SUCCESS_CODES = (0, None)
+
 _CONTROLS = ("config", "config.worktree", "hooks", "info", "commondir", "gitdir", "packed-refs", "refs", "logs/refs", "objects/info")
 
 
+@dataclass(frozen=True, kw_only=True)
+class LaunchOptions:
+    env: Mapping[str, str] | None = None
+    timeout: float | None = None
+    slot: Path | None = None
+    place: Place | None = None
+    home: Path | None = None
+    writable: tuple[Path, ...] = ()
+    readable: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class PolicyOptions:
+    place: Place
+    home: Path | None = None
+    writable: tuple[Path, ...] = ()
+    readable: tuple[Path, ...] = ()
+
+
 def _lease_root() -> Path:
-    """Match gate_runner.gate_lease.default_root before replacing XDG_CACHE_HOME."""
+
     if value := os.environ.get("GATE_LEASE_ROOT"):
         return Path(value)
     if value := os.environ.get("XDG_CACHE_HOME"):
@@ -127,7 +148,7 @@ def _metadata(cwd: Path, env: Mapping[str, str]) -> tuple[list[Path], list[Path]
     namespaces = [common / "refs/heads/yose", common / "logs/refs/heads/yose"]
     for folder in namespaces:
         folder.mkdir(parents=True, exist_ok=True)
-        # Git prunes empty ref/reflog directories even for an absent ref; mount sources must survive until launch.
+
         (folder / ".keep").mkdir(exist_ok=True)
     pins = _control_pins(common, gitdir)
     if (cwd / ".git").is_file():
@@ -150,15 +171,7 @@ def _control_pins(common: Path, gitdir: Path) -> list[Path]:
 
 
 def _policy(
-    argv: tuple[str, ...],
-    cwd: Path,
-    *,
-    env: Mapping[str, str],
-    source: Mapping[str, str],
-    place: Place,
-    home: Path | None,
-    writable: tuple[Path, ...],
-    readable: tuple[Path, ...],
+    argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], source: Mapping[str, str], options: PolicyOptions
 ) -> tuple[Box, list[Path], Path | None, tuple[Path, ...]]:
     owner = Path(env.get("HOME", str(Path.home()))).resolve()
     tools = agent_box.installed_tools(owner, argv[0], env)
@@ -167,21 +180,21 @@ def _policy(
         _refuse("an installed tool path overlaps a harness login or session folder")
     factory = Path(__file__).resolve().parents[2]
     trusted = (*tools, factory / "src", factory / ".venv")
-    reads = [*trusted, *(p.resolve() for p in readable)]
-    if home is not None:
-        reads.extend((home.resolve(), (home.parent / "skills").resolve()))
+    reads = [*trusted, *(p.resolve() for p in options.readable)]
+    if options.home is not None:
+        reads.extend((options.home.resolve(), (options.home.parent / "skills").resolve()))
     git_reads, git_writes, pins, common = _metadata(cwd, env)
     reads.extend(git_reads)
-    writes = [cwd, Path(env["XDG_CACHE_HOME"]), Path(env["GATE_LEASE_ROOT"]), *git_writes, *(p.resolve() for p in writable)]
+    writes = [cwd, Path(env["XDG_CACHE_HOME"]), Path(env["GATE_LEASE_ROOT"]), *git_writes, *(p.resolve() for p in options.writable)]
     if any(secret.is_relative_to(path) or path.is_relative_to(secret) for path in (*reads, *writes) for secret in private):
         _refuse("a required step path overlaps a harness login or session folder")
-    for value in place.denied:
+    for value in options.place.denied:
         path = agent_box.resolve_path(value, owner)
         if any(p.is_relative_to(path) or path.is_relative_to(p) for p in (*reads, *writes)):
             _refuse("a required step path overlaps a denied path")
     boundary = Box(
         writable=tuple(writes),
-        hidden=tuple(agent_box.hidden_paths(owner, place, source)),
+        hidden=tuple(agent_box.hidden_paths(owner, options.place, source)),
         reopened=tuple(p for p in (*reads, *writes) if p.exists()),
         frozen=tuple(p for p in reads if p.exists()) + tuple(p for p in cwd.parents if p.name == ".yose"),
         network="on",
@@ -191,9 +204,9 @@ def _policy(
 
 
 def _remove_placeholder(path: Path, made: tuple[int, bytes]) -> None:
-    """Remove a placeholder only while it is still what this launch made: git on the host may have put a real file there."""
+
     inode, content = made
-    with contextlib.suppress(OSError):  # gone, or a folder that now has something in it
+    with contextlib.suppress(OSError):
         if path.lstat().st_ino != inode:
             return
         if path.is_dir():
@@ -203,20 +216,19 @@ def _remove_placeholder(path: Path, made: tuple[int, bytes]) -> None:
 
 
 @contextmanager
-def _pins(paths: list[Path]) -> Generator[list[str]]:
+def control_pins(paths: list[Path]) -> Generator[list[str]]:
     with tempfile.TemporaryDirectory(prefix="yose-box-") as scratch, ExitStack() as cleanup:
         tail: list[str] = []
         for number, path in enumerate(dict.fromkeys(paths)):
             source = path
             if not path.exists():
                 source = Path(scratch) / str(number)
-                if path.name in ("hooks", "info", "refs"):
+                if path.name in _DIRECTORY_CONTROLS:
                     source.mkdir()
                     path.mkdir(parents=True)
                 else:
                     source.write_text(".\n" if path.name == "commondir" else "")
-                    # bwrap otherwise creates empty host destinations: Git needs a valid commondir
-                    # while its child runs, even when the original file was absent.
+
                     with path.open("x") as file:
                         file.write(source.read_text())
                 cleanup.callback(_remove_placeholder, path, (path.lstat().st_ino, b"" if path.is_dir() else path.read_bytes()))
@@ -225,8 +237,7 @@ def _pins(paths: list[Path]) -> Generator[list[str]]:
 
 
 def _coverage(common: Path | None, cache: Path) -> list[str]:
-    """blueprint keeps unit coverage data in the shared git dir and trusts it on the next gate. A sandboxed gate gets a
-    folder of the factory's own in that place, so repository code never writes what the owner's gate reads."""
+
     if common is None:
         return []
     shared = common / "gate-coverage"
@@ -239,15 +250,14 @@ def _coverage(common: Path | None, cache: Path) -> list[str]:
 
 
 def _copy_present(source: str, target: str) -> None:
-    """A live database drops temporary files while it is copied: one that is already gone is not part of the copy."""
+
     with contextlib.suppress(FileNotFoundError):
         shutil.copy2(source, target)
 
 
 @contextmanager
 def _tracker(cwd: Path, common: Path | None) -> Generator[list[str]]:
-    """The repository's issue tracker as a copy thrown away afterwards: a gate may read it (``beads-lint``), and repository
-    code may not write it, since the factory takes its tickets from it."""
+
     root = common.parent if common is not None and common.name == ".git" else cwd
     beads = root / ".beads"
     if beads.is_symlink() or not beads.is_dir():
@@ -261,38 +271,33 @@ def _tracker(cwd: Path, common: Path | None) -> Generator[list[str]]:
 
 @contextmanager
 def command(
-    argv: tuple[str, ...],
-    cwd: Path,
-    *,
-    env: Mapping[str, str] | None = None,
-    place: Place | None = None,
-    home: Path | None = None,
-    writable: tuple[Path, ...] = (),
-    readable: tuple[Path, ...] = (),
+    argv: tuple[str, ...], cwd: Path, options: LaunchOptions = LaunchOptions()
 ) -> Generator[tuple[tuple[str, ...], dict[str, str]]]:
-    """Prepare one enforced launch, retaining its metadata pins until the child and its descendants stop."""
+
     if why := agent_box.check():
         _refuse(why)
     if sys.platform != "linux":
         _refuse("repository steps require Linux git metadata pins")
     cwd = cwd.resolve()
-    source = os.environ if env is None else env
+    source = os.environ if options.env is None else options.env
     clean = _environment(cwd, source)
     boundary, pins, common, trusted = _policy(
         argv,
         cwd,
         env=clean,
         source=source,
-        place=place if place is not None else _place(cwd, clean),
-        home=home,
-        writable=writable,
-        readable=readable,
+        options=PolicyOptions(
+            place=options.place if options.place is not None else _place(cwd, clean),
+            home=options.home,
+            writable=options.writable,
+            readable=options.readable,
+        ),
     )
-    with _pins(pins) as control, normal_git(cwd, common) as view, _tracker(cwd, common) as tracker:
+    with control_pins(pins) as control, normal_git(cwd, common) as view, _tracker(cwd, common) as tracker:
         tail: list[str] = [*view, *tracker, *_coverage(common, Path(clean["XDG_CACHE_HOME"]))]
         args = wrap(boundary, argv)
         at = args.index("--ro-bind") + 3
-        args[at:at] = ["--tmpfs", _TEMP, "--tmpfs", _PRIVATE_TEMP]  # both die with the child
+        args[at:at] = ["--tmpfs", _TEMP, "--tmpfs", _PRIVATE_TEMP]
         state = cwd / ".yose"
         if any(
             (state / name).exists()
@@ -317,7 +322,7 @@ def command(
             if state.is_symlink():
                 _refuse("factory state directory is a symlink")
             tail.extend(("--ro-bind", str(state), str(state)))
-            for path in writable:
+            for path in options.writable:
                 tail.extend(("--bind", str(path.resolve()), str(path.resolve())))
         for path in trusted:
             tail.extend(("--ro-bind", str(path), str(path)))
@@ -325,7 +330,7 @@ def command(
         if common is not None:
             for path in (common / "refs/heads/yose", common / "logs/refs/heads/yose"):
                 tail.extend(("--bind", str(path), str(path)))
-        # The final tool binds must not undo any-sandbox's dotenv masks.
+
         for path in env_files(p for p in trusted if p.is_dir()):
             real = path.resolve()
             tail.extend(("--tmpfs", str(real)) if real.is_dir() else ("--ro-bind", "/dev/null", str(real)))
@@ -334,23 +339,18 @@ def command(
         yield tuple(args), agent_box.environment(boundary, "step", clean)
 
 
-def run(
-    argv: tuple[str, ...],
-    cwd: Path,
-    *,
-    env: Mapping[str, str] | None = None,
-    timeout: float | None = None,
-    slot: Path | None = None,
-    place: Place | None = None,
-    home: Path | None = None,
-    writable: tuple[Path, ...] = (),
-    readable: tuple[Path, ...] = (),
-) -> tuple[int | None, str]:
-    """Enforcement failure is a failed command with its reason, never an unboxed retry."""
+def run(argv: tuple[str, ...], cwd: Path, options: LaunchOptions = LaunchOptions()) -> tuple[int | None, str]:
+
     try:
-        with command(argv, cwd, env=env, place=place, home=home, writable=writable, readable=readable) as (args, clean):
-            code, output = proc.run(args, cwd, env=clean, timeout=timeout, slot=slot)
-            if code not in (0, None) and output.startswith("bwrap:"):
+        with command(
+            argv,
+            cwd,
+            options=LaunchOptions(
+                env=options.env, place=options.place, home=options.home, writable=options.writable, readable=options.readable
+            ),
+        ) as (args, clean):
+            code, output = proc.run(args, cwd, env=clean, timeout=options.timeout, slot=options.slot)
+            if code not in _SUCCESS_CODES and output.startswith("bwrap:"):
                 return 126, f"sandbox launch failed: {output}"
             return code, output
     except (UnenforceableError, OSError, subprocess.CalledProcessError) as exc:

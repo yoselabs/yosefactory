@@ -1,5 +1,3 @@
-"""An ordinary checkout's writable admin view must not make its whole common directory writable."""
-
 from __future__ import annotations
 
 import os
@@ -13,6 +11,7 @@ from any_sandbox import UnenforceableError
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
 
 _MUTABLE = ("HEAD", "index", "logs/HEAD")
 _TRANSIENT = ("COMMIT_EDITMSG", "ORIG_HEAD", "FETCH_HEAD")
@@ -52,7 +51,7 @@ def _save(path: Path, data: bytes | None) -> None:
 def _mounts(common: Path, view: Path) -> list[str]:
     binds = ["--bind", str(view), str(common)]
     for entry in common.iterdir():
-        if entry.name in (*_MUTABLE, *_TRANSIENT, "logs"):
+        if entry.name in _local_admin_names():
             continue
         if entry.is_symlink():
             (view / entry.name).symlink_to(entry.readlink())
@@ -80,7 +79,7 @@ def _populate(view: Path, common: Path, before: dict[str, bytes | None]) -> None
 
 @contextmanager
 def normal_git(cwd: Path, common: Path | None) -> Generator[list[str]]:
-    """Only index, HEAD, HEAD's reflog and explicit shared grants reach the host; other admin writes are disposable."""
+
     if common is None or common != cwd / ".git":
         yield []
         return
@@ -103,3 +102,7 @@ def normal_git(cwd: Path, common: Path | None) -> Generator[list[str]]:
             for name, data in after.items():
                 if data != before[name]:
                     _save(common / name, data)
+
+
+def _local_admin_names() -> tuple[str, ...]:
+    return (*_MUTABLE, *_TRANSIENT, "logs")

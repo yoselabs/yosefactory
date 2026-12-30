@@ -1,17 +1,10 @@
-"""The landing policy: whether the factory may merge on the owner's behalf, and which changes still go to the owner.
-
-The policy is the ``[land]`` table of the project's ``yose.toml`` (the file that also says where its agents run), read from the
-tip of the target branch, never from the change being landed: a change cannot grant itself permission. No file, no ``[land]``
-table, or ``enabled = false``, means the factory hands a pull request over and merges nothing.
-"""
-
 from __future__ import annotations
 
 import re
 import tomllib
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
 from yosefactory.protected import protected
 
@@ -25,8 +18,7 @@ __all__ = ["FACTORY", "OFF", "POLICY_PATH", "TESTS", "Policy", "PolicyError", "p
 POLICY_PATH = "yose.toml"
 _TABLE = "land"
 
-#: The factory's own rules wherever they are kept: what agents are asked to do, the steps a run takes, the code that lands, and the
-#: code that sandboxes, runs, places and publishes a run.
+
 FACTORY = (
     "workflows/*",
     "prompts/*",
@@ -58,24 +50,19 @@ FACTORY = (
     "*/yosefactory/steps.py",
     "*/yosefactory/serve/landing.py",
 )
-#: Where tests live: a change to a test that exists is the owner's to decide, since the tests are what judges the change.
-#: A new test file lands.
+
+
 TESTS = ("tests/*", "test/*")
 _MAX_LINES = 600
 _BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*")
 
 
 class PolicyError(Exception):
-    """The policy file on the target branch cannot be read as a policy; nothing lands until it can."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
 class Policy:
-    """``ask`` and ``tests`` are shell patterns over repo paths in which ``*`` also crosses ``/``; matching folds case.
-
-    Both add to what is always held (``yosefactory.protected``, :data:`FACTORY` and :data:`TESTS`): a policy can hold more, never less.
-    """
-
     enabled: bool = False
     target: str = "main"
     ask: tuple[str, ...] = ()
@@ -83,7 +70,7 @@ class Policy:
     max_lines: int = _MAX_LINES
 
     def holds(self, changes: Iterable[Change]) -> tuple[str, ...]:
-        """Why this change goes to the owner instead of landing; empty when the factory may land it."""
+
         reasons: list[str] = []
         lines = 0
         for change in changes:
@@ -109,17 +96,14 @@ def _matches(path: str, patterns: Iterable[str]) -> bool:
 
 def _patterns(raw: dict[str, object], key: str) -> tuple[str, ...]:
     value = raw.get(key, [])
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+    if not _pattern_list(value):
         message = f"{key} must be a list of patterns"
         raise PolicyError(message)
     return tuple(str(item) for item in value)
 
 
 def parse(data: bytes | None) -> Policy:
-    """The policy in ``data`` (the file's bytes at the target's tip); ``None`` (no file) is :data:`OFF`.
 
-    An unknown key or a mistyped value is a :class:`PolicyError`: a misspelt ``enabled`` must not read as a default.
-    """
     if data is None:
         return OFF
     try:
@@ -134,6 +118,8 @@ def parse(data: bytes | None) -> Policy:
     if unknown:
         message = f"unknown [{_TABLE}] keys: {', '.join(unknown)}"
         raise PolicyError(message)
+    fields: dict[str, object] = raw
+    raw = fields
     enabled, target, max_lines = raw.get("enabled", False), raw.get("target", "main"), raw.get("max_lines", _MAX_LINES)
     if not isinstance(enabled, bool) or not isinstance(target, str) or not isinstance(max_lines, int) or isinstance(max_lines, bool):
         message = "enabled must be true or false, target a branch name, max_lines a number"
@@ -142,3 +128,10 @@ def parse(data: bytes | None) -> Policy:
         message = f"target is not a branch name: {target!r}"
         raise PolicyError(message)
     return Policy(enabled, target, _patterns(raw, "ask"), _patterns(raw, "tests"), max_lines)
+
+
+def _pattern_list(value: object) -> TypeGuard[list[object]]:
+    if not isinstance(value, list):
+        return False
+    entries: list[object] = value
+    return all(isinstance(item, str) for item in entries)

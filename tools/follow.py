@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Open the UI on a run and follow its event file as it grows (stdlib only).
 
     python tools/follow.py <repo | events-file> [run-id] [--port 8765] [--quiet 60] [--stuck 180] [--no-open]
@@ -17,6 +18,7 @@ import webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import override
 from urllib.parse import parse_qs, urlparse
 
 from factory_ui import page_dir
@@ -37,8 +39,7 @@ def resolve(target: str, run: str | None) -> Path:
     return found[-1]
 
 
-def read_from(path: Path, offset: int) -> tuple[int, list[dict]]:
-    """Complete lines after ``offset``; a half-written last line is left for the next read."""
+def read_from(path: Path, offset: int) -> tuple[int, list[object]]:
     if not path.exists():
         return offset, []
     with path.open("rb") as f:
@@ -50,13 +51,14 @@ def read_from(path: Path, offset: int) -> tuple[int, list[dict]]:
         try:
             lines.append(json.loads(raw))
         except ValueError:
-            continue  # a damaged line is skipped, not fatal
+            continue
     return offset + end, lines
 
 
 def handler(events: Path) -> type[SimpleHTTPRequestHandler]:
     class Handler(SimpleHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        @override
+        def do_GET(self) -> None:
             url = urlparse(self.path)
             if url.path == "/events":
                 offset = int(parse_qs(url.query).get("offset", ["0"])[0])
@@ -71,14 +73,15 @@ def handler(events: Path) -> type[SimpleHTTPRequestHandler]:
                 return
             super().do_GET()
 
-        def log_message(self, *_args: object) -> None:
+        @override
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     return Handler
 
 
 def serve(events: Path, port: int) -> ThreadingHTTPServer:
-    cls = type("H", (handler(events),), {})
+    cls = handler(events)
     return ThreadingHTTPServer(("127.0.0.1", port), partial(cls, directory=str(DIST)))
 
 
@@ -94,7 +97,7 @@ def main() -> None:
     events = resolve(a.target, a.run)
     server = serve(events, a.port)
     url = f"http://127.0.0.1:{server.server_address[1]}/?follow=1&quiet={a.quiet}&stuck={a.stuck}"
-    print(f"following {events}\n{url}", file=sys.stderr)
+    sys.stderr.write(f"following {events}\n{url}\n")
     if not a.no_open:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:

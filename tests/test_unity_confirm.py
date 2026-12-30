@@ -1,5 +1,3 @@
-"""The Mac confirmation script, run end to end against the fake editor: every question gets an answer line."""
-
 from __future__ import annotations
 
 import os
@@ -57,7 +55,7 @@ def test_every_question_is_answered_and_the_project_is_left_alone(tmp_path: Path
     assert "exit 1" in answers["Q6"]
     assert "[error CS]" in answers["Q6"]
     assert "left behind: yes" in answers["Q7"]
-    assert "next run exit 1" in answers["Q7"]  # the fake never clears a stale lock; what real Unity does is the question
+    assert "next run exit 1" in answers["Q7"], "the fake never clears a stale lock; what real Unity does is the question"
     assert 'total="3"' in answers["Q9"]
     assert sorted(str(p.relative_to(project)) for p in project.rglob("*")) == before
     assert answers["Q1"] in done.stdout

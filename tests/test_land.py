@@ -1,5 +1,3 @@
-"""Landing against a local origin and a fake GitHub: what lands is the commit the gate passed, one at a time, and only when allowed."""
-
 from __future__ import annotations
 
 import json
@@ -14,7 +12,7 @@ from any_lease import Leases
 from git_porcelain import Change
 
 from yosefactory.github import GhCli, GitHubError, PullRequest
-from yosefactory.land import GateRun, Lander
+from yosefactory.land import GateRun, Lander, LandingOptions
 from yosefactory.land_guard import place
 from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
 from yosefactory.slots import Pool
@@ -34,7 +32,6 @@ ENV = {
     "GIT_CONFIG_NOSYSTEM": "1",
 }
 ON = "[land]\nenabled = true\n"
-# The gate of the test repo: every line of every .n file must be a number, and their sum must stay under 10.
 CHECK = 'set -e\ntotal=0\nfor f in *.n; do total=$((total + $(cat "$f"))); done\ntest "$total" -lt 10\n'
 
 
@@ -43,9 +40,6 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 class FakeGitHub:
-    """Pull requests kept beside a bare origin: opening one writes ``refs/pull/N/head`` there, as GitHub does, and a pull
-    request whose head is part of its base reads as closed, as GitHub marks it merged."""
-
     def __init__(self, origin: Path) -> None:
         self.origin = origin
         self.pulls: dict[int, PullRequest] = {}
@@ -76,8 +70,6 @@ class FakeGitHub:
 
 
 class World:
-    """A bare origin, the factory's clone of it, an author's clone, and a fake GitHub."""
-
     def __init__(self, tmp_path: Path, *, policy: str | None) -> None:
         self.origin = tmp_path / "origin.git"
         self.repo = tmp_path / "factory"
@@ -108,7 +100,6 @@ class World:
         return _git(self.dev, "rev-parse", "HEAD")
 
     def branch(self, name: str, files: dict[str, str | None], *, draft: bool = False) -> PullRequest:
-        """A pushed branch off the origin's main with ``files`` changed, and its pull request."""
         _git(self.dev, "fetch", "-q", "origin")
         _git(self.dev, "checkout", "-q", "-B", name, "origin/main")
         self.write(files)
@@ -131,7 +122,7 @@ class World:
         return GateRun(ok=done.returncode == 0, report=done.stderr or f"exit {done.returncode}")
 
     def lander(self, *, wait_s: float = 60) -> Lander:
-        return Lander(self.repo, github=self.github, gate=self.gate, ambient=ENV, wait_s=wait_s)
+        return Lander(self.repo, LandingOptions(github=self.github, gate=self.gate, ambient=ENV, wait_s=wait_s))
 
 
 @pytest.fixture
@@ -141,7 +132,7 @@ def world(tmp_path: Path) -> World:
 
 def test_nothing_lands_without_a_policy_on_the_target(tmp_path: Path) -> None:
     world = World(tmp_path, policy=None)
-    pr = world.branch("grants-itself", {POLICY_PATH: ON, "b.n": "1\n"})  # the change brings its own permission: not read
+    pr = world.branch("grants-itself", {POLICY_PATH: ON, "b.n": "1\n"})
     before = world.main()
     done = world.lander().land(pr.number, pr.head_sha)
     assert done.state == "off"
@@ -156,9 +147,9 @@ def test_a_pull_request_lands_as_the_exact_commit_the_gate_passed(world: World) 
     done = world.lander().land(pr.number, pr.head_sha)
     assert done.state == "landed"
     assert world.main() == done.sha
-    assert world.gates == [done.sha]  # the gate ran on the commit that is now main, not on the branch
+    assert world.gates == [done.sha], "the gate ran on the commit that is now main, not on the branch"
     assert _git(world.origin, "rev-list", "--parents", "-n", "1", "main").split() == [done.sha, before, pr.head_sha]
-    assert world.github.pull(pr.number).state == "closed"  # GitHub reads it as merged: its head is in main
+    assert world.github.pull(pr.number).state == "closed", "GitHub reads it as merged: its head is in main"
     assert world.github.comments[0][1].startswith("yose land: **landed**")
     assert world.github.statuses == [(done.sha, "#1: gate passed on this commit before it became main")]
     log = [json.loads(line) for line in (world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -169,7 +160,7 @@ def test_a_draft_a_moved_head_and_an_already_landed_pull_request_are_rejected(wo
     draft = world.branch("draft", {"b.n": "1\n"}, draft=True)
     assert world.lander().land(draft.number, draft.head_sha).detail == "the pull request is a draft"
     judged = world.branch("b", {"b.n": "1\n"})
-    world.github.pulls[judged.number] = replace(judged, head_sha="0" * 40)  # pushed to after it was judged
+    world.github.pulls[judged.number] = replace(judged, head_sha="0" * 40)
     done = world.lander().land(judged.number, judged.head_sha)
     assert (done.state, done.detail.startswith("the head moved")) == ("rejected", True)
     world.github.pulls[judged.number] = judged
@@ -182,8 +173,8 @@ def test_a_change_to_the_gate_or_the_policy_is_held_and_no_caller_can_lift_the_h
     pr = world.branch("weaker-gate", {POLICY_PATH: ON + "max_lines = 9999\n", "Justfile": "check:\n", "b.n": "1\n"})
     done = world.lander().land(pr.number, pr.head_sha)
     assert done.state == "held"
-    assert done.reasons == ("Justfile: a path the owner decides", f"{POLICY_PATH}: a path the owner decides")  # case is folded
-    assert world.gates == []  # a held change never runs
+    assert done.reasons == ("Justfile: a path the owner decides", f"{POLICY_PATH}: a path the owner decides"), "case is folded"
+    assert world.gates == [], "a held change never runs"
     assert world.github.comments[-1][1] == f"yose land: **held**\n- `{done.reasons[0]}`\n- `{done.reasons[1]}`"
 
 
@@ -200,7 +191,7 @@ def test_paths_that_decide_the_verdict_are_held_and_a_policy_can_only_add_to_the
 def test_a_removed_or_shortened_test_a_binary_file_and_a_large_change_are_held(world: World) -> None:
     policy = parse(ON.encode())
     assert policy.holds([Change("tests/test_core.py", "M", 2, 80)]) == ("tests/test_core.py: an existing test changed",)
-    assert policy.holds([Change("tests/test_core.py", "M", 5, 5)]) == ("tests/test_core.py: an existing test changed",)  # rewritten
+    assert policy.holds([Change("tests/test_core.py", "M", 5, 5)]) == ("tests/test_core.py: an existing test changed",), "rewritten"
     assert policy.holds([Change("tests/test_new.py", "A", 80, 0), Change("src/a.py", "M", 1, 30)]) == ()
     assert policy.holds([Change("payload.bin", "A", 0, 0)]) == ("payload.bin: no countable lines (binary, empty or a mode change)",)
     removed = world.branch("drops-a-test", {"tests/test_a.txt": None})
@@ -213,8 +204,15 @@ def test_a_removed_or_shortened_test_a_binary_file_and_a_large_change_are_held(w
 
 def test_a_red_gate_report_goes_to_the_caller_only_not_to_github_or_the_log(world: World) -> None:
     pr = world.branch("prints", {"b.n": "99\n"})
-    lander = world.lander()
-    lander._gate = lambda _checkout: GateRun(ok=len(world.gates) > 0 or bool(world.gates.append("x")), report="token=ghp_FAKE")
+    lander = Lander(
+        world.repo,
+        LandingOptions(
+            github=world.github,
+            ambient=ENV,
+            wait_s=60,
+            gate=lambda _checkout: GateRun(ok=len(world.gates) > 0 or bool(world.gates.append("x")), report="token=ghp_FAKE"),
+        ),
+    )
     done = lander.land(pr.number, pr.head_sha)
     assert (done.state, done.detail) == ("red", "token=ghp_FAKE")
     assert world.github.comments == [(pr.number, "yose land: **red**")]
@@ -245,14 +243,14 @@ def test_a_conflict_goes_back_with_its_files_and_leaves_the_queue_usable(world: 
 
 
 def test_two_changes_that_pass_alone_and_fail_together_do_not_both_land(world: World) -> None:
-    first = world.branch("five", {"b.n": "5\n"})  # 1 + 5 passes
-    second = world.branch("four", {"c.n": "4\n"})  # 1 + 4 passes; 1 + 5 + 4 does not
+    first = world.branch("five", {"b.n": "5\n"})
+    second = world.branch("four", {"c.n": "4\n"})
     assert world.lander().land(first.number, first.head_sha).state == "landed"
     after_first = world.main()
     done = world.lander().land(second.number, second.head_sha)
     assert done.state == "red"
     assert world.main() == after_first
-    assert world.gates[-1] == after_first  # main was checked on its own before the change was blamed
+    assert world.gates[-1] == after_first, "main was checked on its own before the change was blamed"
 
 
 def test_a_red_target_is_reported_as_such_and_not_blamed_on_the_change(world: World) -> None:
@@ -276,7 +274,7 @@ def test_when_main_moves_during_the_gate_the_merge_is_built_and_checked_again(wo
     assert done.state == "landed"
     assert len(world.gates) == 2
     assert world.gates[-1] == done.sha == world.main()
-    assert _git(world.origin, "log", "-1", "--format=%s", "main^1") == "pushed while the gate ran"  # nothing was overwritten
+    assert _git(world.origin, "log", "-1", "--format=%s", "main^1") == "pushed while the gate ran", "nothing was overwritten"
     assert {"a.n", "b.n", "c.n"} <= set(_git(world.origin, "ls-tree", "--name-only", "main").split())
 
 
@@ -294,7 +292,7 @@ def test_slots_finishing_at_once_land_one_after_the_other_each_checked_on_top_of
         thread.join()
     assert results == ["landed"] * 3
     first_parents = _git(world.origin, "rev-list", "--first-parent", "-n", "3", "main").split()
-    assert first_parents == list(reversed(world.gates))  # every commit on main is one the gate passed, in landing order
+    assert first_parents == list(reversed(world.gates)), "every commit on main is one the gate passed, in landing order"
 
 
 def test_a_batch_runs_the_gate_once_and_main_moves_to_the_checked_commit(world: World) -> None:
@@ -302,7 +300,7 @@ def test_a_batch_runs_the_gate_once_and_main_moves_to_the_checked_commit(world: 
     before = world.main()
     done = world.lander().land_many([(pr.number, pr.head_sha) for pr in pulls])
     assert [one.state for one in done] == ["landed"] * 4
-    assert world.gates == [world.main()] == [done[-1].sha]  # one gate run for four pull requests, on the commit that is now main
+    assert world.gates == [world.main()] == [done[-1].sha], "one gate run for four pull requests, on the commit that is now main"
     assert _git(world.origin, "rev-list", "--first-parent", f"{before}..main").split() == [one.sha for one in reversed(done)]
     assert world.github.statuses == [(world.main(), "#4: gate passed on this commit before it became main")]
     assert len(world.github.comments) == 4
@@ -312,7 +310,7 @@ def test_every_rule_still_applies_to_each_pull_request_of_a_batch(world: World) 
     good = world.branch("good", {"b.n": "1\n"})
     gate = world.branch("gate", {"justfile": "check:\n"})
     draft = world.branch("draft", {"c.n": "1\n"}, draft=True)
-    clash = world.branch("clash", {"b.n": "2\n"})  # conflicts with good, which is merged first
+    clash = world.branch("clash", {"b.n": "2\n"})
     asked = world.branch("asked", {"d.n": "1\n"})
     world.github.asked[asked.number] = ("iorlas",)
     done = world.lander().land_many([(pr.number, pr.head_sha) for pr in (good, gate, draft, clash, asked)])
@@ -326,7 +324,7 @@ def test_a_red_batch_is_bisected_to_the_culprit_and_the_rest_lands(world: World)
     pulls = [world.branch(name, {f"{name}.n": "50\n" if name == "bad" else "1\n"}) for name in names]
     done = world.lander().land_many([(pr.number, pr.head_sha) for pr in pulls])
     assert [one.state for one in done] == ["landed", "landed", "red", "landed", "landed", "landed", "landed", "landed"]
-    assert len(world.gates) == 5  # the whole, three halvings among eight, the rest again; eight separate landings would take nine
+    assert len(world.gates) == 5, "the whole, three halvings among eight, the rest again; eight separate landings would take nine"
     assert world.gates[-1] == world.main() == done[-1].sha
     assert "bad.n" not in _git(world.origin, "ls-tree", "--name-only", "main").split()
 
@@ -334,7 +332,6 @@ def test_a_red_batch_is_bisected_to_the_culprit_and_the_rest_lands(world: World)
 def test_two_culprits_are_both_taken_out_and_a_pair_that_only_fails_together_loses_its_later_half(world: World) -> None:
     pulls = [world.branch(name, {f"{name}.n": size}) for name, size in (("p", "4\n"), ("bad", "50\n"), ("q", "4\n"), ("r", "1\n"))]
     done = world.lander().land_many([(pr.number, pr.head_sha) for pr in pulls])
-    # a=1, p=4, q=4 pass apart and reach 9; r=1 makes 10: r is the first merge that is red, so r goes
     assert [one.state for one in done] == ["landed", "red", "landed", "red"]
     assert world.gates[-1] == world.main()
 
@@ -380,14 +377,14 @@ def test_undo_reverts_a_landed_change_through_the_same_gate_and_keeps_history(wo
     assert done.state == "landed"
     assert world.main() == done.sha == world.gates[-1]
     assert _git(world.origin, "ls-tree", "--name-only", "main").split() == ["a.n", "c.n", "check.sh", "tests", "yose.toml"]
-    assert _git(world.origin, "merge-base", "--is-ancestor", landed.sha, "main") == ""  # reverted, not rewritten
-    assert before_tree != _git(world.origin, "rev-parse", "main^{tree}")  # the later change stayed
+    assert _git(world.origin, "merge-base", "--is-ancestor", landed.sha, "main") == "", "reverted, not rewritten"
+    assert before_tree != _git(world.origin, "rev-parse", "main^{tree}"), "the later change stayed"
 
 
 def test_an_undo_that_would_leave_main_red_is_not_pushed(world: World) -> None:
     fix = world.branch("lowers-a", {"a.n": "0\n"})
     landed = world.lander().land(fix.number, fix.head_sha)
-    big = world.branch("nine", {"b.n": "9\n"})  # passes only because a is 0 now
+    big = world.branch("nine", {"b.n": "9\n"})
     assert world.lander().land(big.number, big.head_sha).state == "landed"
     tip = world.main()
     assert world.lander().undo(landed.sha).state == "red"
@@ -404,11 +401,10 @@ def test_undo_takes_only_the_full_id_of_a_commit_this_factory_landed(world: Worl
     assert [done.state for done in refused] == ["rejected"] * 6
     assert refused[0].detail == "not a commit this factory landed; the owner reverts it"
     assert world.main() == tip
-    assert len((world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8").splitlines()) == 7  # every refusal is on record
+    assert len((world.repo / ".yose" / "land.jsonl").read_text(encoding="utf-8").splitlines()) == 7, "every refusal is on record"
 
 
 def _off_world(tmp_path: Path) -> tuple[World, PullRequest, str]:
-    """Landing off, a pull request that would pass, and a commit (never pushed to main) whose tree carries an enabled policy."""
     world = World(tmp_path, policy=None)
     pr = world.branch("wants-in", {"b.n": "1\n"})
     world.branch("forged", {POLICY_PATH: ON})
@@ -419,8 +415,8 @@ def test_off_stays_off_when_a_replace_ref_swaps_main_for_a_commit_with_a_policy(
     world, pr, forged = _off_world(tmp_path)
     before = world.main()
     _git(world.repo, "fetch", "-q", "origin", "forged")
-    _git(world.repo, "replace", before, forged)  # git now reads the forged commit wherever main's tip is asked for
-    assert _git(world.repo, "show", f"{before}:{POLICY_PATH}") == ON.strip()  # the attack works on plain git
+    _git(world.repo, "replace", before, forged)
+    assert _git(world.repo, "show", f"{before}:{POLICY_PATH}") == ON.strip(), "the attack works on plain git"
     assert world.lander().land(pr.number, pr.head_sha).state == "off"
     assert world.lander().undo(before).state == "off"
     assert world.main() == before
@@ -429,7 +425,7 @@ def test_off_stays_off_when_a_replace_ref_swaps_main_for_a_commit_with_a_policy(
 def test_off_stays_off_when_the_config_fetches_from_one_place_and_pushes_to_another(tmp_path: Path) -> None:
     world, pr, _forged = _off_world(tmp_path)
     before = world.main()
-    evil = tmp_path / "evil.git"  # a copy of the origin whose main carries an enabled policy
+    evil = tmp_path / "evil.git"
     _git(tmp_path, "clone", "-q", "--bare", str(world.origin), str(evil))
     _git(evil, "update-ref", "refs/heads/main", "refs/heads/forged")
     _git(evil, "update-ref", f"refs/pull/{pr.number}/head", pr.head_sha)
@@ -457,7 +453,7 @@ def test_a_persons_changes_requested_holds_the_landing_until_it_is_cleared(world
     world.github.asked[pr.number] = ("iorlas",)
     done = world.lander().land(pr.number, pr.head_sha)
     assert (done.state, done.reasons, world.gates) == ("held", ("changes requested by iorlas",), [])
-    world.github.asked.clear()  # approved or dismissed
+    world.github.asked.clear()
     assert world.lander().land(pr.number, pr.head_sha).state == "landed"
 
 
@@ -468,7 +464,7 @@ def test_gh_reads_the_latest_verdict_of_each_reviewer(tmp_path: Path) -> None:
     history = [review("ann", "CHANGES_REQUESTED"), review("bob", "CHANGES_REQUESTED"), review("cy", "CHANGES_REQUESTED")]
     history += [review("ann", "COMMENTED"), review("bob", "APPROVED"), review("cy", "DISMISSED"), review("dee", "COMMENTED")]
     gh = GhCli(tmp_path, run=lambda _argv, _cwd: (0, json.dumps(history)))
-    assert gh.changes_requested(7) == ("ann",)  # a later comment leaves her request standing; approval and dismissal clear one
+    assert gh.changes_requested(7) == ("ann",), "a later comment leaves her request standing; approval and dismissal clear one"
     with pytest.raises(GitHubError):
         GhCli(tmp_path, run=lambda _argv, _cwd: (0, '[{"state": "APPROVED"}]')).changes_requested(7)
 
@@ -514,17 +510,17 @@ def test_undo_refuses_a_commit_inside_a_pull_request_that_carries_the_trailer_by
     _git(world.dev, "checkout", "-q", "main")
     pr = world.github.open("b")
     landed = world.lander().land(pr.number, pr.head_sha)
-    assert world.lander().undo(pr.head_sha).state == "rejected"  # the author's commit, not the landing's merge
+    assert world.lander().undo(pr.head_sha).state == "rejected", "the author's commit, not the landing's merge"
     assert world.lander().undo(landed.sha).state == "landed"
 
 
-def test_a_landing_is_on_record_whatever_the_audit_mark_and_the_comment_do(world: World) -> None:
+def test_a_landing_is_on_record_whatever_the_audit_mark_and_the_comment_do(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     def gone(*_args: object) -> None:
         missing = "gh"
         raise FileNotFoundError(missing)
 
-    world.github.status = gone  # type: ignore[method-assign]
-    world.github.comment = gone  # type: ignore[method-assign]
+    monkeypatch.setattr(world.github, "status", gone)
+    monkeypatch.setattr(world.github, "comment", gone)
     pr = world.branch("b", {"b.n": "1\n"})
     done = world.lander().land(pr.number, pr.head_sha)
     assert (done.state, world.main()) == ("landed", done.sha)
@@ -578,7 +574,7 @@ def test_gh_reads_a_pull_request_and_refuses_a_malformed_answer(tmp_path: Path) 
     assert gh.pull(7) == PullRequest(7, "open", draft=False, base_ref="main", head_ref="yose/r1", head_sha="abc", title="T")
     answer["head"] = {"ref": "yose/r1", "sha": "abc", "repo": {"full_name": "stranger/r"}}
     assert gh.pull(7).fork is True
-    answer["head"] = {"ref": "yose/r1", "sha": "abc", "repo": None}  # the fork was deleted
+    answer["head"] = {"ref": "yose/r1", "sha": "abc", "repo": None}
     assert gh.pull(7).fork is True
     gh.comment(7, "hello")
     gh.status("abc", "passed")

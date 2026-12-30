@@ -1,10 +1,8 @@
-"""The shaped record (`yose.shaped/1`) and its strict loader: anything unknown, missing or mistyped is a :class:`RecordError`."""
-
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -37,7 +35,7 @@ PROOF_KINDS = ("new-test", "existing-check", "command", "owner-look")
 
 
 class RecordError(Exception):
-    """The record is not a `yose.shaped/1` document; the message names the path."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,8 +69,6 @@ class Option:
 
 @dataclass(frozen=True, slots=True)
 class Decision:
-    """``class_`` is the record's ``class`` key, which Python reserves. ``cost``: what a wrong choice loses once the work landed."""
-
     id: str
     kind: str
     class_: str
@@ -140,12 +136,10 @@ def _fail(path: str, why: str) -> RecordError:
 
 
 class Node:
-    """One JSON object being read: every key must be taken before :meth:`done`."""
-
     def __init__(self, raw: object, path: str, document: str = "record") -> None:
         if not isinstance(raw, dict):
             raise _fail(path or document, "must be an object")
-        self._raw = cast("dict[str, object]", raw)
+        self._raw: dict[str, object] = raw
         self._path = path
         self._taken: set[str] = set()
 
@@ -184,7 +178,8 @@ class Node:
             return []
         if not isinstance(value, list):
             raise _fail(self._at(key), "must be a list")
-        return cast("list[object]", value)
+        items: list[object] = value
+        return items
 
     def texts(self, key: str, *, required: bool = False) -> tuple[str, ...]:
         out: list[str] = []
@@ -293,7 +288,6 @@ def _ticket(n: Node) -> Ticket:
 
 
 def parse(text: str, document: str = "record") -> Node:
-    """The root object of a JSON document; a duplicate key is refused."""
     try:
         raw: object = json.loads(text, object_pairs_hook=_no_duplicates)
     except ValueError as exc:
@@ -303,7 +297,6 @@ def parse(text: str, document: str = "record") -> Node:
 
 
 def load(text: str) -> Record:
-    """Parse one record; a duplicate key, an unknown key, a missing field, a wrong type or a wrong enum value is refused."""
     n = parse(text)
     s = n.node("source")
     source = Source(s.text("file"), s.text("sha256"))

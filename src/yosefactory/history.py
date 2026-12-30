@@ -1,10 +1,3 @@
-"""The run history: one line per finished run, with the causes of its failed attempts as stable names, never as output text.
-
-``.yose/history.jsonl`` is append-only and is the only thing the learning loop reads. A line says which task ran under which
-workflow, how the run ended, which causes it hit (a retry that later recovered counts: it was paid for), and which lessons were
-applied to it or held back from it. No model reads this file; it is counted, not summarized.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -28,9 +21,6 @@ _AGENT_HEAD = re.compile(r"^(failed|stopped|interrupted): ")
 
 @dataclass(frozen=True, slots=True)
 class Record:
-    """One finished run. ``hits`` are ``node/cause`` names, each once. ``applied`` and ``held`` are lesson ids: what this run
-    was given and what it was deliberately not given, so the two groups can be compared later."""
-
     run: str
     at: float
     task: str
@@ -48,16 +38,10 @@ class Record:
 
 
 def task_id(task: str) -> str:
-    """A task's identity when the tracker gives none: a digest of its text. A retry of the same task is the same task."""
     return hashlib.sha256(task.encode()).hexdigest()[:12]
 
 
 def cause_of(node: Node, output: str) -> tuple[str, ...]:
-    """The stable names of a failed attempt: one per gate step that failed, or the state an agent run ended in.
-
-    Two failures with different log text and timings but the same failed step are the same cause; a tool's output is
-    never part of the name.
-    """
     if node.kind == "gate":
         steps = sorted({name.lower() for name in _FAILED_STEP.findall(output)})
         return tuple(f"gate:{step}" for step in steps) or ("gate:other",)
@@ -74,7 +58,6 @@ def append(path: Path, record: Record) -> None:
 
 
 def read(path: Path) -> list[Record]:
-    """Every readable line, oldest first. A line that is not a run record is skipped: history is evidence, not control state."""
     if not path.exists():
         return []
     records: list[Record] = []
@@ -106,4 +89,5 @@ def _record(raw: dict[str, object]) -> Record:
 
 
 def _names(value: object) -> tuple[str, ...]:
-    return tuple(str(v)[:120] for v in value) if isinstance(value, list) else ()
+    names: list[object] = value if isinstance(value, list) else []
+    return tuple(str(v)[:120] for v in names)

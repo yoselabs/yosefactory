@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# review: the reviewer changed nothing, and what it found is printed in the pull request. It is advisory: a verdict never fails this
-# check and never sends work back. A review that is missing or about another tree is asked for once more, then reported as unavailable.
+
 set -euo pipefail
 export NODE=review_check
-# shellcheck source=lib.sh
+# shellcheck source=workflows/checks/lib.sh
 . "$(dirname "$0")/lib.sh"
 [ -z "$(git status --porcelain)" ] || die "the reviewer must not change the tree; put every file back as it was" "$(git status --porcelain)"
 [ "$(git rev-parse HEAD)" = "$(commit_of verified)" ] || die "the reviewer must not commit; HEAD is not the commit the checks passed on"
 tree="$(git rev-parse 'HEAD^{tree}')"
 earlier="$(awk -F'\t' -v n="$NODE" '$1 == n && $2 == "fail" {c++} END {print c + 0}' "$R/ledger.tsv")"
-# The script prints the section for the pull request and exits 0, or prints why the review cannot be used and exits 3.
+
 set +e
 section="$(
     python3 - "$tree" <<'PY' 2>&1
@@ -58,7 +57,7 @@ if [ "$code" -ne 0 ]; then
     section="Verdict: **unavailable**. Nobody reviewed this change: $(printf '%s\n' "$section" | tail -n 1 | cut -c1-300)."
 fi
 [ -s .yose/pr.md ] || die "the report .yose/pr.md is gone"
-kept="$(awk '/^## Review \(advisory\)$/ {exit} {print}' .yose/pr.md)" # run again, the section is replaced, not added twice
+kept="$(awk '/^## Review \(advisory\)$/ {exit} {print}' .yose/pr.md)"
 printf '%s\n\n## Review (advisory)\n\n%s\n' "$kept" "$section" >.yose/pr.md
 note pass "$verdict"
 finish "review_check: $verdict"

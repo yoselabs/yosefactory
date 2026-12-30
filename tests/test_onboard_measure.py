@@ -1,5 +1,3 @@
-"""Onboarding measures a repository's check before trusting it: already failing, flaky, blind, red, or too slow."""
-
 from __future__ import annotations
 
 import json
@@ -14,8 +12,9 @@ from any_sandbox import check as sandbox_check
 
 from yosefactory.app import ALIASES, app
 from yosefactory.onboard import Options, check, onboard
-from yosefactory.onboard.measure import _run, environment
+from yosefactory.onboard.measure import environment, run_process
 from yosefactory.onboard.model import Measurement, Step, TestRun
+from yosefactory.onboard.run import Request
 from yosefactory.onboard.verdict import classify, judge
 
 if TYPE_CHECKING:
@@ -90,7 +89,7 @@ def _python_repo(tmp_path: Path) -> Path:
 
 def test_a_broken_and_flaky_baseline_is_named_set_aside_and_still_ready(tmp_path: Path) -> None:
     repo = _python_repo(tmp_path)
-    done = onboard(str(repo), ambient=AMBIENT, options=Options(canaries=2), install="true", test=PYTEST)
+    done = onboard(Request(target=str(repo), options=Options(canaries=2), install="true", test=PYTEST), ambient=AMBIENT)
     verdict = done.verdict
     assert verdict.state == "ready_with_baseline"
     assert verdict.known_failing == ("tests/test_calc.py::test_only_on_windows",)
@@ -103,11 +102,10 @@ def test_a_broken_and_flaky_baseline_is_named_set_aside_and_still_ready(tmp_path
     page = (repo / ".yose" / "onboard" / "report.md").read_text(encoding="utf-8")
     assert "Ready, with a baseline" in page
     assert "NOT noticed: `orphan.py`" in page
-    assert (repo / "calc.py").read_text(encoding="utf-8").startswith("def add")  # the person's checkout is untouched
+    assert (repo / "calc.py").read_text(encoding="utf-8").startswith("def add"), "the person's checkout is untouched"
     assert subprocess.run(("git", "status", "--porcelain"), cwd=repo, check=True, capture_output=True, text=True).stdout == ""
 
-    # Later runs are judged against that baseline: the old failure passes the check, a new one does not.
-    (repo / ".flip").write_text("seen")  # later runs keep their state inside their own checkout
+    (repo / ".flip").write_text("seen")
     again = check(repo, ambient=AMBIENT)
     assert again.ok
     assert again.reason == "only the 1 failure(s) the baseline already has"
@@ -124,7 +122,9 @@ def test_a_broken_and_flaky_baseline_is_named_set_aside_and_still_ready(tmp_path
 
 
 def test_a_check_that_stays_green_when_the_code_is_broken_is_not_ready(tmp_path: Path) -> None:
-    done = onboard(str(_python_repo(tmp_path)), ambient=AMBIENT, options=Options(runs=2, canaries=2), install="true", test="true")
+    done = onboard(
+        Request(target=str(_python_repo(tmp_path)), options=Options(runs=2, canaries=2), install="true", test="true"), ambient=AMBIENT
+    )
     assert done.verdict.state == "not_ready"
     assert [f.code for f in done.verdict.blockers] == ["blind"]
     assert "exit-code-only" in {f.code for f in done.verdict.findings}
@@ -132,21 +132,24 @@ def test_a_check_that_stays_green_when_the_code_is_broken_is_not_ready(tmp_path:
 
 def test_a_check_that_hides_failing_tests_behind_exit_zero_is_not_ready(tmp_path: Path) -> None:
     hidden = f"bash -c '{PYTEST}; true'"
-    done = onboard(str(_python_repo(tmp_path)), ambient=AMBIENT, options=Options(runs=1, canaries=0), install="true", test=hidden)
+    done = onboard(
+        Request(target=str(_python_repo(tmp_path)), options=Options(runs=1, canaries=0), install="true", test=hidden), ambient=AMBIENT
+    )
     assert "failures-swallowed" in {f.code for f in done.verdict.blockers}
 
 
 def test_a_check_that_never_finishes_is_killed_with_its_children_and_reported(tmp_path: Path) -> None:
     done = onboard(
-        str(_python_repo(tmp_path)), ambient=AMBIENT, options=Options(timeout_s=1), install="true", test="bash -c 'sleep 60 & wait'"
+        Request(target=str(_python_repo(tmp_path)), options=Options(timeout_s=1), install="true", test="bash -c 'sleep 60 & wait'"),
+        ambient=AMBIENT,
     )
     assert [f.code for f in done.verdict.blockers] == ["tests-timeout"]
     assert done.measured is not None
-    assert len(done.measured.runs) == 1  # a timeout is not repeated
+    assert len(done.measured.runs) == 1, "a timeout is not repeated"
 
 
 def test_a_failing_install_stops_there_with_its_output(tmp_path: Path) -> None:
-    done = onboard(str(_python_repo(tmp_path)), ambient=AMBIENT, install="bash -c 'echo no network; exit 3'", test=PYTEST)
+    done = onboard(Request(target=str(_python_repo(tmp_path)), install="bash -c 'echo no network; exit 3'", test=PYTEST), ambient=AMBIENT)
     (blocker,) = done.verdict.blockers
     assert blocker.code == "install-failed"
     assert "no network" in blocker.detail
@@ -156,7 +159,6 @@ def test_a_failing_install_stops_there_with_its_output(tmp_path: Path) -> None:
 
 
 def _fake(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout: float, log: Path) -> tuple[int | None, float]:
-    """`just check` dies in a lint step and names no test; `uv run pytest` reports two passing tests through the probe."""
     if "check" in argv:
         log.write_text("beads-lint: bd is not installed\nerror: recipe `beads-lint` failed\n", encoding="utf-8")
         return 2, 0.5
@@ -179,7 +181,7 @@ def test_a_red_check_that_names_no_tests_blocks_and_the_next_candidate_is_measur
         "uv.lock": "rust-just",
         "calc.py": f"def add(a, b):\n    return a + b\n{FILLER}\n",
     }
-    done = onboard(str(_repo(tmp_path, files)), ambient=AMBIENT, options=Options(canaries=1), run=_fake)
+    done = onboard(Request(target=str(_repo(tmp_path, files)), options=Options(canaries=1)), ambient=AMBIENT, run=_fake)
     assert done.verdict.state == "not_ready"
     assert [f.code for f in done.verdict.blockers] == ["red-unnamed"]
     assert "bd is not installed" in done.verdict.blockers[0].detail
@@ -193,7 +195,6 @@ def test_a_red_check_that_names_no_tests_blocks_and_the_next_candidate_is_measur
 
 
 def _cargo(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout: float, log: Path) -> tuple[int | None, float]:
-    """A suite that is always red (one known failure); with a source file broken it does not compile and names no test at all."""
     if argv == ("true",):
         return 0, 0.0
     broken = env.get("UV_BROKEN") == "1" or (cwd / "calc.py").read_text(encoding="utf-8").startswith("<<<<<<<")
@@ -208,21 +209,19 @@ def _cargo(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout: fl
 
 def test_with_a_red_baseline_a_canary_is_noticed_when_tests_that_passed_stop_passing(tmp_path: Path) -> None:
     repo = _repo(tmp_path, {"Makefile": "test:\n\tcargo test\n", "calc.py": f"x = 1\n{FILLER}\n", "pyproject.toml": "", "uv.lock": ""})
-    done = onboard(str(repo), ambient=AMBIENT, options=Options(runs=2, canaries=1), install="true", run=_cargo)
+    done = onboard(Request(target=str(repo), options=Options(runs=2, canaries=1), install="true"), ambient=AMBIENT, run=_cargo)
     assert done.measured is not None
     (canary,) = done.measured.canaries
     assert canary.noticed
     assert canary.how == "4 test(s) that always passed no longer did"
     assert done.verdict.known_failing == ("only_on_windows",)
 
-    # The same holds for the later check: a run that dies before its tests is not "only the old failures".
     result = check(repo, ambient={**AMBIENT, "UV_BROKEN": "1"}, run=_cargo)
     assert not result.ok
     assert "only 0 of the baseline's 5 tests ran" in result.reason
 
 
 def _affected(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout: float, log: Path) -> tuple[int | None, float]:
-    """`make test` runs only the tests of changed files, so nothing on a clean tree; `uv run pytest` runs them all."""
     log.write_text("ok\n", encoding="utf-8")
     changed = (cwd / "calc.py").read_text(encoding="utf-8").startswith("<<<<<<<")
     if argv != ("true",) and (changed or "pytest" in argv):
@@ -233,7 +232,9 @@ def _affected(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout:
 
 def test_a_check_that_only_tests_what_changed_measured_nothing_and_the_full_suite_is_tried_next(tmp_path: Path) -> None:
     files = {"Makefile": "test:\n\taffected-only\n", "calc.py": f"x = 1\n{FILLER}\n", "pyproject.toml": "", "uv.lock": ""}
-    done = onboard(str(_repo(tmp_path, files)), ambient=AMBIENT, options=Options(runs=2, canaries=1), install="true", run=_affected)
+    done = onboard(
+        Request(target=str(_repo(tmp_path, files)), options=Options(runs=2, canaries=1), install="true"), ambient=AMBIENT, run=_affected
+    )
     assert [f.code for f in done.verdict.blockers] == ["vacuous"]
     ((command, full),) = done.fallbacks
     assert command.argv == ("uv", "run", "pytest")
@@ -241,7 +242,7 @@ def test_a_check_that_only_tests_what_changed_measured_nothing_and_the_full_suit
 
 
 def test_the_time_budget_cuts_repeats_and_says_so(tmp_path: Path) -> None:
-    done = onboard(str(_python_repo(tmp_path)), ambient=AMBIENT, options=Options(budget_s=0), install="true", test=PYTEST)
+    done = onboard(Request(target=str(_python_repo(tmp_path)), options=Options(budget_s=0), install="true", test=PYTEST), ambient=AMBIENT)
     assert done.measured is not None
     assert len(done.measured.runs) == 1
     assert "one-run" in {f.code for f in done.verdict.findings}
@@ -254,12 +255,12 @@ async def test_the_command_line_looks_without_running_and_checks_without_a_basel
     repo = _repo(tmp_path, {"go.mod": "module x\n", "x.go": "package x\n"})
     code = await (await app.cli(aliases=ALIASES)).run(["onboard", "--repo", str(repo), "--look-only"])
     out = json.loads(capsys.readouterr().out)
-    assert code == (1 if out["state"] == "not_ready" else 0)  # not_ready where go is not installed
+    assert code == (1 if out["state"] == "not_ready" else 0), "not_ready where go is not installed"
     assert out["test"] == ["go", "test", "./..."]
     assert "```toml" in (repo / ".yose" / "onboard" / "report.md").read_text(encoding="utf-8")
     assert (repo / ".yose" / ".gitignore").read_text(encoding="utf-8") == "*\n"
     code = await (await app.cli(aliases=ALIASES)).run(["baseline", "check", "--repo", str(repo)])
-    assert code == 1  # a gate: red exits non-zero
+    assert code == 1, "a gate: red exits non-zero"
     assert "no baseline" in json.loads(capsys.readouterr().out)["reason"]
 
 
@@ -284,19 +285,19 @@ def test_a_check_that_is_red_or_killed_only_sometimes_is_not_ready() -> None:
     for codes in cases:
         verdict = judge(Detection(test=Command(("t",), "")), Measurement(runs=_runs(codes, [every, every, every])), Options())
         assert verdict.state == "not_ready", codes
-    named = _runs([0, 1, 0], [every, {"a": "failed"}, every])  # red with a named failure is a flaky test, not a blocker
+    named = _runs([0, 1, 0], [every, {"a": "failed"}, every])
     assert judge(Detection(test=Command(("t",), "")), Measurement(runs=named), Options()).state == "ready_with_baseline"
 
 
 def test_an_onboarding_that_cannot_measure_removes_the_old_baseline_and_a_not_ready_one_is_refused(tmp_path: Path) -> None:
     repo = _python_repo(tmp_path)
-    onboard(str(repo), ambient=AMBIENT, options=Options(runs=1, canaries=0), install="true", test=PYTEST)
+    onboard(Request(target=str(repo), options=Options(runs=1, canaries=0), install="true", test=PYTEST), ambient=AMBIENT)
     file = repo / ".yose" / "onboard" / "baseline.json"
     assert file.exists()
     record = json.loads(file.read_text(encoding="utf-8"))
     file.write_text(json.dumps({**record, "state": "not_ready"}), encoding="utf-8")
     assert "not ready" in check(repo, ambient=AMBIENT).reason
-    onboard(str(repo), ambient=AMBIENT, install="false", test=PYTEST)
+    onboard(Request(target=str(repo), install="false", test=PYTEST), ambient=AMBIENT)
     assert not file.exists()
 
 
@@ -317,8 +318,14 @@ def test_secrets_and_passwords_in_urls_do_not_reach_the_code_and_proxy_settings_
     }
     env = environment(ambient, tmp_path, tmp_path, tmp_path)
     assert {k for k in env if k in ambient} == {
-        "PATH", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "HTTPS_PROXY", "GOPROXY", "_JAVA_OPTIONS"
-    }  # fmt: skip
+        "PATH",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "HTTPS_PROXY",
+        "GOPROXY",
+        "_JAVA_OPTIONS",
+    }
 
 
 def test_a_check_that_skips_what_already_passed_is_said_so_and_its_tests_are_not_called_flaky() -> None:
@@ -338,6 +345,8 @@ def test_measurement_cannot_read_home_or_write_next_to_checkout(tmp_path: Path, 
     (home / "private").write_text("secret")
     monkeypatch.setenv("HOME", str(home))
     log = tmp_path / "measurement.log"
-    code, _ = _run(("sh", "-c", f"test ! -r {home}/private && {{ touch {tmp_path}/escape || true; }}"), work, dict(os.environ), 10, log)
+    code, _ = run_process(
+        ("sh", "-c", f"test ! -r {home}/private && {{ touch {tmp_path}/escape || true; }}"), work, dict(os.environ), 10, log
+    )
     assert code == 0, log.read_text()
     assert not (tmp_path / "escape").exists()

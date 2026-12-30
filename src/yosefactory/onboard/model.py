@@ -1,5 +1,3 @@
-"""What onboarding passes between its stages: the commands it found, what running them showed, and what it concluded."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -13,8 +11,6 @@ __all__ = ["Canary", "Finding", "Measurement", "Options", "Step", "TestRun", "Ve
 
 @dataclass(frozen=True, slots=True)
 class Options:
-    """How hard to measure. ``wrap`` is put in front of every command (a sandbox); ``{dir}`` in it is the checkout."""
-
     runs: int = 3
     canaries: int = 3
     timeout_s: float = 900
@@ -24,8 +20,6 @@ class Options:
 
 @dataclass(frozen=True, slots=True)
 class Step:
-    """One command as it ran. ``exit_code`` is None when it was killed at the timeout."""
-
     argv: tuple[str, ...]
     exit_code: int | None
     seconds: float
@@ -39,9 +33,7 @@ class Step:
 
 @dataclass(frozen=True, slots=True)
 class TestRun:
-    """One run of the test command: ``tests`` maps a test's id to passed, failed or skipped (empty when none could be read)."""
-
-    __test__ = False  # not a pytest class
+    __test__ = False
 
     step: Step
     tests: Mapping[str, str] = field(default_factory=dict)
@@ -54,12 +46,10 @@ class TestRun:
 
 @dataclass(frozen=True, slots=True)
 class Canary:
-    """A source file broken on purpose. ``noticed`` is None when the run could not be judged (it timed out)."""
-
     path: str
     noticed: bool | None
     how: str
-    tests: int = 0  # how many tests that run reported
+    tests: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,8 +63,6 @@ class Measurement:
 
 @dataclass(frozen=True, slots=True)
 class Finding:
-    """One thing a person should know. ``severity``: blocker (not ready until fixed), warning or info."""
-
     severity: str
     code: str
     title: str
@@ -84,8 +72,6 @@ class Finding:
 
 @dataclass(frozen=True, slots=True)
 class Verdict:
-    """``state``: ready | ready_with_baseline (runs, with known failures set aside) | not_ready | not_measured."""
-
     state: str
     findings: tuple[Finding, ...]
     known_failing: tuple[str, ...] = ()

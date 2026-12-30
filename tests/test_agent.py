@@ -1,5 +1,3 @@
-"""The agent executor against a fake ``claude`` on PATH: real any-agent parsing, no model, no network."""
-
 from __future__ import annotations
 
 import json
@@ -24,7 +22,7 @@ if TYPE_CHECKING:
 
     from any_workflow import Node
 
-SOON = int(time.time()) + 3600  # a reset the ledger believes: within a plan window from now
+SOON = int(time.time()) + 3600
 WORKFLOW = """\
 schema: factory.workflow/2
 name: w
@@ -113,7 +111,7 @@ def test_a_long_failure_keeps_its_state_and_reason_and_loses_the_middle_of_the_t
     _fake_claude(tmp_path, "yes x | head -c 9000 >&2; exit 3", monkeypatch)
     outcome = agent(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1"))
     assert not outcome.ok
-    assert outcome.output.startswith("failed")  # the state leads; it is not sliced off by the tail cut
+    assert outcome.output.startswith("failed")
     assert len(outcome.output) <= 4000
 
 
@@ -184,7 +182,7 @@ def test_an_exhausted_license_hands_the_node_to_the_next_and_stays_closed(tmp_pa
     assert (first["license"], first["exhaustion"], first["window"], first["resets_at"]) == ("first", "window_exhausted", "five_hour", SOON)
     assert (second["license"], second["state"]) == ("second", "done")
     assert "first is exhausted" in str(second["why"])
-    assert routed(TWO, ledger)(_node(), Context("t", tmp_path / "slot", {}, "", 1, "run-2")).ok  # a new process reads the ledger
+    assert routed(TWO, ledger)(_node(), Context("t", tmp_path / "slot", {}, "", 1, "run-2")).ok
     assert [r["license"] for r in usage.read(ledger)] == ["first", "second", "second"]
 
 
@@ -244,7 +242,7 @@ def test_a_license_without_credits_is_stopped_when_the_plan_starts_billing_them(
     first, second = usage.read(ledger)
     assert (first["license"], first["exhaustion"], first["on_credits"], first["resets_at"]) == ("first", "usage_credits", True, SOON)
     assert first["state"] != "done"
-    assert float(str(first["seconds"])) < 30  # stopped at the report, not at the end of the turn
+    assert float(str(first["seconds"])) < 30
     assert second["license"] == "second"
     assert usage.blocked(usage.read(ledger), time.time(), 1800) == {"first": SOON}
 
@@ -294,7 +292,7 @@ def test_codex_routes_cannot_loosen_the_project_sandbox(tmp_path: Path, monkeypa
     monkeypatch.setattr(agent_module.box, "policy", fake_policy)
     lic = License("codex", "codex", {"mid": (Choice("model"),)}, sandbox=sandbox)
     ctx = Context("t", tmp_path, {}, "", 1, "run-1", place=Place(where))
-    assert agent_module._launch(_node(), ctx, Pick(lic, Choice("model"), "mid", "test"), "prompt", {}) is report
+    assert agent_module.launch_agent(_node(), ctx, Pick(lic, Choice("model"), "mid", "test"), "prompt", {}) is report
     (launch,) = launches
     if sandbox == "danger-full-access":
         assert launch.place == where

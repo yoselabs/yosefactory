@@ -1,5 +1,3 @@
-"""Slots: two runs never share one, a dead holder frees it, leftovers block a slot and clean slots are reused."""
-
 from __future__ import annotations
 
 import os
@@ -44,7 +42,7 @@ def test_two_leases_never_share_a_slot_and_a_third_finds_none(repo: Path) -> Non
         pool.acquire("HEAD", label="run-3")
     assert {s.state for s in pool.status()} == {"leased"}
     first.release()
-    assert pool.acquire("HEAD", label="run-4").path == first.path  # a released slot is reused
+    assert pool.acquire("HEAD", label="run-4").path == first.path
 
 
 def test_a_slot_with_leftovers_is_blocked_with_a_prompt_and_frees_itself_when_clean(repo: Path) -> None:
@@ -58,7 +56,7 @@ def test_a_slot_with_leftovers_is_blocked_with_a_prompt_and_frees_itself_when_cl
         pool.acquire("HEAD", label="run")
     (blocked,) = caught.value.blocked
     assert str(slot) in blocked.prompt
-    assert (slot / "stray.txt").exists()  # never cleaned for us
+    assert (slot / "stray.txt").exists()
     (slot / "stray.txt").unlink()
     assert pool.status()[0].state == "free"
     assert pool.acquire("HEAD", label="run").path == slot
@@ -94,22 +92,22 @@ def test_a_resumed_run_takes_back_its_own_slot_with_its_work_in_it(repo: Path) -
     (name,) = pool.ensure(1, "HEAD")
     first = pool.acquire("HEAD", label="run-1")
     (first.path / "work.txt").write_text("half done", encoding="utf-8")
-    first.release()  # the run died: its slot is dirty, so a fresh lease would refuse it
+    first.release()
     with pytest.raises(NoFreeSlotError):
         pool.acquire("HEAD", label="other")
     again = pool.reacquire(name, label="run-1")
     assert (again.path / "work.txt").read_text(encoding="utf-8") == "half done"
     with pytest.raises(NoFreeSlotError):
-        pool.reacquire(name, label="run-2")  # held now
+        pool.reacquire(name, label="run-2")
     with pytest.raises(NoFreeSlotError):
-        pool.reacquire("slot-9", label="run-3")  # no such slot
+        pool.reacquire("slot-9", label="run-3")
 
 
 def test_a_slot_whose_folder_is_gone_is_added_again(repo: Path) -> None:
     pool = Pool(repo, ENV)
     (name,) = pool.ensure(1, "HEAD")
     slot = repo / ".yose" / "slots" / name
-    shutil.rmtree(slot)  # git still lists the worktree, and refuses to add it until pruned
+    shutil.rmtree(slot)
     assert name in _git(repo, "worktree", "list")
     pool.ensure(1, "HEAD")
     assert (slot / "a.txt").read_text(encoding="utf-8") == "one"
@@ -135,7 +133,7 @@ def test_a_broken_slot_with_uncommitted_files_keeps_them_and_is_blocked(repo: Pa
     (slot / "stray.txt").write_text("work worth keeping", encoding="utf-8")
     (slot / ".git").unlink()
     pool.ensure(1, "HEAD")
-    assert (slot / "a.txt").read_text(encoding="utf-8") == "edited"  # healed around the files, never over them
+    assert (slot / "a.txt").read_text(encoding="utf-8") == "edited"
     assert (slot / "stray.txt").read_text(encoding="utf-8") == "work worth keeping"
     (status,) = pool.status()
     assert (status.state, status.files) == ("blocked", ("a.txt", "stray.txt"))

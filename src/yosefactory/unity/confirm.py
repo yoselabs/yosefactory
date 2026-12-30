@@ -87,7 +87,7 @@ class Confirm:
         began = time.monotonic()
         how = ("cp", "-Rc") if platform.system() == "Darwin" else ("cp", "-R")
         subprocess.run((*how, str(self.project), str(copy)), check=True)
-        shutil.rmtree(copy / "Temp", ignore_errors=True)  # a copy never carries a live Editor's lock
+        shutil.rmtree(copy / "Temp", ignore_errors=True)
         return round(time.monotonic() - began)
 
     def q1_q2(self, version: str) -> None:
@@ -165,7 +165,7 @@ class Confirm:
         counts = " ".join(re.findall(r'(?:total|passed|failed)="\d+"', head.group(0))) if head else "no result file"
         self.say(f"Q9 EditMode tests: exit {run.code} in {run.secs}s; {counts}")
 
-    def q10(self) -> None:  # plain git only: `git lfs env` creates folders, and the project must stay untouched
+    def q10(self) -> None:
         env = dict(os.environ)
         for name in subprocess.check_output(("git", "rev-parse", "--local-env-vars"), text=True).split():
             env.pop(name, None)

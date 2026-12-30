@@ -1,18 +1,3 @@
-"""The run's event file: what the agent did, as it happens, for a UI to follow live.
-
-One append-only JSON-lines file per run (``.yose/events/<run>.jsonl``), beside the journal and apart from it: the journal stays small and
-is what resume reads; this file is only ever appended to and nothing in the runner reads it back. A line is a plain object
-with ``at`` (epoch seconds), ``type``, ``node`` and ``attempt``, and, by type:
-
-- ``start`` / ``end``: an agent run began (``model``, ``pid``) or finished (``status``, ``cost_usd``, null when unknown);
-- ``tool``: a command or tool call began (``id``, ``text``), or ended (same ``id`` and ``text`` plus ``ok``, ``exit``, ``ms``, ``out``);
-- ``assistant``: a message from the model (``text``, ``final``);
-- ``tokens``: ``input``, ``cached``, ``output``, ``cache_write`` and the context window (``context``, ``window``, ``compactions``);
-- ``error`` / ``system``: a harness error, a stall, a reconnect or a rate limit (``text``).
-
-Events come from shelf's any-agent, which already parses the agent's stream: this file only writes them down.
-"""
-
 from __future__ import annotations
 
 import json
@@ -45,12 +30,6 @@ _OUT = 4000
 
 
 class EventLog:
-    """Appends one JSON object per line; every line is flushed, so a reader sees events as they happen.
-
-    A line that cannot be written is dropped: the file is a view of the run, and a full disk or a bad path must never stop
-    a run between a node's effect and its journal entry.
-    """
-
     def __init__(self, path: Path) -> None:
         self.path = path
 
@@ -64,13 +43,10 @@ class EventLog:
             return
 
     def sink(self, node: str, attempt: int, model: str = "") -> NodeSink:
-        """A live sink for any-agent's ``run``: its events go in this file, tagged with the node and the attempt."""
         return NodeSink(self, node, attempt, model)
 
 
 class NodeSink:
-    """any-agent's ``LiveSink`` for one attempt of one node."""
-
     def __init__(self, log: EventLog, node: str, attempt: int, model: str) -> None:
         self._log, self._tag, self._model = log, {"node": node, "attempt": attempt}, model
 
@@ -89,7 +65,7 @@ class NodeSink:
     def feed(self, e: HarnessEvent) -> None:
         try:
             self._feed(e)
-        except Exception:  # noqa: BLE001  # recording must never stop the agent run it watches
+        except Exception:
             return
 
     def _feed(self, e: HarnessEvent) -> None:
@@ -110,7 +86,6 @@ class NodeSink:
             self._w("system", text=type(e).__name__, detail=getattr(e, "text", ""))
 
     def _call(self, e: Cmd | Tool | CmdEnd | ToolEnd) -> None:
-        """A command's text is itself; a tool call reads ``Name arg`` (``Read src/a.py``)."""
         text = e.text if isinstance(e, (Cmd, CmdEnd)) else f"{e.name} {e.arg}".strip()
         if isinstance(e, (Cmd, Tool)):
             self._w("tool", id=e.id, text=text, done=False)
@@ -119,10 +94,10 @@ class NodeSink:
 
     def _end(self, id_: str | None, text: str, exit_: int | None, secs: float | None, out: str | None) -> None:
         ms = None if secs is None else round(secs * 1000)
-        self._w("tool", id=id_, text=text, done=True, ok=exit_ in (None, 0), exit=exit_, ms=ms, out=(out or "")[-_OUT:])
+        self._w("tool", id=id_, text=text, done=True, ok=exit_ in {None, 0}, exit=exit_, ms=ms, out=(out or "")[-_OUT:])
 
     def _tokens(self, t: Tokens) -> None:
-        c = getattr(t, "context", None)  # the pinned any-agent may not report the window yet
+        c = getattr(t, "context", None)
         self._w(
             "tokens",
             input=t.in_,

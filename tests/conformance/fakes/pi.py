@@ -1,12 +1,3 @@
-"""A fake ``pi --mode json -p``: the event shapes of the Pi coding agent 1.12.0, no model.
-
-Shapes follow ``packages/coding-agent/docs/json.md`` and ``message-types.md``. What a reader must know: JSON mode exits 0 even
-when the last assistant message ended with ``stopReason`` error, aborted or length; exit 1 is only a startup failure (the
-missing-key text below was observed on 1.12.0). There is no refusal stop reason: a provider's refusal is ``stopReason: "error"``
-with the provider's own word kept in ``rawStopReason``. Cost is per assistant message (``usage.cost.total``); compaction has its
-own events; the context window and quota are not in the stream at all.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -76,7 +67,6 @@ def work(*, cost: bool = True) -> list[Line]:
 
 
 def error(text: str, *, retried: bool = False, **more: object) -> list[Line]:
-    """A model call that failed: the assistant message ends with stopReason error. ``retried`` adds Pi's own retries around it."""
     said = message([], "error", usage(0, 0, cost=0), 1, errorMessage=text, **more)
     retry: list[Line] = [
         {"type": "auto_retry_start", "attempt": 1, "maxAttempts": 3, "delayMs": 2000, "errorMessage": text},
@@ -93,7 +83,7 @@ SCENARIOS: dict[str, Scenario] = {
     "credit": (error("400 Your credit balance is too low to access the Anthropic API."), "", 0),
     "login": ([SESSION], NO_KEY, 1),
     "refusal": (error("The model refused to complete the request", rawStopReason="refusal"), "", 0),
-    "softfail": (error("500 Internal server error"), "", 0),  # what Pi really does: the model call failed, exit 0
+    "softfail": (error("500 Internal server error"), "", 0),
     "crash": ([], "boom: the CLI fell over\n", 1),
 }
 

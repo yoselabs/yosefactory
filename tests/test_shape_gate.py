@@ -1,5 +1,3 @@
-"""The gate names every malformed part by rule, holds what waits for the owner, and asks at most three questions."""
-
 from __future__ import annotations
 
 import json
@@ -9,6 +7,7 @@ import pytest
 
 from yosefactory.app import ALIASES, app
 from yosefactory.shape import judge, load
+from yosefactory.shape.gate import JudgeOptions
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,13 +33,13 @@ def _ask(key: str) -> dict[str, object]:
 
 def test_an_ask_may_gate_no_ticket_yet_and_an_answered_question_passes(shaped: Shaped, source_text: str) -> None:
     edits: dict[str, object] = {"decisions.1": _ask("D2"), "intents.1.kind": "explain", "intents.1.answer": "Not yet."}
-    verdict = judge(load(shaped(edits)), source_text)
+    verdict = judge(load(shaped(edits)), source_text, options=JudgeOptions())
     assert verdict.ok
     assert verdict.asked == ("D2",)
 
 
 def test_the_golden_record_passes(shaped: Shaped, source_text: str) -> None:
-    verdict = judge(load(shaped({})), source_text)
+    verdict = judge(load(shaped({})), source_text, options=JudgeOptions())
     assert verdict.ok
     assert verdict.findings == ()
     assert [(t.key, t.state, t.waits_on) for t in verdict.tickets] == [("T1", "ready", ())]
@@ -101,7 +100,7 @@ CLAUSES: list[tuple[str, dict[str, object]]] = [
 
 @pytest.mark.parametrize(("rule", "edits"), CLAUSES)
 def test_one_broken_clause_fires_exactly_its_rule(shaped: Shaped, source_text: str, rule: str, edits: dict[str, object]) -> None:
-    verdict = judge(load(shaped(edits)), source_text)
+    verdict = judge(load(shaped(edits)), source_text, options=JudgeOptions())
     assert not verdict.ok
     assert {f.rule for f in verdict.findings} == {rule}
 
@@ -125,31 +124,30 @@ STAKES: list[tuple[dict[str, object], list[str]]] = [
 def test_a_question_is_asked_only_when_a_wrong_default_would_cost(
     shaped: Shaped, source_text: str, edits: dict[str, object], whys: list[str]
 ) -> None:
-    assert [f.why for f in judge(load(shaped(edits)), source_text).findings] == whys
+    assert [f.why for f in judge(load(shaped(edits)), source_text, options=JudgeOptions()).findings] == whys
 
 
 def test_what_stays_inside_the_limits_passes(shaped: Shaped, source_text: str) -> None:
     edits: dict[str, object] = {
         "decisions.0.says": WORDS.removeprefix("word "),
         "decisions.0.undo": "medium",
-        "tickets.0.acceptance.0.then": "the goods list shows the networking total",  # no vague whole word
+        "tickets.0.acceptance.0.then": "the goods list shows the networking total",
         "tickets.0.type": "bug",
         "tickets.0.acceptance.0.keeps": True,
     }
-    assert judge(load(shaped(edits)), source_text).findings == ()
-    assert judge(load(shaped({"tickets": [], "intents.0.note": "Dropped."})), source_text).ok
+    assert judge(load(shaped(edits)), source_text, options=JudgeOptions()).findings == ()
+    assert judge(load(shaped({"tickets": [], "intents.0.note": "Dropped."})), source_text, options=JudgeOptions()).ok
     research: dict[str, object] = {"tickets.0.type": "research", "tickets.0.acceptance.0.proof.kind": "owner-look"}
-    assert judge(load(shaped(research)), source_text).ok
+    assert judge(load(shaped(research)), source_text, options=JudgeOptions()).ok
 
 
 def test_a_cycle_is_reported_once_with_its_tickets(shaped: Shaped, source_text: str) -> None:
     tickets = [_ticket("T1", start_after=["T2"]), _ticket("T2", start_after=["T1"]), _ticket("T3", start_after=["T1"])]
-    (finding,) = judge(load(shaped({"tickets": tickets})), source_text).findings
+    (finding,) = judge(load(shaped({"tickets": tickets})), source_text, options=JudgeOptions()).findings
     assert (finding.rule, finding.where, finding.why) == ("cycle", "T1", "start_after cycle: T1 -> T2 -> T1")
 
 
 def _queue(shaped: Shaped) -> str:
-    """D3 gates two tickets, D2, D4 and D5 one each; T5 waits for nothing."""
     tickets = [
         _ticket("T1", gated_by=["D2", "D3"]),
         _ticket("T2", gated_by=["D3"]),
@@ -164,7 +162,7 @@ def _queue(shaped: Shaped) -> str:
 
 def test_asks_are_ordered_by_tickets_gated_and_capped_at_three(shaped: Shaped, source_text: str) -> None:
     record = load(_queue(shaped))
-    verdict = judge(record, source_text)
+    verdict = judge(record, source_text, options=JudgeOptions())
     assert verdict.ok
     assert verdict.asked == ("D3", "D2", "D4")
     assert verdict.parked == ("D5",)
@@ -175,23 +173,23 @@ def test_asks_are_ordered_by_tickets_gated_and_capped_at_three(shaped: Shaped, s
         ("held", ("D5",)),
         ("ready", ()),
     ]
-    one = judge(record, source_text, max_questions=1)
+    one = judge(record, source_text, options=JudgeOptions(max_questions=1))
     assert (one.asked, one.parked) == (("D3",), ("D2", "D4", "D5"))
 
 
 def test_an_answer_releases_what_it_gated(shaped: Shaped, source_text: str) -> None:
     record = load(_queue(shaped))
-    verdict = judge(record, source_text, {"D3": "no", "D9": "from another intake"})
+    verdict = judge(record, source_text, {"D3": "no", "D9": "from another intake"}, options=JudgeOptions())
     assert verdict.ok
     assert (verdict.asked, verdict.parked) == (("D2", "D4", "D5"), ())
     assert [(t.key, t.state, t.waits_on) for t in verdict.tickets][:2] == [("T1", "held", ("D2",)), ("T2", "ready", ())]
-    done = judge(record, source_text, {"D2": "yes", "D3": "yes", "D4": "no", "D5": "yes"})
+    done = judge(record, source_text, {"D2": "yes", "D3": "yes", "D4": "no", "D5": "yes"}, options=JudgeOptions())
     assert done.asked == ()
     assert {t.state for t in done.tickets} == {"ready"}
 
 
 def test_an_answer_that_is_no_option_is_a_finding_and_releases_nothing(shaped: Shaped, source_text: str) -> None:
-    verdict = judge(load(_queue(shaped)), source_text, {"D3": "maybe"})
+    verdict = judge(load(_queue(shaped)), source_text, {"D3": "maybe"}, options=JudgeOptions())
     assert [(f.rule, f.where) for f in verdict.findings] == [("decision", "D3")]
     assert verdict.asked[0] == "D3"
     assert verdict.tickets[1].state == "held"
@@ -244,9 +242,10 @@ async def test_the_verb_reports_a_malformed_record_as_a_shape_finding(
 
 
 async def test_the_verb_keeps_the_source_bytes(shaped: Shaped, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (tmp_path / "source.txt").write_bytes(b"one\r\ntwo\r\n")  # read as text it would lose the \r and the digest with it
+    (tmp_path / "source.txt").write_bytes(b"one\r\ntwo\r\n")
     (tmp_path / "record.json").write_text(shaped({}), encoding="utf-8")
     _, out = await _cli(capsys, "shape", "gate", "--intake", str(tmp_path))
-    findings = out["findings"]
-    assert isinstance(findings, list)
+    raw = out["findings"]
+    assert isinstance(raw, list)
+    findings: list[dict[str, object]] = raw
     assert {f["rule"] for f in findings} == {"source", "quote"}

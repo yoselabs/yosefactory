@@ -1,5 +1,3 @@
-"""How a repository joins the factory: look at it, measure whether its checks can be trusted, propose settings, give a verdict."""
-
 from __future__ import annotations
 
 from any_repo_detect import Detection, detect

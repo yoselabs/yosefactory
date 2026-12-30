@@ -1,0 +1,6 @@
+{
+  "layout.service-structure": {
+    "src/yosefactory/": 44,
+    "tests/": 69
+  }
+}

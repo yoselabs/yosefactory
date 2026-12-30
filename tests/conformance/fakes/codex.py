@@ -1,11 +1,3 @@
-"""A fake ``codex exec --json``: the event shapes of Codex CLI 0.180.0, no model.
-
-``--json`` carries the thread, items and one usage record per turn. Per-request tokens, the context window, quota windows and
-compaction are only in the rollout file under ``$CODEX_HOME/sessions``, so the fake writes one. Exit codes are 0 or 1 and nothing
-else. The limit, credit and spend-cap messages are the format strings of ``protocol/src/error.rs`` (curly apostrophe included).
-A model that declines in prose leaves no marker at all.
-"""
-
 from __future__ import annotations
 
 import datetime as dt
@@ -88,7 +80,6 @@ SCENARIOS: dict[str, Scenario] = {
     "spendcap": (failed(SPEND_CAP), "", 1),
     "login": ([], "Error: Not logged in. Run `codex login` or set CODEX_API_KEY.\n", 1),
     "refusal": ([*START, PROSE, DONE], "", 0),
-    # Codex itself exits 1 after turn.failed; this is the stream saying failed while the exit code says 0
     "softfail": (failed("stream disconnected before completion: error sending request"), "", 0),
     "crash": ([], "boom: the CLI fell over\n", 1),
 }
@@ -103,8 +94,7 @@ REACHED = {"limit": "rate_limit_reached", "credit": "workspace_owner_credits_dep
 
 
 def rollout(name: str) -> None:
-    """Leave the thread's rollout where Codex does: ``sessions/YYYY/MM/DD/rollout-<time>-<thread>.jsonl``."""
-    if name in ("login", "crash"):
+    if name in {"login", "crash"}:
         return
     now = dt.datetime.now(dt.UTC)
     home = Path(os.environ.get("CODEX_HOME") or Path(os.environ["HOME"]) / ".codex")
@@ -128,7 +118,7 @@ def rollout(name: str) -> None:
         {"timestamp": stamp, "type": "turn_context", "payload": {"cwd": str(Path.cwd()), "model": "gpt-5.5", "effort": "medium"}},
         {"timestamp": stamp, "type": "event_msg", "payload": count},
     ]
-    if name in ("answer", "nocost", "denied"):
+    if name in {"answer", "nocost", "denied"}:
         lines.append({"timestamp": stamp, "type": "compacted", "payload": {"message": "summary", "window_number": 2}})
     name_ = f"rollout-{now.strftime('%Y-%m-%dT%H-%M-%S')}-{THREAD}.jsonl"
     (folder / name_).write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")

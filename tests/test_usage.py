@@ -1,5 +1,3 @@
-"""The usage ledger: rows in, what is exhausted and the per-license totals out."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -30,7 +28,7 @@ def test_a_license_is_closed_until_the_reset_its_newest_launch_reported() -> Non
     hit = _row(state="failed", exhaustion="window_exhausted", window="five_hour", resets_at=NOW + 900)
     assert usage.blocked([hit], NOW, 1800) == {"claude": NOW + 900}
     assert usage.blocked([hit], NOW + 901, 1800) == {}
-    assert usage.blocked([hit, _row()], NOW, 1800) == {}  # a later launch got through
+    assert usage.blocked([hit, _row()], NOW, 1800) == {}, "a later launch got through"
 
 
 def test_a_model_window_closes_only_that_model_and_an_unknown_reset_is_retried_later() -> None:
@@ -47,7 +45,7 @@ def test_the_report_sums_per_license_and_model_and_keeps_unknown_unknown() -> No
     ]
     opus, sonnet = usage.report(rows, NOW)
     assert (sonnet["launches"], sonnet["done"], sonnet["input"], sonnet["cost_usd"]) == (2, 2, 30, None)
-    assert sonnet["exhausted_until"] == NOW + 900  # the five-hour window closes the whole license
+    assert sonnet["exhausted_until"] == NOW + 900, "the five-hour window closes the whole license"
     assert (opus["model"], opus["done"], opus["input"]) == ("opus", 0, None)
 
 
@@ -85,5 +83,5 @@ def test_the_ledger_lives_in_the_owners_state_folder_never_in_the_repo(tmp_path:
     path = usage.ledger_path(repo, {"HOME": str(tmp_path / "home")})
     assert path.is_relative_to(tmp_path / "home" / ".local" / "state" / "yose")
     assert not path.is_relative_to(repo)
-    assert path != usage.ledger_path(tmp_path / "other" / "repo", {"HOME": str(tmp_path / "home")})  # same name, another repo
+    assert path != usage.ledger_path(tmp_path / "other" / "repo", {"HOME": str(tmp_path / "home")}), "same name, another repo"
     assert usage.ledger_path(repo, {"XDG_STATE_HOME": str(tmp_path / "s")}).is_relative_to(tmp_path / "s" / "yose")

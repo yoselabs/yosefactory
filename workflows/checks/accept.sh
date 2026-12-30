@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# accept <max changed lines> <frozen path>...: every acceptance criterion names a test that exists, the change has code and tests,
-# and it is small, reported and leaves what judges it alone. Then it is committed. Whether the tests pass is the gate's job, next.
+
 set -euo pipefail
 export NODE=accept
-# shellcheck source=lib.sh
+# shellcheck source=workflows/checks/lib.sh
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"
-rm -f .yose/review.json .yose/diff.patch # a review of an earlier commit says nothing about this one
+rm -f .yose/review.json .yose/diff.patch
 [ -s .yose/accept.json ] || die "no criteria: write .yose/accept.json as the prompt says"
 ids="$(
     python3 - <<'PY' 2>&1

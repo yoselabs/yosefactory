@@ -1,5 +1,3 @@
-"""``python -m yosefactory``: the command line, or ``mcp`` for the MCP server on stdio."""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,13 +18,11 @@ async def _main(argv: list[str]) -> int:
 
 
 def _stop(signum: int, _frame: object) -> None:
-    """Told to stop: kill what the nodes started first, so nothing goes on writing in a slot nobody holds."""
     writers.stop_mine()
     sys.exit(128 + signum)
 
 
 def main() -> None:
-    """The ``yose`` command."""
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGHUP, _stop)
     sys.exit(asyncio.run(_main(sys.argv[1:])))

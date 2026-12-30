@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# proof <max changed lines> <frozen path>...: the same tests that were red are green, untouched, and the fix is small. Then it is committed.
-# Red on base needs no second run: the frozen paths (tests included) are byte-identical to the commit that was red.
+
 set -euo pipefail
 export NODE=proof
-# shellcheck source=lib.sh
+# shellcheck source=workflows/checks/lib.sh
 . "$(dirname "$0")/lib.sh"
 repro="$(commit_of repro)"
 kept repro.txt

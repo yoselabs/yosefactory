@@ -1,5 +1,3 @@
-"""The run processes for real (the wrapper, its lock, its result file, the stop of a whole tree) with scripted commands."""
-
 from __future__ import annotations
 
 import sys
@@ -43,9 +41,9 @@ def test_a_launch_writes_what_the_run_printed_and_an_older_result_is_not_taken_f
     seen = _until(procs, "r", 1)
     assert seen.result is not None
     assert (seen.result.state, seen.result.wake_at, seen.result.failed_node) == ("waiting", 99.5, "implement")
-    assert procs.seen("r", 2).result is None  # launch 2 has not reported: launch 1's result is not its result
+    assert procs.seen("r", 2).result is None
     procs.prepare("r", 2, _py('print(\'{"state": "done"}\')'))
-    assert procs.seen("r", 1).result is None  # and a new launch starts from no result at all
+    assert procs.seen("r", 1).result is None
     procs.spawn("r")
     done = _until(procs, "r", 2)
     assert done.result is not None
@@ -64,17 +62,17 @@ def test_a_command_that_fails_is_an_error_with_the_end_of_what_it_wrote(tmp_path
 
 
 def test_a_second_launch_of_a_live_run_gives_up_and_the_first_goes_on(tmp_path: Path) -> None:
-    first, second = _procs(tmp_path), _procs(tmp_path)  # two loops' views of one folder, as after a loop died
+    first, second = _procs(tmp_path), _procs(tmp_path)
     go = tmp_path / "go"
     wait = f'import os, time\nwhile not os.path.exists({str(go)!r}): time.sleep(0.02)\nprint(\'{{"state": "done"}}\')'
     first.prepare("r", 1, _py(wait))
     first.spawn("r")
     while not second.alive("r"):
         time.sleep(0.02)
-    second.spawn("r")  # the dead loop's successor did not look first
+    second.spawn("r")
     assert _until(second, "r", 2).busy
     go.write_text("", encoding="utf-8")
-    done = _until(second, "r", 1)  # the survivor's result is read by whoever looks
+    done = _until(second, "r", 1)
     assert done.result is not None
     assert done.result.state == "done"
     first.seen("r", 1)
@@ -84,7 +82,6 @@ def test_a_stop_ends_processes_that_left_the_run_s_group_too(tmp_path: Path) -> 
     procs = _procs(tmp_path)
     pidfile = tmp_path / "grandchild.pid"
     grandchild = f"import os, time; open({str(pidfile)!r}, 'w').write(str(os.getpid())); time.sleep(600)"
-    # The command starts a process in a session of its own (as any-agent starts the agent CLI) and ignores the polite signal.
     command = (
         "import signal, subprocess, sys, time\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
@@ -122,11 +119,11 @@ def test_a_run_that_dies_on_its_own_does_not_leave_what_it_started(tmp_path: Pat
     while not pidfile.exists() or not pidfile.read_text(encoding="utf-8"):
         time.sleep(0.02)
     pid = int(pidfile.read_text(encoding="utf-8"))
-    assert procs.seen("r", 1).alive  # the look that notes what runs under it
+    assert procs.seen("r", 1).alive
     (tmp_path / "die").write_text("", encoding="utf-8")
-    successor = _procs(tmp_path)  # even a loop that did not start the run finds the note
+    successor = _procs(tmp_path)
     _until(successor, "r", 1, done="dead")
-    procs.seen("r", 1)  # the starter reaps its child
+    procs.seen("r", 1)
     deadline = time.monotonic() + 5
     while proctable.alive(pid) and time.monotonic() < deadline:
         time.sleep(0.02)
@@ -140,5 +137,6 @@ def test_factory_child_ignores_project_python_startup(tmp_path: Path, monkeypatc
     procs.prepare("r", 1, [sys.executable, "-I", "-c", "import json; print(json.dumps({'state': 'done'}))"])
     procs.spawn("r")
     seen = _until(procs, "r", 1, done=True)
-    assert seen.result is not None and seen.result.state == "done"
+    assert seen.result is not None
+    assert seen.result.state == "done"
     assert not (tmp_path / "escaped").exists()

@@ -1,10 +1,8 @@
-"""Write onboarding's answer three ways: a page for a person, proposed settings, and the baseline a later check reads."""
-
 from __future__ import annotations
 
 import json
 import platform
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from any_repo_detect import Command, Detection
@@ -24,7 +22,6 @@ _LISTED = 30
 
 
 def machine() -> str:
-    """The machine a baseline belongs to: a test that fails on a Mac may pass on Linux."""
     return f"{platform.system().lower()}-{platform.machine().lower()}"
 
 
@@ -33,7 +30,6 @@ def _toml_list(argv: tuple[str, ...]) -> str:
 
 
 def settings(found: Detection, verdict: Verdict, *, commit: str) -> str:
-    """The proposed ``yose.toml``: a proposal until a person commits it."""
     timeout = max(120, int(verdict.seconds * 3)) if verdict.seconds else 900
     lines = [
         f"# Proposed by `yose onboard` at commit {commit[:12] or 'unknown'} on {machine()}. A proposal: review it, then commit it.",
@@ -54,7 +50,6 @@ def settings(found: Detection, verdict: Verdict, *, commit: str) -> str:
 
 
 def baseline(verdict: Verdict, *, commit: str, argv: tuple[str, ...]) -> str:
-    """The baseline file ``yose baseline check`` compares a later run with; ``argv`` is the command exactly as it was measured."""
     data = {
         "schema": "yose.baseline/1",
         "commit": commit,
@@ -106,8 +101,25 @@ def _measured(measured: Measurement, verdict: Verdict) -> list[str]:
     return lines
 
 
-def markdown(name: str, found: Detection, measured: Measurement | None, verdict: Verdict, *, commit: str, proposed: str) -> str:
-    """The report a person reads: verdict first, then what to fix, then the evidence."""
+class OnboardingView(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def found(self) -> Detection: ...
+
+    @property
+    def measured(self) -> Measurement | None: ...
+
+    @property
+    def verdict(self) -> Verdict: ...
+
+    @property
+    def commit(self) -> str: ...
+
+
+def markdown(result: OnboardingView, proposed: str) -> str:
+    name, found, measured, verdict, commit = result.name, result.found, result.measured, result.verdict, result.commit
     lines = [f"# Onboarding {name}", "", f"**{HEADLINES[verdict.state]}**", ""]
     lines.append(f"Commit `{commit[:12] or 'unknown'}`, measured on {machine()}. Kinds: {', '.join(found.kinds) or 'unknown'}.")
     if verdict.findings:
@@ -137,7 +149,6 @@ def markdown(name: str, found: Detection, measured: Measurement | None, verdict:
 
 
 def fallback(command: Command, verdict: Verdict) -> str:
-    """A closing section: the check is red, so the next candidate was measured to show what a narrower gate would give."""
     counts = (
         f"{verdict.tests} tests, {len(verdict.known_failing)} already failing, {len(verdict.flaky)} flaky, {verdict.seconds:.0f}s a run."
     )

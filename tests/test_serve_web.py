@@ -1,5 +1,3 @@
-"""The HTTP face: reads, the live stream, the one write, and what a page from another website gets (nothing)."""
-
 from __future__ import annotations
 
 import http.client
@@ -9,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from yosefactory.serve.fake import FakeRun, lease_slots
+from yosefactory.serve.fake import FakeRun, ToolResult, lease_slots
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.model import ReadModel
 from yosefactory.serve.web import Config, Server, serve
@@ -20,16 +18,20 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def server(tmp_path: Path) -> Iterator[Server]:
+def started() -> list[str]:
+    return []
+
+
+@pytest.fixture
+def server(tmp_path: Path, started: list[str]) -> Iterator[Server]:
     ui = tmp_path / "dist"
     ui.mkdir()
     (ui / "index.html").write_text("<h1>ui</h1>", encoding="utf-8")
     (tmp_path / "secret.txt").write_text("no", encoding="utf-8")
     model = ReadModel(tmp_path, slots=lease_slots(tmp_path, ("slot-1", "slot-2")))
-    launched: list[str] = []
+    launched = started
     config = Config(model, Inbox(tmp_path), ui=ui, port=0, interval=0.05, launch=lambda intent: launched.append(intent.run) is None)
     srv = serve(config)
-    srv.started = launched  # type: ignore[attr-defined]
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield srv
@@ -65,7 +67,7 @@ def _running(srv: Server, run: str = "r", slot: str = "slot-1") -> FakeRun:
 
 def test_state_events_and_journal_are_served_and_no_answer_invites_another_origin(server: Server) -> None:
     fake = _running(server)
-    fake.tool("implement", "t1", "rg x", done=True)
+    fake.tool("implement", "t1", "rg x", ToolResult(done=True))
     status, headers, raw = _call(server, "GET", "/api/state")
     assert status == 200
     assert [c["id"] for c in json.loads(raw)["cards"]] == ["r"]
@@ -74,7 +76,7 @@ def test_state_events_and_journal_are_served_and_no_answer_invites_another_origi
 
     first = json.loads(_call(server, "GET", "/api/runs/r/events?offset=0")[2])
     assert [line["type"] for line in first["lines"]] == ["run", "node", "tool"]
-    again = json.loads(_call(server, "GET", f"/events?offset={first['offset']}")[2])  # the page PR 41 ships asks this
+    again = json.loads(_call(server, "GET", f"/events?offset={first['offset']}")[2])
     assert (again["lines"], again["name"]) == ([], "r.jsonl")
     assert json.loads(_call(server, "GET", "/api/runs/r/journal")[2])[0]["value"] == "slot-1"
     assert _call(server, "GET", "/api/runs/nope/events")[0] == 404
@@ -92,7 +94,7 @@ def test_the_ui_is_served_and_nothing_outside_its_folder_is(server: Server) -> N
 @pytest.mark.parametrize(
     "headers",
     [
-        {"Host": "evil.example:8765"},  # DNS rebinding: the page's own name reaches this socket
+        {"Host": "evil.example:8765"},
         {"Origin": "https://evil.example"},
         {"Sec_Fetch_Site": "cross-site"},
         {"Sec_Fetch_Site": "same-site"},
@@ -112,7 +114,7 @@ def test_a_write_needs_the_token_and_a_json_content_type(server: Server) -> None
     stop = {"run": "r", "kind": "stop"}
     assert _post(server, stop, X_Yose_Token="guess")[0] == 403
     assert _post(server, stop, X_Yose_Token="")[0] == 403
-    assert _post(server, stop, Content_Type="text/plain")[0] == 415  # what a cross-site form can send without a preflight
+    assert _post(server, stop, Content_Type="text/plain")[0] == 415, "what a cross-site form can send without a preflight"
     assert _call(server, "POST", "/api/other", stop, Content_Type="application/json", X_Yose_Token=server.config.token)[0] == 404
     assert not server.config.inbox.path.exists()
     port = server.server_address[1]
@@ -120,17 +122,17 @@ def test_a_write_needs_the_token_and_a_json_content_type(server: Server) -> None
     assert _post(server, stop, X_Yose_Token=token)[0] == 202
 
 
-def test_an_intent_is_recorded_once_checked_against_the_run_and_never_applied_by_the_server(server: Server) -> None:
+def test_an_intent_is_recorded_once_checked_against_the_run_and_never_applied_by_the_server(server: Server, started: list[str]) -> None:
     fake = _running(server)
     status, first = _post(server, {"run": "r", "kind": "stop"})
     assert (status, first["state"], first["new"]) == (202, "pending", True)
     assert _post(server, {"run": "r", "kind": "stop"})[1] == {**first, "new": False}
     assert len(server.config.inbox.path.read_text(encoding="utf-8").splitlines()) == 1
     state = json.loads(_call(server, "GET", "/api/state")[2])
-    assert state["runs"]["r"]["state"] == "running"  # asked, not done: only the runner stops a run
+    assert state["runs"]["r"]["state"] == "running", "asked, not done: only the runner stops a run"
     assert state["intents"][0]["state"] == "pending"
 
-    assert _post(server, {"run": "r", "kind": "retry"})[0] == 409  # still running
+    assert _post(server, {"run": "r", "kind": "retry"})[0] == 409, "still running"
     assert _post(server, {"run": "r", "kind": "answer", "question": "q9", "value": "x"})[0] == 409
     assert _post(server, {"run": "r", "kind": "stop", "question": "q"})[0] == 400
     assert _post(server, {"run": "r", "kind": "delete"})[0] == 400
@@ -148,9 +150,9 @@ def test_an_intent_is_recorded_once_checked_against_the_run_and_never_applied_by
     assert _post(server, {"run": "r", "kind": "approve", "question": "q1"})[0] == 202
 
     fake.finish("failed", "implement")
-    assert _post(server, {"run": "r", "kind": "stop"})[0] == 409  # it has ended: there is nothing to stop
+    assert _post(server, {"run": "r", "kind": "stop"})[0] == 409, "it has ended: there is nothing to stop"
     status, retry = _post(server, {"run": "r", "kind": "retry"})
-    assert (status, retry["launched"], server.started) == (202, True, ["r"])  # type: ignore[attr-defined]
+    assert (status, retry["launched"], started) == (202, True, ["r"])
 
 
 def test_the_stream_sends_the_snapshot_and_then_each_change(server: Server) -> None:
@@ -171,7 +173,10 @@ def test_the_stream_sends_the_snapshot_and_then_each_change(server: Server) -> N
 
     assert next_state()["cards"] == []
     FakeRun(server.config.model.repo, "live").start("a task", "slot-2")
-    assert [c["id"] for c in next_state()["cards"]] == ["live"]  # type: ignore[union-attr]
+    cards = next_state()["cards"]
+    assert isinstance(cards, list)
+    rows: list[dict[str, object]] = cards
+    assert [c["id"] for c in rows] == ["live"]
     conn.close()
 
 
@@ -185,12 +190,12 @@ def test_without_a_ui_build_the_root_says_where_the_api_is(tmp_path: Path) -> No
         srv.server_close()
 
 
-def test_an_answer_to_a_run_that_stopped_to_wait_starts_it_again_once(server: Server) -> None:
+def test_an_answer_to_a_run_that_stopped_to_wait_starts_it_again_once(server: Server, started: list[str]) -> None:
     fake = _running(server)
     fake.record.ask("q1", "Which?", ["a", "b"], node="implement")
-    fake.finish("waiting", "implement")  # the runner ended the run to wait for the owner; nobody holds its lease
+    fake.finish("waiting", "implement")
     assert _post(server, {"run": "r", "kind": "stop"})[0] == 409
     status, answer = _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "a"})
-    assert (status, answer["launched"], server.started) == (202, True, ["r"])  # type: ignore[attr-defined]
-    assert _post(server, {"run": "r", "kind": "retry"})[1]["launched"] is False  # one start, not two runners for one run
-    assert server.started == ["r"]  # type: ignore[attr-defined]
+    assert (status, answer["launched"], started) == (202, True, ["r"])
+    assert _post(server, {"run": "r", "kind": "retry"})[1]["launched"] is False, "one start, not two runners for one run"
+    assert started == ["r"]

@@ -1,9 +1,3 @@
-"""report_check <base commit> <max words> <report>: print each problem with the report, one per line; exit 1 if there is any.
-
-Cited files are read from the base commit, not from the slot, so a file the investigator made (the report included) cannot be evidence.
-"""
-# ruff: noqa: INP001 (a script beside the shell checks, not a package)
-
 from __future__ import annotations
 
 import re
@@ -18,8 +12,11 @@ QUOTED = re.compile(r"`([^`]+)`")
 TITLE_MAX, SLACK, SPAN_MAX, FRAGMENT_MIN, EVIDENCE_MIN = 70, 3, 40, 6, 2
 
 
+_MIN_ANSWER_LINES = 2
+
+
 def split(text: str) -> tuple[list[str], dict[str, list[str]]]:
-    """The headings in order, and the lines under each (fenced code is never a heading)."""
+
     headings: list[str] = []
     bodies: dict[str, list[str]] = {}
     fenced = False
@@ -56,20 +53,22 @@ def at_base(base: str, path: str, cache: dict[str, list[str] | None]) -> list[st
 
 
 def parse(bullet: str) -> tuple[list[tuple[str, str, str | None]], list[str], int]:
-    """A bullet's citations, its quoted fragments, and how many commands it shows."""
+
     spans = [s.strip() for s in QUOTED.findall(bullet)]
-    cites = [m.groups() for m in CITATION.finditer(QUOTED.sub(" ", bullet))] + [m.groups() for s in spans if (m := CITATION.fullmatch(s))]
+    cites = [(m[1], m[2], m[3]) for m in CITATION.finditer(QUOTED.sub(" ", bullet))] + [
+        (m[1], m[2], m[3]) for s in spans if (m := CITATION.fullmatch(s))
+    ]
     fragments: list[str] = []
     after_command = False
     for span in spans:
-        if not span.startswith("$ ") and not CITATION.fullmatch(span) and not after_command:  # after a command: the line it printed
+        if not span.startswith("$ ") and not CITATION.fullmatch(span) and not after_command:
             fragments.append(span)
         after_command = span.startswith("$ ")
     return cites, fragments, sum(s.startswith("$ ") for s in spans)
 
 
 def check_bullet(number: int, bullet: str, base: str, cache: dict[str, list[str] | None]) -> tuple[list[str], bool]:
-    """Problems with one evidence bullet, and whether it cites a file."""
+
     cites, fragments, commands = parse(bullet)
     where = f"evidence bullet {number}"
     if not cites:
@@ -118,7 +117,7 @@ def check(text: str, base: str, max_words: int) -> list[str]:
     status = answer[0] if answer else ""
     if status not in STATUSES:
         problems.append(f"the first word under ## Answer must be one of {' '.join(STATUSES)}; found: {status or 'nothing'}")
-    elif len(answer) < 2:
+    elif len(answer) < _MIN_ANSWER_LINES:
         problems.append("## Answer has a status and no answer")
     unanswered = status == "Unanswered:"
     problems += [f'## {section} is empty; write what applies or "none"' for section in SECTIONS[1:] if not " ".join(body[section]).strip()]

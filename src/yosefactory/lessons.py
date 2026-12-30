@@ -1,14 +1,3 @@
-"""Lessons: the few standing changes the owner accepted, and whether each still earns its place.
-
-The lessons file is tracked in the repo and only an owner's command writes it. What a lesson is doing now (on trial, kept,
-dropped, retired) is not stored: it is worked out from the run history every time, under terms the owner accepted with the
-lesson. So a lesson that does not prove itself stops being applied without anyone editing anything, and nothing here can
-turn a lesson on.
-
-A rule is tested by holding it back from part of the tasks it could apply to and comparing the two groups, never by
-comparing before with after: runs often get better or worse for reasons that have nothing to do with the rule.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -34,11 +23,6 @@ HARM_ALPHA = 0.05
 
 @dataclass(frozen=True, slots=True)
 class Terms:
-    """What the owner agreed to when accepting a rule. ``trial_tasks``: tasks looked at once, then the rule is kept or dropped.
-    ``trial_days``: a trial that has not seen that many tasks by then is dropped. ``review_tasks``: size of each later check;
-    ``review_days``: a check that has waited this long is made on the tasks it has.
-    ``holdout``: share of tasks a kept rule is still held back from, so there is always something to compare with."""
-
     trial_tasks: int = 30
     trial_days: float = 45.0
     review_tasks: int = 60
@@ -49,9 +33,6 @@ class Terms:
 
 @dataclass(frozen=True, slots=True)
 class Lesson:
-    """``kind``: rule (text added to the workflow's agent prompts), ticket (a fix tracked elsewhere) or declined (the owner
-    said no). ``signature`` is the ``node/cause`` it answers. ``fixed_at`` is when a ticket's fix landed."""
-
     id: str
     kind: str
     workflow: str
@@ -65,9 +46,6 @@ class Lesson:
 
 @dataclass(frozen=True, slots=True)
 class Arm:
-    """One group of tasks: how many, how many hit the lesson's cause, how many ended failed, and how many did either
-    (``bad``). Groups are compared on ``bad``: a rule that stops tasks before they reach the check has not helped."""
-
     tasks: int = 0
     hit: int = 0
     failed: int = 0
@@ -83,9 +61,6 @@ class Arm:
 
 @dataclass(frozen=True, slots=True)
 class Status:
-    """``state``: trial | kept | dropped | retired for a rule; open | fixed for a ticket; declined. ``applies`` says whether
-    runs get the rule; ``holdout`` is the share held back while it applies. ``ended_at`` is when it stopped applying."""
-
     state: str
     reason: str
     applies: bool = False
@@ -104,7 +79,6 @@ class _Task:
 
 
 def fisher_less(hit_a: int, n_a: int, hit_b: int, n_b: int) -> float:
-    """Fisher's exact test, one side: how likely group a would hit this rarely by luck if both groups hit equally often."""
     k, total = hit_a + hit_b, n_a + n_b
     if not n_a or not n_b:
         return 1.0
@@ -113,7 +87,6 @@ def fisher_less(hit_a: int, n_a: int, hit_b: int, n_b: int) -> float:
 
 
 def status(lesson: Lesson, history: Sequence[Record], now: float) -> Status:
-    """What the lesson is doing at ``now``, from the history alone."""
     if lesson.kind == "declined":
         return Status("declined", "the owner said no")
     if lesson.kind == "ticket":
@@ -127,7 +100,7 @@ def _rule_status(lesson: Lesson, history: Sequence[Record], now: float) -> Statu
     tasks = _tasks(lesson, history)
     trial = [t for t in tasks[: terms.trial_tasks] if t.at <= deadline]
     with_rule, without = _arm(trial, treated=True), _arm(trial, treated=False)
-    for n in range(1, len(trial) + 1):  # an end is final: tasks that come later cannot undo it
+    for n in range(1, len(trial) + 1):
         a, b = _arm(trial[:n], treated=True), _arm(trial[:n], treated=False)
         if fisher_less(b.failed, b.tasks, a.failed, a.tasks) <= HARM_ALPHA:
             reason = f"harm: {a.failed} of {a.tasks} tasks failed with the rule, {b.failed} of {b.tasks} without"
@@ -148,8 +121,6 @@ def _rule_status(lesson: Lesson, history: Sequence[Record], now: float) -> Statu
 
 
 def _review(lesson: Lesson, later: Sequence[_Task], kept_at: float, now: float, trial_numbers: str) -> Status | None:
-    """The first review in which a kept rule no longer earns its place, if any. The rule has to keep winning: a review
-    is made on every ``review_tasks`` tasks, and on fewer when ``review_days`` have passed since the last one."""
     size, days, start, opened = lesson.terms.review_tasks, lesson.terms.review_days * DAY, 0, kept_at
     while True:
         close = opened + days
@@ -173,8 +144,6 @@ def _review(lesson: Lesson, later: Sequence[_Task], kept_at: float, now: float, 
 
 
 def _tasks(lesson: Lesson, history: Sequence[Record]) -> list[_Task]:
-    """The tasks this lesson was applied to or held back from, oldest first. A task counts once, however often it ran;
-    one that was given the rule in some runs and not in others tells nothing and is left out."""
     by_task: dict[str, list[Record]] = {}
     for r in history:
         if r.workflow == lesson.workflow and r.at >= lesson.accepted_at and (lesson.id in r.applied or lesson.id in r.held):
@@ -196,11 +165,6 @@ def _arm(tasks: Sequence[_Task], *, treated: bool) -> Arm:
 
 
 def for_task(lessons: Sequence[Lesson], history: Sequence[Record], workflow: str, task: str, now: float) -> tuple[list[Lesson], list[str]]:
-    """The rules a run of ``task`` gets, and the ids of the rules it is deliberately not given.
-
-    Which group a task falls in depends only on the lesson and the task, so every run of one task is treated alike.
-    Never more than ``MAX_RULES`` rules, oldest first, whatever the file holds.
-    """
     applied: list[Lesson] = []
     held: list[str] = []
     for lesson in sorted(lessons, key=lambda x: x.accepted_at):
@@ -218,8 +182,6 @@ def for_task(lessons: Sequence[Lesson], history: Sequence[Record], workflow: str
 
 
 def load(path: Path) -> list[Lesson]:
-    """The lessons file. A file that cannot be read as lessons is an error, never an empty list: a run must not go on
-    as if the owner had accepted nothing."""
     if not path.exists():
         return []
     try:
@@ -233,7 +195,8 @@ def load(path: Path) -> list[Lesson]:
 
 def _lesson(item: dict[str, object]) -> Lesson:
     given = item.get("terms")
-    t: dict[str, object] = {str(k): v for k, v in given.items()} if isinstance(given, dict) else {}
+    terms_given: dict[object, object] = given if isinstance(given, dict) else {}
+    t = {str(k): v for k, v in terms_given.items()}
     d = Terms()
     terms = Terms(
         int(_number(t, "trial_tasks", d.trial_tasks)),

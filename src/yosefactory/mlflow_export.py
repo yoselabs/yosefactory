@@ -1,16 +1,3 @@
-"""Send finished trials to a local MLflow, so runs of different workflow versions on the same cases can be put side by side.
-
-MLflow is an optional viewer: nothing in the factory reads it, and the factory's own comparison (the winner rule) does not need it.
-``collect`` reads what a repo already wrote (cases, trial records and results, the usage ledger, the run's event file) and needs no
-MLflow. ``export`` is the only part that imports ``mlflow``, and only when called. The store is a local SQLite file by default; no
-server, no account, no network. Exporting twice updates the runs it already made (one MLflow run per factory run id).
-
-A trial is one MLflow run. Its params are what a comparison groups by (``workflow_version``, ``model``, ``case``); its metrics are
-what it plots (``passed``, tokens, ``cost_usd``, ``wall_s``, ``launches``). An unknown count is left out, never logged as zero, and
-the tag ``cost_known`` says so. The pass/fail of the hidden check is a file the scorer writes next to the trial,
-``trials/NNN.score.json`` with ``{"pass": bool}``; without it ``passed`` follows the run's own state (``done``).
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -18,6 +5,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,25 +14,25 @@ from yosefactory import usage
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from mlflow import MlflowClient
+
 __all__ = ["DEFAULT_STORE", "TrialRow", "collect", "export", "store_uri", "workflow_version"]
 
-DEFAULT_STORE = ""  # empty: a SQLite file at <repo>/.yose/mlflow.db
+DEFAULT_STORE = ""
 _COUNTS = ("input", "cached", "output")
 UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
 class TrialRow:
-    """Everything one finished trial puts in MLflow; ``None`` is unknown, not zero."""
-
     run_id: str
     case: str
     trial: int
-    workflow: str  # the workflow file's name, as the run recorded it
+    workflow: str
     workflow_version: str
     state: str
     passed: bool | None
-    scored: bool  # a score file said so, not just the run's state
+    scored: bool
     models: tuple[str, ...]
     licenses: tuple[str, ...]
     launches: int
@@ -53,7 +41,7 @@ class TrialRow:
     output: int | None
     cost_usd: float | None
     wall_s: float | None
-    started_at: float | None  # epoch seconds, from the run's event file
+    started_at: float | None
     agent_s: float | None
     failed_node: str
     base: str
@@ -62,43 +50,43 @@ class TrialRow:
 
 
 def workflow_version(path: Path) -> str:
-    """The plan digest of the workflow file (what the runner keys its journal by), or ``unknown`` when the file is gone."""
     if not path.is_file():
         return UNKNOWN
-    import any_workflow  # noqa: PLC0415  # only needed here; keeps a plain ``collect`` light
+    import any_workflow
 
     plan = any_workflow.compile_plan(any_workflow.load(path.read_text(encoding="utf-8")))
     return plan.digest[:12]
 
 
 def collect(repo: Path, *, versions: Mapping[str, str] | None = None) -> list[TrialRow]:
-    """One row per trial that has a result under ``<repo>/.yose/cases``.
-
-    ``versions`` maps a workflow file's name or path to a version id, for a workflow that has moved or changed since the run; a name
-    not in it is resolved from the path the run's event file recorded, and is ``unknown`` if that file is gone.
-    """
     state = Path(repo) / ".yose"
     ledger = usage.read(state / usage.LEDGER)
     rows: list[TrialRow] = []
+    source = _TrialSource(state, ledger, versions or {})
     for case_json in sorted((state / "cases").glob("*/case.json")):
         case = json.loads(case_json.read_text(encoding="utf-8"))
         for result_file in sorted((case_json.parent / "trials").glob("*.result.json")):
             if not result_file.name.removesuffix(".result.json").isdecimal():
                 continue
             result = json.loads(result_file.read_text(encoding="utf-8"))
-            rows.append(_row(state, ledger, case, result, file=result_file, versions=versions or {}))
+            rows.append(_row(source, case, result, file=result_file))
     return rows
 
 
-def _row(
-    state: Path, ledger: list[usage.Row], case: dict[str, object], result: dict[str, object], *, file: Path, versions: Mapping[str, str]
-) -> TrialRow:
+@dataclass(frozen=True, slots=True)
+class _TrialSource:
+    state: Path
+    ledger: list[usage.Row]
+    versions: Mapping[str, str]
+
+
+def _row(source: _TrialSource, case: dict[str, object], result: dict[str, object], *, file: Path) -> TrialRow:
     run_id = str(result["run_id"])
-    start, end = _run_span(state / "events" / f"{run_id}.jsonl")
-    mine = [r for r in ledger if r.get("run") == run_id]
+    start, end = _run_span(source.state / "events" / f"{run_id}.jsonl")
+    mine = [r for r in source.ledger if r.get("run") == run_id]
     path = str(start.get("workflow") or "") if start else ""
     name = Path(path).name if path else UNKNOWN
-    version = versions.get(path) or versions.get(name) or (workflow_version(Path(path)) if path else UNKNOWN)
+    version = source.versions.get(path) or source.versions.get(name) or (workflow_version(Path(path)) if path else UNKNOWN)
     score_file = file.with_name(file.name.replace(".result.json", ".score.json"))
     verdict = json.loads(score_file.read_text(encoding="utf-8")).get("pass") if score_file.is_file() else None
     passed = bool(verdict) if verdict is not None else (str(result.get("state")) == "done" if result.get("state") else None)
@@ -136,7 +124,6 @@ def _at(line: dict[str, object] | None) -> float | None:
 
 
 def _run_span(path: Path) -> tuple[dict[str, object] | None, dict[str, object] | None]:
-    """The first ``run start`` line and the last ``run end`` line of a run's event file."""
     start = end = None
     if path.is_file():
         for text in path.read_text(encoding="utf-8").splitlines():
@@ -153,7 +140,6 @@ def _run_span(path: Path) -> tuple[dict[str, object] | None, dict[str, object] |
 
 
 def _sum(rows: list[usage.Row], key: str) -> float | None:
-    """The sum over every launch, or ``None`` when there is none or any launch left the count out."""
     values = [r.get(key) for r in rows]
     known = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
     return float(sum(known)) if values and len(known) == len(values) else None
@@ -164,20 +150,14 @@ def _int(value: float | None) -> int | None:
 
 
 def store_uri(repo: Path, store: str = DEFAULT_STORE) -> str:
-    """``store`` as MLflow wants it; the default is a SQLite file in the repo's ``.yose``, never relative to the working folder."""
     return store or f"sqlite:///{(Path(repo).resolve() / '.yose' / 'mlflow.db').as_posix()}"
 
 
 def export(rows: list[TrialRow], *, store: str = DEFAULT_STORE, experiment: str = "yose") -> dict[str, int]:
-    """Write ``rows`` to the MLflow store at ``store`` (a ``sqlite:///`` URI, see
-    ``store_uri``); returns how many runs were made or updated.
-
-    One MLflow run per factory run id: a second export finds it by its ``yose.run_id`` tag and logs over it, so nothing duplicates.
-    """
-    for name in ("MLFLOW_DISABLE_TELEMETRY", "DO_NOT_TRACK"):  # everything stays local: MLflow would otherwise phone home
+    for name in ("MLFLOW_DISABLE_TELEMETRY", "DO_NOT_TRACK"):
         os.environ.setdefault(name, "true")
-    import mlflow  # noqa: PLC0415  # optional: the factory works without it
-    from mlflow import MlflowClient  # noqa: PLC0415
+    import mlflow
+    from mlflow import MlflowClient
 
     mlflow.set_tracking_uri(store)
     client = MlflowClient(tracking_uri=store)
@@ -194,15 +174,15 @@ def export(rows: list[TrialRow], *, store: str = DEFAULT_STORE, experiment: str 
                 made + 1,
             )
         _log(client, run_id, row)
-        # MLflow stamps a run's start itself (at export), so the end is that plus the trial's own wall time: Duration then reads true.
-        begun = client.get_run(run_id).info.start_time  # type: ignore[attr-defined]
+
+        begun = client.get_run(run_id).info.start_time
         ended = None if row.wall_s is None else begun + int(row.wall_s * 1000)
-        client.set_terminated(run_id, "FINISHED" if row.state in ("done", "failed") else "KILLED", end_time=ended)
+        client.set_terminated(run_id, "FINISHED" if row.state in {"done", "failed"} else "KILLED", end_time=ended)
     return {"made": made, "updated": updated}
 
 
-def _log(client: object, run_id: str, row: TrialRow) -> None:
-    from mlflow.entities import Metric, Param, RunTag  # noqa: PLC0415
+def _log(client: MlflowClient, run_id: str, row: TrialRow) -> None:
+    from mlflow.entities import Metric, Param, RunTag
 
     params = {
         "workflow_version": row.workflow_version,
@@ -232,9 +212,9 @@ def _log(client: object, run_id: str, row: TrialRow) -> None:
         "cost_known": str(row.cost_usd is not None).lower(),
         "scored_by": "score_file" if row.scored else "state",
     }
-    client.log_batch(  # type: ignore[attr-defined]
+    client.log_batch(
         run_id,
         metrics=[Metric(k, float(v), 0, 0) for k, v in metrics.items() if v is not None],
-        params=[Param(k, v) for k, v in params.items()],
-        tags=[RunTag(k, v) for k, v in tags.items()],
+        params=list(starmap(Param, params.items())),
+        tags=list(starmap(RunTag, tags.items())),
     )
