@@ -4,11 +4,12 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from yosefactory import box
-from yosefactory.adapters import Launch, adapter
+from yosefactory import box, usage
+from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.git_env import for_repo
 from yosefactory.place import claude_settings, env_for
 from yosefactory.runner import Context, Outcome
@@ -34,7 +35,7 @@ def review(node: Node, ctx: Context, *, base: str = "", prompt: Path = PROMPT) -
     model = node.model if node.model and not node.model.startswith("tier:") else MODEL
     try:
         text = packet(prompt.read_text(encoding="utf-8"), node, ctx, repository_diff(ctx.slot, base))
-        verdict = _ask(text, ctx, model, float(node.timeout_s))
+        verdict = _ask(text, node, ctx, model)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         verdict = _unavailable(f"{type(exc).__name__}: {exc}")
     record = {"run": ctx.run, "node": node.id, "model": model, **verdict}
@@ -102,23 +103,59 @@ def _unavailable(reason: str) -> Verdict:
     return {"verdict": "unavailable", "reason": reason, "findings": []}
 
 
-def _ask(text: str, ctx: Context, model: str, timeout_s: float) -> Verdict:
+def _ledger(ctx: Context) -> Path | None:
+    try:
+        common = git_command(ctx.slot, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return usage.ledger_path(Path(common).parent, os.environ)
+
+
+def _ask(text: str, node: Node, ctx: Context, model: str) -> Verdict:
+    ledger = _ledger(ctx)
+    spend = usage.spent(usage.read(ledger), ctx.run) if ledger is not None else None
+    left = None if ctx.budget_usd is None else ctx.budget_usd - (spend.usd if spend else 0.0)
+    if left is not None and left <= 0:
+        return _unavailable(f"budget: the run's ${ctx.budget_usd:.4f} ceiling is spent, so no review was asked for")
+    began = time.time()
     launch = Launch(
         cwd=ctx.slot,
         prompt=text,
         model=model,
-        timeout_s=timeout_s,
-        budget_usd=ctx.budget_usd,
+        timeout_s=float(node.timeout_s),
+        budget_usd=left,
         place="sandbox" if ctx.place.where == "sandbox" or ctx.place.protect else "direct",
         settings=claude_settings(ctx.place),
         read_only=True,
         box=box.policy(ctx.slot, ctx.place, "claude", "claude", os.environ),
     )
     result = adapter("claude").start(launch, os.environ, base=env_for("agent", os.environ))
+    if ledger is not None:
+        usage.append(ledger, _row(node, ctx, model, result, began))
     if result.state != "done":
         detail = result.detail or result.text
         return _unavailable(f"reviewer run {result.state}: {result.reason} {detail[-500:]}".strip())
     return parse(result.text)
+
+
+def _row(node: Node, ctx: Context, model: str, result: AgentReport, began: float) -> usage.Row:
+    return {
+        "at": began,
+        "seconds": round(time.time() - began, 3),
+        "run": ctx.run,
+        "node": node.id,
+        "attempt": ctx.attempt,
+        "license": "review",
+        "harness": "claude",
+        "model": model,
+        "state": result.state,
+        "verdict": result.verdict,
+        "exhaustion": "none",
+        "input": result.usage.input,
+        "output": result.usage.output,
+        "cost_usd": result.cost_usd,
+        "session": result.ref,
+    }
 
 
 def git_command(slot: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:

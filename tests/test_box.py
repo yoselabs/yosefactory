@@ -366,7 +366,6 @@ def test_review_refuses_a_planted_output_folder(tmp_path: Path, monkeypatch: pyt
 
 
 def test_a_commands_limit_includes_building_its_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The box's probes are subprocesses that stretch with load; the command must not get its whole limit after them."""
 
     @contextlib.contextmanager
     def slow_command(argv: tuple[str, ...], *_a: object, **_k: object):  # noqa: ANN202

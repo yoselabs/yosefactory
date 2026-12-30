@@ -205,8 +205,6 @@ def _time_left(deadline: float | None, options: VerifyOptions) -> float | None:
 
 
 def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
-    # The limit is for the whole check, not only the gate process: comparing protected paths, snapshotting and setting up the
-    # box are dozens of subprocesses that stretch with load, and a node's timeout_s must hold however busy the machine is.
     deadline = None if options.timeout is None else time.monotonic() + options.timeout
     try:
         changed = _protected_changes(repo, options.base)

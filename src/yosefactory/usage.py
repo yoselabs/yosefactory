@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-__all__ = ["LEDGER", "append", "blocked", "gate_row", "ledger_path", "read", "report", "run_row"]
+__all__ = ["LEDGER", "Spend", "append", "blocked", "gate_row", "last_session", "ledger_path", "read", "report", "run_row", "spent"]
 
 LEDGER = "usage.jsonl"
 _LICENSE_WINDOWS = ("five_hour", "seven_day", "primary", "secondary")
@@ -65,19 +66,54 @@ def read(path: Path) -> list[Row]:
 
 def blocked(rows: Iterable[Mapping[str, object]], now: float, retry_unknown_s: int) -> dict[str, float]:
     out: dict[str, float] = {}
+    closed_at: dict[str, float] = {}
     for row in _launches(rows):
         name = str(row.get("license", ""))
         whole = row.get("window") in _LICENSE_WINDOWS or row.get("exhaustion") in _CREDIT_EXHAUSTION
         key = name if whole else f"{name}/{row.get('model', '')}"
+        at, seconds = row.get("at"), row.get("seconds")
+        started = float(at) if isinstance(at, (int, float)) else now
+        ended = started + (float(seconds) if isinstance(seconds, (int, float)) else 0.0)
         if row.get("exhaustion") in _CLOSING:
-            resets, at, seconds = row.get("resets_at"), row.get("at"), row.get("seconds")
-            ended = (float(at) if isinstance(at, (int, float)) else now) + (float(seconds) if isinstance(seconds, (int, float)) else 0.0)
+            resets = row.get("resets_at")
             known = isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets > ended
             out[key] = min(float(resets), ended + _MAX_AHEAD_S) if known else ended + retry_unknown_s
+            closed_at[key] = ended
         elif row.get("state") == "done":
-            out.pop(f"{name}/{row.get('model', '')}", None)
-            out.pop(name, None)
+            for reopened in (f"{name}/{row.get('model', '')}", name):
+                if reopened in closed_at and started >= closed_at[reopened]:
+                    out.pop(reopened, None)
+                    closed_at.pop(reopened)
     return {key: until for key, until in out.items() if until > now}
+
+
+@dataclass(frozen=True, slots=True)
+class Spend:
+    usd: float
+    launches: int
+    unknown: int
+
+
+def spent(rows: Iterable[Mapping[str, object]], run: str) -> Spend:
+    usd, launches, unknown = 0.0, 0, 0
+    for row in _launches(rows):
+        if row.get("run") != run:
+            continue
+        launches += 1
+        cost = row.get("cost_usd")
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+            usd += float(cost)
+        else:
+            unknown += 1
+    return Spend(usd, launches, unknown)
+
+
+def last_session(rows: Iterable[Mapping[str, object]], run: str, node: str) -> Mapping[str, object] | None:
+    found: Mapping[str, object] | None = None
+    for row in _launches(rows):
+        if row.get("run") == run and row.get("node") == node and isinstance(row.get("session"), str) and row["session"]:
+            found = row
+    return found
 
 
 def report(rows: Iterable[Mapping[str, object]], now: float, retry_unknown_s: int = 1800) -> list[Row]:

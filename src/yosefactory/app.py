@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import any_fence
 import any_workflow
+import any_yaml
 import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
@@ -34,7 +35,7 @@ from yosefactory.onboard import OnboardVerbs
 from yosefactory.owner_verbs import OwnerVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
-from yosefactory.routing import DEFAULT, load_routes, routes_path
+from yosefactory.routing import DEFAULT, check_tiers, load_routes, routes_path
 from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_base, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StartOptions, StoppedError, asking, stoppable
 from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
@@ -54,7 +55,7 @@ if TYPE_CHECKING:
     from yosefactory.runner import Context, Executor, Outcome, Slots
     from yosefactory.shape import Review
 
-__all__ = ["ALIASES", "RunLiveError", "app", "exit_for"]
+__all__ = ["ALIASES", "RunLiveError", "app", "declared_budget", "exit_for"]
 
 ALIASES = {
     "case_capture": ("case", "capture"),
@@ -162,7 +163,8 @@ class Verbs:
     ) -> Plain:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
-        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Agents run where the repo's
+        ``budget_usd`` is a ceiling on what the whole run may spend, retries included; leave it out and the workflow file's own
+        ``defaults.budget_usd`` applies, if it sets one; otherwise the run has no cap. Agents run where the repo's
         ``yose.toml`` on ``origin/main`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
         the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
@@ -356,6 +358,7 @@ class _Setup:
     place: Place
     home: Path
     workflow: str = ""
+    default_budget_usd: float | None = None
 
 
 def _claim(repo: str, run_id: str) -> tuple[Held | None, str]:
@@ -408,7 +411,8 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resu
     root = Path(repo).resolve()
     state = root / ".yose"
     home = Path(workflow).resolve().parent
-    plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8"))), home)
+    text = Path(workflow).read_text(encoding="utf-8")
+    plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(text)), home)
     pool = Pool(root, dict(os.environ))
     if fetch or resume:
         with pool.setting_up():
@@ -419,6 +423,10 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resu
     preflight(plan, place, root)
     routes_file = routes_path(os.environ)
     routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
+    wrong = check_tiers([s.node for s in plan.steps if s.node.kind == "agent" and s.node.exec == "prompt"], routes)
+    if wrong:
+        message = "refused before any paid step: " + "; ".join(wrong)
+        raise ValueError(message)
     ledger = usage.ledger_path(root, os.environ)
     return _Setup(
         root=root,
@@ -432,7 +440,14 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resu
         place=place,
         home=home,
         workflow=str(Path(workflow).resolve()),
+        default_budget_usd=declared_budget(text),
     )
+
+
+def declared_budget(text: str) -> float | None:
+    defaults = any_yaml.load_plain(text).get("defaults")
+    value = defaults.get("budget_usd") if isinstance(defaults, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _judged(ledger: Path) -> Executor:
@@ -454,7 +469,8 @@ class _RunInputs:
 
 
 async def _run(setup: _Setup, pool: Slots, inputs: _RunInputs) -> Plain:
-    task, run_id, base, budget_usd = inputs.task, inputs.run_id, inputs.base, inputs.budget_usd
+    task, run_id, base = inputs.task, inputs.run_id, inputs.base
+    budget_usd = inputs.budget_usd if inputs.budget_usd is not None else setup.default_budget_usd
     claim = setup.fence.take(run_id, "yose")
     record = RunRecord(setup.root, run_id)
     steps = [step.node.id for step in setup.plan.steps]

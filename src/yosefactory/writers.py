@@ -95,7 +95,6 @@ _threads = threading.Lock()
 
 @contextlib.contextmanager
 def _exclusive(slot: Path) -> Generator[None]:
-    """One writer at a time across threads and processes: a lost update would hide a live child from the slot."""
     with _threads, _file(slot).with_name(f"{_file(slot).name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
@@ -109,8 +108,6 @@ _PENDING = "?"
 
 def note(slot: Path, pgid: int) -> None:
     _mine.add(pgid)
-    # Record the group first and ask `ps` for its birth afterwards: the child is already running, and a runner that dies
-    # while `ps` is slow must not leave it unrecorded. A row without a birth counts as alive.
     with _exclusive(slot):
         _write(slot, [*_read(slot), (pgid, _PENDING)])
     born = _born(pgid)

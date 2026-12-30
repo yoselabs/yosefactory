@@ -143,7 +143,6 @@ def test_a_row_noted_without_a_known_boot_is_kept_and_one_of_another_boot_is_dro
 
 
 def test_groups_noted_at_the_same_time_are_all_remembered(tmp_path: Path) -> None:
-    """A lost update would hide a live child, and the slot would be leased again under it."""
     slot = tmp_path / "slot-1"
     slot.mkdir()
     children = [subprocess.Popen(("sleep", "30"), start_new_session=True) for _ in range(8)]
@@ -162,7 +161,6 @@ def test_groups_noted_at_the_same_time_are_all_remembered(tmp_path: Path) -> Non
 def test_a_group_is_recorded_before_ps_is_asked_about_it(
     tmp_path: Path, sleeper: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A runner killed while ps is slow must still have left the child on record."""
     slot = tmp_path / "slot-1"
     slot.mkdir()
     seen: list[tuple[int, ...]] = []

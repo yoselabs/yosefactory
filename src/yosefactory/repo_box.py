@@ -343,8 +343,6 @@ def command(
 
 def run(argv: tuple[str, ...], cwd: Path, options: LaunchOptions = LaunchOptions()) -> tuple[int | None, str]:
 
-    # The limit covers building the box too: its probes are subprocesses that stretch with load, and a command must not
-    # get its whole timeout again after them.
     deadline = None if options.timeout is None else time.monotonic() + options.timeout
     try:
         with command(

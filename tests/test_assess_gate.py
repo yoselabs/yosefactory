@@ -231,7 +231,6 @@ def test_a_gate_node_honours_its_timeout(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def test_the_gate_limit_covers_the_work_before_the_gate_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Setup subprocesses stretch with load, so the node's limit is for the whole check, not only the gate process."""
     repo = _repo(tmp_path / "repo")
     _gate_script(monkeypatch, "sleep 30")
     real = verify_module._protected_changes  # noqa: SLF001
