@@ -53,6 +53,9 @@ including absent control-file names and ordinary `.git` directories inside a che
 factory-created placeholders, removed when the command ends. The factory adds `.yose/` to `info/exclude` before boxing;
 `seal.sh` cannot edit that file.
 
+blueprint's coverage cache in the shared git dir is replaced by a folder of the factory's own, and gate receipts stay
+read-only, so nothing a step writes decides what the owner's gate skips.
+
 The repository's issue tracker (`.beads` of the main checkout) is mounted as a copy that is thrown away: a gate can lint it,
 and nothing a step writes reaches it.
 

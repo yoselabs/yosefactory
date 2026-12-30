@@ -202,3 +202,20 @@ def test_the_issue_tracker_can_be_read_and_never_written(tmp_path: Path, monkeyp
     code, output = repo_box.run(("sh", "-c", probe), slot)
     assert code == 0, output
     assert (repo / ".beads/issues").read_text() == "factory"
+
+
+def test_a_gate_never_writes_the_shared_coverage_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if why := check():
+        pytest.skip(why)
+    home = tmp_path / "home"
+    repo = home / "repo"
+    repo.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    shared = repo / ".git/gate-coverage"
+    shared.mkdir()
+    (shared / "data").write_text("owner")
+    code, output = repo_box.run(("sh", "-c", "echo planted > .git/gate-coverage/data; cat .git/gate-coverage/data"), repo)
+    assert code == 0 and "planted" in output, output
+    assert (shared / "data").read_text() == "owner"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import re
 import shutil
@@ -216,6 +217,20 @@ def _pins(paths: list[Path]) -> Generator[list[str]]:
         yield tail
 
 
+def _coverage(common: Path | None, cache: Path) -> list[str]:
+    """blueprint keeps unit coverage data in the shared git dir and trusts it on the next gate. A sandboxed gate gets a
+    folder of the factory's own in that place, so repository code never writes what the owner's gate reads."""
+    if common is None:
+        return []
+    shared = common / "gate-coverage"
+    if shared.is_symlink():
+        _refuse("the shared coverage folder is a symlink")
+    own = cache / "gate-coverage" / hashlib.sha256(str(common).encode()).hexdigest()[:16]
+    own.mkdir(parents=True, exist_ok=True)
+    shared.mkdir(exist_ok=True)
+    return ["--bind", str(own), str(shared)]
+
+
 def _copy_present(source: str, target: str) -> None:
     """A live database drops temporary files while it is copied: one that is already gone is not part of the copy."""
     with contextlib.suppress(FileNotFoundError):
@@ -267,7 +282,7 @@ def command(
         readable=readable,
     )
     with _pins(pins) as control, normal_git(cwd, common) as view, _tracker(cwd, common) as tracker:
-        tail: list[str] = [*view, *tracker]
+        tail: list[str] = [*view, *tracker, *_coverage(common, Path(clean["XDG_CACHE_HOME"]))]
         args = wrap(boundary, argv)
         at = args.index("--ro-bind") + 3
         args[at:at] = ["--tmpfs", _TEMP, "--tmpfs", _PRIVATE_TEMP]  # both die with the child
