@@ -7,6 +7,7 @@ Every adapter must pass the same behaviour tests (``tests/conformance``).
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field, replace
@@ -27,13 +28,16 @@ from any_agent import (
     finish_attempt,
     run,
 )
+from any_sandbox import wrap
 
+from yosefactory.box import environment, seal
 from yosefactory.credits import CreditsAwareClaude
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from any_agent import Evidence, Harness, LiveSink, Summary
+    from any_sandbox import Box
 
 __all__ = ["ADAPTERS", "Adapter", "AgentReport", "Context", "Launch", "Place", "Usage", "Verdict", "adapter"]
 
@@ -63,6 +67,7 @@ class Launch:
     live: LiveSink | None = None
     hooks: RunHooks | None = None
     credits: bool = True  # False: stop at the first report that the plan bills usage credits (only Claude Code reports it)
+    box: Box | None = None
     codex_sandbox: str = ""  # Codex's own word for a sandboxed place (read-only | workspace-write); empty = workspace-write
 
 
@@ -169,6 +174,13 @@ class Adapter:
         env = self.env(environ) if base is None else {**base, **{k: environ[k] for k in self.keep if k in environ}}
         place = self.place(launch)
         with tempfile.TemporaryDirectory(prefix=f"yose-{self.kind}-") as scratch:
+            if launch.box is not None:
+                env = environment(launch.box, self.kind, env)
+                if self.kind != "claude":
+                    env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+                env["TMPDIR"] = scratch
+                for name in ("UV_CACHE_DIR", "XDG_CACHE_HOME"):
+                    env[name] = str(Path(scratch) / name.lower())
             harness = self.harness(env, Path(scratch))
             inputs = self.inputs(launch, place, env, exe or self.exe)
             stop, began = launch.stop, time.monotonic()
@@ -180,11 +192,19 @@ class Adapter:
                     return "credit", "the plan began billing usage credits and this license does not allow them"
                 return None
 
+            spec = harness.launch_spec(inputs)
+            if launch.box is not None:
+                executable = shutil.which(spec.argv[0], path=env.get("PATH", ""))
+                path = Path(executable) if executable else Path(spec.argv[0])
+                resolved = path if path.parent.name == "shims" else path.resolve()
+                argv = [str(resolved), *spec.argv[1:]]
+                boundary = replace(
+                    launch.box, writable=(*launch.box.writable, Path(scratch)), reopened=(*launch.box.reopened, Path(scratch))
+                )
+                spec = replace(spec, argv=seal(wrap(boundary, argv), boundary))
             result = finish_attempt(
                 harness,
-                lambda: run(
-                    harness, harness.launch_spec(inputs), launch.timeout_s, launch.hooks or RunHooks(), live=launch.live, gone=gone
-                ),
+                lambda: run(harness, spec, launch.timeout_s, launch.hooks or RunHooks(), live=launch.live, gone=gone),
                 env,
             )
             billed = getattr(harness, "on_credits", False) is True

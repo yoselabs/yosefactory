@@ -389,7 +389,6 @@ def test_a_review_node_cannot_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 # -- 8. timeout -----------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_detached_child_does_not_keep_editing_the_slot_after_the_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """After a timeout nothing the worker started still writes to the slot, also a child that left the session and lost its parent."""
     # A session of its own through Python, not the `setsid` command: macOS has none, and there the child was never started.

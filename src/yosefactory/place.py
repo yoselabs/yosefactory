@@ -3,18 +3,18 @@
 The project says where in ``yose.toml`` at its root::
 
     [run]
-    where = "direct"   # as the user, on this machine (the default); or "sandbox"
-    protect = false    # true: agents cannot read personal files (see DENY); off until tried on the Mac, never for Unity
-    deny = []          # more paths for the list protect applies
+    where = "direct"   # CLI permission mode (the default); or "sandbox"
+    protect = false    # true: also apply Claude Code's tool-level deny rules
+    deny = []          # additional paths hidden from the whole agent process
 
-``sandbox`` runs the agent's commands under Claude Code's own sandbox, which must start and cannot be switched off for one
-command. The gate is not boxed yet: that waits for shelf to release any-sandbox. The setting is read from a git ref, never
-from the slot: a run cannot loosen it for itself. Whatever the place, each role gets an allow-listed environment and never the
-caller's whole one.
+Every factory agent CLI, including its file tools, runs inside shelf's any-sandbox. HOME is hidden except for the slot,
+the launching harness's own login/config entries, the folder its transcript goes to and read-only tool installs. The git
+common directory is read-only. The agent can read its own model login. ``sandbox`` additionally enables the CLI's own
+sandbox; it is nested inside the process box and cannot relax it. If the host cannot enforce the process box, the node
+is refused before launch.
 
-Neither is a boundary. A role still runs as the user and keeps ``HOME``, so it can read any file the user can (a key under
-``~/.ssh``, another tool's saved login), and Claude Code's sandbox covers its shell commands, not its file tools. The lists
-stop what is handed over by accident; only a box around the whole process stops what is taken on purpose.
+The gate, tool and install steps are not boxed. macOS is untried. Each role gets an allow-listed environment, never the
+caller's whole one. The place setting is read from a git ref, never from the slot: a run cannot loosen it for itself.
 """
 
 from __future__ import annotations
@@ -164,13 +164,3 @@ def claude_settings(place: Place) -> str:
         settings["sandbox"] = {**settings["sandbox"], "filesystem": {"denyRead": list(paths)}}  # type: ignore[dict-item]
         settings["permissions"] = {"deny": [f"Read({p}/**)" for p in paths], "blockReadsOutsideWorkingDirectories": True}
     return json.dumps(settings)
-
-
-def refuse_unprotected(place: Place, harness: str) -> None:
-    """Raise ``ValueError`` when the project asks for protection and this agent cannot give it yet (only Claude Code can today).
-
-    The deny list for the others waits for shelf any-sandbox; until then a run is refused, never started unprotected.
-    """
-    if place.protect and harness != "claude":
-        message = f"{FILE} asks protect=true and {harness} cannot be protected yet (waits for shelf any-sandbox); not started"
-        raise ValueError(message)

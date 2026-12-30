@@ -194,7 +194,7 @@ def test_with_no_license_open_the_node_asks_to_wait_until_the_reset(tmp_path: Pa
 
 
 def test_a_codex_license_runs_codex_exec_with_its_model_effort_and_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen, ledger = tmp_path / "argv.txt", tmp_path / ".yose" / usage.LEDGER
+    seen, ledger = tmp_path / "slot" / "argv.txt", tmp_path / ".yose" / usage.LEDGER
     lines = (
         {"type": "thread.started", "thread_id": "t1"},
         {"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": "did it"}},

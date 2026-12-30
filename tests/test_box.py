@@ -1,0 +1,272 @@
+"""Default factory launches put the entire CLI behind the process boundary."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+from any_sandbox import run
+from any_workflow import compile_plan, load
+
+from yosefactory import box
+from yosefactory.agent import agent
+from yosefactory.place import Place
+from yosefactory.runner import Context
+from yosefactory.slots import Pool
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+SECRET = "made-up-token-0000"
+AGENT = """\
+schema: factory.workflow/2
+name: w
+version: 1
+nodes:
+  - id: implement
+    kind: agent
+    exec: prompt
+    prompt: prompts/implement.md
+    timeout_s: 60
+"""
+RESULT = json.dumps(
+    {
+        "type": "result",
+        "result": "built",
+        "session_id": "s1",
+        "is_error": False,
+        "num_turns": 1,
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    }
+)
+
+
+@pytest.mark.parametrize("target", ["home", "absolute", "other-harness"])
+def test_an_agent_cannot_read_a_token_file_in_the_home_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> None:
+    home, bin_dir, slot, seen = tmp_path / "home", tmp_path / "bin", tmp_path / "slot", tmp_path / "seen"
+    (home / ".config" / "gh").mkdir(parents=True)
+    (home / ".config" / "gh" / "hosts.yml").write_text(f"oauth_token: {SECRET}\n", encoding="utf-8")
+    (home / ".codex").mkdir()
+    (home / ".codex" / "auth.json").write_text(SECRET, encoding="utf-8")
+    token = {
+        "home": '"$HOME/.config/gh/hosts.yml"',
+        "absolute": str(home / ".config/gh/hosts.yml"),
+        "other-harness": str(home / ".codex/auth.json"),
+    }[target]
+    (slot / "prompts").mkdir(parents=True)
+    (slot / "prompts" / "implement.md").write_text("Implement the task.\n", encoding="utf-8")
+    bin_dir.mkdir()
+    exe = bin_dir / "claude"
+    exe.write_text(f"#!/bin/sh\ncat >/dev/null\ncat {token} > {seen} 2>&1\necho '{RESULT}'\n", encoding="utf-8")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(home))
+    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "run-1"))
+    assert outcome.ok, outcome.output
+    assert SECRET not in seen.read_text(encoding="utf-8")
+
+
+def test_an_unenforceable_machine_never_starts_the_adapter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    slot = tmp_path / "slot"
+    (slot / "prompts").mkdir(parents=True)
+    (slot / "prompts/implement.md").write_text("Implement.\n", encoding="utf-8")
+    monkeypatch.setattr(box, "check", lambda: "bwrap denied by the host")
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        pytest.fail("an unenforceable launch reached the adapter")
+
+    monkeypatch.setattr("yosefactory.adapters.Adapter.start", unexpected)
+    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r"))
+    assert not outcome.ok
+    assert outcome.output == "no launch: bwrap denied by the host"
+
+
+@pytest.mark.parametrize(
+    "kind,folder", [("claude", ".claude"), ("codex", ".codex"), ("pi", ".pi/agent"), ("opencode", ".local/share/opencode")]
+)
+def test_only_the_launching_harness_config_is_reopened_and_executable_config_is_frozen(tmp_path: Path, kind: str, folder: str) -> None:
+    home, slot = tmp_path / "home", tmp_path / "home/slot"
+    slot.mkdir(parents=True)
+    config = home / folder
+    config.mkdir(parents=True)
+    login = ".credentials.json" if kind == "claude" else "auth.json"
+    for name in ("settings.json", "settings.local.json", "config.toml", "CLAUDE.md", login):
+        (config / name).write_text("original", encoding="utf-8")
+    for name in ("hooks", "plugins", "skills", "commands", "agents", "projects", "sessions"):
+        (config / name).mkdir()
+        (config / name / "saved").write_text(SECRET, encoding="utf-8")
+    (config / "history.jsonl").write_text(SECRET, encoding="utf-8")
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    boundary = box.policy(slot, Place(), kind, "/bin/sh", env)
+    script = f"""
+        test ! -r {config}/history.jsonl &&
+        test ! -r {config}/projects/saved &&
+        test ! -r {config}/sessions/saved &&
+        test "$(cat {config}/{login})" = original &&
+        ! echo changed > {config}/settings.json &&
+        ! echo changed > {config}/config.toml &&
+        ! echo changed > {config}/hooks/saved &&
+        echo work > {slot}/work
+    """
+    result = run(boundary, ["/bin/sh", "-c", script], cwd=slot, env=env)
+    assert result.returncode == 0, result.stderr
+    assert (slot / "work").read_text(encoding="utf-8").strip() == "work"
+
+
+def test_custom_denials_and_other_harness_configs_stay_hidden(tmp_path: Path) -> None:
+    home, slot = tmp_path / "home", tmp_path / "slot"
+    slot.mkdir()
+    own = home / ".claude"
+    own.mkdir(parents=True)
+    (own / "custom").write_text(SECRET, encoding="utf-8")
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    boundary = box.policy(slot, Place(deny=(str(own / "custom"),)), "claude", "/bin/sh", env)
+    result = run(boundary, ["/bin/sh", "-c", f"test ! -r {own}/custom"], cwd=slot, env=env)
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_home_installed_cli_can_write_its_slot_and_only_temporary_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    slot = home / ".claude/worktrees/slot"
+    (slot / "prompts").mkdir(parents=True)
+    (slot / "prompts/implement.md").write_text("Implement.\n", encoding="utf-8")
+    cli = home / ".local/share/claude/versions/fake"
+    cli.parent.mkdir(parents=True)
+    cli.write_text(
+        f"""#!/bin/sh
+cat >/dev/null
+mkdir -p "$UV_CACHE_DIR" "$XDG_CACHE_HOME"
+echo cache > "$UV_CACHE_DIR/probe"
+echo "$UV_CACHE_DIR" > cache-path
+echo "$XDG_CACHE_HOME" >> cache-path
+echo slot > written
+echo '{RESULT}'
+""",
+        encoding="utf-8",
+    )
+    cli.chmod(0o755)
+    bin_dir = home / ".local/bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "claude").symlink_to(cli)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / "owner-cache"))
+    outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "r"))
+    assert outcome.ok, outcome.output
+    assert (slot / "written").read_text(encoding="utf-8").strip() == "slot"
+    assert not (home / "owner-cache").exists()
+    caches = (slot / "cache-path").read_text(encoding="utf-8").splitlines()
+    assert len(caches) == 2
+    assert all("yose-claude-" in path and not path.startswith(str(home)) for path in caches)
+
+
+def test_git_common_directory_is_reopened_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, slot = tmp_path / "home", tmp_path / "home/slot"
+    common = home / "repo/.git"
+    slot.mkdir(parents=True)
+    common.mkdir(parents=True)
+    (common / "marker").write_text("original", encoding="utf-8")
+
+    def git_common(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(["git"], 0, str(common), "")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(box.subprocess, "run", git_common)
+        patch.setattr(box, "check", lambda: None)
+        env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+        boundary = box.policy(slot, Place(), "claude", "/bin/sh", env)
+    assert common in boundary.reopened
+    assert common in boundary.frozen
+    assert boundary.network == "on" and boundary.temp
+    result = run(boundary, ["/bin/sh", "-c", f"cat {common}/marker && ! echo changed > {common}/marker"], cwd=slot, env=env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "original"
+    assert (common / "marker").read_text(encoding="utf-8") == "original"
+
+
+def test_external_config_override_does_not_expose_another_harness_login(tmp_path: Path) -> None:
+    home, slot = tmp_path / "home", tmp_path / "slot"
+    home.mkdir()
+    slot.mkdir()
+    other = tmp_path / "codex-outside-home"
+    other.mkdir()
+    (other / "auth.json").write_text(SECRET, encoding="utf-8")
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "CODEX_HOME": str(other)}
+    boundary = box.policy(slot, Place(), "claude", "/bin/sh", env)
+    result = run(boundary, ["/bin/sh", "-c", f"test ! -r {other}/auth.json"], cwd=slot, env=env)
+    assert result.returncode == 0, result.stderr
+    if sys.platform == "linux":
+        assert {"/run/docker.sock", "/var/run/docker.sock", f"/run/user/{os.getuid()}", "/mnt/mac", "/Users", "/opt/orbstack-guest"} <= {
+            str(p) for p in boundary.hidden
+        }
+
+
+def test_a_denial_inside_the_slot_is_refused_instead_of_reopened(tmp_path: Path) -> None:
+    env = {"HOME": str(tmp_path / "home"), "PATH": os.environ["PATH"]}
+    with pytest.raises(box.UnenforceableError, match="overlaps a denied path"):
+        box.policy(tmp_path, Place(deny=(str(tmp_path / "private"),)), "claude", "/bin/sh", env)
+
+
+def test_a_codex_launch_keeps_its_sessions_in_a_home_of_its_own_with_the_owners_settings_relinked(tmp_path: Path) -> None:
+    home, slot = tmp_path / "home", tmp_path / "slot"
+    slot.mkdir()
+    (home / ".codex/sessions").mkdir(parents=True)
+    (home / ".codex/sessions/other.jsonl").write_text(SECRET, encoding="utf-8")
+    (home / ".codex/config.toml").write_text("owner", encoding="utf-8")
+    own = home / ".local/state/yose/codex"
+    own.mkdir(parents=True)
+    (own / "config.toml").write_text("planted by an earlier run", encoding="utf-8")
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    boundary = box.policy(slot, Place(), "codex", "/bin/sh", env)
+    script = f"""
+        test ! -r {home}/.codex/sessions/other.jsonl &&
+        test "$(cat "$CODEX_HOME/config.toml")" = owner &&
+        mkdir -p "$CODEX_HOME/sessions" && echo saved > "$CODEX_HOME/sessions/this.jsonl"
+    """
+    result = run(boundary, ["/bin/sh", "-c", script], cwd=slot, env=box.environment(boundary, "codex", env))
+    assert result.returncode == 0, result.stderr
+    assert (own / "sessions/this.jsonl").is_file()
+
+
+def test_an_agent_cannot_write_the_factory_state_beside_its_slot_or_repoint_its_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, bin_dir = tmp_path / "repo", tmp_path / "bin"
+    repo.mkdir()
+    git = ("git", "-c", "user.name=t", "-c", "user.email=t@x")
+    for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "first")):
+        subprocess.run((*git, *args), cwd=repo, check=True)
+    pool = Pool(repo, dict(os.environ))
+    pool.ensure(1, "HEAD")
+    (repo / ".yose" / "journal.sqlite").write_text("real", encoding="utf-8")
+    bin_dir.mkdir()
+    exe = bin_dir / "claude"
+    exe.write_text(
+        "#!/bin/sh\ncat >/dev/null\n"
+        "echo forged > ../../journal.sqlite\n"
+        f"echo forged > {repo}/.yose/fence.sqlite\n"
+        f"echo forged > {repo}/.git/config\n"
+        "echo 'gitdir: /tmp/elsewhere' > .git\nrm -f .git\n"
+        "echo done > work\n"
+        f"echo '{RESULT}'\n",
+        encoding="utf-8",
+    )
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    config = (repo / ".git" / "config").read_text(encoding="utf-8")
+    with pool.acquire("HEAD", label="run-1") as lease:
+        (lease.path / "prompts").mkdir()
+        (lease.path / "prompts" / "implement.md").write_text("Implement.\n", encoding="utf-8")
+        pointer = (lease.path / ".git").read_text(encoding="utf-8")
+        outcome = agent(compile_plan(load(AGENT)).steps[0].node, Context("t", lease.path, {}, "", 1, "run-1"))
+        assert outcome.ok, outcome.output
+        assert (lease.path / "work").is_file()
+        assert (lease.path / ".git").read_text(encoding="utf-8") == pointer
+    assert (repo / ".yose" / "journal.sqlite").read_text(encoding="utf-8") == "real"
+    assert not (repo / ".yose" / "fence.sqlite").exists()
+    assert (repo / ".git" / "config").read_text(encoding="utf-8") == config

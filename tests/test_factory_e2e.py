@@ -37,8 +37,9 @@ CLAUDE = f"""\
 import json, pathlib, sys, time
 sys.stdin.read()
 home = pathlib.Path.home()
-if not (home / "started").exists():
-    (home / "started").write_text("1")
+marker = pathlib.Path(__file__).parent / "started"  # beside itself: HOME is hidden from an agent
+if not marker.exists():
+    marker.write_text("1")
     time.sleep(600)
 pathlib.Path("calc.py").write_text("def add(a, b):\\n    return a + b\\n")
 pathlib.Path("tests/test_add.py").write_text("from calc import add\\n\\n\\ndef test_add_sums():\\n    assert add(2, 3) == 5\\n")
@@ -138,7 +139,7 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     # The run starts, reaches the agent, and the runner dies there (kill -9: it gets no chance to tidy up).
     first = _yose(world, *run)
     deadline = time.monotonic() + 60
-    while not (home / "started").exists():
+    while not (repo.parent / "bin" / "started").exists():
         assert first.poll() is None, first.communicate()[1]
         assert time.monotonic() < deadline, "the agent was never started"
         time.sleep(0.05)

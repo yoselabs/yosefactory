@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import git_porcelain
 
-from yosefactory import proc
+from yosefactory import proc, protected
 from yosefactory.git_env import for_repo
 from yosefactory.place import env_for
 
@@ -162,8 +162,34 @@ def _snapshot(repo: Path) -> dict[str, str]:
     return state
 
 
-def verify(repo: Path, *, spawn: Spawn | None = None, timeout: float | None = None, slot: Path | None = None) -> GateResult:
+def _protected_changes(repo: Path, base: str) -> tuple[str, ...]:
+    paths = b""
+    for refs in ((base, "HEAD"), ("--cached",), ()):
+        paths += _git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", *refs, "--", check=True)
+    paths += _git(repo, "ls-files", "--others", "--exclude-standard", "-z", check=True)
+    # Include ignored files, pruning installed dependencies and the pool's nested checkouts before walking them.
+    paths += _git(
+        repo,
+        "ls-files",
+        "--others",
+        "-z",
+        "--exclude=.venv/",
+        "--exclude=venv/",
+        "--exclude=node_modules/",
+        "--exclude=vendor/",
+        "--exclude=.yose/slots/",
+        check=True,
+    )
+    return protected.touched(sorted({raw.decode("utf-8", errors="surrogateescape") for raw in paths.split(b"\0") if raw}))
+
+
+def verify(
+    repo: Path, *, base: str = "HEAD", spawn: Spawn | None = None, timeout: float | None = None, slot: Path | None = None
+) -> GateResult:
     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
+
+    Protected paths changed since the trusted ``base`` block the gate before any checkout code runs. The caller must supply
+    the run's starting commit when agents can commit; the bare-call default only checks changes since HEAD.
 
     A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
     never read as this one. Green needs exit 0 (``check-extra`` runs after the summary). What the gate prints is captured,
@@ -175,6 +201,18 @@ def verify(repo: Path, *, spawn: Spawn | None = None, timeout: float | None = No
     A step's log is kept only when it is a regular file inside the gate's own folder. The gate gets the ``check``
     environment (no credentials, no ssh agent), not the caller's.
     """
+    try:
+        changed = _protected_changes(repo, base)
+    except subprocess.CalledProcessError as err:
+        message = "could not compare protected paths against the trusted base"
+        raise VerifyError(message) from err
+    if changed:
+        output = (
+            "Protected paths changed: "
+            + ", ".join(changed)
+            + ". Restore them before running the gate; a task that needs to change them goes to the owner."
+        )
+        return GateResult("", "blocked", 0, (), output=output)
     gate_dir = _gate_dir(repo)
     summary = gate_dir / "summary.json"
     before = summary.stat().st_mtime_ns if summary.exists() else 0

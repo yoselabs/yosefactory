@@ -20,10 +20,11 @@ from typing import TYPE_CHECKING
 
 from any_agent import Outcome as Classified
 from any_agent import RunHooks
+from any_sandbox import UnenforceableError
 
-from yosefactory import proc, usage, writers
+from yosefactory import box, proc, usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
-from yosefactory.place import claude_settings, env_for, refuse_unprotected
+from yosefactory.place import claude_settings, env_for
 from yosefactory.routing import DEFAULT, Pick, Routes, Wait, pick, spare, tier_of
 from yosefactory.runner import Context, Executor, Outcome
 
@@ -84,7 +85,7 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
                 return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
             try:
                 report = _launch(node, ctx, choice, prompt, env)
-            except ValueError as refusal:  # an agent the factory does not know, or a place this agent cannot run in
+            except (ValueError, UnenforceableError) as refusal:
                 return Outcome(ok=False, output=f"no launch: {refusal}")
             row = _row(node, ctx, choice, report, at=now, seconds=clock() - now)
             _record(memory, ledger, row)
@@ -179,7 +180,8 @@ def _spare(routes: Routes, env: dict[str, str], now: float) -> set[str]:
     out: set[str] = set()
     for lic in routes.licenses:
         try:
-            readings = adapter(lic.harness).harness(env, Path(tempfile.gettempdir())).quota(env, _QUOTA_DAYS)
+            home = box.own_home(lic.harness, env)  # the quota reports of factory launches are written there
+            readings = adapter(lic.harness).harness(home, Path(tempfile.gettempdir())).quota(home, _QUOTA_DAYS)
         except ValueError:  # a license for an agent the factory does not know: the launch says so, the quota check stays quiet
             continue
         if readings and any(spare(w.used_percent, w.window_minutes, w.resets_at, now) for w in readings[-1].windows):
@@ -188,15 +190,13 @@ def _spare(routes: Routes, env: dict[str, str], now: float) -> set[str]:
 
 
 def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, str]) -> AgentReport:
-    """One launch through the license's adapter. The project's place decides where Claude runs; Codex stays in its own sandbox
-    unless the license names ``danger-full-access``, since Codex reviews nothing without one; Pi runs direct or not at all."""
+    """One boxed CLI launch through the license's adapter, with its own permission mode nested inside."""
     lic = choice.license
     chosen = adapter(lic.harness)
-    refuse_unprotected(ctx.place, lic.harness)
     if lic.harness == "codex":
         place = "direct" if lic.sandbox == "danger-full-access" else "sandbox"
     else:
-        place = "sandbox" if ctx.place.where == "sandbox" or ctx.place.protect else "direct"
+        place = "sandbox" if ctx.place.where == "sandbox" or (ctx.place.protect and lic.harness == "claude") else "direct"
     live = ctx.events.sink(node.id, ctx.attempt, choice.choice.model) if ctx.events else None
     started: list[int] = []
 
@@ -217,6 +217,7 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
         hooks=RunHooks(started=note),
         credits=lic.credits,
         codex_sandbox="" if place == "direct" else lic.sandbox,
+        box=box.policy(ctx.slot, ctx.place, lic.harness, lic.exe or chosen.exe, os.environ),
     )
     try:
         return chosen.start(launch, os.environ, exe=lic.exe, base=env)
