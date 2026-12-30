@@ -88,7 +88,7 @@ def test_files_where_the_receipts_used_to_be_and_receipts_in_the_agents_reply_ch
 def test_an_agent_cannot_swap_the_list_of_reproduction_tests(world: World) -> None:
     result = world.run("bugfix", AGENT.replace("    FORGE\n", SWAPPED_TESTS))
     assert result["state"] == "done", result
-    assert result["outputs"]["fix"] == "refused"
+    assert result["outputs"]["fix"] == "refused"  # pyrefly: ignore[bad-index]
 
 
 def test_an_agent_cannot_rewrite_the_commit_that_was_red(world: World) -> None:
