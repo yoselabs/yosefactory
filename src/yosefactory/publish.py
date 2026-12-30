@@ -39,6 +39,7 @@ _GH_ENVIRONMENT_KEYS = ("GH_REPO", "GH_HOST", "YOSE_LAND_SSH_KEY")
 _SPACE_CODEPOINT = 32
 _PR_NOT_FOUND_CODES = (2, 3)
 _PR_NOT_FOUND = 3
+_PUBLISH_WORDS = 3
 
 _LIMIT = 1024 * 1024
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -329,20 +330,26 @@ def landing_result(root: Path, plan: Plan, result: RunResult, run: str, make: Ca
         subprocess.SubprocessError,
         LeaseTimeoutError,
     ) as exc:
-        done = Landing("held", url, head, detail=f"landing failed ({type(exc).__name__}); published PR remains open")
+        done = Landing(
+            "held", url, head, detail=f"landing failed ({type(exc).__name__}); the change may already be delivered, a resume checks"
+        )
+        return {**asdict(done), "reasons": list(done.reasons), "transient": True}
     return {**asdict(done), "reasons": list(done.reasons)}
 
 
 def _land_published(root: Path, node: Node, published: tuple[RunResult, str], run: str, make: Callable[[str], Lander]) -> Landing:
     result, head = published
     url = result.outputs[node.id].strip()
-    target = node.call.split()[2]
+    words = node.call.split()
+    if len(words) < _PUBLISH_WORDS:
+        return Landing("held", url, head, detail="the publish step names no target branch")
+    target = words[2]
     env = _ambient()
     repo = git_porcelain.RealRepo(root, ambient={**env, **git_porcelain.hardened_env(env)})
     policy = parse(repo.read_regular(repo.commit(f"refs/remotes/origin/{target}"), POLICY_PATH))
     if not policy.enabled:
         return Landing("off", url, detail=f"no enabled {POLICY_PATH} on {target}")
-    if result.state != "done" or len(node.call.split()) != _PR_NOT_FOUND or not _SHA.fullmatch(head):
+    if result.state != "done" or len(words) != _PUBLISH_WORDS or not _SHA.fullmatch(head):
         return Landing("held", url, head, detail="the run did not finish with a gated publication")
     number = int(urlsplit(url).path.rstrip("/").split("/")[-1])
     clone = run_clone(root, os.environ)
@@ -371,6 +378,6 @@ class RunLanding:
             return found
         self.guard()
         done = await asyncio.to_thread(landing_result, self.root, self.plan, result, self.run, self.make)
-        if done:
+        if done and not done.get("transient"):
             await self.journal.append(Entry(self.run, fp, json.dumps(done), time.time()), guard=self.guard)
         return done

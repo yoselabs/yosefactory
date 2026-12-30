@@ -280,12 +280,13 @@ class Lander:
         for _ in range(_ROUNDS):
             target, base, policy = self._target()
             at = _At(change, "", target, base)
-            if not policy.enabled:
-                return at.end("off")
-            if _FULL_SHA.fullmatch(sha) is None:
-                return at.end("rejected", detail="undo takes the full id of a landed commit")
-            if self._repo.tree(f"{sha}^{{commit}}") is None or not (sha == base or self._repo.is_ancestor(sha, base)):
-                return at.end("rejected", detail=f"{target} does not hold this commit")
+            if (refused := self._undo_refusal(sha, policy, at)) is not None:
+                return refused
+            if (before := self._run_landing(sha)) is not None:
+                done = self._revert_run(self._checkout(target, base), (before, sha), at)
+                if done is None:
+                    continue
+                return done
             landings = self.git_command(self._root, "rev-list", "--first-parent", "--merges", base).split()
             if sha not in landings or _TRAILER not in self.git_command(self._root, "log", "-1", "--format=%B", sha).splitlines():
                 return at.end("rejected", detail="not a commit this factory landed; the owner reverts it")
@@ -293,6 +294,42 @@ class Lander:
             if done is not None:
                 return done
         return Landing("moved", change, detail=f"the target changed during {_ROUNDS} attempts")
+
+    def _undo_refusal(self, sha: str, policy: Policy, at: _At) -> Landing | None:
+        if not policy.enabled:
+            return at.end("off")
+        if _FULL_SHA.fullmatch(sha) is None:
+            return at.end("rejected", detail="undo takes the full id of a landed commit")
+        if self._repo.tree(f"{sha}^{{commit}}") is None or not (sha == at.base or self._repo.is_ancestor(sha, at.base)):
+            return at.end("rejected", detail=f"{at.target} does not hold this commit")
+        return None
+
+    def _run_landing(self, sha: str) -> str | None:
+        # Return the target tip a run landing was delivered onto, read from the factory's own log; None if sha is not one.
+        log = self._root / _LOG
+        for line in log.read_text(encoding="utf-8").splitlines() if log.is_file() else []:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            before = row.get("base", "") if isinstance(row, dict) else ""
+            if _is_run_landing(row, sha) and _FULL_SHA.fullmatch(str(before)) and self._repo.is_ancestor(str(before), sha):
+                return str(before)
+        return None
+
+    def _revert_run(self, checkout: Worktree, span: tuple[str, str], at: _At) -> Landing | None:
+        before, sha = span
+        path = self._root / _CHECKOUT / at.target
+        if self.git_command(path, "rev-list", "--merges", f"{before}..{sha}").strip():
+            return at.end("rejected", detail="the run landing holds a merge commit; the owner reverts it")
+        if self._try_git(path, "revert", "--no-commit", f"{before}..{sha}") is None:
+            conflicts = checkout.unmerged()
+            self._try_git(path, "revert", "--abort")
+            return at.end("conflict", reasons=conflicts)
+        if self._try_git(path, "commit", "-m", f"Revert run landing {sha[:12]}") is None:
+            self._try_git(path, "revert", "--abort")
+            return at.end("rejected", detail="the revert changes nothing")
+        return self._after_revert(checkout, path, at)
 
     def _revert(self, checkout: Worktree, sha: str, at: _At) -> Landing | None:
         path = self._root / _CHECKOUT / at.target
@@ -305,6 +342,9 @@ class Lander:
             conflicts = checkout.unmerged()
             self._try_git(path, "revert", "--abort")
             return at.end("conflict", reasons=conflicts)
+        return self._after_revert(checkout, path, at)
+
+    def _after_revert(self, checkout: Worktree, path: Path, at: _At) -> Landing | None:
         candidate = self._repo.commit(self.git_command(path, "rev-parse", "HEAD").strip())
         reasons = parse(self._repo.read_regular(at.base, POLICY_PATH)).holds(checkout.diff(at.base, candidate, cap=0).changes)
         if reasons:
@@ -367,6 +407,12 @@ class Lander:
         lines += [f"- `{reason}`" for reason in done.reasons]
         with contextlib.suppress(Exception):
             self._github.comment(number, "\n".join(lines))
+
+
+def _is_run_landing(row: object, sha: str) -> bool:
+    if not isinstance(row, dict):
+        return False
+    return row.get("state") == "landed" and row.get("sha") == row.get("head") == sha and row.get("base") != sha
 
 
 def _tracking(branch: str) -> str:

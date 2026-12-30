@@ -97,9 +97,11 @@ the fetched target, applies owner holds and checks reviews before marking a draf
 Run landing fast-forwards to the exact commit in the publication's verified receipt. A diverged target is held; no rebase
 or new merge commit substitutes for that head. The landing gate executes the change through `verify` and `repo_box`.
 A saved handoff result is reused on resume. If delivery succeeded before that result was saved, target ancestry lets the
-lander recognize delivery without another gate, ready call or push. An off or held result remains recorded; use owner
-commands to resolve it. Manual `yose land pr` and batch retain their checked merge behavior; `land undo` still accepts
-only the merge commits it already recognized, so the owner reverts a run's fast-forward commit themselves.
+lander recognize delivery without another gate, ready call or push. An off or held result remains recorded, except a failure that may have come after delivery (network, lease, git error): that
+is reported as held and not saved, so a resume checks target ancestry again. Manual `yose land pr` and batch retain their
+checked merge behavior. `land undo` takes a merge commit it recognized, or the head of a run landing that the landing clone's
+`land.jsonl` records with the target tip it was delivered onto; it reverts that whole range as one new commit through the
+usual holds, gate and delivery. A landing recovered from ancestry has no recorded base and is not undone by the tool.
 
 Before enabling landing, the owner must configure the GitHub ruleset to protect the target and authorize only the landing
 deploy key to bypass it, authenticate `gh` for PR/review/status operations and publication, and set `YOSE_LAND_SSH_KEY` in

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import subprocess
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 from git_porcelain import Change
 
+from yosefactory import publish
 from yosefactory.app import Verbs, landing_gate
 from yosefactory.github import GhCli, GitHubError
 from yosefactory.land import Lander, LandingOptions
@@ -347,3 +349,50 @@ def test_the_landing_gate_runs_the_changed_code_in_repo_box(tmp_path: Path, monk
     probes = list((world.repo / ".git/worktrees").glob("*/gate-logs/probe"))
     assert len(probes) == 1
     assert probes[0].read_text().strip() == "sandboxed"
+
+
+def test_a_run_landing_is_undone_as_one_revert_of_its_whole_range(tmp_path: Path) -> None:
+    world = World(tmp_path, policy=ON)
+    first = world.branch("yose/r1", {"b.n": "1\n"}, draft=True)
+    lander = _run_lander(world, [])
+    landed = lander.land_run(first.number, first.head_sha, "yose/r1")
+    assert landed.state == "landed"
+    second = world.branch("yose/r2", {"c.n": "1\n"}, draft=True)
+    assert lander.land_run(second.number, second.head_sha, "yose/r2").state == "landed"
+    done = lander.undo(landed.sha)
+    assert done.state == "landed", done
+    assert world.main() == done.sha
+    names = _git(world.origin, "ls-tree", "--name-only", "main").split()
+    assert "b.n" not in names
+    assert "c.n" in names
+    assert _git(world.origin, "merge-base", "--is-ancestor", landed.sha, "main") == "", "reverted, not rewritten"
+
+
+def test_undo_refuses_a_commit_the_factory_log_does_not_show_as_a_run_landing(tmp_path: Path) -> None:
+    world = World(tmp_path, policy=ON)
+    pr = world.branch("yose/r", {"b.n": "1\n"}, draft=True)
+    landed = _run_lander(world, []).land_run(pr.number, pr.head_sha, "yose/r")
+    (world.repo / ".yose" / "land.jsonl").unlink()
+    before = world.main()
+    done = _run_lander(world, []).undo(landed.sha)
+    assert done.state == "rejected"
+    assert world.main() == before
+
+
+def test_a_transient_landing_failure_is_not_saved_so_a_resume_tries_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    saved: list[object] = []
+
+    class FakeJournal:
+        async def read(self, _run: str) -> list[object]:
+            return list(saved)
+
+        async def append(self, entry: object, *, guard: object) -> None:
+            saved.append(entry)
+
+    answers = iter([{"state": "held", "transient": True}, {"state": "landed"}])
+    monkeypatch.setattr(publish, "landing_result", lambda *_a, **_k: next(answers))
+    landing = publish.RunLanding(root=Path(), plan=None, run="r", journal=FakeJournal(), guard=lambda: None, make=lambda _r: None)  # type: ignore[arg-type]
+    assert asyncio.run(landing.finish(None))["state"] == "held"  # type: ignore[arg-type]
+    assert saved == []
+    assert asyncio.run(landing.finish(None))["state"] == "landed"  # type: ignore[arg-type]
+    assert len(saved) == 1
