@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING
 
 import child_env
 
+from yosefactory.git_env import for_repo
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
@@ -116,14 +118,20 @@ def load(repo: Path, ref: str) -> Place:
 
     A ref that does not resolve is a :class:`PlaceError`, not ``direct``: only a file that is really absent is a default.
     """
-    found = subprocess.run(("git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"), cwd=repo, check=False, capture_output=True)
+    found = subprocess.run(
+        ("git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"), cwd=repo, env=for_repo(), check=False, capture_output=True
+    )
     if found.returncode != 0:
         message = f"cannot read {FILE}: {ref!r} is not a commit in {repo}"
         raise PlaceError(message)
-    listed = subprocess.run(("git", "ls-tree", "--name-only", ref, "--", FILE), cwd=repo, check=True, capture_output=True, text=True)
+    listed = subprocess.run(
+        ("git", "ls-tree", "--name-only", ref, "--", FILE), cwd=repo, env=for_repo(), check=True, capture_output=True, text=True
+    )
     if not listed.stdout.strip():
         return Place()
-    return parse(subprocess.run(("git", "show", f"{ref}:{FILE}"), cwd=repo, check=True, capture_output=True, text=True).stdout)
+    return parse(
+        subprocess.run(("git", "show", f"{ref}:{FILE}"), cwd=repo, env=for_repo(), check=True, capture_output=True, text=True).stdout
+    )
 
 
 # Cost settings every agent launch gets unless the owner's own environment already sets them (Claude Code reads them; other

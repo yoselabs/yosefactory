@@ -8,7 +8,8 @@ export NODE=accept
 base="$(commit_of base)"
 rm -f .yose/review.json .yose/diff.patch # a review of an earlier commit says nothing about this one
 [ -s .yose/accept.json ] || die "no criteria: write .yose/accept.json as the prompt says"
-ids="$(python3 - <<'PY' 2>&1
+ids="$(
+    python3 - <<'PY' 2>&1
 import json, sys
 try:
     rows = json.load(open(".yose/accept.json", encoding="utf-8"))

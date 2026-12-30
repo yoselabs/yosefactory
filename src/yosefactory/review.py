@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from any_agent import ClaudeHarness, LaunchInputs, RunOutcome, finish_attempt, run
 
+from yosefactory.git_env import for_repo
 from yosefactory.runner import Context, Outcome
 
 if TYPE_CHECKING:
@@ -123,7 +124,7 @@ def _ask(text: str, ctx: Context, model: str, timeout_s: float) -> Verdict:
 
 
 def _git(slot: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
-    done = subprocess.run(("git", *args), cwd=slot, check=False, capture_output=True, text=True, errors="replace")
+    done = subprocess.run(("git", *args), cwd=slot, env=for_repo(), check=False, capture_output=True, text=True, errors="replace")
     if done.returncode not in ok:
         raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
     return done.stdout

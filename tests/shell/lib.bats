@@ -2,9 +2,11 @@
 # workflows/checks/lib.sh: the shared helpers of the check scripts. Run in a throwaway git repo, with `uv` stubbed.
 
 setup() {
+    # A git hook exports GIT_DIR and friends; without this every git call below would write into that repository.
+    while read -r var; do unset "$var"; done < <(git rev-parse --local-env-vars)
     LIB="$BATS_TEST_DIRNAME/../../workflows/checks/lib.sh"
     export PATH="$BATS_TEST_DIRNAME/stubs:$PATH"
-    cd "$BATS_TEST_TMPDIR"
+    cd "$BATS_TEST_TMPDIR" || return 1
     git init -q -b main .
     git config user.email t@example.test
     git config user.name t
@@ -36,7 +38,7 @@ lib() { NODE=demo bash -c ". '$LIB'; $1"; }
 }
 
 @test "note appends a ledger line named for the check" {
-    run lib 'note pass deadbeef; cat "$R/ledger.tsv"'
+    run lib "note pass deadbeef; cat \"\$R/ledger.tsv\""
     [ "$status" -eq 0 ]
     [ "$output" = $'demo\tpass\tdeadbeef' ]
 }
@@ -63,7 +65,7 @@ lib() { NODE=demo bash -c ". '$LIB'; $1"; }
 
 @test "run_tests sets out and code, and takes the timings out of the output" {
     printf 'tests/test_a.py::test_a\n' >ids.txt
-    run lib 'STUB_PYTEST_OUT="1 failed in 0.52s" STUB_PYTEST_CODE=1 run_tests ids.txt; echo "$code|$out"'
+    run lib "STUB_PYTEST_OUT=\"1 failed in 0.52s\" STUB_PYTEST_CODE=1 run_tests ids.txt; echo \"\$code|\$out\""
     [ "$status" -eq 0 ]
     [ "$output" = "1|1 failed" ]
 }

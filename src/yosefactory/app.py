@@ -28,6 +28,7 @@ from yosefactory.case import load as load_case
 from yosefactory.case import run_id as case_run_id
 from yosefactory.events import EventLog
 from yosefactory.executors import shell
+from yosefactory.git_env import for_repo
 from yosefactory.github import GhCli
 from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.onboard import ALIASES as ONBOARD_ALIASES
@@ -295,7 +296,7 @@ def _land_env(ambient: Mapping[str, str]) -> dict[str, str]:
 
 def _lander(repo: str) -> Lander:
     root = Path(repo).resolve()
-    return Lander(root, github=GhCli(root), gate=_gate, ambient=_land_env(os.environ))
+    return Lander(root, github=GhCli(root), gate=_gate, ambient=os.environ, configure_git=_land_env)
 
 
 def _plain(done: Landing) -> Plain:
@@ -391,7 +392,7 @@ def _setup(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup
     pool = Pool(root, dict(os.environ))
     if fetch:
         with pool.setting_up():  # one start at a time fetches and makes slots: git refuses two that touch the same checkout
-            subprocess.run(("git", "fetch", "origin", "main"), cwd=root, check=True)
+            subprocess.run(("git", "fetch", "origin", "main"), cwd=root, env=for_repo(), check=True)
             pool.ensure(wanted_slots(root), base)
     place = load_place(root, PLACE_REF)
     preflight(plan, place, root)
