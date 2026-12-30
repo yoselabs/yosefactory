@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from typing import TYPE_CHECKING
 
-from yosefactory import repo_box
+from yosefactory import box, repo_box
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
@@ -35,6 +36,10 @@ class BootstrapError(Exception):
 
 
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
+    if argv == COUNT and shutil.which(argv[0]) is None:
+        if why := box.check():
+            return 126, why
+        return 127, "just is not on PATH"
     code, output = repo_box.run(argv, cwd, env=env_for("tool", os.environ))
     return (126 if code is None else code), output
 

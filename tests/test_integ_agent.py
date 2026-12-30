@@ -200,10 +200,9 @@ def test_a_codex_worker_is_not_given_the_claude_login_token(tmp_path: Path, monk
     assert "sk-ant-oat01-secret" not in seen.read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_sandbox_place_is_not_loosened_by_the_routes_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``yose.toml`` is read from a git ref so a run cannot loosen it; ``.yose/routes.toml`` is a working file and sets Codex's sandbox."""
-    seen = tmp_path / "argv.txt"
+    """The trusted project sandbox takes precedence over a danger-full-access license."""
+    seen = tmp_path / "slot" / "argv.txt"
     _fake(tmp_path, "codex", f'echo "$@" > {seen}\n{CODEX_OK}', monkeypatch)
     routes_file = tmp_path / "routes.toml"
     routes_file.write_text(
@@ -212,8 +211,11 @@ def test_a_sandbox_place_is_not_loosened_by_the_routes_file(tmp_path: Path, monk
     )
     from yosefactory.routing import load_routes  # noqa: PLC0415
 
-    routed(load_routes(routes_file))(_plain(), _ctx(tmp_path, place=Place("sandbox")))
-    assert not seen.exists() or "danger-full-access" not in seen.read_text(encoding="utf-8")
+    outcome = routed(load_routes(routes_file))(_plain(), _ctx(tmp_path, place=Place("sandbox")))
+    assert outcome.ok, outcome.output
+    argv = seen.read_text(encoding="utf-8")
+    assert "danger-full-access" not in argv
+    assert "-s workspace-write" in argv
 
 
 # ---- 6. a bad route or tier is a crash of the run, not a failed node --------------------------------------------------------------------

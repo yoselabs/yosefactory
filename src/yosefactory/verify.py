@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import os
 import subprocess
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -62,6 +64,7 @@ class GateResult:
     steps: tuple[StepResult, ...]
     exit_code: int | None = None
     output: str = ""
+    started: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -93,7 +96,8 @@ def read_summary(text: str) -> GateResult:
             StepResult(str(s["step"]), str(s["status"]), str(s.get("why", "")), float(s.get("seconds", 0)), str(s.get("log", "")))
             for s in raw["steps"].values()
         )
-        return GateResult(str(raw["run"]), str(raw["state"]), float(raw.get("seconds", 0)), steps)
+        started = dt.datetime.strptime(raw["started"], "%Y-%m-%dT%H:%M:%S%z").timestamp() if "started" in raw else None
+        return GateResult(str(raw["run"]), str(raw["state"]), float(raw.get("seconds", 0)), steps, started=started)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         message = f"unreadable gate summary ({type(exc).__name__}: {exc})"
         raise VerifyError(message) from exc
@@ -210,8 +214,9 @@ def verify(
     Protected paths changed since the trusted ``base`` block the gate before any checkout code runs. The caller must supply
     the run's starting commit when agents can commit; the bare-call default only checks changes since HEAD.
 
-    A run counts only if its ``summary.json`` is newer than the moment the gate started: a result left by an earlier run is
-    never read as this one. Green needs exit 0 (``check-extra`` runs after the summary). What the gate prints is captured,
+    A run needs a changed ``summary.json`` whose ``started`` is not before this gate (to whole seconds).
+    Older test producers without ``started`` use only the changed-mtime check. Green needs exit 0 (``check-extra`` runs
+    after the summary). What the gate prints is captured,
     never passed to this process's stdout (the MCP stream, the command line's JSON). A gate with no new result, one that
     ran past ``timeout`` seconds (its process group is killed), or one that ran while HEAD or a changed or untracked file
     moved is a :class:`VerifyError` naming the cause. ``spawn`` replaces the real gate command in tests;
@@ -239,6 +244,7 @@ def verify(
         raise VerifyError(message)
     before = summary.stat().st_mtime_ns if summary.exists() else 0
     snapshot = _snapshot(repo)
+    started = int(time.time())  # gate-runner truncates its start to whole seconds
     code, output = (
         (spawn(GATE, repo), "")
         if spawn is not None
@@ -262,5 +268,8 @@ def verify(
         message = "the gate summary is a symlink"
         raise VerifyError(message)
     result = read_summary(summary.read_text(encoding="utf-8"))
+    if result.started is not None and result.started < started:
+        message = "the summary's run started before this gate; its result is not for this run"
+        raise VerifyError(message, output)
     steps = tuple(replace(step, log=str(repo / step.log)) if step.log else step for step in result.steps)  # absolute paths stay as they are
     return replace(result, steps=tuple(_confined(step, gate_dir) for step in steps), exit_code=code, output=output)

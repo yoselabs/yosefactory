@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import subprocess
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from any_workflow import compile_plan, load
 from gate_runner.runlog import RunLog, open_run
 
-from yosefactory import executors
+from yosefactory import executors, flow, prior
 from yosefactory import runner as runner_module
 from yosefactory import verify as verify_module
 from yosefactory.executors import shell
@@ -21,8 +21,6 @@ from yosefactory.runner import Context, Outcome
 from yosefactory.verify import GateResult, VerifyError, failure_report, read_summary, verify
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from any_workflow import Node
 
 _GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@t")
@@ -57,7 +55,12 @@ def _summary(state: str, steps: dict[str, tuple[str, str]], **more: object) -> s
 
 def _gate_script(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
     """Make the gate command a shell script, so the real ``_spawn`` runs it."""
-    monkeypatch.setattr(verify_module, "GATE", ("sh", "-c", script))
+    run = verify_module.repo_box.run
+
+    def scripted(_argv: tuple[str, ...], cwd: Path, **kwargs: object) -> tuple[int | None, str]:
+        return run(("sh", "-c", script), cwd, **kwargs)
+
+    monkeypatch.setattr(verify_module.repo_box, "run", scripted)
 
 
 # --- a red gate the next attempt cannot act on -------------------------------------------------------------------------------
@@ -136,9 +139,8 @@ def test_an_untracked_file_that_changes_under_the_gate_is_noticed(tmp_path: Path
         verify(repo, spawn=spawn)
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_summary_of_a_run_that_started_before_this_gate_is_not_read_as_its_result(tmp_path: Path) -> None:
-    """Freshness is mtime only: another gate in the same worktree (a hook, an agent's own run) rewrites the same summary.json."""
+    """A newly written summary from an earlier run cannot supply this gate's verdict."""
     repo = _repo(tmp_path / "repo")
     gate_dir = repo / ".git" / "gate-logs"
     gate_dir.mkdir()
@@ -149,25 +151,54 @@ def test_a_summary_of_a_run_that_started_before_this_gate_is_not_read_as_its_res
         (gate_dir / "summary.json").write_text(_summary("FAIL (exit 1)", {"test": ("FAIL", "")}, started=old), encoding="utf-8")
         return 2
 
-    with pytest.raises(VerifyError):
-        verify(repo, spawn=spawn)  # today: returned as this run's verdict, and its `test` log becomes the repair feedback
+    with pytest.raises(VerifyError, match="started before"):
+        verify(repo, spawn=spawn)
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-def test_the_gate_result_is_found_where_gate_runner_writes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """gate-runner writes under $GATE_LOG_ROOT when set, and the gate inherits the whole environment: verify must read there."""
+@pytest.mark.parametrize("offset, accepted", [(0, True), (-1, False), (1, True)])
+def test_summary_start_allows_only_whole_second_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offset: int, accepted: bool
+) -> None:
     repo = _repo(tmp_path / "repo")
-    monkeypatch.setenv("GATE_LOG_ROOT", str(tmp_path / "shared-logs"))
+    summary = repo / ".git" / "gate-logs" / "summary.json"
+    summary.parent.mkdir()
+    now = 1_800_000_000.9
+    monkeypatch.setattr(time, "time", lambda: now)
+    started = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.gmtime(int(now) + offset))
 
-    def spawn(_argv: tuple[str, ...], cwd: Path) -> int:
-        run = open_run(cwd, os.environ, argv=["just", "check"], runner="just")  # the producer's own code picks the folder
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+        summary.write_text(_summary("ok", {"lint": ("pass", "")}, started=started), encoding="utf-8")
+        return 0
+
+    if accepted:
+        assert verify(repo, spawn=spawn).ok
+    else:
+        with pytest.raises(VerifyError, match="started before"):
+            verify(repo, spawn=spawn)
+
+
+def test_the_gate_result_is_found_where_gate_runner_writes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real gate's allowlisted environment drops GATE_LOG_ROOT; both sides use the worktree's git folder."""
+    repo = _repo(tmp_path / "repo")
+    external = tmp_path / "shared-logs"
+    monkeypatch.setenv("GATE_LOG_ROOT", str(external))
+    seen = []
+
+    def run(_argv: tuple[str, ...], cwd: Path, *, env: dict[str, str], **_kwargs: object) -> tuple[int, str]:
+        assert "GATE_LOG_ROOT" not in env
+        seen.append(cwd)
+        run = open_run(cwd, env, argv=["just", "check"], runner="just")
         assert run is not None
         run.plan(["lint"], {}, {})
         run.mark("lint", "pass", 1)
         run.finish("ok")
-        return 0
+        return 0, ""
 
-    assert verify(repo, spawn=spawn).ok
+    monkeypatch.setattr(verify_module.repo_box, "run", run)
+    assert verify(repo).ok
+    assert seen == [repo]
+    assert (repo / ".git" / "gate-logs" / "summary.json").is_file()
+    assert not external.exists()
 
 
 @pytest.mark.parametrize("status", ["stop", "running", "pending"])
@@ -226,20 +257,46 @@ def _ran_fine(*_a: object, **_k: object) -> tuple[int, str]:
     return 0, ""
 
 
-@pytest.mark.parametrize("argv", [["uv", "run", "just", "check"], ["just", "check-all"]])
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
+@pytest.mark.parametrize("argv", [["just", "check"], ["uv", "run", "just", "check"]])
 def test_a_node_of_kind_gate_is_run_as_the_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
-    """Gate handling hangs on argv == (just, check) exactly: any other gate node silently becomes an exit-code shell step."""
-    called: list[Path] = []
+    """Both spellings of the gate go to the factory's gate, which runs `verify.GATE` on the slot and on the base commit."""
+    called = []
 
-    def fake(repo: Path, **_kwargs: object) -> verify_module.GateResult:
+    def fake(repo: Path, **_kwargs: object) -> GateResult:
         called.append(repo)
-        return verify_module.GateResult("r", "ok", 1, (), 0)
+        return GateResult("r", "ok", 1, read_summary(_summary("ok", {"lint": ("pass", "")})).steps, 0)
 
-    monkeypatch.setattr(executors, "verify", fake)
-    monkeypatch.setattr(executors.proc, "run", _ran_fine)
-    shell(_node(argv, kind="gate"), _ctx(tmp_path))
+    monkeypatch.setattr(prior, "verify", fake)
+    assert shell(_node(argv, kind="gate"), _ctx(tmp_path)).ok
     assert called == [tmp_path]
+
+
+@pytest.mark.parametrize("code", [0, 1, None])
+@pytest.mark.parametrize("argv", [["just", "check-all"], ["env", "uv", "run", "just", "check"]])
+def test_other_gate_commands_are_labelled_plain_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None, argv: list[str]
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("plain step called verify")
+
+    monkeypatch.setattr(prior, "verify", forbidden)
+    raw = "x" * 5000 + "\n--- receipts ---\nreceipt\tbase\tabcdef123\npass"
+    monkeypatch.setattr(executors.repo_box, "run", lambda *a, **k: (code, raw))
+    node = _node(argv, kind="gate")
+    outcome = shell(node, _ctx(tmp_path))
+    assert outcome.ok == (code == 0)
+    assert "plain step without a base comparison" in outcome.output
+    assert len(outcome.output) <= 4000
+    if code is not None:
+        assert flow.result_of(outcome.output) == "pass"
+        plan = compile_plan(
+            load(
+                "schema: factory.workflow/2\nname: w\nversion: 1\nnodes:\n"
+                "  - id: n\n    kind: gate\n    exec: shell\n    argv: [just, check-all]\n"
+            )
+        )
+        assert flow.receipts(plan, {"n": outcome.output}) == {"base": "abcdef123"}
+    assert "plain step" not in shell(_node(argv), _ctx(tmp_path)).output
 
 
 # --- the failure report ------------------------------------------------------------------------------------------------------
@@ -323,12 +380,69 @@ def test_a_command_that_is_not_installed_is_a_failed_node(tmp_path: Path) -> Non
     assert "no-such-tool-yose" in outcome.output
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_task_placeholder_inside_a_bash_script_cannot_run_commands(tmp_path: Path) -> None:
     """{task} is pasted into `bash -c` text when a workflow writes it there: the task's content runs as shell."""
-    with contextlib.suppress(ValueError):  # refusing the value is as good as passing it as data
-        shell(_node(["bash", "-c", "echo {task} || true"]), _ctx(tmp_path, task="x; touch pwned"))
+    outcome = shell(_node(["bash", "-c", "echo {task} || true"]), _ctx(tmp_path, task="x; touch pwned"))
+    assert not outcome.ok
+    assert 'echo "$1"' in outcome.output
     assert not (tmp_path / "pwned").exists()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["{task}"],
+        ["echo", "prefix{task}"],
+        ["echo", "{task}{task}"],
+        ["echo", "--flag={task}/suffix"],
+        *[["bash", flag, "{task}"] for flag in ("-c", "-lc", "-ec", "-xec", "--command")],
+        *[["python", flag, "{task}"] for flag in ("-c", "-e", "--eval")],
+        ["node", "--eval={task}"],
+        ["node", "--print={task}"],
+        ["php", "-r", "{task}"],
+        ["perl", "-E", "{task}"],
+        ["node", "-p", "{task}"],
+        ["pwsh", "-COMMAND", "{task}"],
+        ["bash", "--command={task}"],
+    ],
+)
+def test_unsafe_task_arguments_fail_before_launch(argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse_launch(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("unsafe task reached the process box")
+
+    monkeypatch.setattr(executors.repo_box, "run", refuse_launch)
+    outcome = shell(_node(argv), _ctx(tmp_path, task="$(touch pwned)"))
+    assert not outcome.ok
+    assert '[bash, -c, \'echo "$1"\', _, "{task}"]' in outcome.output
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["echo", "{task}"],
+        ["tool", "--flag={task}"],
+        ["bash", "-c", 'echo "$1"', "_", "{task}"],
+        ["bash", "{home}/checks/source.sh", "{run}", "{task}"],
+    ],
+)
+def test_task_data_arguments_are_filled_once(argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = "x; $(touch pwned) {run}"
+    seen = []
+
+    def run(args: tuple[str, ...], *_args: object, **_kwargs: object) -> tuple[int, str]:
+        seen.append(args)
+        return 0, "ok"
+
+    monkeypatch.setattr(executors.repo_box, "run", run)
+    assert shell(_node(argv), _ctx(tmp_path, task=task)).ok
+    assert seen == [
+        tuple(
+            a.replace("{task}", task).replace("{home}", str(tmp_path))
+            if "{task}" in a
+            else a.replace("{home}", str(tmp_path)).replace("{run}", "r1")
+            for a in argv
+        )
+    ]
 
 
 def test_a_gate_whose_every_step_was_skipped_is_not_green() -> None:
@@ -337,3 +451,27 @@ def test_a_gate_whose_every_step_was_skipped_is_not_green() -> None:
     assert not GateResult(result.run, result.state, result.seconds, result.steps, exit_code=0).ok
     mixed = read_summary(_summary("ok", {"lint": ("skipped", ""), "test": ("pass", "")}))
     assert GateResult(mixed.run, mixed.state, mixed.seconds, mixed.steps, exit_code=0).ok
+
+
+def test_the_safe_shell_form_preserves_task_text_as_data(tmp_path: Path) -> None:
+    task = 'x; touch pwned; $(touch pwned) "quoted"\n{run}'
+    outcome = shell(_node(["bash", "-c", 'printf "%s" "$1"', "_", "{task}"]), _ctx(tmp_path, task=task))
+    assert outcome.ok
+    assert outcome.output == task
+    assert not (tmp_path / "pwned").exists()
+
+
+def test_the_shipped_shape_source_passes_the_task_as_a_whole_argument(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = Path(__file__).resolve().parents[1] / "workflows"
+    plan = compile_plan(load((home / "shape.yaml").read_text(encoding="utf-8")))
+    node = next(step.node for step in plan.steps if step.node.id == "source")
+    task = "x; $(touch pwned) {run}"
+    seen: list[tuple[str, ...]] = []
+
+    def run(argv: tuple[str, ...], *_args: object, **_kwargs: object) -> tuple[int, str]:
+        seen.append(argv)
+        return 0, "stored"
+
+    monkeypatch.setattr(executors.repo_box, "run", run)
+    assert shell(node, Context(task, tmp_path, {}, "", 1, "r1", home=home)).ok
+    assert seen == [("bash", str(home / "checks/source.sh"), "r1", task)]
