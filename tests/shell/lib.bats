@@ -2,6 +2,9 @@
 # workflows/checks/lib.sh: the shared helpers of the check scripts. Run in a throwaway git repo, with `uv` stubbed.
 
 setup() {
+    # A git hook exports GIT_DIR and friends; without this every git call below would write into that repository.
+    # shellcheck disable=SC2046
+    unset $(git rev-parse --local-env-vars)
     LIB="$BATS_TEST_DIRNAME/../../workflows/checks/lib.sh"
     export PATH="$BATS_TEST_DIRNAME/stubs:$PATH"
     cd "$BATS_TEST_TMPDIR"

@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -16,6 +17,10 @@ from yosefactory.unity.editor import EDITOR_ENV, PROBE, Editor, editor_for, find
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+# A hook exports repository selectors before pytest imports test modules and their captured environments.
+for _name in subprocess.check_output(("git", "rev-parse", "--local-env-vars"), text=True).split():
+    os.environ.pop(_name, None)
 
 WORKFLOWS = Path(__file__).parent.parent / "workflows"
 FAKE = Path(__file__).parent / "fakes" / "unity"

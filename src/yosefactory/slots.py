@@ -20,6 +20,7 @@ import git_porcelain
 from any_lease import Held, Leases
 
 from yosefactory import writers
+from yosefactory.git_env import for_repo
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -99,6 +100,7 @@ class Pool:
     def __init__(self, repo: Path, ambient: Mapping[str, str], *, root: Path | None = None) -> None:
         repo = repo.resolve()  # git records real paths (macOS: /tmp is /private/tmp); a slot is named the way git names it
         self._repo_path = repo
+        ambient = for_repo(ambient)
         self._ambient = {**ambient, **git_porcelain.hardened_env(ambient)}
         self._repo = git_porcelain.RealRepo(repo, ambient=self._ambient)
         self._root = root if root is not None else repo / SLOTS

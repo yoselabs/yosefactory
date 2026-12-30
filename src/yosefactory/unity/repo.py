@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from yosefactory.git_env import for_repo
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -26,7 +28,7 @@ type Run = Callable[[tuple[str, ...], Path], tuple[int, str]]
 
 
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
-    done = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
+    done = subprocess.run(argv, cwd=cwd, env=for_repo(), check=False, capture_output=True, text=True)
     return done.returncode, done.stdout + done.stderr
 
 

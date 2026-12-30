@@ -2,6 +2,9 @@
 # workflows/checks/findings.sh: what the run's ledger says went wrong, as `finding` lines. Run in a throwaway git repo.
 
 setup() {
+    # A git hook exports GIT_DIR and friends; without this every git call below would write into that repository.
+    # shellcheck disable=SC2046
+    unset $(git rev-parse --local-env-vars)
     SCRIPT="$BATS_TEST_DIRNAME/../../workflows/checks/findings.sh"
     cd "$BATS_TEST_TMPDIR"
     git init -q -b main .
