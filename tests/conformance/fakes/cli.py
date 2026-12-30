@@ -40,7 +40,7 @@ def play(scenarios: dict[str, Scenario], version: str, before: Callable[[str], N
     if name in WAITS:
         sys.stdout.write(json.dumps(lines[0]) + "\n")
         sys.stdout.flush()
-        child = subprocess.Popen(["sleep", "300"])  # a grandchild the stop must take along
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])  # a grandchild the stop must take along
         (here / "pids").write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
         time.sleep(300)
     for line in lines:

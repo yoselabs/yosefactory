@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from any_repo_detect import Command, Detection, Given, detect, override
 
+from yosefactory.git_env import for_repo
 from yosefactory.onboard import report
 from yosefactory.onboard.measure import Run, _run, measure, run_tests
 from yosefactory.onboard.model import Measurement, Options, TestRun, Verdict
@@ -59,20 +60,20 @@ def _is_url(target: str) -> bool:
 
 
 def _git(args: tuple[str, ...], cwd: Path, ambient: Mapping[str, str]) -> str:
-    done = subprocess.run(("git", *args), cwd=cwd, env=dict(ambient), check=False, capture_output=True, text=True)
+    done = subprocess.run(("git", *args), cwd=cwd, env=for_repo(ambient), check=False, capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def _checkout(target: str, scratch: Path, ambient: Mapping[str, str], *, in_place: bool) -> Path:
     work = scratch / "work"
     if _is_url(target):
-        subprocess.run(("git", "clone", "-q", "--depth", "1", target, str(work)), env=dict(ambient), check=True)
+        subprocess.run(("git", "clone", "-q", "--depth", "1", target, str(work)), env=for_repo(ambient), check=True)
         return work
     repo = Path(target).resolve()
     if in_place:
         return repo
     if (repo / ".git").exists():
-        subprocess.run(("git", "clone", "-q", "--no-hardlinks", str(repo), str(work)), env=dict(ambient), check=True)
+        subprocess.run(("git", "clone", "-q", "--no-hardlinks", str(repo), str(work)), env=for_repo(ambient), check=True)
     else:
         shutil.copytree(repo, work, symlinks=True, ignore=shutil.ignore_patterns(".yose"))
     return work

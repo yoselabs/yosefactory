@@ -10,6 +10,7 @@ import gc
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -243,7 +244,11 @@ def test_a_node_runs_where_ps_is_not_installed(repo: Path, tmp_path: Path, monke
     empty.mkdir()
     before = _popens()
     monkeypatch.setenv("PATH", str(empty))
-    argv = ("/bin/sh", "-c", f"echo $$ > {pid_file}; exec /bin/sleep 2")
+    argv = (
+        sys.executable,
+        "-c",
+        f"import os, time; from pathlib import Path; Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(2)",
+    )
     try:
         code, _ = proc.run(argv, slot, env={"PATH": ENV["PATH"]}, slot=slot)
     except FileNotFoundError as exc:

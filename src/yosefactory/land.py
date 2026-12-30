@@ -29,6 +29,7 @@ import git_porcelain
 from any_lease import Leases, LeaseTimeoutError
 from git_porcelain import Delivered, MergeStarted, Moved, Sha
 
+from yosefactory.git_env import for_repo
 from yosefactory.github import GitHub, GitHubError, PullRequest
 from yosefactory.land_guard import require_own_clone
 from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
@@ -111,8 +112,12 @@ class Lander:
         gate: Callable[[Path], GateRun],
         ambient: Mapping[str, str],
         wait_s: float = 3600,
+        configure_git: Callable[[Mapping[str, str]], Mapping[str, str]] | None = None,
     ) -> None:
         self._root = repo
+        ambient = for_repo(ambient)
+        if configure_git is not None:
+            ambient = configure_git(ambient)
         self._ambient = {**ambient, **git_porcelain.hardened_env(ambient), "GIT_NO_REPLACE_OBJECTS": "1"}
         self._repo: Repo = git_porcelain.RealRepo(repo, ambient=self._ambient)
         self._github = github

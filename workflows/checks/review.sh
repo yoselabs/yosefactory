@@ -11,7 +11,8 @@ tree="$(git rev-parse 'HEAD^{tree}')"
 earlier="$(awk -F'\t' -v n="$NODE" '$1 == n && $2 == "fail" {c++} END {print c + 0}' "$R/ledger.tsv")"
 # The script prints the section for the pull request and exits 0, or prints why the review cannot be used and exits 3.
 set +e
-section="$(python3 - "$tree" <<'PY' 2>&1
+section="$(
+    python3 - "$tree" <<'PY' 2>&1
 import json, os, sys
 def no(why):
     print(why)

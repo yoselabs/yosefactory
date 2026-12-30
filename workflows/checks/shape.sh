@@ -28,7 +28,8 @@ else
 fi
 verdict="$("${gate[@]}" shape gate --intake "$PWD/$kept" 2>&1)" || die "the shape gate could not run" "$verdict"
 # pr.md when the record is ok (exit 0); the findings, one per line, when it is not (exit 1).
-said="$(python3 - "$kept/record.json" 3<<<"$verdict" <<'PY'
+said="$(
+    python3 - "$kept/record.json" 3<<<"$verdict" <<'PY'
 import json, os, sys
 
 verdict = json.load(os.fdopen(3))
