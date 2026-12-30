@@ -315,18 +315,16 @@ def _dead_then_next_trial(repo: Path, root: Path, journal: MemoryJournal) -> tup
     return case, run_id(case, first), made[0]
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_dead_trials_commit_survives_the_next_trial_of_its_case(repo: Path, tmp_path: Path) -> None:
     """The shared pool no longer resets a slot over a dead run's commits; the case pool still does: the next trial takes
     the same checkout, hard-resets it, deletes every ref and prunes, so the dead trial's commit is gone from the disk."""
     root = tmp_path / "cases"
     case, _, commit = _dead_then_next_trial(repo, root, MemoryJournal())
-    slot = root / case.id / "slots" / "slot-1"
+    slot = next((root / case.id / "kept").glob("*/slot-1"))
     found = subprocess.run(("git", "cat-file", "-e", f"{commit}^{{commit}}"), cwd=slot, check=False, capture_output=True, env=ENV)
     assert found.returncode == 0  # today: pruned; three more checkouts were free and unused
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_resumed_trial_does_not_continue_in_another_trials_checkout(repo: Path, tmp_path: Path) -> None:
     """Resuming the dead trial must give it its own work or refuse (as ``Pool.reacquire`` does with SlotReusedError).
     ``CasePool.reacquire`` checks nothing: the journal says ``change`` is done, so ``finish`` runs in a checkout that holds
