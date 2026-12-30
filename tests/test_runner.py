@@ -12,6 +12,8 @@ from any_pipeline import Journal, MemoryJournal
 from any_workflow import Plan, compile_plan, load
 from sqlite_journal import SqliteJournal
 
+from yosefactory import verify as verify_module
+from yosefactory.executors import shell
 from yosefactory.runner import Context, Outcome, UnsupportedError, run_plan
 from yosefactory.slots import Pool
 
@@ -300,3 +302,62 @@ async def test_a_node_that_must_wait_stops_the_run_unjournaled_and_runs_on_resum
     second = await go()
     assert second.state == "done"
     assert [c[:2] for c in fakes.calls] == [("plan", 1), ("implement", 1), ("checks", 1), ("reflect", 1)]  # no attempt was spent
+
+
+@pytest.mark.parametrize("resume", [False, True])
+async def test_an_agent_commit_cannot_replace_the_runs_trusted_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool) -> None:
+    pool = _pool(tmp_path)
+    repo = tmp_path / "repo"
+    git = ("git", "-c", "user.name=t", "-c", "user.email=t@t")
+    (repo / "justfile").write_text("check:\n    exit 1\n", encoding="utf-8")
+
+    def original_gate() -> str:
+        subprocess.run((*git, "add", "justfile"), cwd=repo, check=True)
+        subprocess.run((*git, "commit", "-qm", "original gate"), cwd=repo, check=True)
+        return subprocess.check_output((*git, "rev-parse", "HEAD"), cwd=repo, text=True).strip()
+
+    base = original_gate()
+    journal = MemoryJournal()
+    seen: list[str] = []
+
+    def prompt(node: Node, ctx: Context) -> Outcome:
+        seen.append(ctx.base)
+        if node.id == "implement" and (ctx.slot / "justfile").read_text(encoding="utf-8") != "check:\n    true\n":
+            (ctx.slot / "justfile").write_text("check:\n    true\n", encoding="utf-8")
+            subprocess.run((*git, "add", "justfile"), cwd=ctx.slot, check=True)
+            subprocess.run((*git, "commit", "-qm", "rewritten gate"), cwd=ctx.slot, check=True)
+        return Outcome(ok=True, output="done")
+
+    def gate(node: Node, ctx: Context) -> Outcome:
+        if resume:
+            message = "killed before gate"
+            raise RuntimeError(message)
+        return shell(node, ctx)
+
+    def spawn(*args: object, **kwargs: object) -> None:
+        pytest.fail("the rewritten gate must never be spawned")
+
+    monkeypatch.setattr(verify_module.proc, "run", spawn)
+
+    async def go() -> RunResult:
+        return await run_plan(
+            _plan(),
+            task="t",
+            run_id="run-1",
+            pool=pool,
+            base="HEAD",
+            journal=journal,
+            guard=lambda: None,
+            executors={"prompt": prompt, "shell": gate},
+        )
+
+    if resume:
+        with pytest.raises(RuntimeError, match="killed before gate"):
+            await go()
+        resume = False
+    result = await go()
+    assert result.state in {"failed", "stuck"}
+    assert result.failed_node == "checks"
+    assert not any(ok for node, _, ok in result.ran if node == "checks")
+    assert "justfile" in result.failure
+    assert set(seen) == {base}
