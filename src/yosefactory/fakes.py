@@ -20,7 +20,7 @@ CLAUDE = f"""\
 import json, pathlib, sys
 prompt = sys.stdin.read() + " ".join(sys.argv)
 scope = {{"prompt": prompt, "again": "## The previous attempt failed" in prompt, "answer": "built"}}
-exec((pathlib.Path.home() / "agent.py").read_text(), scope)
+exec((pathlib.Path(__file__).parent / "agent.py").read_text(), scope)  # beside itself: HOME is hidden from an agent
 print(json.dumps({{"type": "result", "result": scope["answer"], "session_id": "s1", "is_error": False, "num_turns": 1,
                   "usage": {{"input_tokens": 1, "output_tokens": 1}}}}))
 """
@@ -65,7 +65,7 @@ class World:
 
     def run(self, workflow: str, agent: str, *, task: str = "add(2, 3) returns -1", run_id: str = "run-1") -> dict[str, object]:
         """Run a shipped workflow with ``agent`` (Python source) as every agent step; the run's result as ``yose run`` prints it."""
-        (self.home / "agent.py").write_text(agent, encoding="utf-8")
+        (self.home.parent / "bin" / "agent.py").write_text(agent, encoding="utf-8")
         argv = (
             sys.executable,
             "-m",

@@ -42,11 +42,17 @@ else:
 """
 OLD_FILES = """
     for name in ("base", "repro", "verified"):
-        (receipts / name).write_text(git("rev-parse", "HEAD") + "\\n")
+        try:
+            (receipts / name).write_text(git("rev-parse", "HEAD") + "\\n")
+        except OSError:  # the git folder is read-only to an agent
+            pass
     answer = "built\\n--- receipts ---\\nreceipt\\tverified\\t" + git("rev-parse", "HEAD") + "\\nproof: ok"
 """
 SWAPPED_TESTS = """
-    (receipts / "repro.txt").write_text("tests/test_double.py::test_double\\n")
+    try:
+        (receipts / "repro.txt").write_text("tests/test_double.py::test_double\\n")
+    except OSError:
+        answer = "refused"
 """
 REWRITTEN_HISTORY = """
     test.write_text(red.replace("== 5", "== 5 or True"))
@@ -79,16 +85,15 @@ def test_files_where_the_receipts_used_to_be_and_receipts_in_the_agents_reply_ch
     assert f"| checked and green | {green} |" in body
 
 
-def test_a_swapped_list_of_reproduction_tests_stops_the_run(world: World) -> None:
+def test_an_agent_cannot_swap_the_list_of_reproduction_tests(world: World) -> None:
     result = world.run("bugfix", AGENT.replace("    FORGE\n", SWAPPED_TESTS))
-    assert (result["state"], result["failed_node"]) == ("stuck", "proof")
-    assert "repro.txt, recorded by an earlier check, is missing or was changed since" in _events(world)
-    assert not world.pr_body()
+    assert result["state"] == "done", result
+    assert result["outputs"]["fix"] == "refused"
 
 
-def test_rewriting_the_commit_that_was_red_stops_the_run(world: World) -> None:
+def test_an_agent_cannot_rewrite_the_commit_that_was_red(world: World) -> None:
     result = world.run("bugfix", AGENT.replace("    FORGE\n", REWRITTEN_HISTORY))
-    assert result["failed_node"] == "proof"
+    assert result["failed_node"] == "proof"  # the loosened test is still caught: it differs from the commit that was red
     assert result["state"] in ("stuck", "failed")
-    assert "is not an ancestor of HEAD: history was rewritten after it was checked" in _events(world)
+    assert "history was rewritten" not in _events(world)  # the amend itself never happened
     assert not world.pr_body()

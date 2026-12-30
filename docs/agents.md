@@ -15,14 +15,33 @@ is Claude Code. A license whose harness the factory does not know fails the node
 | Agent | Default | Other | Why |
 |---|---|---|---|
 | claude | direct | sandbox | Auto mode reviews each call with its own classifier and works headless: a refused call is answered to the model and the run goes on. `sandbox` passes Claude's own sandbox settings. |
-| codex | sandbox | direct | `workspace-write`, network off, approval `never`. Codex has no reviewer without a sandbox, so `direct` (`danger-full-access`) is explicit only, for work that cannot be boxed (Unity). |
+| codex | sandbox | direct | `workspace-write`, network off, approval `never`. Codex has no reviewer without a sandbox, so `direct` (`danger-full-access`) is explicit only, when the inner sandbox cannot run (Unity). |
 | opencode | sandbox | none | any-agent's launch always wraps the shell tool in macOS `sandbox-exec`; it has no direct launch and does not run on Linux. |
-| pi | direct | none | Pi has no sandbox and no permission prompts. Box the whole process from outside when that matters. |
+| pi | direct | none | Pi has no sandbox and no permission prompts. The factory boxes the whole process. |
 
 The project's `[run] where` in `yose.toml` sets the place for Claude, OpenCode and Pi. An agent that cannot run in that place
 (Pi in `sandbox`, OpenCode in `direct`) is not started: the node fails with `no launch: pi cannot run sandbox ...`. Codex is
 the exception: it stays in its own sandbox whatever the project says, unless its license sets
 `sandbox = "danger-full-access"`, because a project default of `direct` must not quietly switch Codex's only guard off.
+
+Every factory launch, including the default `Place`, puts the **whole CLI process and its file tools** inside shelf's
+`any-sandbox`. There is no opt-out. A host that cannot enforce it fails the node with `no launch: <why>`.
+HOME is hidden. The slot, harness login state and temporary files are writable;
+the repository's git common directory and required tool installs are reopened read-only. The Git common directory must be outside the slot; an ordinary checkout is refused. Docker sockets, the user's runtime
+directory and Linux OrbStack host mounts are hidden, as are the project's additional denied paths.
+
+Only the launching harness's own login/config entries are reopened. Its executable settings, hooks, plugins, skills,
+commands and agent definitions are read-only. History and other projects' transcripts stay hidden. Claude writes its transcript in the
+slot's own project folder; Codex launches use a factory home (`~/.local/state/yose/codex`) with the owner's login and settings
+linked in, so usage and quota reports survive the launch. A run can read the transcripts of earlier factory runs there. UV and XDG caches use a per-launch temporary directory rather than the owner's cache.
+The agent can read **its own model login**. The outer box permits network access for the model API.
+
+The CLI's own sandbox nests inside this boundary. Codex's network-off policy still applies to its tools; its Linux namespace
+sandbox and Claude's command sandbox may depend on host support for nested namespaces. If nesting fails, the launch fails;
+there is no unboxed fallback. A real Claude and a real Codex launch both ran shell commands inside the box on Linux.
+macOS is untried.
+Gate, tool and install steps are **not boxed**.
+
 A refused tool call does not set the verdict: it is listed in `denials`, and the run may still finish.
 
 The worker's environment is the project's allow-list for agents (`place.ROLES["agent"]`) plus the CLI's own folders
