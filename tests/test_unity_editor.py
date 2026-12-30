@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
+from any_sandbox import check
 
-from yosefactory.unity.editor import ERROR, FAIL, PASS, UnityError, editor_for, find_project, render, scan
+from yosefactory.unity.editor import ERROR, FAIL, PASS, UnityError, editor_for, find_project, launch, render, scan
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -103,3 +106,24 @@ def test_shot_needs_the_probe_and_a_real_png(tmp_path: Path, make_project: Calla
 def test_scan_reads_the_licence_line_that_is_harmless_as_no_trouble() -> None:
     assert scan("[Licensing::Module] Error: Access token is unavailable; failed to update\nok") == ("", ())
     assert scan("x\nNo valid Unity Editor license found\nerror CS0103: y")[0] == "licence"
+
+
+def test_editor_launch_is_boxed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if why := check():
+        pytest.skip(why)
+    home, project = tmp_path / "home", tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    (home / "private").write_text("secret")
+    exe = tmp_path / "editor"
+    exe.write_text(f"""#!{sys.executable}
+import os, pathlib
+assert not pathlib.Path({str(home / "private")!r}).exists()
+assert 'SSH_AUTH_SOCK' not in os.environ
+pathlib.Path({str(project / "compiled")!r}).write_text('yes')
+""")
+    exe.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SSH_AUTH_SOCK", "owner")
+    assert launch((str(exe), "-projectPath", str(project)), dict(os.environ), 10) == 0
+    assert (project / "compiled").is_file()

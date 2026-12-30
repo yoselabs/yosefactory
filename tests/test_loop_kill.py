@@ -43,7 +43,7 @@ nodes:
   - id: prepare
     kind: tool
     exec: shell
-    argv: [bash, -c, "echo \\"$(cat {slot}/../../../names/{run}) prepare\\" >> {slot}/../../../effects.txt"]
+    argv: [bash, -c, "cd {slot}/../../../.git/objects && echo \\"$(date +%s%N) $(cat names/{run}) prepare\\" >> effects"]
   - id: implement
     kind: agent
     exec: prompt
@@ -54,7 +54,8 @@ nodes:
     kind: tool
     exec: shell
     depends_on: [implement]
-    argv: [bash, -c, "git checkout -q -B yose/{run} && echo \\"$(cat {slot}/../../../names/{run}) commit\\" >> {slot}/../../../effects.txt"]
+    argv: [bash, -c, "git checkout -q -B yose/{run} && \
+cd {slot}/../../../.git/objects && echo \\"$(date +%s%N) $(cat names/{run}) commit\\" >> effects"]
 """
 # The fake agent: says which ticket it works on, refuses to overlap with another run of the same ticket, and can be slow, fail or hang.
 CLAUDE = """\
@@ -64,7 +65,7 @@ root = {root!r}
 name = re.search(r"## Task\\n(\\S+)", sys.stdin.read()).group(1)
 def say(what):
     with open(root + "/effects.txt", "a") as out:
-        out.write(name + " " + what + "\\n")
+        out.write(f"{{time.time_ns()}} {{name}} {{what}}\\n")
 lock = open(root + "/agent-" + name + ".lock", "w")
 try:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -113,7 +114,7 @@ class Rig:
         self.workflow.write_text(WORKFLOW, encoding="utf-8")
         (self.repo / ".yose").mkdir()
         (self.repo / ".yose" / "loop.toml").write_text(SETTINGS + settings, encoding="utf-8")
-        (self.repo / "names").mkdir()
+        (self.repo / ".git" / "objects" / "names").mkdir()  # a sandboxed step reads and writes here, not the checkout
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         (bin_dir / "claude").write_text(CLAUDE.format(python=sys.executable, root=str(self.repo)), encoding="utf-8")
@@ -125,7 +126,9 @@ class Rig:
     def add(self, *names: str) -> list[str]:
         ids = [self.tracker.add(name, acceptance="it works") for name in names]
         for task_id, name in zip(ids, names, strict=True):
-            (self.repo / "names" / f"{task_id}-1").write_text(name, encoding="utf-8")  # run id -> ticket name, for the shell nodes
+            (self.repo / ".git" / "objects" / "names" / f"{task_id}-1").write_text(
+                name, encoding="utf-8"
+            )  # run id -> ticket name, for the shell nodes
         return ids
 
     def slow(self, seconds: float) -> None:
@@ -146,8 +149,9 @@ class Rig:
         return loop.returncode, out, err
 
     def effects(self) -> list[str]:
-        path = self.repo / "effects.txt"
-        return path.read_text(encoding="utf-8").split("\n")[:-1] if path.exists() else []
+        files = (self.repo / "effects.txt", self.repo / ".git" / "objects" / "effects")  # the agent's lines and the shell steps'
+        lines = [line for path in files if path.exists() for line in path.read_text(encoding="utf-8").split("\n")[:-1]]
+        return [line.split(" ", 1)[1] for line in sorted(lines, key=lambda line: int(line.split(" ", 1)[0]))]
 
     def wait_for(self, effect: str, timeout: float = 60) -> None:
         deadline = time.monotonic() + timeout
@@ -342,7 +346,7 @@ def test_a_ticket_that_fails_is_parked_with_the_reason_and_never_started_again_u
     code, _, _ = rig.run()
     assert code == 0
     assert rig.effects() == before  # ready in the tracker, and still not started: no loop of failures
-    (rig.repo / "names" / "t-1-2").write_text("fixed", encoding="utf-8")
+    (rig.repo / ".git" / "objects" / "names" / "t-1-2").write_text("fixed", encoding="utf-8")
     rig.tracker.edit("t-1", title="fixed")
     code, _, err = rig.run()
     assert code == 0, err

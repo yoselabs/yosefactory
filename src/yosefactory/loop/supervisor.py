@@ -283,7 +283,7 @@ class Loop:
 
     def _yose_run(self, work: Work, text: str) -> Sequence[str]:
         c = self._config
-        argv = [sys.executable, "-m", "yosefactory", "run", "--workflow", c.workflow, "--repo", str(self._repo), "--task", text]
+        argv = [sys.executable, "-I", "-m", "yosefactory", "run", "--workflow", c.workflow, "--repo", str(self._repo), "--task", text]
         argv += ["--run-id", work.run_id, "--base", c.base]
         return argv if c.budget_usd is None else [*argv, "--budget-usd", str(c.budget_usd)]
 

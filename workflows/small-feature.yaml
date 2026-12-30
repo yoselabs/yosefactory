@@ -53,9 +53,9 @@ nodes:
     retry: {max: 1, goto: review}
   - id: publish
     kind: tool
-    exec: shell
+    exec: python
+    call: yosefactory.steps:publish small-feature main
     depends_on: [review_check]
-    argv: [bash, "{home}/checks/publish.sh", "{run}", small-feature, main]
   - id: findings
     kind: tool
     exec: shell

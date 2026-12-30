@@ -13,7 +13,8 @@ common directory is read-only. The agent can read its own model login. ``sandbox
 sandbox; it is nested inside the process box and cannot relax it. If the host cannot enforce the process box, the node
 is refused before launch.
 
-The gate, tool and install steps are not boxed. macOS is untried. Each role gets an allow-listed environment, never the
+Gate, tool, install and other repository commands use the stricter repo_box.run boundary without logins. macOS is untried.
+Each role gets an allow-listed environment, never the
 caller's whole one. The place setting is read from a git ref, never from the slot: a run cannot loosen it for itself.
 """
 
@@ -59,7 +60,7 @@ DENY: tuple[str, ...] = (
 
 _BASE = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "XDG_CONFIG_HOME", *child_env.NETWORK_NAMES)
 # check: no credential variable, no ssh agent, and git without the user's config, so no credential helper answers it.
-# tool: the workflow's own shell steps, which push today.
+# tool: repository steps; repo_box.run additionally strips the SSH agent. Publishing is a factory Python step.
 # agent: its login (Claude Code's folder or headless token, Codex's folder), and no ssh agent: publishing is a workflow
 # step, not something the agent does.
 ROLES: Mapping[str, tuple[str, ...]] = {

@@ -135,7 +135,8 @@ def test_lander_configures_ssh_after_removing_hook_variables(tmp_path: Path, mon
     monkeypatch.setenv("YOSE_LAND_SSH_KEY", str(tmp_path / "unused-key"))
     lander = _lander(str(repo))
     assert "GIT_DIR" not in lander._ambient
-    assert lander._ambient["GIT_CONFIG_KEY_0"] == "url.git@github.com:.pushInsteadOf"
+    assert "url.git@github.com:.pushInsteadOf" in lander._ambient.values()
+    assert "core.bare" not in lander._ambient.values()
     assert "unused-key" in lander._ambient["GIT_SSH_COMMAND"]
     assert snapshot(decoy) == before
 
@@ -143,7 +144,16 @@ def test_lander_configures_ssh_after_removing_hook_variables(tmp_path: Path, mon
 def test_every_reported_local_variable_is_removed_without_mutating_ambient() -> None:
     names = subprocess.check_output(("git", "rev-parse", "--local-env-vars"), text=True).split()
     ambient = {**dict.fromkeys(names, "discard"), "PATH": os.environ["PATH"], "GIT_AUTHOR_NAME": "keep"}
-    assert for_repo(ambient) == {"PATH": os.environ["PATH"], "GIT_AUTHOR_NAME": "keep"}
+    cleaned = for_repo(ambient)
+    assert cleaned["PATH"] == os.environ["PATH"]
+    assert cleaned["GIT_AUTHOR_NAME"] == "keep"
+    assert not (set(names) - {"GIT_CONFIG_COUNT"}) & cleaned.keys()
+    pairs = {cleaned[f"GIT_CONFIG_KEY_{i}"]: cleaned[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(cleaned["GIT_CONFIG_COUNT"]))}
+    assert pairs == {
+        "core.fsmonitor": "false",
+        "core.hooksPath": "/dev/null",
+        "diff.ignoreSubmodules": "dirty",
+    }
     assert set(names) <= ambient.keys()
 
 
@@ -164,3 +174,21 @@ def test_trial_rechecks_repository_before_each_destructive_stage(tmp_path: Path,
     with pytest.raises(ValueError, match=r"trial slot.*own.*git"):
         _isolate(repo, case, slot, redirected)
     assert snapshot(decoy) == before
+
+
+def test_unboxed_git_disables_nested_repository_hooks_and_fsmonitor(tmp_path: Path) -> None:
+    nested = repository(tmp_path / "nested")
+    marker = tmp_path / "executed"
+    script = tmp_path / "bad-hook"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    script.chmod(0o755)
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    (hooks / "pre-commit").symlink_to(script)
+    git(nested, "config", "core.hooksPath", str(hooks))
+    git(nested, "config", "core.fsmonitor", str(script))
+    code, output = proc.run(("git", "status", "--porcelain"), nested)
+    assert code == 0, output
+    code, output = proc.run(("git", "-c", "user.name=t", "-c", "user.email=t@x", "commit", "--allow-empty", "-qm", "safe"), nested)
+    assert code == 0, output
+    assert not marker.exists()

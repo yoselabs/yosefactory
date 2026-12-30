@@ -48,9 +48,9 @@ nodes:
     retry: {max: 2, goto: fix}
   - id: publish
     kind: tool
-    exec: shell
+    exec: python
+    call: yosefactory.steps:publish bugfix main
     depends_on: [checks]
-    argv: [bash, "{home}/checks/publish.sh", "{run}", bugfix, main]
   - id: findings
     kind: tool
     exec: shell

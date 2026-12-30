@@ -133,9 +133,20 @@ def test_command_line_refuses_checks_until_prepared_then_reports(
     last = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (last["verdict"], last["total"]) == ("pass", 3)
     assert main([*base, "shot", "--out", str(tmp_path / "s.png")]) == 0
-    monkeypatch.setenv("FAKE_UNITY", "tests_fail")
+    binary = tmp_path / "scenario-editor"
+    fake = make_editor(root).binary
+
+    def scenario(name: str) -> None:
+        text = fake.read_text()
+        binary.write_text(
+            text.replace('scenario = flag(args, "-fakeScenario") or os.environ.get("FAKE_UNITY", "ok")', f"scenario = {name!r}")
+        )
+        binary.chmod(0o755)
+        monkeypatch.setenv(EDITOR_ENV, str(binary))
+
+    scenario("tests_fail")
     assert main([*base, "test"]) == 1
-    monkeypatch.setenv("FAKE_UNITY", "no_results")
+    scenario("no_results")
     assert main([*base, "test"]) == EXIT_ERROR
     assert main([*base, "compile"]) == EXIT_ERROR  # the run that proved nothing left the slot suspect
     assert main(["--project", str(tmp_path), "state"]) == EXIT_ERROR

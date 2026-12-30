@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from yosefactory import proc
+from yosefactory import proc, repo_box
 from yosefactory.install import install_command, recipes
 from yosefactory.place import env_for
 from yosefactory.prior import gate
+from yosefactory.publish import publish
 from yosefactory.review import review
 from yosefactory.runner import Context, Executor, Outcome
 
@@ -36,10 +38,15 @@ _ANSWERED = "The owner answered:"
 
 def install(node: Node, ctx: Context) -> Outcome:
     """Make the slot ready to work in, with the project's own command (:func:`install_command`)."""
-    argv = install_command(ctx.place, ctx.slot)
+    try:
+        argv = install_command(ctx.place, ctx.slot)
+    except ValueError as exc:
+        return Outcome(ok=False, output=str(exc))
     if not argv:
         return Outcome(ok=True, output="nothing to install: no [run] install in yose.toml, no install or bootstrap recipe, no uv.lock")
-    code, output = proc.run(argv, ctx.slot, env=env_for("tool", os.environ), timeout=node.timeout_s, slot=ctx.slot)
+    code, output = repo_box.run(
+        argv, ctx.slot, env=env_for("tool", os.environ), timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home
+    )
     note = "" if code is not None else f"\n(stopped: ran past its {node.timeout_s}s limit)"
     return Outcome(ok=code == 0, output=f"{output[-3000:]}{note}\n{' '.join(argv)}: {'ok' if code == 0 else 'failed'}")
 
@@ -76,13 +83,18 @@ def changed(_node: Node, ctx: Context) -> Outcome:
 
 
 STEPS: MappingProxyType[str, Executor] = MappingProxyType(
-    {"install": install, "gate": gate, "task_type": task_type, "changed": changed, "review": review}
+    {"install": install, "gate": gate, "task_type": task_type, "changed": changed, "review": review, "publish": publish}
 )
 
 
 def named(node: Node, ctx: Context) -> Outcome:
     """The ``python`` executor: run the factory step the node's ``call`` names. An unknown name fails the node, nothing is imported."""
-    module, _, name = node.call.partition(":")
+    target, *args = node.call.split() or [""]
+    module, _, name = target.partition(":")
+    if args:
+        if name != "publish":
+            return Outcome(ok=False, output="only publish takes call arguments")
+        node = replace(node, argv=tuple(args))
     step = STEPS.get(name) if module == _MODULE else None
     if step is None:
         return Outcome(

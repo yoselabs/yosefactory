@@ -152,7 +152,32 @@ def test_what_instructs_and_judges_agents_is_held_for_the_owner(path: str) -> No
     assert protected(path) or any(fnmatchcase(path, pattern) for pattern in FACTORY), f"{path} lands without the owner"
 
 
-@pytest.mark.parametrize("path", ["src/yosefactory/protected.py", "src/yosefactory/land_policy.py", "src/yosefactory/land.py"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"src/yosefactory/{name}.py"
+        for name in (
+            "protected",
+            "land_policy",
+            "land",
+            "box",
+            "repo_box",
+            "git_view",
+            "adapters",
+            "agent",
+            "runner",
+            "executors",
+            "steps",
+            "proc",
+            "place",
+            "publish",
+            "app",
+            "serve/landing",
+            "git_view",
+            "writers",
+        )
+    ],
+)
 def test_the_landers_own_rules_are_held_for_the_owner(path: str) -> None:
     """A change that empties PATTERNS, with test_land.py edited line for line to agree, is an ordinary change today."""
     assert (ROOT / path).is_file()

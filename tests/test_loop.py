@@ -97,6 +97,7 @@ def test_a_ready_ticket_is_claimed_run_and_closed(bench: Bench) -> None:
     assert bench.tick() is False
     assert bench.launcher.spawned == [("t-1-1", 1)]
     argv = bench.launcher.specs["t-1-1"][1]
+    assert "-I" in argv  # factory startup never imports code from the project checkout
     assert argv[argv.index("--task") + 1] == "alpha\n\nAcceptance: it works"
     assert argv[argv.index("--run-id") + 1] == "t-1-1"
     assert bench.tracker.ready("factory") == []  # claimed: no other worker takes it
