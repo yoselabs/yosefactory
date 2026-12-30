@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from yosefactory.fakes import World, make_world
-from yosefactory.unity.editor import EDITOR_ENV, PROBE, Editor, editor_for, find_project
+from yosefactory.unity.editor import EDITOR_ENV, PROBE, Editor, editor_for, find_project, launch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 # A hook exports repository selectors before pytest imports test modules and their captured environments.
 for _name in subprocess.check_output(("git", "rev-parse", "--local-env-vars"), text=True).split():
@@ -42,7 +42,11 @@ def _make_project(root: Path, *, probe: bool = False) -> Path:
 def _make_editor(root: Path, scenario: str = "ok") -> Editor:
     project = find_project(root)
     env = {"PATH": os.environ.get("PATH", ""), EDITOR_ENV: str(FAKE), "FAKE_UNITY": scenario}
-    return Editor(project, editor_for(project, env), env, root / "Logs" / "yose", "osxuniversal")
+
+    def scenario_launch(argv: tuple[str, ...], env: Mapping[str, str], timeout: float) -> int | None:
+        return launch((*argv, "-fakeScenario", scenario), env, timeout)
+
+    return Editor(project, editor_for(project, env), env, root / "Logs" / "yose", "osxuniversal", launch=scenario_launch)
 
 
 @pytest.fixture

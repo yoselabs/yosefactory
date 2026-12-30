@@ -124,7 +124,8 @@ def test_a_retry_starts_the_run_again_with_what_its_record_says(tmp_path: Path, 
     assert launch(Intent("i", 0.0, "r", "retry")) is True
     assert launch(Intent("j", 0.0, "unknown", "retry")) is False
     expected = ["run", "--workflow=workflows/fake.yaml", f"--repo={tmp_path}", "--task=the task", "--run-id=r"]
-    assert [a[3:] for a in started] == [[*expected, "--base=origin/main", "--budget-usd=1.5"]]
+    assert all(a[1] == "-I" for a in started)
+    assert [a[4:] for a in started] == [[*expected, "--base=origin/main", "--budget-usd=1.5"]]
 
 
 def test_the_command_line_serves_until_interrupted(

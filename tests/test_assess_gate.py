@@ -215,7 +215,7 @@ def test_the_gate_gets_the_same_small_environment_as_a_shell_node(tmp_path: Path
     """A shell node and the agent get an allowlisted environment; the gate (repo-controlled recipes) inherits every secret."""
     repo = _repo(tmp_path / "repo")
     monkeypatch.setenv("YOSE_TEST_SECRET", "hunter2")
-    seen = tmp_path / "seen"
+    seen = repo / ".git" / "gate-logs" / "seen"  # a gate writes nothing outside its checkout and gate folders
     _gate_script(monkeypatch, f"printf '%s' \"$YOSE_TEST_SECRET\" > '{seen}'")
     with pytest.raises(VerifyError):
         verify(repo)

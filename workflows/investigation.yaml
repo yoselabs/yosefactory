@@ -30,9 +30,9 @@ nodes:
     retry: {max: 2, goto: investigate}
   - id: publish
     kind: tool
-    exec: shell
+    exec: python
+    call: yosefactory.steps:publish investigation main no-gate
     depends_on: [report_check]
-    argv: [bash, "{home}/checks/publish.sh", "{run}", investigation, main, no-gate]
   - id: findings
     kind: tool
     exec: shell

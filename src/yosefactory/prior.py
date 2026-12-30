@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from any_test_results import from_output
 
-from yosefactory import proc
+from yosefactory import proc, repo_box
 from yosefactory.install import install_command
 from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome
@@ -80,13 +80,17 @@ def base_findings(slot: Path, commit: str, place: Place, timeout: float | None) 
         code, _ = proc.run(("git", "worktree", "add", "-q", "--detach", str(work), commit), slot, env=env, timeout=300)
         if code != 0:
             return None
-        argv = install_command(place, work)
-        if argv and proc.run(argv, work, env=env_for("tool", os.environ), timeout=_INSTALL_S)[0] != 0:
-            return None
         try:
-            result = verify(work, base=commit, timeout=timeout)
-        except VerifyError:
-            return None
+            argv = install_command(place, work)
+        except ValueError as exc:
+            raise VerifyError(str(exc)) from exc
+        if argv:
+            code, output = repo_box.run(argv, work, env=env_for("tool", os.environ), timeout=_INSTALL_S, place=place)
+            if code == 126:
+                raise VerifyError(output)
+            if code != 0:
+                return None
+        result = verify(work, base=commit, timeout=timeout, place=place)
         if result.unjudged or (not result.ok and not result.failed):
             return None
         return _reported(result, work)
@@ -139,12 +143,15 @@ def gate(node: Node, ctx: Context, *, base_of: Callable[[Path, str, Place, float
 
 def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float | None], Base | None]) -> Outcome:
     try:
-        result = verify(ctx.slot, base=ctx.base, timeout=node.timeout_s, slot=ctx.slot)
+        result = verify(ctx.slot, base=ctx.base, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home)
     except VerifyError as err:  # no verdict is a failed node with the cause, never an exception out of the run
         return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
     if result.ok:
         return Outcome(ok=True, output=result.state)
-    return settle(result, ctx.slot, _base(ctx, node, result, base_of), ctx.base)
+    try:
+        return settle(result, ctx.slot, _base(ctx, node, result, base_of), ctx.base)
+    except VerifyError as err:
+        return Outcome(ok=False, output=f"## base gate: {err}\n{err.output}".rstrip())
 
 
 def _base(ctx: Context, node: Node, result: GateResult, base_of: Callable[[Path, str, Place, float | None], Base | None]) -> Base | None:

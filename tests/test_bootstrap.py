@@ -7,8 +7,9 @@ import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
+from any_sandbox import check
 
-from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, prepare, wanted_slots
+from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, _run, prepare, wanted_slots
 from yosefactory.slots import Pool
 
 if TYPE_CHECKING:
@@ -62,3 +63,16 @@ def test_the_repo_says_how_many_slots_it_wants(tmp_path: Path) -> None:
     assert wanted_slots(tmp_path, run=lambda _a, _c: (0, "3\n")) == 3
     assert wanted_slots(tmp_path, run=lambda _a, _c: (1, "error: unknown variable")) == 1
     assert wanted_slots(tmp_path, run=lambda _a, _c: (0, "nonsense")) == 1
+
+
+def test_evaluation_is_boxed_and_cannot_read_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if why := check():
+        pytest.skip(why)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "private").write_text("secret")
+    repo = _repo(tmp_path)
+    (repo / "justfile").write_text(f"yose_slots := `cat {home}/private`\nbootstrap:\n    true\n")
+    monkeypatch.setenv("HOME", str(home))
+    code, output = _run(("just", "--evaluate", "yose_slots"), repo)
+    assert code != 0 and "secret" not in output

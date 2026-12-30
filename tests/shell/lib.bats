@@ -69,3 +69,14 @@ lib() { NODE=demo bash -c ". '$LIB'; $1"; }
     [ "$status" -eq 0 ]
     [ "$output" = "1|1 failed" ]
 }
+
+@test "seal uses the factory's existing exclude and leaves it unchanged" {
+    printf '.yose/\n' >> .git/info/exclude
+    cp .git/info/exclude before-exclude
+    # Keep this comparison data out of seal's clean-tree check.
+    mv before-exclude "$BATS_TEST_TMPDIR/../exclude-$BATS_TEST_NUMBER"
+    run bash "$BATS_TEST_DIRNAME/../../workflows/checks/seal.sh" shell-test
+    [ "$status" -eq 0 ]
+    cmp .git/info/exclude "$BATS_TEST_TMPDIR/../exclude-$BATS_TEST_NUMBER"
+    [ "$(git branch --show-current)" = yose/shell-test ]
+}

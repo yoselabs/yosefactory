@@ -29,7 +29,7 @@ stays a list a person can read, and `yose workflow plan <file>` prints it.
   paths join. A check that should pick a path instead of failing exits 0 and prints the word. `foreach` is not run yet.
 - **Steps by name**: `exec: python` with `call: yosefactory.steps:<name>`. Today: `install` (the project's `[run] install` in
   `yose.toml`, else `just install`, `just bootstrap` or `uv sync`, whichever the checkout has), `gate` (the repository's
-  gate), `task_type` (the ticket's `type:` line) and `changed`. Only names in that list can be called.
+  gate), `task_type` (the ticket's `type:` line), `changed`, `review` and `publish`. Only registered names can be called.
 - **Asking the owner**: a `kind: ask` step. The question is the last line of the step before it, with an optional
   `OPTIONS: a | b` line. The run stops as `waiting` without holding its slot's lease; the answer is the step's result, so a
   `when` can branch on it. An agent step can ask the same way by ending its reply with `ASK-OWNER:`; three prompts say when.
@@ -65,7 +65,6 @@ and the model and agent CLI are not part of the id: an experiment records those 
 - `investigation` checks that cited lines exist, not that a quoted command printed what the report says.
 - The reviewer in `small-feature` never sends work back. It is retried once if it leaves no usable file, then recorded as unavailable.
 - The proof runs in the slot, not a clean export. The ledger behind `findings` is still a file in the slot's git dir: it informs, it decides nothing.
-- A worker running directly on the machine (not sandboxed) has the same rights as the checks: it could still edit the journal itself.
 
 ## Tried without the runner
 
@@ -75,3 +74,26 @@ What that does not show: cost, behaviour on a weaker model, or behaviour on a va
 
 `prompts/reproduce.md`, `prompts/fix.md`, `prompts/feature.md`, `prompts/review.md` and `prompts/refactor.md` adapt rules from the `diagnosing-bugs` and `tdd` skills of
 [mattpocock/skills](https://github.com/mattpocock/skills) (MIT, © 2026 Matt Pocock) for a run with nobody to ask.
+
+
+Every shell node runs inside the repository process box, including workflow check scripts. Installs, gate checks,
+and bootstrap evaluation use the same boundary. There is no unboxed shell option or trusted-script
+exemption. Commands receive no login folders, tokens or SSH agent. Only the checkout, permitted git metadata, factory cache
+and account-wide gate leases are writable; HOME and factory state beside the slot stay hidden or frozen.
+
+Publish with a built-in step:
+
+```yaml
+- id: publish
+  kind: tool
+  exec: python
+  call: yosefactory.steps:publish bugfix main
+  depends_on: [checks]
+```
+
+The call's plain arguments are workflow name, base branch and optional `no-gate`; only `publish` accepts arguments.
+The factory validates the journal's `base`, `verified`, optional `repro`/`repro.txt` receipts and `.yose/pr.md`, then pushes
+only that verified commit from a clean bare repository. It creates or finds the same draft PR with the existing report and
+receipt table. All shipped workflows, including `first-ogy-run`, use this step; `checks/publish.sh` is retired.
+`seal.sh` relies on the factory to exclude `.yose/` before entering the box. See [the process boundary](../docs/agents.md)
+for writable paths, enforcement support and residual shared-resource risks.

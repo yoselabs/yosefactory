@@ -12,14 +12,16 @@ from typing import TYPE_CHECKING
 
 import git_porcelain
 
-from yosefactory import proc, protected
+from yosefactory import proc, protected, repo_box
 from yosefactory.git_env import for_repo
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-__all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "read_summary", "verify"]
+    from yosefactory.place import Place
+
+__all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "proc", "read_summary", "verify"]
 
 GATE = ("uv", "run", "just", "check")
 _TAIL = 40
@@ -138,7 +140,11 @@ def _git(repo: Path, *args: str, check: bool = False) -> bytes:
 
 
 def _gate_dir(repo: Path) -> Path:
-    return Path(_git(repo, "rev-parse", "--absolute-git-dir", check=True).decode().strip()) / "gate-logs"
+    folder = Path(_git(repo, "rev-parse", "--absolute-git-dir", check=True).decode().strip()) / "gate-logs"
+    if folder.is_symlink():
+        message = "the gate folder is a symlink"
+        raise VerifyError(message)
+    return folder
 
 
 def _confined(step: StepResult, folder: Path) -> StepResult:
@@ -158,7 +164,13 @@ def _snapshot(repo: Path) -> dict[str, str]:
     for raw in sorted(set((listed + staged).split(b"\0")) - {b""}):
         name = raw.decode("utf-8", errors="surrogateescape")
         path = repo / name
-        state[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "gone"
+        link = next(
+            (parent for parent in (path, *path.parents) if parent != repo and parent.is_relative_to(repo) and parent.is_symlink()), None
+        )
+        if link is not None:
+            state[name] = "link:" + str(link.readlink())
+        else:
+            state[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "gone"
     return state
 
 
@@ -184,7 +196,14 @@ def _protected_changes(repo: Path, base: str) -> tuple[str, ...]:
 
 
 def verify(
-    repo: Path, *, base: str = "HEAD", spawn: Spawn | None = None, timeout: float | None = None, slot: Path | None = None
+    repo: Path,
+    *,
+    base: str = "HEAD",
+    spawn: Spawn | None = None,
+    timeout: float | None = None,
+    slot: Path | None = None,
+    place: Place | None = None,
+    home: Path | None = None,
 ) -> GateResult:
     """Run the gate in ``repo`` and return the result blueprint recorded for that run.
 
@@ -215,12 +234,19 @@ def verify(
         return GateResult("", "blocked", 0, (), output=output)
     gate_dir = _gate_dir(repo)
     summary = gate_dir / "summary.json"
+    if summary.is_symlink():
+        message = "the gate summary is a symlink"
+        raise VerifyError(message)
     before = summary.stat().st_mtime_ns if summary.exists() else 0
     snapshot = _snapshot(repo)
     code, output = (
-        (spawn(GATE, repo), "") if spawn is not None else proc.run(GATE, repo, env=env_for("check", os.environ), timeout=timeout, slot=slot)
+        (spawn(GATE, repo), "")
+        if spawn is not None
+        else repo_box.run(GATE, repo, env=env_for("check", os.environ), timeout=timeout, slot=slot, place=place, home=home)
     )
     output = output[-_STEP_CHARS:]
+    if code == 126:
+        raise VerifyError(output or "the gate could not start", output)
     if code is None:
         message = f"the gate ran past its {timeout}s limit and was stopped"
         raise VerifyError(message, output)
@@ -232,6 +258,9 @@ def verify(
     if not summary.exists() or summary.stat().st_mtime_ns == before:
         message = f"the gate left no new summary in {gate_dir} (exit {code})"
         raise VerifyError(message, output)
+    if summary.is_symlink():
+        message = "the gate summary is a symlink"
+        raise VerifyError(message)
     result = read_summary(summary.read_text(encoding="utf-8"))
     steps = tuple(replace(step, log=str(repo / step.log)) if step.log else step for step in result.steps)  # absolute paths stay as they are
     return replace(result, steps=tuple(_confined(step, gate_dir) for step in steps), exit_code=code, output=output)

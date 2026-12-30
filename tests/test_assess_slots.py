@@ -190,7 +190,7 @@ nodes:
   - id: slow
     kind: tool
     exec: shell
-    argv: [bash, -c, "touch {slot}/../../../started; sleep 30; echo late > late.txt"]
+    argv: [bash, -c, "mkdir -p .yose; touch .yose/started; sleep 30; echo late > late.txt"]
 """
 
 
@@ -198,12 +198,14 @@ def _start_slow_run(clone: Path, tmp_path: Path) -> tuple[subprocess.Popen[str],
     workflow = tmp_path / "w.yaml"
     workflow.write_text(ORPHAN, encoding="utf-8")
     first = _yose(clone, workflow, "run-1")
+    slot = clone / ".yose" / "slots" / "slot-1"
+    started = slot / ".yose" / "started"  # a step writes only inside its slot
     for _ in range(300):
-        if (clone / "started").exists():
+        if started.exists():
             break
         time.sleep(0.1)
-    assert (clone / "started").exists()
-    return first, clone / ".yose" / "slots" / "slot-1"
+    assert started.exists()
+    return first, slot
 
 
 def _kill_groups(groups: tuple[int, ...]) -> None:
@@ -217,11 +219,20 @@ def test_a_slot_is_not_leased_again_while_a_dead_runs_child_is_still_alive_in_it
     and the resume of that run stops the child before it runs anything."""
     first, slot = _start_slow_run(clone, tmp_path)
     orphans: tuple[int, ...] = ()
+    orphan: subprocess.Popen[bytes] | None = None
     try:
         os.kill(first.pid, signal.SIGKILL)  # the parent only, as an OOM kill does
         first.wait()
+        for _ in range(50):
+            if not writers.alive(slot):
+                break
+            time.sleep(0.1)
+        assert writers.alive(slot) == ()  # a sandboxed step dies with its runner
+        # A writer that did outlive its runner (no sandbox does this for every child) still holds the slot.
+        orphan = subprocess.Popen(("sleep", "30"), cwd=slot, start_new_session=True)
+        writers.note(slot, orphan.pid)
         orphans = writers.alive(slot)
-        assert orphans, "the node's child should still be running for this test to mean anything"
+        assert orphans, "the noted child should be running for this test to mean anything"
         pool = Pool(clone, ENV)
         assert pool.status()[0].state == "leased"  # before: free, and a second writer started beside the orphan
         with pytest.raises(NoFreeSlotError):
@@ -231,6 +242,8 @@ def test_a_slot_is_not_leased_again_while_a_dead_runs_child_is_still_alive_in_it
         assert pool.status()[0].state == "free"
     finally:
         _kill_groups(orphans)
+        if orphan is not None:
+            orphan.wait()
         _reap(first)
 
 

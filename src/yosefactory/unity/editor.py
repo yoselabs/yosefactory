@@ -7,19 +7,16 @@ matched in the log are Unity 6.x's, kept in one table: ``confirm.py`` confirms t
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 import re
 import secrets
-import signal
-import subprocess
-import tempfile
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from yosefactory import repo_box
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -114,23 +111,15 @@ def editor_for(project: Project, ambient: Mapping[str, str]) -> Path:
 
 
 def launch(argv: tuple[str, ...], env: Mapping[str, str], timeout: float) -> int | None:
-    """Run ``argv`` to its exit from outside the project folder; at ``timeout`` kill its whole process group and return None."""
-    with subprocess.Popen(
-        argv,
-        cwd=tempfile.gettempdir(),
-        env=dict(env),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    ) as proc:
-        try:
-            return proc.wait(timeout)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-            return None
+    """Run the Editor inside the repository box; at ``timeout`` kill its whole process group and return None."""
+    project = Path(argv[argv.index("-projectPath") + 1])
+    outputs = tuple(Path(argv[argv.index(flag) + 1]).parent for flag in ("-logFile", "-testResults", "-yoseOut") if flag in argv)
+    for folder in outputs:
+        folder.mkdir(parents=True, exist_ok=True)
+    code, output = repo_box.run(argv, project, env=env, timeout=timeout, writable=tuple(dict.fromkeys(outputs)))
+    if code == 126:
+        raise UnityError(output)
+    return code
 
 
 def scan(log: str) -> tuple[str, tuple[str, ...]]:

@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
 from typing import TYPE_CHECKING
 
+from yosefactory import repo_box
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
@@ -35,13 +35,15 @@ class BootstrapError(Exception):
 
 
 def _run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
-    done = subprocess.run(argv, cwd=cwd, env=env_for("tool", os.environ), check=False, capture_output=True, text=True)
-    return done.returncode, done.stdout + done.stderr
+    code, output = repo_box.run(argv, cwd, env=env_for("tool", os.environ))
+    return (126 if code is None else code), output
 
 
 def wanted_slots(repo: Path, *, run: Run = _run) -> int:
     """How many slots the repo wants: its justfile variable ``yose_slots``, else one."""
     code, out = run(COUNT, repo)
+    if code == 126:
+        raise BootstrapError(str(repo), out)
     text = out.strip()
     return int(text) if code == 0 and text.isdigit() and int(text) > 0 else 1
 

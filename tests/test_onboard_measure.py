@@ -8,11 +8,13 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
 from any_repo_detect import Command, Detection
+from any_sandbox import check as sandbox_check
 
 from yosefactory.app import ALIASES, app
 from yosefactory.onboard import Options, check, onboard
-from yosefactory.onboard.measure import environment
+from yosefactory.onboard.measure import _run, environment
 from yosefactory.onboard.model import Measurement, Step, TestRun
 from yosefactory.onboard.verdict import classify, judge
 
@@ -20,7 +22,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    import pytest
 
 AMBIENT = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""), "GH_TOKEN": "secret", "MY_API_KEY": "secret"}
 PYTEST = f"{sys.executable} -m pytest -q -p no:cacheprovider"
@@ -82,7 +83,7 @@ def _python_repo(tmp_path: Path) -> Path:
         "conftest.py": "",
         "calc.py": f"def add(a, b):\n    return a + b\n{FILLER}\n",
         "orphan.py": f"def nobody_tests_this():\n    return 1\n{FILLER}\n",
-        "tests/test_calc.py": TESTS.format(flip=str(tmp_path / "flip")),
+        "tests/test_calc.py": TESTS.format(flip=".flip"),
     }
     return _repo(tmp_path, files)
 
@@ -106,6 +107,7 @@ def test_a_broken_and_flaky_baseline_is_named_set_aside_and_still_ready(tmp_path
     assert subprocess.run(("git", "status", "--porcelain"), cwd=repo, check=True, capture_output=True, text=True).stdout == ""
 
     # Later runs are judged against that baseline: the old failure passes the check, a new one does not.
+    (repo / ".flip").write_text("seen")  # later runs keep their state inside their own checkout
     again = check(repo, ambient=AMBIENT)
     assert again.ok
     assert again.reason == "only the 1 failure(s) the baseline already has"
@@ -325,3 +327,17 @@ def test_a_check_that_skips_what_already_passed_is_said_so_and_its_tests_are_not
     assert verdict.state == "ready"
     assert verdict.flaky == ()
     assert {f.code for f in verdict.findings} == {"repeats-skipped", "one-run"}
+
+
+def test_measurement_cannot_read_home_or_write_next_to_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if why := sandbox_check():
+        pytest.skip(why)
+    home, work = tmp_path / "home", tmp_path / "checkout"
+    home.mkdir()
+    work.mkdir()
+    (home / "private").write_text("secret")
+    monkeypatch.setenv("HOME", str(home))
+    log = tmp_path / "measurement.log"
+    code, _ = _run(("sh", "-c", f"test ! -r {home}/private && {{ touch {tmp_path}/escape || true; }}"), work, dict(os.environ), 10, log)
+    assert code == 0, log.read_text()
+    assert not (tmp_path / "escape").exists()

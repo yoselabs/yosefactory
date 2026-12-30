@@ -127,7 +127,7 @@ def test_the_base_gate_uses_the_requested_commit_and_a_blocked_install_is_unknow
     monkeypatch.setattr(prior, "install_command", install)
     commit = "a" * 40
 
-    def verify(repo: Path, *, base: str, timeout: float | None) -> GateResult:
+    def verify(repo: Path, *, base: str, timeout: float | None, place: Place) -> GateResult:
         assert base == commit
         return GateResult("", "blocked", 0, (), output="protected paths changed during install")
 
@@ -167,3 +167,20 @@ nodes:
     outcome = prior.gate(node, ctx, base_of=base_of)
     assert not outcome.ok and outcome.final
     assert ALREADY in outcome.output
+
+
+def test_base_install_enforcement_failure_keeps_its_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def git(*args: object, **kwargs: object) -> tuple[int, str]:
+        return 0, ""
+
+    def install(*args: object, **kwargs: object) -> tuple[str, ...]:
+        return "sh", "install.sh"
+
+    def denied(*args: object, **kwargs: object) -> tuple[int, str]:
+        return 126, "host denies bwrap"
+
+    monkeypatch.setattr(prior.proc, "run", git)
+    monkeypatch.setattr(prior, "install_command", install)
+    monkeypatch.setattr(prior.repo_box, "run", denied)
+    with pytest.raises(prior.VerifyError, match="host denies bwrap"):
+        prior.base_findings(tmp_path, "a" * 40, Place(), 30)

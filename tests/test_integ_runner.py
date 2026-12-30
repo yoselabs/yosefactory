@@ -10,7 +10,6 @@ import asyncio
 import contextlib
 import json
 import os
-import signal
 import subprocess
 import time
 from typing import TYPE_CHECKING, override
@@ -201,8 +200,8 @@ async def test_a_waiting_runs_slot_is_not_offered_to_a_person_as_leftovers_to_de
 async def test_cancelling_a_run_stops_the_agent_it_launched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The run task is cancelled (the MCP client went away, Ctrl-C in ``asyncio.run``): the node's thread is not told, the lease is
     released, and the agent keeps running (and spending) in a slot nobody holds until its own timeout."""
-    pid_file = tmp_path / "pid"
-    _fake(tmp_path, f"echo $$ > {pid_file}\nsleep 6\necho '{OK}'", monkeypatch)
+    beats = tmp_path / "beats"  # a heartbeat, not a pid: the agent's own pid means nothing outside its sandbox
+    _fake(tmp_path, f"for _ in $(seq 60); do echo x >> {beats}; sleep 0.1; done\necho '{OK}'", monkeypatch)
     pool = _pool(tmp_path)
     task = asyncio.create_task(
         run_plan(
@@ -217,28 +216,17 @@ async def test_cancelling_a_run_stops_the_agent_it_launched(tmp_path: Path, monk
         )
     )
     for _ in range(100):
-        if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip():
+        if beats.is_file() and beats.stat().st_size:
             break
         await asyncio.sleep(0.05)
-    pid = int(pid_file.read_text(encoding="utf-8"))
+    assert beats.stat().st_size, "the agent never started"
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
-    try:
-        await asyncio.sleep(1.5)
-        alive = True
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            alive = False
-        assert not alive
-    finally:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            group = os.getpgid(pid)
-            if group == os.getpgid(0):  # not a group of its own: stop the agent alone, never the group the tests run in
-                os.kill(pid, signal.SIGKILL)
-            else:
-                os.killpg(group, signal.SIGKILL)
+    await asyncio.sleep(1.5)
+    seen = beats.stat().st_size
+    await asyncio.sleep(0.5)
+    assert beats.stat().st_size == seen  # nothing of the agent is still running
 
 
 async def test_a_runner_that_lost_its_fence_does_not_launch_the_next_node(tmp_path: Path) -> None:

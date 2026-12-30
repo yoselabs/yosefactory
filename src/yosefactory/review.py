@@ -124,6 +124,8 @@ def _ask(text: str, ctx: Context, model: str, timeout_s: float) -> Verdict:
 
 
 def _git(slot: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
+    if args and args[0] == "diff":
+        args = ("diff", "--no-ext-diff", "--no-textconv", *args[1:])
     done = subprocess.run(("git", *args), cwd=slot, env=for_repo(), check=False, capture_output=True, text=True, errors="replace")
     if done.returncode not in ok:
         raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
