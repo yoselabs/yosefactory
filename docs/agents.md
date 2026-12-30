@@ -30,6 +30,10 @@ HOME is hidden. The slot, harness login state and temporary files are writable;
 the repository's git common directory and required tool installs are reopened read-only. The Git common directory must be outside the slot; an ordinary checkout is refused. Docker sockets, the user's runtime
 directory and Linux OrbStack host mounts are hidden, as are the project's additional denied paths.
 
+Review launches (`reviewer`, `advisory`, and `yosefactory.steps:review`) mount the slot and Git state read-only, even for `direct`
+projects, with only a freshly recreated `.yose/review/` writable for the verdict; symlinked output folders or an unenforceable box refuse the launch. Claude gets only Bash, Read, Glob and Grep, Codex uses `read-only`, and factory
+output and journal writes stay outside the agent process.
+
 Only the launching harness's own login/config entries are reopened. Its executable settings, hooks, plugins, skills,
 commands and agent definitions are read-only. History and other projects' transcripts stay hidden. Claude writes its transcript in the
 slot's own project folder; Codex launches use a factory home (`~/.local/state/yose/codex`) with the owner's login and settings

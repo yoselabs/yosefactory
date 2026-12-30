@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -300,3 +301,28 @@ def test_codex_routes_cannot_loosen_the_project_sandbox(tmp_path: Path, monkeypa
     else:
         assert launch.place == "sandbox"
         assert launch.codex_sandbox == sandbox
+
+
+@pytest.mark.parametrize("role", ["reviewer", "advisory"])
+@pytest.mark.parametrize("where", ["direct", "sandbox"])
+@pytest.mark.parametrize("sandbox", ["", "read-only", "workspace-write", "danger-full-access"])
+def test_codex_reviews_always_use_read_only_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, where: str, sandbox: str
+) -> None:
+    seen = tmp_path / "argv"
+    _fake_claude(tmp_path, "exit 9", monkeypatch)
+    exe = tmp_path / "bin/codex"
+    lines = (
+        {"type": "thread.started", "thread_id": "t1"},
+        {"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": "reviewed"}},
+        {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
+    )
+    exe.write_text("#!/bin/sh\ncat >/dev/null\n" + f'echo "$@" > {seen}\n' + "".join(f"echo '{json.dumps(x)}'\n" for x in lines))
+    exe.chmod(0o755)
+    lic = License("codex", "codex", {"mid": (Choice("model"),)}, sandbox=sandbox)
+    ctx = Context("t", _slot(tmp_path), {}, "", 1, "r", place=Place(where))
+    report = agent_module.launch_agent(
+        replace(_node(), role=role), ctx, Pick(lic, Choice("model"), "mid", "test"), "prompt", dict(os.environ)
+    )
+    assert report.ok
+    assert "-s read-only" in seen.read_text()

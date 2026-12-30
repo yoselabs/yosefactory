@@ -7,9 +7,10 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from any_agent import ClaudeHarness, LaunchInputs, RunOutcome, finish_attempt, run
-
+from yosefactory import box
+from yosefactory.adapters import Launch, adapter
 from yosefactory.git_env import for_repo
+from yosefactory.place import claude_settings, env_for
 from yosefactory.runner import Context, Outcome
 
 if TYPE_CHECKING:
@@ -20,7 +21,6 @@ __all__ = ["MODEL", "PROMPT", "packet", "parse", "review", "summary"]
 PROMPT = Path(__file__).resolve().parents[2] / "workflows" / "prompts" / "advisory-review.md"
 MODEL = "sonnet"
 RUNS = Path(".yose") / "runs"
-_KEEP = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR")
 _DEFAULT_BRANCHES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 _VERDICTS = frozenset({"approve", "request_changes"})
 _LOUD = frozenset({"blocker", "major"})
@@ -103,20 +103,22 @@ def _unavailable(reason: str) -> Verdict:
 
 
 def _ask(text: str, ctx: Context, model: str, timeout_s: float) -> Verdict:
-    env = {k: os.environ[k] for k in _KEEP if k in os.environ}
-    harness = ClaudeHarness(env=env)
-    inputs = LaunchInputs(
-        exe="claude", cwd=str(ctx.slot), model=model, effort="", prompt=text, env=env, write=False, budget_usd=ctx.budget_usd
+    launch = Launch(
+        cwd=ctx.slot,
+        prompt=text,
+        model=model,
+        timeout_s=timeout_s,
+        budget_usd=ctx.budget_usd,
+        place="sandbox" if ctx.place.where == "sandbox" or ctx.place.protect else "direct",
+        settings=claude_settings(ctx.place),
+        read_only=True,
+        box=box.policy(ctx.slot, ctx.place, "claude", "claude", os.environ),
     )
-
-    def execute() -> RunOutcome:
-        return run(harness, harness.launch_spec(inputs), timeout_s)
-
-    result = finish_attempt(harness, execute, env)
-    if result.outcome.state != "done":
-        detail = result.outcome.detail or result.summary.text
-        return _unavailable(f"reviewer run {result.outcome.state}: {result.outcome.reason} {detail[-500:]}".strip())
-    return parse(result.summary.text)
+    result = adapter("claude").start(launch, os.environ, base=env_for("agent", os.environ))
+    if result.state != "done":
+        detail = result.detail or result.text
+        return _unavailable(f"reviewer run {result.state}: {result.reason} {detail[-500:]}".strip())
+    return parse(result.text)
 
 
 def git_command(slot: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:

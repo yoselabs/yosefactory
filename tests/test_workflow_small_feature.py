@@ -21,7 +21,7 @@ def build(named="tests/test_triple.py::test_triple", with_test=True):
     (yose / "pr.md").write_text("# Add triple\\n\\n## What and why\\ncalc.py:9 triple\\n\\n## Proof\\npytest: 1 passed\\n")
 def review(verdict="pass", severity="minor", tree=None):
     finding = {"severity": severity, "file": "calc.py", "line": 10, "problem": "AC-1: nothing tests triple(0)"}
-    (yose / "review.json").write_text(json.dumps({"tree": tree or found.group(1), "verdict": verdict, "findings": [finding]}))
+    (yose / "review/review.json").write_text(json.dumps({"tree": tree or found.group(1), "verdict": verdict, "findings": [finding]}))
 """
 GOOD = SETUP + "review() if reviewing else build()\n"
 NAMES_A_MISSING_TEST = SETUP + "review() if reviewing else build() if again else build(named='tests/test_triple.py::test_nope')\n"
@@ -30,7 +30,19 @@ NO_TEST_FILE = (
 )
 NO_REVIEW = SETUP + "reviewing or build()\n"
 REVIEW_OF_ANOTHER_TREE = SETUP + "(review() if again else review(tree='0' * 40)) if reviewing else build()\n"
-REVIEWER_EDITS = SETUP + "(review(), source.write_text(source.read_text() + '# better\\n')) if reviewing else build()\n"
+REVIEWER_EDITS = (
+    SETUP
+    + """
+if reviewing:
+    review()
+    try:
+        source.write_text(source.read_text() + '# better\\n')
+    except OSError:
+        pass
+else:
+    build()
+"""
+)
 BLOCKER = SETUP + "review('fail', 'blocker') if reviewing else build()\n"
 
 
@@ -63,7 +75,7 @@ def test_small_feature_asks_once_more_for_a_missing_review_then_publishes_it_as_
     result = world.run("small-feature", NO_REVIEW, task=TASK)
     assert result["state"] == "done"
     assert world.ran(result)[6:] == ["review", "review_check!", "review", "review_check", "publish", "findings"]
-    assert "Verdict: **unavailable**. Nobody reviewed this change: the reviewer left no .yose/review.json." in world.pr_body()
+    assert "Verdict: **unavailable**. Nobody reviewed this change: the reviewer left no .yose/review/review.json." in world.pr_body()
 
 
 def test_small_feature_takes_the_second_review_when_the_first_is_of_another_tree(world: World) -> None:
@@ -73,11 +85,11 @@ def test_small_feature_takes_the_second_review_when_the_first_is_of_another_tree
     assert "Verdict: **pass**" in world.pr_body()
 
 
-def test_small_feature_stops_without_a_pull_request_when_the_reviewer_edits_the_code(world: World) -> None:
+def test_small_feature_finishes_with_unchanged_code_when_the_reviewer_tries_to_edit(world: World) -> None:
     result = world.run("small-feature", REVIEWER_EDITS, task=TASK)
-    assert (result["state"], result["failed_node"]) == ("failed", "review_check")
-    assert world.ran(result)[6:] == ["review", "review_check!", "review", "review_check!", "findings"]
-    assert not world.pr_body()
+    assert result["state"] == "done"
+    assert "# better" not in world.git(world.origin, "show", "yose/run-1:calc.py")
+    assert "Verdict: **pass**" in world.pr_body()
 
 
 def test_small_feature_publishes_a_failed_review_with_its_blocker_listed(world: World) -> None:

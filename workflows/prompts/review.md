@@ -43,7 +43,7 @@ alternative design. If neither question turns something up, the list is empty: a
 
 ## Leave behind
 
-`.yose/review.json`:
+`.yose/review/review.json`:
 
 ```
 {"tree": "<tree id>", "verdict": "pass" | "fail",
