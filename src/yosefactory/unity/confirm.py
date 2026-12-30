@@ -166,8 +166,12 @@ class Confirm:
         self.say(f"Q9 EditMode tests: exit {run.code} in {run.secs}s; {counts}")
 
     def q10(self) -> None:  # plain git only: `git lfs env` creates folders, and the project must stay untouched
+        env = dict(os.environ)
+        for name in subprocess.check_output(("git", "rev-parse", "--local-env-vars"), text=True).split():
+            env.pop(name, None)
+
         def git(*args: str) -> str:
-            done = subprocess.run(("git", "-C", str(self.project), *args), check=False, capture_output=True, text=True)
+            done = subprocess.run(("git", "-C", str(self.project), *args), env=env, check=False, capture_output=True, text=True)
             return done.stdout.strip() if done.returncode == 0 else ""
 
         store = git("rev-parse", "--path-format=absolute", "--git-common-dir")

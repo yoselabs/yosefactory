@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from yosefactory.onboard.model import Detection, Finding, Measurement, Options, Step, TestRun, Verdict
+from yosefactory.onboard.model import Finding, Measurement, Options, Step, TestRun, Verdict
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from any_repo_detect import Detection
 
 __all__ = ["classify", "judge"]
 

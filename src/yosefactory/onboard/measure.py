@@ -16,9 +16,10 @@ import subprocess
 import time
 from typing import TYPE_CHECKING
 
-from yosefactory.onboard import results
-from yosefactory.onboard.ecosystems import SOURCE_SUFFIXES
-from yosefactory.onboard.model import Canary, Command, Detection, Measurement, Options, Step, TestRun
+from any_repo_detect import SOURCE_SUFFIXES, Command, Detection
+from any_test_results import PROBE_DIR_ENV, PROBE_PLUGIN, PROBE_ROOT_ENV, collect
+
+from yosefactory.onboard.model import Canary, Measurement, Options, Step, TestRun
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -85,9 +86,9 @@ def environment(ambient: Mapping[str, str], probe: Path, plugin: Path, work: Pat
         and not _SECRET_VALUE.search(v)
     }
     env["CI"] = "true"
-    env["YOSE_PROBE_DIR"], env["YOSE_PROBE_ROOT"] = str(probe), str(work)
+    env[PROBE_DIR_ENV], env[PROBE_ROOT_ENV] = str(probe), str(work)
     env["PYTHONPATH"] = os.pathsep.join(part for part in (str(plugin), ambient.get("PYTHONPATH", "")) if part)
-    env["PYTEST_ADDOPTS"] = "-p yose_probe"
+    env["PYTEST_ADDOPTS"] = "-p test_results_probe"
     return env
 
 
@@ -124,7 +125,7 @@ class _Session:
         self.logs, self.probe, plugin = out / "logs", out / "probe", out / "plugin"
         for folder in (self.logs, self.probe, plugin):
             folder.mkdir(parents=True, exist_ok=True)
-        (plugin / "yose_probe.py").write_text(results.PROBE_PLUGIN, encoding="utf-8")
+        (plugin / "test_results_probe.py").write_text(PROBE_PLUGIN, encoding="utf-8")
         self.env = environment(ambient, self.probe, plugin, work)
         self.started = time.monotonic()
         self.wrap = tuple(part.replace("{dir}", str(work)) for part in options.wrap)
@@ -142,7 +143,7 @@ class _Session:
         since = time.time() - 1
         step = self.step(argv, label)
         text = (self.logs / f"{label}.log").read_text(encoding="utf-8", errors="replace") if (self.logs / f"{label}.log").is_file() else ""
-        found = results.collect(self.work, self.probe, text, since)
+        found = collect(self.work, self.probe, text, since)
         return TestRun(step, {k: v[0] for k, v in found.items()}, {k: v[1] for k, v in found.items()})
 
 

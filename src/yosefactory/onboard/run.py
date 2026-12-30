@@ -14,10 +14,12 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from any_repo_detect import Command, Detection, Given, detect, override
+
+from yosefactory.git_env import for_repo
 from yosefactory.onboard import report
-from yosefactory.onboard.detect import detect, override
 from yosefactory.onboard.measure import Run, _run, measure, run_tests
-from yosefactory.onboard.model import Command, Detection, Measurement, Options, TestRun, Verdict
+from yosefactory.onboard.model import Measurement, Options, TestRun, Verdict
 from yosefactory.onboard.verdict import judge
 
 if TYPE_CHECKING:
@@ -58,20 +60,20 @@ def _is_url(target: str) -> bool:
 
 
 def _git(args: tuple[str, ...], cwd: Path, ambient: Mapping[str, str]) -> str:
-    done = subprocess.run(("git", *args), cwd=cwd, env=dict(ambient), check=False, capture_output=True, text=True)
+    done = subprocess.run(("git", *args), cwd=cwd, env=for_repo(ambient), check=False, capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def _checkout(target: str, scratch: Path, ambient: Mapping[str, str], *, in_place: bool) -> Path:
     work = scratch / "work"
     if _is_url(target):
-        subprocess.run(("git", "clone", "-q", "--depth", "1", target, str(work)), env=dict(ambient), check=True)
+        subprocess.run(("git", "clone", "-q", "--depth", "1", target, str(work)), env=for_repo(ambient), check=True)
         return work
     repo = Path(target).resolve()
     if in_place:
         return repo
     if (repo / ".git").exists():
-        subprocess.run(("git", "clone", "-q", "--no-hardlinks", str(repo), str(work)), env=dict(ambient), check=True)
+        subprocess.run(("git", "clone", "-q", "--no-hardlinks", str(repo), str(work)), env=for_repo(ambient), check=True)
     else:
         shutil.copytree(repo, work, symlinks=True, ignore=shutil.ignore_patterns(".yose"))
     return work
@@ -130,7 +132,7 @@ def onboard(
     try:
         work = Path(target).resolve() if look_only and not _is_url(target) else _checkout(target, scratch, ambient, in_place=in_place)
         commit = _git(("rev-parse", "HEAD"), work, ambient)
-        found = override(detect(work), work, install=install, build=build, test=test)
+        found = override(detect(work), work, Given(install=install, build=build, test=test))
         measured = None
         if not look_only and not found.missing_tools and found.test is not None:
             measured = measure(work, found, out, options, ambient=ambient, files=_files(work, ambient), run=run)

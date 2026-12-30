@@ -7,7 +7,9 @@ import platform
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from yosefactory.onboard.model import Command, Detection, Measurement, Verdict
+    from any_repo_detect import Command, Detection
+
+    from yosefactory.onboard.model import Measurement, Verdict
 
 __all__ = ["HEADLINES", "baseline", "fallback", "machine", "markdown", "settings"]
 

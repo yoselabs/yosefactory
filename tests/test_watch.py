@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from itertools import count
 from pathlib import Path
 
 import any_workflow
@@ -444,7 +445,7 @@ def test_a_budget_under_the_usual_cost() -> None:
 
 
 def _finished(repo: Path, run: str, cost: float, workflow: str = "workflows/fake.yaml") -> None:
-    f = FakeRun(repo, run)
+    f = FakeRun(repo, run, clock=count(T0, 10.0).__next__)
     f.record.start(task="t", workflow=workflow, base="main", budget_usd=2.0)
     f.node_start("implement", model="sonnet")
     f.tokens("implement", input_=3000, cached=2500, output=500)
@@ -456,12 +457,12 @@ def test_scan_repo_reads_the_files_and_compares_with_finished_runs(tmp_path: Pat
     for i in range(3):
         _finished(tmp_path, f"old-{i}", 0.30)
     _finished(tmp_path, "pricey", 1.50)
-    quiet = FakeRun(tmp_path, "quiet")
+    quiet = FakeRun(tmp_path, "quiet", clock=count(T0, 10.0).__next__)
     quiet.record.start(task="t", workflow="workflows/fake.yaml", base="main", budget_usd=2.0)
     quiet.node_start("implement")
     quiet.node_end("implement", cost_usd=0.31)
     quiet.record.end("done", "")
-    result = watch.scan_repo(tmp_path, alive=_up)
+    result = watch.scan_repo(tmp_path, now=T0 + 100, alive=_up)
     assert isinstance(result["by_run"], dict)
     assert set(result["by_run"]) == {"pricey"}
     assert isinstance(result["warnings"], list)

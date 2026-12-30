@@ -1,7 +1,7 @@
 """The read model: every file the runner writes, folded into the one snapshot the UI draws.
 
 ``refresh`` reads forward in the journal, the event files, the usage ledger and the intent log, and asks the slot pool what is
-leased now. ``snapshot`` is a pure function of that state and the clock. The shapes are the UI contract's (``ui/src/packages/contract``):
+leased now. ``snapshot`` is a pure function of that state and the clock. The shapes are the UI contract's (shelf's ``ui-contract``):
 ``RunCard``, ``FloorSlot``, ``CapacityLane``, ``HoldQuestion``, ``RunNeed``, ``CostRow``, ``Ticket``, ``RunStatus``.
 """
 
@@ -139,7 +139,7 @@ class ReadModel:
             return fold is not None and not fold.result and self._state(fold, self._holders()) in ("running", "hold")
 
     def events(self, run: str, offset: int) -> Row:
-        """New event lines of one run from a byte offset: the answer ``ui/tools/follow.py`` gives, so the same page follows it."""
+        """New event lines of one run from a byte offset: the answer ``tools/follow.py`` gives, so the same page follows it."""
         path = self._dir / "events" / f"{run}.jsonl"
         new, lines = read_from(path, max(0, offset))
         return {"offset": new, "lines": lines, "name": path.name}

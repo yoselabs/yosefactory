@@ -21,5 +21,3 @@ dist/
 .worktrees/
 
 # UI tooling output
-ui/coverage/
-ui/.node-install.lock/

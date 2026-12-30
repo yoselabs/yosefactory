@@ -23,8 +23,9 @@ from typing import TYPE_CHECKING
 
 from any_lease import Leases
 
+from yosefactory.git_env import for_repo
 from yosefactory.loop.faults import point
-from yosefactory.loop.files import write_json
+from yosefactory.loop.files import document
 from yosefactory.loop.state import ACTIVE, Store, Work
 from yosefactory.loop.tracker import Claim, Held, StaleError, Tickets, TrackerError
 
@@ -118,7 +119,7 @@ class Loop:
         rows: list[object] = [{**asdict(w), "run_id": w.run_id} for w in self._store.all()]
         if rows != self._published:
             self._published = rows
-            write_json(self._stop_file.with_name("status.json"), {"tripped": self._store.meta("tripped"), "tickets": rows})
+            document(self._stop_file.with_name("status.json")).write({"tripped": self._store.meta("tripped"), "tickets": rows})
 
     def _on_signal(self, _signum: int, _frame: object) -> None:
         self._signal = "now"
@@ -313,7 +314,7 @@ class Loop:
         squashed or rebased to one commit with the same change. Any doubt (no branch, no work, git fails) is False."""
 
         def git(*args: str) -> str | None:
-            done = subprocess.run(["git", "-C", str(self._repo), *args], capture_output=True, text=True, check=False)
+            done = subprocess.run(["git", "-C", str(self._repo), *args], env=for_repo(), capture_output=True, text=True, check=False)
             return done.stdout.strip() if done.returncode == 0 else None
 
         base = self._config.base

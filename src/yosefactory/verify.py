@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import git_porcelain
 
 from yosefactory import proc
+from yosefactory.git_env import for_repo
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
@@ -131,7 +132,8 @@ def failure_report(result: GateResult, *, lines: int = _TAIL, chars: int = _STEP
 
 def _git(repo: Path, *args: str, check: bool = False) -> bytes:
     """git as the factory runs it in a checkout an agent wrote in: no hook and no fsmonitor from that checkout's config."""
-    env = {**os.environ, **git_porcelain.hardened_env(os.environ)}
+    env = for_repo()
+    env.update(git_porcelain.hardened_env(env))
     return subprocess.run(("git", *args), cwd=repo, env=env, check=check, capture_output=True).stdout
 
 

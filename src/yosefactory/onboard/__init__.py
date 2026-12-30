@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from yosefactory.onboard.detect import detect
-from yosefactory.onboard.model import Detection, Finding, Measurement, Options, Verdict
+from any_repo_detect import Detection, detect
+
+from yosefactory.onboard.model import Finding, Measurement, Options, Verdict
 from yosefactory.onboard.report import HEADLINES
 from yosefactory.onboard.run import CheckResult, Onboarding, check, onboard
 from yosefactory.onboard.verbs import ALIASES, OnboardVerbs

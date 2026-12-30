@@ -2,15 +2,8 @@
 # Fresh-clone gate budget: 2x the 31 s measured on 2026-12-03 (blueprint gate.clean-clone).
 clean-clone-seconds = 62
 
-# The UI is its own code base: a pnpm workspace under ui/, built into ui/built and served by the Python server.
-[[module]]
-path = "ui"
-stack = "node"
-build = "ui/built"
-
-# The one contact between the two: the server's snapshot and event lines, which the UI reads through its contract package.
-[[edge]]
-from = "node"
-to = "python-uv"
-via = "ui/src/packages/contract/src/index.ts"
-reason = "the UI reads the snapshot and event lines that yosefactory.serve writes; the contract package names their shapes"
+[[override]]
+id = "stack.shelf-sources"
+reason = "Temporary: blueprint and gate-runner stay at any-workflow-v0.1.0 while the other shelf packages are at any-agent-v0.44.0, so the finished factory can reach main before the upgrade to blueprint-v0.51.0. Deni's yes of 2026-12-30."
+decided_by = "owner"
+expires = 2027-01-13

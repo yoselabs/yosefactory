@@ -8,6 +8,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 from yosefactory import writers
+from yosefactory.git_env import for_repo
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -28,6 +29,8 @@ def run(
     reason as its output. Bytes that are not UTF-8 are replaced, never raised. With ``slot``, the child is noted as a writer
     of that slot for as long as it runs (:mod:`yosefactory.writers`).
     """
+    if argv and argv[0] == "git":
+        env = for_repo(env)
     try:
         child = subprocess.Popen(tuple(argv), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as exc:

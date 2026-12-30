@@ -3,7 +3,7 @@
     GET  /api/session               the token a page needs to post an intent
     GET  /api/state                 the whole snapshot
     GET  /api/stream                server-sent events: a ``state`` event with the snapshot whenever it changes
-    GET  /api/runs/<run>/events     new event lines of one run from ``?offset=`` (the answer ``ui/tools/follow.py`` gives)
+    GET  /api/runs/<run>/events     new event lines of one run from ``?offset=`` (the answer ``tools/follow.py`` gives)
     GET  /api/runs/<run>/journal    the run's journal entries in the contract's ``JournalEntry`` shape
     GET  /events                    the same as the run's events, for ``?run=`` or the newest run: the page PR 41 ships follows it
     POST /api/intents               ``{run, kind: answer | approve | stop | retry, question?, value?}``

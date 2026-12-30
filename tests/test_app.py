@@ -35,7 +35,13 @@ nodes:
 def _repo_with_dirty_slot(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@x",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@x",
+    }
     for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "first")):
         subprocess.run(("git", *args), cwd=repo, check=True, env=env)
     (name,) = Pool(repo, {"PATH": os.environ.get("PATH", "")}).ensure(1, "HEAD")

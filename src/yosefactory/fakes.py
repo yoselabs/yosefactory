@@ -13,6 +13,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from yosefactory.git_env import for_repo
+
 __all__ = ["World", "make_world"]
 
 CLAUDE = f"""\
@@ -61,7 +63,7 @@ class World:
     env: dict[str, str]
 
     def git(self, cwd: Path, *args: str) -> str:
-        return subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True, text=True, env=self.env).stdout.strip()
+        return subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True, text=True, env=for_repo(self.env)).stdout.strip()
 
     def run(self, workflow: str, agent: str, *, task: str = "add(2, 3) returns -1", run_id: str = "run-1") -> dict[str, object]:
         """Run a shipped workflow with ``agent`` (Python source) as every agent step; the run's result as ``yose run`` prints it."""

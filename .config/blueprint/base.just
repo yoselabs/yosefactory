@@ -1,4 +1,4 @@
-# rendered by `blueprint gate render` sha256=6f59224a2f4e0fb6: never edit
+# rendered by `blueprint gate render` sha256=8789689ad1c8b12d: never edit
 # Rendered by `blueprint gate render` -- never edit this file; `blueprint gate render` rewrites it and `just render` fails on any difference.
 # The base of this repo's gate. The repo's own `justfile` imports it and owns everything else: `check-extra` is the extension point
 # for one more step, and `[tool.blueprint.gate]` in pyproject.toml holds its paths and extra steps. A recipe of the same name replaces one here only
@@ -13,7 +13,7 @@ set script-interpreter := ['bash', '-euo', 'pipefail']
 # The gate: every step at once (`steps`), one timing line, a warning for a step over its budget. A green run records the tree it
 # checked (gate-runner), so the pre-push hook does not run it again on that tree.
 [group('gate')]
-check: gate-start beads-lint (steps "blueprint" "secrets" "lint-changed" "typecheck" "deps" "test" "stdlib-shadow" "dep-audit" "arch" "scripts" "ui::lint" "ui::types" "ui::deps" "ui::arch" "ui::test" "ui::dep-audit" "ui::build-check" "size") check-extra
+check: gate-start beads-lint (steps "blueprint" "secrets" "lint-changed" "typecheck" "deps" "test" "stdlib-shadow" "dep-audit" "arch" "scripts" "size") check-extra
     uv run python -m gate_runner passed --gate check
 
 # Extension point: a repo defines `check-extra` in its own justfile to run one more thing in the gate (after the steps, before the record).
@@ -46,7 +46,7 @@ beads-lint:
 # step, GATE_BUDGET (default 180) for the whole gate.
 [private]
 steps +names:
-    uv run python -m gate_runner steps --runner {{ just_executable() }} --invoked-from {{ invocation_directory() }} --label blueprint=repo:blueprint --label secrets=repo:secrets --label lint-changed=root:lint-changed --label typecheck=root:typecheck --label deps=root:deps --label test=root:test --label stdlib-shadow=root:stdlib-shadow --label dep-audit=root:dep-audit --label arch=root:arch --label scripts=repo:scripts --label ui::lint=ui:ui::lint --label ui::types=ui:ui::types --label ui::deps=ui:ui::deps --label ui::arch=ui:ui::arch --label ui::test=ui:ui::test --label ui::dep-audit=ui:ui::dep-audit --label ui::build-check=ui:ui::build-check --label size=repo:size {{ names }}
+    uv run python -m gate_runner steps --runner {{ just_executable() }} {{ names }}
 
 # The blueprint's gate step, one process: the commit guard (HEAD), the linter preset, the render check, then every per-commit
 # checkpoint, one line per one that is not passing. `guard`, `preset` and `render` below are the same checks one at a time.
@@ -95,4 +95,3 @@ doctor:
 tools:
     mise trust --yes .
     MISE_IGNORED_CONFIG_PATHS="$HOME/.config/mise" MISE_SYSTEM_CONFIG_FILE=/nonexistent/mise/config.toml mise install --locked
-    cd ui && pnpm install --frozen-lockfile

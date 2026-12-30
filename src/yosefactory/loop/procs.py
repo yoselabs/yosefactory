@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Protocol
 from any_lease import Leases
 
 from yosefactory.loop import tree
-from yosefactory.loop.files import BUSY, read_json, write_json
+from yosefactory.loop.files import BUSY, document
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -81,7 +81,7 @@ class Procs:
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "result.json").unlink(missing_ok=True)
         spec = {"run_id": run_id, "launch": launch, "argv": list(argv), "leases": str(self._leases_root)}
-        write_json(run_dir / "spec.json", {**spec, "events": str(self._events / f"{run_id}.jsonl")})
+        document(run_dir / "spec.json").write({**spec, "events": str(self._events / f"{run_id}.jsonl")})
 
     def spawn(self, run_id: str) -> None:
         run_dir = self._root / run_id
@@ -134,17 +134,17 @@ class Procs:
         now = {**self._noted.get(run_id, {}), **tree.note(pid)}  # merged: a process whose parent has gone is still the run's
         if now != self._noted.get(run_id):
             self._noted[run_id] = now
-            write_json(self._root / run_id / "tree.json", now)
+            document(self._root / run_id / "tree.json").write(now)
 
     def _end_noted(self, run_id: str, sig: int) -> None:
-        noted = self._noted.get(run_id) or read_json(self._root / run_id / "tree.json") or {}
+        noted = self._noted.get(run_id) or document(self._root / run_id / "tree.json").get() or {}
         tree.end(noted, sig)
         if sig == signal.SIGKILL and noted:
             self._noted.pop(run_id, None)
             (self._root / run_id / "tree.json").unlink(missing_ok=True)
 
     def _result(self, run_id: str, launch: int) -> Result | None:
-        raw = read_json(self._root / run_id / "result.json")
+        raw = document(self._root / run_id / "result.json").get()
         if raw is None or raw.get("launch") != launch:
             return None
         wake = raw.get("wake_at")
