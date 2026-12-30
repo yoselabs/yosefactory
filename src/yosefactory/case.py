@@ -12,16 +12,17 @@ import hashlib
 import json
 import subprocess
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from any_lease import Leases
 
 from yosefactory.bootstrap import INPUTS, fingerprint, prepare
+from yosefactory.git_env import for_repo
 from yosefactory.slots import Lease, NoFreeSlotError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from yosefactory.bootstrap import Run
 
@@ -64,7 +65,7 @@ type Git = Callable[[tuple[str, ...], Path], str]
 
 
 def _git(args: tuple[str, ...], cwd: Path) -> str:
-    return subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(("git", *args), cwd=cwd, env=for_repo(), check=True, capture_output=True, text=True).stdout
 
 
 def capture(repo: Path, ref: str, task: str, *, root: Path | None = None, inputs: tuple[str, ...] = INPUTS, git: Git = _git) -> Case:
@@ -122,14 +123,31 @@ def _isolate(repo: Path, case: Case, path: Path, git: Git) -> None:
     if not (path / ".git").exists():
         path.mkdir(parents=True, exist_ok=True)
         git(("init", "-q"), path)
+    _own_repository(path, git)
     git(("fetch", "-q", "--no-tags", "--no-write-fetch-head", str(repo), case.base), path)
     git(("checkout", "-q", "--detach", "-f", case.base), path)
     git(("reset", "-q", "--hard", case.base), path)
     git(("clean", "-q", "-fd"), path)  # untracked output goes, ignored files (installed packages) stay
     for ref in git(("for-each-ref", "--format=%(refname)"), path).split():
+        _own_repository(path, git)
         git(("update-ref", "-d", ref), path)
+    _own_repository(path, git)
     git(("reflog", "expire", "--expire=now", "--all"), path)
+    _own_repository(path, git)
     git(("gc", "-q", "--prune=now"), path)
+
+
+def _own_repository(path: Path, git: Git) -> None:
+    expected = (path / ".git").resolve()
+    try:
+        actual = git(("rev-parse", "--absolute-git-dir"), path).strip()
+        common = git(("rev-parse", "--path-format=absolute", "--git-common-dir"), path).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        message = f"trial slot {path} must use its own .git directory; cannot identify repository"
+        raise ValueError(message) from exc
+    if (path / ".git").is_symlink() or not (path / ".git").is_dir() or any(Path(p).resolve() != expected for p in (actual, common)):
+        message = f"trial slot {path} must use its own .git directory; git dir={actual}, common dir={common}"
+        raise ValueError(message)
 
 
 def _check(case: Case, path: Path, git: Git) -> None:
@@ -204,7 +222,7 @@ def _record(folder: Path, trial: Trial) -> Trial:
 
 
 def _blob(repo: Path, commit: str, name: str) -> bytes:
-    done = subprocess.run(("git", "show", f"{commit}:{name}"), cwd=repo, check=False, capture_output=True)
+    done = subprocess.run(("git", "show", f"{commit}:{name}"), cwd=repo, env=for_repo(), check=False, capture_output=True)
     return done.stdout if done.returncode == 0 else b""
 
 

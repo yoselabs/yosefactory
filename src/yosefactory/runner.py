@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -19,6 +18,7 @@ import git_porcelain
 from any_pipeline import Entry, Journal, fingerprint
 
 from yosefactory import flow, writers
+from yosefactory.git_env import for_repo
 from yosefactory.place import Place
 
 if TYPE_CHECKING:
@@ -205,7 +205,7 @@ async def _starting_base(journal: Journal, guard: Callable[[], None], run_id: st
     recorded = next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
     if recorded is not None:
         return recorded
-    ambient = {**os.environ, **git_porcelain.hardened_env(os.environ)}
+    ambient = {**for_repo(), **git_porcelain.hardened_env(for_repo())}
     commit = str(git_porcelain.RealRepo(slot, ambient=ambient).commit("HEAD"))
     await journal.append(Entry(run_id, fp, commit, time.time()), guard=guard)
     return commit

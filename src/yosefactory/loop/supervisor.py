@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from any_lease import Leases
 
+from yosefactory.git_env import for_repo
 from yosefactory.loop.faults import point
 from yosefactory.loop.files import document
 from yosefactory.loop.state import ACTIVE, Store, Work
@@ -313,7 +314,7 @@ class Loop:
         squashed or rebased to one commit with the same change. Any doubt (no branch, no work, git fails) is False."""
 
         def git(*args: str) -> str | None:
-            done = subprocess.run(["git", "-C", str(self._repo), *args], capture_output=True, text=True, check=False)
+            done = subprocess.run(["git", "-C", str(self._repo), *args], env=for_repo(), capture_output=True, text=True, check=False)
             return done.stdout.strip() if done.returncode == 0 else None
 
         base = self._config.base
