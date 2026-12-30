@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from yosefactory.runner import Context, Executor, Outcome, Slots
     from yosefactory.shape import Review
 
-__all__ = ["ALIASES", "RunLiveError", "app", "exit_for"]
+__all__ = ["ALIASES", "RunLiveError", "app", "declared_budget", "exit_for"]
 
 ALIASES = {
     "case_capture": ("case", "capture"),
@@ -414,11 +414,11 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _
         place=place,
         home=home,
         workflow=str(Path(workflow).resolve()),
-        default_budget_usd=_declared_budget(text),
+        default_budget_usd=declared_budget(text),
     )
 
 
-def _declared_budget(text: str) -> float | None:
+def declared_budget(text: str) -> float | None:
     """Read the budget the workflow file itself sets; any-workflow fills in 2.0 when it does not, which is no choice at all."""
     defaults = any_yaml.load_plain(text).get("defaults")
     value = defaults.get("budget_usd") if isinstance(defaults, dict) else None

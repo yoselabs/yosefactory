@@ -217,11 +217,11 @@ def test_a_claude_worker_gets_a_fixed_tool_list_and_no_web_agents_or_mcp(tmp_pat
 
 
 def test_only_a_budget_the_workflow_file_sets_counts_as_its_own() -> None:
-    from yosefactory.app import _declared_budget  # noqa: PLC0415
+    from yosefactory.app import declared_budget  # noqa: PLC0415
 
-    assert _declared_budget(WORKFLOW) is None
-    assert load(WORKFLOW).defaults.budget_usd == 2.0, "any-workflow fills 2.0 in; that is no choice"
-    assert _declared_budget(WORKFLOW.replace("nodes:", "defaults:\n  budget_usd: 7.5\nnodes:")) == 7.5
+    assert declared_budget(WORKFLOW) is None
+    assert load(WORKFLOW).defaults.budget_usd == pytest.approx(2.0), "any-workflow fills 2.0 in; that is no choice"
+    assert declared_budget(WORKFLOW.replace("nodes:", "defaults:\n  budget_usd: 7.5\nnodes:")) == pytest.approx(7.5)
 
 
 def test_a_review_is_not_asked_once_the_run_budget_is_spent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
