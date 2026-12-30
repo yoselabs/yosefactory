@@ -182,3 +182,12 @@ The gaps these tests prove: `/mnt/project-files/agents/gaps-from-tests.md`.
 - OpenCode: any-agent speaks the 1.x line only; 2.x (`@opencode/cli`) has other flags and event shapes.
 - A stop the factory asks for goes through any-agent's lane check, looked at every 10 seconds.
 - Resume: `Launch.resume` and `AgentReport.ref` work for all four; the runner does not pass a ref yet.
+
+## Spending and sign-in rules
+
+- `budget_usd` is a ceiling for the whole run, retries included. Each claude launch gets what is left (`--max-budget-usd`); once the ledger shows the ceiling spent, the node stops with `budget:` and no retry. A launch that reported no cost is named in that message and never counted as zero. With no budget given, the workflow's `defaults.budget_usd` applies (2.0 when the file says nothing). Codex has no native cap: its launches are only counted afterwards, and only if they report a cost.
+- A node that pins a model waits for that license's closed window like any other node. A success that began before a limit hit does not reopen the license.
+- `yose run` refuses before the first paid step when a node asks for a tier no license offers.
+- A claude launch is named before it starts (`--session-id`, a stable id of run, node and attempt). A retry or a wake resumes the node's last claude session with only the failure text; if the session is gone, it starts fresh.
+- A license may set `auth = "api_key"` (claude only, needs `credits = true` because every token bills) and `api_key_env`. The key is read from the factory's environment and given to the launching agent alone; check, install and tool steps never see it.
+- Workers get a fixed claude tool list: Read, Glob, Grep, Bash, plus Edit and Write unless read-only; no web, no sub-agents, no MCP.

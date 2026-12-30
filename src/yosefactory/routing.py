@@ -11,7 +11,21 @@ if TYPE_CHECKING:
 
     from any_workflow import Node
 
-__all__ = ["DEFAULT", "TIERS", "Choice", "License", "Pick", "Routes", "Wait", "load_routes", "pick", "routes_path", "spare", "tier_of"]
+__all__ = [
+    "DEFAULT",
+    "TIERS",
+    "Choice",
+    "License",
+    "Pick",
+    "Routes",
+    "Wait",
+    "check_tiers",
+    "load_routes",
+    "pick",
+    "routes_path",
+    "spare",
+    "tier_of",
+]
 
 TIERS = ("high", "mid", "low")
 _PREFIX = "tier:"
@@ -21,6 +35,8 @@ _SPARE_ELAPSED_SHARE = 0.75
 _PROGRAM = re.compile(r"[A-Za-z0-9._-]*")
 _HARNESSES = ("claude", "codex", "opencode", "pi")
 _SANDBOXES = ("", "read-only", "workspace-write", "danger-full-access")
+_AUTHS = ("subscription", "api_key")
+_KEY_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 
 
 def routes_path(env: Mapping[str, str]) -> Path:
@@ -42,6 +58,8 @@ class License:
     exe: str = ""
     sandbox: str = ""
     credits: bool = False
+    auth: str = "subscription"
+    api_key_env: str = "ANTHROPIC_API_KEY"
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +78,7 @@ class Pick:
     choice: Choice
     tier: str
     why: str
+    resume: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +179,8 @@ def load_routes(path: Path) -> Routes:
             exe=str(item.get("exe", "")),
             sandbox=str(item.get("sandbox", "")),
             credits=bool(item.get("credits", False)),
+            auth=str(item.get("auth", "subscription")),
+            api_key_env=str(item.get("api_key_env", "ANTHROPIC_API_KEY")),
         )
         for item in raw["license"]
     )
@@ -172,5 +193,34 @@ def load_routes(path: Path) -> Routes:
                 f"{path}: license {lic.name!r}: exe is a bare program name, sandbox one of {_SANDBOXES[1:]}, harness one of {_HARNESSES}"
             )
             raise ValueError(message)
+    for lic in licenses:
+        _check_auth(path, lic)
     waits = {k: int(raw[k]) for k in ("escalate_from", "wait_under_s", "max_wait_s", "retry_unknown_s") if k in raw}
     return Routes(licenses=licenses, roles={str(k): str(v) for k, v in raw.get("roles", DEFAULT.roles).items()}, **waits)
+
+
+def _check_auth(path: Path, lic: License) -> None:
+    if lic.auth not in _AUTHS or not _KEY_NAME.fullmatch(lic.api_key_env):
+        message = f"{path}: license {lic.name!r}: auth is one of {_AUTHS} and api_key_env an upper-case variable name"
+        raise ValueError(message)
+    if lic.auth == "api_key" and lic.harness != "claude":
+        message = f'{path}: license {lic.name!r}: auth = "api_key" is built for the claude harness only'
+        raise ValueError(message)
+    if lic.auth == "api_key" and not lic.credits:
+        message = f"{path}: license {lic.name!r}: an API key bills every token; say so with credits = true"
+        raise ValueError(message)
+
+
+def check_tiers(nodes: Collection[Node], routes: Routes) -> list[str]:
+    """Problems a run would meet only after paid steps: a node asking for a tier no license offers, now or when it escalates."""
+    problems: list[str] = []
+    for node in nodes:
+        for attempt in (1, routes.escalate_from):
+            try:
+                tier, pinned = tier_of(node, routes, attempt)
+            except ValueError as exc:
+                problems.append(str(exc))
+                break
+            if pinned is None and not any(lic.models.get(want) for lic in routes.licenses for want in TIERS[TIERS.index(tier) :]):
+                problems.append(f"node {node.id}: no license offers tier {tier!r} or a lower one (attempt {attempt})")
+    return list(dict.fromkeys(problems))

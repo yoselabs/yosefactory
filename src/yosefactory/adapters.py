@@ -62,6 +62,9 @@ class Launch:
     box: Box | None = None
     codex_sandbox: str = ""
     read_only: bool = False
+    session: str = ""
+    auth: str = "subscription"
+    api_key_env: str = "ANTHROPIC_API_KEY"
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,9 +135,18 @@ class Adapter:
             raise ValueError(message)
         return place
 
-    def start(self, launch: Launch, environ: Mapping[str, str], *, exe: str = "", base: Mapping[str, str] | None = None) -> AgentReport:
+    def start(
+        self,
+        launch: Launch,
+        environ: Mapping[str, str],
+        *,
+        exe: str = "",
+        base: Mapping[str, str] | None = None,
+        key: Mapping[str, str] | None = None,
+    ) -> AgentReport:
 
         env = self.env(environ) if base is None else {**base, **{k: environ[k] for k in self.keep if k in environ}}
+        env = {**env, **(key or {})}
         place = self.place(launch)
         with tempfile.TemporaryDirectory(prefix=f"yose-{self.kind}-") as scratch:
             if launch.box is not None:
@@ -175,7 +187,8 @@ class Adapter:
             )
             billed = getattr(harness, "on_credits", False) is True
             notice = (
-                f"Codex cannot enforce the requested budget of ${launch.budget_usd:g}; this launch ran without a budget cap."
+                f"Codex has no spending cap: this launch ran uncapped. The run's ${launch.budget_usd:g} left is checked "
+                "only between launches, and only against launches that reported a cost."
                 if self.kind == "codex" and launch.budget_usd is not None
                 else ""
             )
@@ -333,7 +346,14 @@ def _claude(launch: Launch, place: Place, env: dict[str, str], exe: str) -> Laun
     if place == "sandbox" and not launch.settings:
         message = "claude cannot run sandbox without settings: pass Claude's sandbox settings JSON, or it would run direct"
         raise ValueError(message)
-    return replace(_common(launch, env, exe), settings=launch.settings, budget_usd=launch.budget_usd)
+    return replace(
+        _common(launch, env, exe),
+        settings=launch.settings,
+        budget_usd=launch.budget_usd,
+        session=launch.session,
+        auth=launch.auth,
+        api_key_env=launch.api_key_env,
+    )
 
 
 def _codex(launch: Launch, place: Place, env: dict[str, str], exe: str) -> LaunchInputs:
