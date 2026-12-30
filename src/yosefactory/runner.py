@@ -256,6 +256,12 @@ async def _starting_base(journal: Journal, guard: Callable[[], None], run_id: st
     return commit
 
 
+async def recorded_base(journal: Journal, run_id: str) -> str | None:
+
+    fp = fingerprint(BASE_NODE, "", run_id)
+    return next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+
+
 async def recorded_slot(journal: Journal, run_id: str) -> str | None:
 
     fp = fingerprint(SLOT_NODE, "", run_id)

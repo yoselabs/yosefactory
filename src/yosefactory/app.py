@@ -35,7 +35,7 @@ from yosefactory.owner_verbs import OwnerVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes, routes_path
-from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_slot, run_plan
+from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_base, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StartOptions, StoppedError, asking, stoppable
 from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
 from yosefactory.shape import load as load_record
@@ -173,7 +173,7 @@ class Verbs:
             mine, where = await asyncio.to_thread(_claim, repo, run_id)
             if mine is None:
                 raise RunLiveError(run_id, where)
-            setup = await _setup_for_run(workflow, repo, base, run_id)
+            setup = await setup_for_run(workflow, repo, base, run_id)
         except (*_NOT_STARTED, *_BAD_START) as exc:
             if mine is not None:
                 mine.release()
@@ -371,25 +371,51 @@ def _validate_run_start(run_id: str, base: str) -> None:
         raise ValueError(message)
 
 
-async def _setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Setup:
-    setup = await asyncio.to_thread(setup_agent, workflow, repo, base)
+def _journal_at(repo: str) -> SqliteJournal | None:
+    path = Path(repo).resolve() / ".yose" / "journal.sqlite"
+    return SqliteJournal(path) if path.is_file() else None
+
+
+async def _recorded_base(repo: str, run_id: str) -> str | None:
+    journal = await asyncio.to_thread(_journal_at, repo)
+    return await recorded_base(journal, run_id) if journal else None
+
+
+async def setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Setup:
+    recorded = await _recorded_base(repo, run_id)
+    if recorded is None:
+        setup = await asyncio.to_thread(setup_agent, workflow, repo, base)
+    else:
+        setup = await asyncio.to_thread(setup_agent, workflow, repo, recorded, resume=True)
     slot = await recorded_slot(setup.journal, run_id)
     if slot is not None and setup.pool.held(slot):
         raise RunLiveError(run_id, slot)
     return setup
 
 
-def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:
+def _remote_branch(base: str) -> str:
+    return base.removeprefix("origin/") if base.startswith("origin/") else "main"
+
+
+def _policy_ref(root: Path, base: str) -> str:
+    if base.startswith("origin/"):
+        return base
+    has_main = subprocess.run(("git", "rev-parse", "--verify", "-q", PLACE_REF), cwd=root, env=for_repo(), capture_output=True, check=False)
+    return PLACE_REF if has_main.returncode == 0 else base
+
+
+def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resume: bool = False) -> _Setup:
     root = Path(repo).resolve()
     state = root / ".yose"
     home = Path(workflow).resolve().parent
     plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8"))), home)
     pool = Pool(root, dict(os.environ))
-    if fetch:
+    if fetch or resume:
         with pool.setting_up():
-            subprocess.run(("git", "fetch", "origin", "main"), cwd=root, env=for_repo(), check=True)
+            if not resume:
+                subprocess.run(("git", "fetch", "origin", _remote_branch(base)), cwd=root, env=for_repo(), check=True)
             pool.ensure(wanted_slots(root), base)
-    place = load_place(root, PLACE_REF)
+    place = load_place(root, base if resume else _policy_ref(root, base))
     preflight(plan, place, root)
     routes_file = routes_path(os.environ)
     routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
