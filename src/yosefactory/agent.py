@@ -56,9 +56,14 @@ def compose(node: Node, ctx: Context) -> str:
         message = f"prompt {node.prompt!r} is outside {'the workflow folder' if ctx.home else 'the slot'}"
         raise ValueError(message)
     parts = [path.read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
-    parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if name in node.depends_on and text.strip()]
-    if ctx.feedback:
-        parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}")
+    for name, text in ctx.outputs.items():
+        if name in node.depends_on and text.strip():
+            cut = f"[... {len(text) - _TAIL} characters cut ...]\n" if len(text) > _TAIL else ""
+            parts.append(f"## Output of {name}\n{cut}{text[-_TAIL:]}")
+    if ctx.attempt > 1:
+        parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback or 'No output was reported.'}")
+    elif ctx.feedback:
+        parts.append(f"## Failure context\n{ctx.feedback}")
     return "\n\n".join(parts)
 
 
@@ -70,20 +75,20 @@ def routed(routes: Routes = DEFAULT, ledger: Path | None = None, clock: Callable
         env = env_for("agent", os.environ)
         try:
             prompt = compose(node, ctx)
-        except (OSError, ValueError) as exc:  # a prompt that cannot be read fails the node before anything is launched
+            tier, pinned = tier_of(node, routes, ctx.attempt)
+        except (OSError, ValueError) as exc:  # an unreadable prompt or invalid tier fails before anything is launched
             return Outcome(ok=False, output=f"no launch: {exc}")
-        tier, pinned = tier_of(node, routes, ctx.attempt)
         crashed = False
         for _ in range(1 + sum(len(choices) for lic in routes.licenses for choices in lic.models.values())):
             now = clock()
             rows = usage.read(ledger) if ledger is not None else memory
-            if pinned is not None:
-                choice = Pick(routes.licenses[0], pinned, "", "the node pins its model")
-            else:
-                choice = pick(routes, tier, usage.blocked(rows, now, routes.retry_unknown_s), now, _spare(routes, env, now))
-            if isinstance(choice, Wait):
-                return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
             try:
+                if pinned is not None:
+                    choice = Pick(routes.licenses[0], pinned, "", "the node pins its model")
+                else:
+                    choice = pick(routes, tier, usage.blocked(rows, now, routes.retry_unknown_s), now, _spare(routes, env, now))
+                if isinstance(choice, Wait):
+                    return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
                 report = _launch(node, ctx, choice, prompt, env)
             except (ValueError, UnenforceableError) as refusal:
                 return Outcome(ok=False, output=f"no launch: {refusal}")
@@ -144,6 +149,7 @@ def _handed_over(node: Node, report: AgentReport, row: usage.Row) -> str:
     return (
         f"timeout: stopped at this step's limit of {node.timeout_s}s; what it left in the slot goes to the next check.\n"
         f"Used before the stop: {_spent(row)}.\n{(report.text or report.detail)[-(_TAIL - 400) :]}"
+        + (f"\n{report.notice}" if report.notice else "")
     )
 
 
@@ -267,6 +273,7 @@ def _row(node: Node, ctx: Context, choice: Pick, report: AgentReport, *, at: flo
         "resets_at": limit.resets_at if limit else report.resets_at,
         "input": report.usage.input,
         "cached": report.usage.cached,
+        "cache_write": report.usage.cache_write,
         "output": report.usage.output,
         "reasoning": report.usage.reasoning,
         "requests": report.usage.requests,
@@ -295,16 +302,21 @@ def _known(report: AgentReport) -> str:
 def _outcome(report: AgentReport) -> Outcome:
     """A run that did not finish leads its output with the verdict (``refused``, ``denied``, ``limit``, ``credit``, ``budget``,
     ``login``, ``timeout``, ``stopped``, ``failed``), so a retry rule and a person can tell the cases apart by the first word."""
+    notes = ""
+    if report.denials:
+        notes += "\nTool calls denied:\n" + "\n".join(report.denials)
+    if report.notice:
+        notes += f"\n{report.notice}"
     result = report.raw
     if report.ok and result is not None and result.summary.res.get("usage_incomplete"):
         # Exit 0 with no result event: the run ended before it answered, and what it printed is raw stream, not an answer.
-        return Outcome(ok=False, output="no result: the agent run ended without its result event")
+        return Outcome(ok=False, output="no result: the agent run ended without its result event" + notes)
     if report.ok:
-        return Outcome(ok=True, output=(report.text or report.detail)[-_TAIL:])
+        return Outcome(ok=True, output=(report.text or report.detail)[-_TAIL:] + notes)
     text = report.detail or report.text or report.reason  # the error first: a dead CLI's "text" is the tail of its raw stream
     until = ""
     if report.verdict == "limit" and report.resets_at:
         until = " until " + dt.datetime.fromtimestamp(report.resets_at, dt.UTC).strftime("%Y-%m-%dT%H:%MZ")
     reason = f" {report.reason}" if report.reason and report.reason != report.verdict else ""
     head = f"{report.verdict}:{reason}{until} "
-    return Outcome(ok=False, output=head + text[-(_TAIL - len(head)) :])  # the verdict leads; only the text is cut from its tail
+    return Outcome(ok=False, output=head + text[-(_TAIL - len(head)) :] + notes)  # the verdict leads; only the text is cut from its tail

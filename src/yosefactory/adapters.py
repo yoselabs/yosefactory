@@ -81,6 +81,7 @@ class Usage:
     reasoning: int | None = None
     requests: int | None = None
     incomplete: bool | None = None
+    cache_write: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +135,7 @@ class AgentReport:
     harness_version: str = ""
     seconds: float = 0.0
     on_credits: bool = False  # the plan billed usage credits during this launch
+    notice: str = ""
     raw: AttemptResult | None = field(default=None, repr=False, compare=False)  # any-agent's own result, for a caller's ledger
 
     @property
@@ -208,7 +210,18 @@ class Adapter:
                 env,
             )
             billed = getattr(harness, "on_credits", False) is True
-            return replace(self.report(result, harness.evidence), seconds=round(time.monotonic() - began, 3), raw=result, on_credits=billed)
+            notice = (
+                f"Codex cannot enforce the requested budget of ${launch.budget_usd:g}; this launch ran without a budget cap."
+                if self.kind == "codex" and launch.budget_usd is not None
+                else ""
+            )
+            return replace(
+                self.report(result, harness.evidence),
+                seconds=round(time.monotonic() - began, 3),
+                raw=result,
+                on_credits=billed,
+                notice=notice,
+            )
 
     def report(self, result: AttemptResult, evidence: Evidence | None = None) -> AgentReport:
         """Pure: any-agent's result (and the stream evidence, when the caller has it) as the factory's one shape."""
@@ -231,11 +244,15 @@ class Adapter:
         return AgentReport(
             kind=self.kind,
             state=state,
-            verdict="budget" if capped and not asked else _verdict(state, outcome.reason, exhaustion, refused=_refused(evidence)),
+            verdict="budget"
+            if capped and not asked
+            else _verdict(state, outcome.reason, exhaustion, refused=bool(summary.refusal) or _refused(evidence)),
             text="" if errors else summary.text,
             reason="" if asked else "budget_exhausted" if capped else subtype if early else outcome.reason,
             detail="" if asked else errors or outcome.detail,
-            usage=Usage(counts.input, counts.cached, counts.output, counts.reasoning, counts.requests, counts.incomplete)
+            usage=Usage(
+                counts.input, counts.cached, counts.output, counts.reasoning, counts.requests, counts.incomplete, _cache_write(summary)
+            )
             if counts
             else Usage(),
             cost_usd=self.cost(summary),
@@ -275,7 +292,13 @@ def _verdict(state: str, reason: str, exhaustion: str, *, refused: bool) -> Verd
 def _refused(evidence: Evidence | None) -> bool:
     """The CLI's own stop reason says the model declined. The answer's words never count: a model that writes "I refuse" is text."""
     final = evidence.final if evidence and evidence.final else {}
-    return _text(final.get("stop_reason")) in _REFUSALS
+    return bool(evidence and evidence.refusal) or _text(final.get("stop_reason")) in _REFUSALS
+
+
+def _cache_write(summary: Summary) -> int | None:
+    # The pinned any-agent's typed Usage omits cache writes; its accounting record retains them.
+    acct = summary.res.get("acct")
+    return _whole(acct.get("cache_write")) if isinstance(acct, dict) else None
 
 
 def _errors(final: Mapping[str, object]) -> str:

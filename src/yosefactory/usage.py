@@ -48,8 +48,13 @@ def _launches(rows: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]
 
 def append(path: Path, row: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(row, sort_keys=True) + "\n")
+    with path.open("a+b") as stream:
+        stream.seek(0, 2)
+        size = stream.tell()
+        if size:
+            stream.seek(-1, 2)
+        prefix = b"\n" if size and stream.read(1) != b"\n" else b""
+        stream.write(prefix + (json.dumps(row, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def read(path: Path) -> list[Row]:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -93,17 +94,17 @@ def _ctx(tmp_path: Path, **more: object) -> Context:
 # ---- 1. the shipped workflow pins its model, and a pinned node never waits for quota ----------------------------------------------------
 
 
-@pytest.mark.xfail(strict=False, reason="changed by the latest combine and not rechecked before the deadline")
 @pytest.mark.parametrize("node_id", ["reproduce", "fix"])
 def test_a_node_of_the_shipped_workflow_waits_when_the_subscription_window_is_exhausted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, node_id: str
 ) -> None:
-    """``defaults: model: sonnet`` makes every node of bugfix.yaml a pinned one: the refusal is a failed node, journaled, not a wait."""
-    _fake(tmp_path, "claude", f"echo '{_limit()}'; echo '{REFUSED}'; exit 1", monkeypatch)
+    """The shipped tier-routed agent waits for a subscription reset within the ledger safety cap."""
+    reset = int(time.time()) + 3600
+    _fake(tmp_path, "claude", f"echo '{_limit(reset)}'; echo '{REFUSED}'; exit 1", monkeypatch)
     ledger = tmp_path / ".yose" / usage.LEDGER
     outcome = routed(DEFAULT, ledger)(_shipped(node_id), _ctx(tmp_path))
     assert usage.read(ledger)[0]["exhaustion"] == "window_exhausted"  # the ledger knows the window is closed
-    assert outcome.wait_until == FUTURE, outcome  # so the run should stop as waiting, with a wake time, and spend no retry
+    assert outcome.wait_until == reset, outcome  # so the run should stop as waiting, with a wake time, and spend no retry
 
 
 def test_a_pinned_node_does_not_launch_into_a_window_the_ledger_says_is_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,7 +133,6 @@ def test_a_model_pinned_for_claude_is_not_handed_to_codex_when_codex_is_the_firs
 # ---- 2. the relaunch loop has no bound and no pause --------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_refusal_whose_reset_time_is_already_past_is_not_relaunched_at_once_without_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -172,7 +172,6 @@ def test_a_rate_limit_without_a_rejected_window_event_is_waited_for_not_a_failed
 # ---- 4. "stop on credits": paid overage on a subscription is invisible ------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_run_that_was_served_from_paid_overage_is_marked_in_the_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """With "extra usage" on, an exhausted window is served from pay-as-you-go credits and the run finishes normally.
 
@@ -185,13 +184,13 @@ def test_a_run_that_was_served_from_paid_overage_is_marked_in_the_ledger(tmp_pat
     ledger = tmp_path / ".yose" / usage.LEDGER
     routed(DEFAULT, ledger)(_plain(), _ctx(tmp_path))
     (row,) = usage.read(ledger)
-    assert row["exhaustion"] != "none" or any("overage" in key and row[key] for key in row), row
+    assert row["on_credits"] is True
+    assert row["exhaustion"] == "usage_credits"
 
 
 # ---- 5. what each vendor's worker is given -----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_codex_worker_is_not_given_the_claude_login_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One allow-list serves both harnesses: the Claude subscription token is in the environment of Codex and of every command it runs."""
     seen = tmp_path / "env.txt"
@@ -229,7 +228,6 @@ def test_a_sandbox_place_is_not_loosened_by_the_routes_file(tmp_path: Path, monk
     ],
     ids=["unknown-harness", "no-license-offers-the-tier", "unknown-tier"],
 )
-@pytest.mark.xfail(strict=False, reason="open finding on the combined branch, see the assessment")
 def test_a_route_that_cannot_be_served_fails_the_node_and_does_not_raise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: Routes, extra: str
 ) -> None:
@@ -237,4 +235,5 @@ def test_a_route_that_cannot_be_served_fails_the_node_and_does_not_raise(
     _fake(tmp_path, "claude", f"echo '{RESULT}'", monkeypatch)
     outcome = routed(routes)(_plain(extra), _ctx(tmp_path))
     assert not outcome.ok
-    assert outcome.output
+    assert outcome.output.startswith("no launch:")
+    assert "tier" in outcome.output if extra else "gemini" in outcome.output
