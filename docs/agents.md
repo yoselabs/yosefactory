@@ -41,7 +41,7 @@ sandbox and Claude's command sandbox may depend on host support for nested names
 there is no unboxed fallback. A real Claude and a real Codex launch both ran shell commands inside the box on Linux.
 macOS is untried.
 Repository commands use `repo_box.run` / `repo_box.command`: every shell node, the gate, install, bootstrap (including
-`just --evaluate`), recipe discovery, onboarding measurements, and Unity Editor/confirmation launches. There is no workflow
+`just --evaluate`), onboarding measurements and Unity Editor launches. There is no workflow
 flag or script-path exemption. Enforcement failure fails the step with its reason. Linux is supported; other systems fail
 closed until they can enforce the same git metadata pins.
 
@@ -77,7 +77,8 @@ Unboxed operations remain: hardened Git metadata/status/diff and checkout admini
 factory publishing; installed `ps`, copy and system probes; and isolated Python (`-I`) launches of the factory itself.
 They administer the factory or read data rather than invoke project recipes. Git calls run no hook and no fsmonitor, also
 for nested repositories, and do not look inside a submodule's worktree. Review diffs disable external diff drivers and text
-conversion. Filters and signing still come from the owner's own git config; a box cannot write the repository's. Test-only fakes are test harnesses. The standalone Unity confirmation harness boxes Editor runs too.
+conversion. Filters and signing still come from the owner's own git config; a box cannot write the repository's. Test-only fakes are test harnesses. Listing recipes (`just --summary`, which evaluates nothing) and the hand-run Unity
+confirmation script on the owner's own project are not boxed either.
 
 Residual boundaries: network is enabled, including localhost, and host sockets outside the masked paths remain reachable; repository code can contact services that authenticate
 without a token. Shared object storage, caches, gate leases and all `yose/*` refs are intentionally writable, so a hostile

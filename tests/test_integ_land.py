@@ -173,6 +173,8 @@ def test_what_instructs_and_judges_agents_is_held_for_the_owner(path: str) -> No
             "publish",
             "app",
             "serve/landing",
+            "git_view",
+            "writers",
         )
     ],
 )

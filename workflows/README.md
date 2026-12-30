@@ -77,7 +77,7 @@ What that does not show: cost, behaviour on a weaker model, or behaviour on a va
 
 
 Every shell node runs inside the repository process box, including workflow check scripts. Installs, gate checks,
-bootstrap evaluation and recipe discovery use the same boundary. There is no unboxed shell option or trusted-script
+and bootstrap evaluation use the same boundary. There is no unboxed shell option or trusted-script
 exemption. Commands receive no login folders, tokens or SSH agent. Only the checkout, permitted git metadata, factory cache
 and account-wide gate leases are writable; HOME and factory state beside the slot stay hidden or frozen.
 

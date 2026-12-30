@@ -219,3 +219,13 @@ def test_a_gate_never_writes_the_shared_coverage_data(tmp_path: Path, monkeypatc
     code, output = repo_box.run(("sh", "-c", "echo planted > .git/gate-coverage/data; cat .git/gate-coverage/data"), repo)
     assert code == 0 and "planted" in output, output
     assert (shared / "data").read_text() == "owner"
+
+
+def test_a_placeholder_git_replaced_while_the_step_ran_is_left_alone(tmp_path: Path) -> None:
+    absent, replaced = tmp_path / "config.worktree", tmp_path / "packed-refs"
+    with repo_box._pins([absent, replaced]):
+        real = tmp_path / "packed-refs.lock"
+        real.write_text("real refs")
+        real.replace(replaced)
+    assert not absent.exists()
+    assert replaced.read_text() == "real refs"
