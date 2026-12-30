@@ -18,7 +18,7 @@ import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory import flow, history, learn, lessons, mlflow_export, usage
+from yosefactory import flow, learn, mlflow_export, usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
 from yosefactory.case import CaptureOptions, Case, CasePool, capture, next_number, reserve_number, save_result
@@ -31,6 +31,7 @@ from yosefactory.github import GhCli
 from yosefactory.land import GateRun, Lander, Landing, LandingOptions
 from yosefactory.onboard import ALIASES as ONBOARD_ALIASES
 from yosefactory.onboard import OnboardVerbs
+from yosefactory.owner_verbs import OwnerVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.routing import DEFAULT, load_routes, routes_path
@@ -371,40 +372,6 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _
         home=home,
         workflow=str(Path(workflow).resolve()),
     )
-
-
-class OwnerVerbs:
-    @verbs.read(open_world=False, title="What the run history suggests changing, and how each accepted lesson is doing")
-    def learn(self, repo: str = ".") -> Plain:
-
-        root = Path(repo).resolve()
-        return learn.report(history.read(root / learn.HISTORY), lessons.load(root / learn.LESSONS), time.time())
-
-    @verbs.write(destructive=False, idempotent=False, open_world=False, surfaces=("cli",), title="Accept a proposal")
-    def lesson_accept(self, proposal: str, by: str, repo: str = ".", text: str = "") -> Plain:
-
-        return _lesson(learn.accept(Path(repo).resolve(), proposal, by, text=text))
-
-    @verbs.write(destructive=False, idempotent=False, open_world=False, surfaces=("cli",), title="Decline a proposal")
-    def lesson_decline(self, proposal: str, by: str, repo: str = ".") -> Plain:
-
-        return _lesson(learn.decline(Path(repo).resolve(), proposal, by))
-
-    @verbs.write(destructive=False, idempotent=True, open_world=False, surfaces=("cli",), title="A ticket's fix has landed")
-    def lesson_fixed(self, lesson: str, repo: str = ".") -> Plain:
-
-        return _lesson(learn.fixed(Path(repo).resolve(), lesson))
-
-    @verbs.write(destructive=True, idempotent=True, open_world=False, surfaces=("cli",), title="Delete ended lessons")
-    def lesson_prune(self, repo: str = ".") -> list[str]:
-
-        return learn.prune(Path(repo).resolve())
-
-
-def _lesson(lesson: lessons.Lesson) -> Plain:
-    out: Plain = {}
-    out.update(asdict(lesson))
-    return out
 
 
 def _judged(ledger: Path) -> Executor:

@@ -4722,6 +4722,7 @@ mlflow = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "alembic" },
     { name = "blueprint" },
     { name = "codespell" },
     { name = "deptry" },
@@ -4729,6 +4730,7 @@ dev = [
     { name = "gate-runner-python" },
     { name = "import-linter" },
     { name = "jsonschema" },
+    { name = "mlflow-skinny" },
     { name = "pip-audit" },
     { name = "pyrefly" },
     { name = "pytest" },
@@ -4738,8 +4740,8 @@ dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "rust-just" },
+    { name = "sqlalchemy" },
     { name = "types-jsonschema" },
-    { name = "yosefactory", extra = ["mlflow"] },
 ]
 
 [package.metadata]
@@ -4765,6 +4767,7 @@ provides-extras = ["mlflow"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "alembic", specifier = ">=1.9,<2" },
     { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=blueprint-v0.53.0" },
     { name = "codespell", specifier = ">=2.4.3" },
     { name = "deptry", specifier = ">=0.25.1" },
@@ -4772,6 +4775,7 @@ dev = [
     { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=blueprint-v0.53.0" },
     { name = "import-linter", specifier = ">=2.15,<3" },
     { name = "jsonschema", specifier = ">=4,<5" },
+    { name = "mlflow-skinny", specifier = ">=3.4,<4" },
     { name = "pip-audit", specifier = ">=2.10.1" },
     { name = "pyrefly", specifier = "==1.5.2" },
     { name = "pytest", specifier = ">=9.2.0" },
@@ -4781,6 +4785,6 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = "==0.17.6" },
     { name = "rust-just", specifier = ">=1.59.0" },
+    { name = "sqlalchemy", specifier = ">=1.4,<3" },
     { name = "types-jsonschema", specifier = ">=4,<5" },
-    { name = "yosefactory", extras = ["mlflow"] },
 ]

@@ -305,6 +305,10 @@ async def execute_nodes(
         )
         progress.i += 1
     await _record_end(journal, guard, terminal)
+    return _result(progress)
+
+
+def _result(progress: _Progress) -> RunResult:
     return RunResult(
         progress.failure_state or "done",
         tuple(progress.ran),

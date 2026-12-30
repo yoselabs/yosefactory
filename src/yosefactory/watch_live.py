@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from operator import itemgetter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -19,11 +18,11 @@ from yosefactory.watch_base import (
     _is,
     _node,
     _num,
-    _seconds,
     _segments,
     _short,
-    _usd,
 )
+from yosefactory.watch_spend import _Observation
+from yosefactory.watch_spend import spend as _spend
 
 _END_EVENT_KINDS = ("end", "node")
 _END_STATES = ("end", "waiting")
@@ -32,14 +31,6 @@ _ERROR_EVENT_KINDS = ("error", "system")
 
 _DEFAULT_LIMITS = Limits()
 _MIN_RETRY_ATTEMPTS = 2
-
-
-@dataclass(frozen=True, slots=True)
-class _Observation:
-    run: str
-    now: float
-    limits: Limits
-    live: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,128 +254,6 @@ def _node_time(current: _Observation, ev: Sequence[Row], nodes: Mapping[str, Nod
                     round(used),
                     round(cap.timeout_s),
                     "seconds",
-                )
-            )
-    return out
-
-
-def _spend(
-    current: _Observation, ev: Sequence[Row], segs: Sequence[Sequence[Row]], budget: float | None, usual: Baseline | None
-) -> list[RunWarning]:
-    run, until, limits = current.run, current.now, current.limits
-    ends = [e for e in ev if e.get("type") == "end"]
-    costs = [(e, c) for e in ends if (c := _num(e.get("cost_usd"))) is not None]
-    spent = sum(c for _, c in costs) if costs else None
-    partial = len(costs) < len(ends)
-    floor = "at least " if partial else ""
-    stamp = _at(ends[-1]) if ends else 0.0
-    out: list[RunWarning] = []
-    if budget is not None and ends and not costs:
-        out.append(
-            RunWarning(
-                f"{run}:cost_blind",
-                "cost_blind",
-                "notice",
-                "Spend is not reported",
-                f"This run has a ${budget:.2f} budget, but none of its {len(ends)} finished agent "
-                f"attempts reported a cost, so the budget cannot be watched.",
-                run,
-                "",
-                stamp,
-                None,
-                budget,
-                "usd",
-            )
-        )
-    if costs and budget and budget > 0:
-        worst_e, worst = max(costs, key=itemgetter(1))
-        where = f"{_node(worst_e)} attempt {_attempt(worst_e)}"
-        if worst >= budget:
-            out.append(
-                RunWarning(
-                    f"{run}:over_budget",
-                    "over_budget",
-                    "warn",
-                    "Over budget",
-                    f"{where} cost {_usd(worst)} against a {_usd(budget)} budget for one attempt ({worst / budget:.0%}).",
-                    run,
-                    _node(worst_e),
-                    _at(worst_e),
-                    round(worst, 4),
-                    budget,
-                    "usd",
-                )
-            )
-        elif worst >= limits.budget_share * budget:
-            out.append(
-                RunWarning(
-                    f"{run}:near_budget",
-                    "near_budget",
-                    "warn",
-                    "Close to the budget",
-                    f"{where} cost {_usd(worst)} of a {_usd(budget)} budget for one attempt "
-                    f"({worst / budget:.0%}); the warning starts at {limits.budget_share:.0%}.",
-                    run,
-                    _node(worst_e),
-                    _at(worst_e),
-                    round(worst, 4),
-                    budget,
-                    "usd",
-                )
-            )
-    if usual is not None and usual.n >= limits.history_min:
-        if spent is not None and usual.cost_usd and spent >= limits.usual_cost * usual.cost_usd:
-            out.append(
-                RunWarning(
-                    f"{run}:cost_vs_usual",
-                    "cost_vs_usual",
-                    "warn",
-                    "Costs more than usual",
-                    f"{floor}{_usd(spent)} so far; the usual for this workflow is {_usd(usual.cost_usd)} (median of finished runs), "
-                    f"and the warning starts at {limits.usual_cost:g} times that.",
-                    run,
-                    "",
-                    stamp,
-                    round(spent, 4),
-                    round(usual.cost_usd, 4),
-                    "usd",
-                )
-            )
-        ran = _seconds(segs, until)
-        if ran is not None and usual.seconds and ran >= limits.usual_time * usual.seconds:
-            out.append(
-                RunWarning(
-                    f"{run}:time_vs_usual",
-                    "time_vs_usual",
-                    "warn",
-                    "Takes longer than usual",
-                    f"{_dur(ran)} running (waits between resumes not counted); the usual is "
-                    f"{_dur(usual.seconds)} (median of finished runs), "
-                    f"and the warning starts at {limits.usual_time:g} times that.",
-                    run,
-                    "",
-                    until,
-                    round(ran),
-                    round(usual.seconds),
-                    "seconds",
-                )
-            )
-        toks = [o for e in ev if e.get("type") == "tokens" and (o := _num(e.get("output"))) is not None]
-        if toks and usual.output_tokens and sum(toks) >= limits.usual_tokens * usual.output_tokens:
-            out.append(
-                RunWarning(
-                    f"{run}:tokens_vs_usual",
-                    "tokens_vs_usual",
-                    "warn",
-                    "Writes more than usual",
-                    f"{sum(toks):,.0f} output tokens so far; the usual is {usual.output_tokens:,.0f} (median of finished runs), "
-                    f"and the warning starts at {limits.usual_tokens:g} times that.",
-                    run,
-                    "",
-                    until,
-                    round(sum(toks)),
-                    round(usual.output_tokens),
-                    "tokens",
                 )
             )
     return out

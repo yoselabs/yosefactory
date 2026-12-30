@@ -267,12 +267,12 @@ _CLI_DESCRIPTION = (
     "\n"
     "- :func:`preflight` reads a compiled workflow (and, if given, the routes, the usage ledger and past "
     "runs) *before* a run starts:\n"
-    "  a loop that can run too long, a program that is not installed, every license exhausted, a budget b"
-    "elow what such runs usually cost.\n"
+    "  a loop that can run too long, a program that is not installed, every license exhausted, a budget "
+    "below what such runs usually cost.\n"
     "- :func:`scan` reads one run's event lines *while it runs* (or after): a command repeated, failures "
     "in a row, a retry on its last\n"
-    "  attempt, spend near the budget or far above the usual, a node near its time limit, a context windo"
-    "w filling up, a dead agent process.\n"
+    "  attempt, spend near the budget or far above the usual, a node near its time limit, a context "
+    "window filling up, a dead agent process.\n"
     "\n"
     'What it does not warn about: silence. The read model (``serve.model.Thresholds``) already says "quie'
     't" and "stuck" from the same files.\n'
