@@ -38,6 +38,8 @@ last commit. A section that says the owner was asked and answered is not a failu
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
   knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
 - The linter's and type checker's commands are recipes in the `justfile` or its imports.
+- Keep tests cheap: no real package install, nothing heavier (a real repository, a full run or render) where something smaller
+  proves the same, shared setup over repeated setup, no duplicate cases. Never drop an assertion to save time.
 - Tests: run only the tests for what you changed (the ones you added and the test files next to what you touched), in the
   foreground, each command under a time limit (`timeout 300 <command>`). Never start a test or any command in the background, and
   never sleep or poll to wait for one: this step has a time limit of its own, and a step stopped while waiting has proved nothing.

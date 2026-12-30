@@ -28,6 +28,8 @@ answer, which can take hours, and a fresh session then gets the answer with the 
 
 ## Ground rules
 
+- Keep tests cheap: no real package install, nothing heavier (a real repository, a full run or render) where something smaller
+  proves the same, shared setup over repeated setup, no duplicate cases. Never drop an assertion to save time.
 - `.yose/` is this run's scratch folder. Git ignores it, so files you write there do not show in `git status`; that is expected, and
   it does not count against any limit below.
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,

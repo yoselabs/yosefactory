@@ -41,6 +41,19 @@ promoted to shelf, not kept here. Details: `doc/factory-v2-requirements-2026-12-
 Python ≥3.12, uv, onboarded by shelf `blueprint` (pinned as a dev dependency). `just check` is the gate.
 After a fresh clone: `mise trust --yes && mise install --locked`, `uv sync`, `prek install -c .config/pre-commit-config.yaml`.
 
+## Writing tests
+
+Fast check, same proof:
+
+- Cheaper tests, not fewer checks. No assertion dropped to save time.
+- No real package install in a test.
+- No real git repository, full run or full render where something smaller proves the same.
+- Share expensive setup. Merge duplicate cases.
+- Do work once; a check must not re-read or re-analyse what an earlier step already did.
+- Slow suite: measure CPU seconds per test file first, start with the biggest.
+
+Reasons and numbers: vault `doc/ai-factory-lessons-on-writing-tests-and-keeping`.
+
 ## Communication
 
 Drop words, keep facts. Reporting: verdict and a pointer. Asking: full context. Comments only for constraints the code

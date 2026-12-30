@@ -31,6 +31,8 @@ answer, which can take hours, and a fresh session then gets the answer with the 
 - Follow the repository's own coding conventions (its `AGENTS.md` or `CLAUDE.md`). Ignore what those files say about trackers,
   knowledge vaults, shared libraries to adopt, committing or pushing: none of that is this step's job.
 - You may run the linter and the type checker on the files you touched (their commands are recipes in the `justfile` or its imports).
+- Keep tests cheap: no real package install, nothing heavier (a real repository, a full run or render) where something smaller
+  proves the same, shared setup over repeated setup, no duplicate cases. Never drop an assertion to save time.
 - Tests: run only the tests for what you changed (the ones you added and the test files next to what you touched), in the
   foreground, each command under a time limit (`timeout 300 <command>`). Never start a test or any command in the background, and
   never sleep or poll to wait for one: this step has a time limit of its own, and a step stopped while waiting has proved nothing.
