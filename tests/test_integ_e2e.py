@@ -54,10 +54,11 @@ cat >"$W/bin/uv" <<SH
 CTL="$W/ctl"
 if [ "\${1:-}" = run ] && [ "\${2:-}" = just ] && [ "\${3:-}" = check ]; then
   G="\$(git rev-parse --absolute-git-dir)/gate-logs"; mkdir -p "\$G"
-  n=\$(cat "\$CTL/gate_fail" 2>/dev/null || echo 0)
+  F="\$(git rev-parse --path-format=absolute --git-common-dir)/objects/gate_fail"  # a sandboxed gate sees no control folder
+  n=\$(cat "\$F" 2>/dev/null || echo 0)
   export PYTHONDONTWRITEBYTECODE=1
   if [ "\$n" -gt 0 ]; then
-    echo \$((n-1)) >"\$CTL/gate_fail"
+    echo \$((n-1)) >"\$F"
     echo "lint: E501 line too long (forced failure, \$n left)" >"\$G/test.log"
     st=FAIL; state=failed; code=1
   elif "$PY" -m pytest -q -p no:cacheprovider tests >"\$G/test.log" 2>&1; then st=pass; state=ok; code=0
@@ -169,7 +170,8 @@ class World:
                 os.kill(pid, signal.SIGKILL)
 
     def knob(self, name: str, value: object = "") -> None:
-        (self.ctl / name).write_text(str(value), encoding="utf-8")
+        folder = self.repo / ".git" / "objects" if name == "gate_fail" else self.ctl
+        (folder / name).write_text(str(value), encoding="utf-8")
 
     def wait_for(self, name: str, seconds: float = 30) -> None:
         end = time.monotonic() + seconds

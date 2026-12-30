@@ -200,12 +200,27 @@ def _body(data: _Inputs, run: str, workflow: str, *, no_gate: bool) -> str:
 
 def publish(node: Node, ctx: Context) -> Outcome:
     """Publish takes only run, journaled receipts, plain report data and the node's workflow/base/no-gate arguments."""
+    started = time.monotonic()
     try:
-        return _publish(node, ctx)
+        outcome = _publish(node, ctx)
     except PublishError as exc:
-        return Outcome(ok=False, output=f"publish refused: {exc}")
+        outcome = Outcome(ok=False, output=f"publish refused: {exc}")
     except (OSError, UnicodeError, ValueError):
-        return Outcome(ok=False, output="publish refused: unsafe or unreadable publication data")
+        outcome = Outcome(ok=False, output="publish refused: unsafe or unreadable publication data")
+    if ctx.events:  # what a shell step records, so a watcher still sees the publication
+        ctx.events.write(
+            "tool",
+            node=node.id,
+            attempt=ctx.attempt,
+            id=f"{node.id}-{ctx.attempt}",
+            text="publish",
+            done=True,
+            ok=outcome.ok,
+            exit=0 if outcome.ok else 1,
+            ms=round((time.monotonic() - started) * 1000),
+            out=outcome.output,
+        )
+    return outcome
 
 
 def _publish(node: Node, ctx: Context) -> Outcome:
