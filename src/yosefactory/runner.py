@@ -2,7 +2,7 @@
 
 The runner decides order, retries and what is kept; executors decide what a node does. A run that dies is resumed by running
 it again with the same ``run_id``: successful nodes and failures that led to workflow retries are replayed. A failure that
-stopped the run is tried again; replay keeps the workflow retry budget already spent.
+belongs to a completed failed/stuck run is tried again; replay keeps the workflow retry budget already spent.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from any_pipeline import Fingerprint
     from any_workflow import Node, Plan, Step
 
     from yosefactory.events import EventLog
@@ -245,6 +246,7 @@ async def _loop(
 ) -> RunResult:
     """``shared`` carries what every node of the run gets; outputs, feedback and attempt are set per node."""
     kept = {e.fingerprint: e for e in await journal.read(shared.run)}
+    terminal: list[Entry] = []
     steps = plan.steps
     index_of = {s.node.id: i for i, s in enumerate(steps)}
     outputs: dict[str, str] = {}
@@ -271,7 +273,7 @@ async def _loop(
         fp = fingerprint(node.id, plan.digest, {"task": shared.task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
         entry = kept.get(fp)
         outcome = _restored(entry.value) if entry is not None else None
-        if outcome is not None and not outcome.ok and _failure_state(step, outcome, failures.get(node.id, 0) + 1, last_failure):
+        if entry is not None and _ended_failure(entry) in kept:
             outcome = None  # Replay the retry history, but give the failure that stopped it another try.
         if outcome is None:
             guard()  # fenced out since the last node: stop before a launch that could not be recorded, in a slot no longer ours
@@ -288,7 +290,7 @@ async def _loop(
             )
             if outcome.wait_until is not None:
                 return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
-            await journal.append(Entry(shared.run, fp, _kept(outcome), time.time()), guard=guard)
+            entry = await _record_outcome(journal, guard, shared.run, fp, outcome)
             ran.append((node.id, attempt, outcome.ok))
         if outcome.ok:
             last_failure.pop(node.id, None)  # "the same failure twice in a row" ends at a pass
@@ -302,13 +304,34 @@ async def _loop(
             last_failure[node.id] = outcome.output
             feedback = _feedback(node, outcome.output)
             i = index_of[step.back_to]
-            affected = flow.retry_scope(plan, step.back_to, failed=bool(failure_state))
-            outputs = {name: text for name, text in outputs.items() if name not in affected}
-            skipped = [name for name in skipped if name not in affected]
+            outputs, skipped = _rewind(plan, step.back_to, outputs, skipped, failed=bool(failure_state))
             continue
+        terminal.extend([entry] if entry is not None else [])
         failure_state, failed_node, why = failure_state or state, failed_node or node.id, why or outcome.output
         i += 1
+    await _record_end(journal, guard, terminal)
     return RunResult(failure_state or "done", tuple(ran), outputs, failed_node, skipped=tuple(skipped), failure=why)
+
+
+def _rewind(plan: Plan, target: str, outputs: dict[str, str], skipped: list[str], *, failed: bool) -> tuple[dict[str, str], list[str]]:
+    affected = flow.retry_scope(plan, target, failed=failed)
+    return {name: text for name, text in outputs.items() if name not in affected}, [name for name in skipped if name not in affected]
+
+
+async def _record_outcome(journal: Journal, guard: Callable[[], None], run: str, fp: Fingerprint, outcome: Outcome) -> Entry:
+    entry = Entry(run, fp, _kept(outcome), time.time())
+    await journal.append(entry, guard=guard)
+    return entry
+
+
+def _ended_failure(entry: Entry) -> Fingerprint:
+    # Include the timestamp: an identical failure written by an interrupted rerun is a different entry.
+    return fingerprint("__ended_failure__", "", asdict(replace(entry, seq=0)))
+
+
+async def _record_end(journal: Journal, guard: Callable[[], None], terminal: list[Entry]) -> None:
+    for entry in terminal:
+        await journal.append(Entry(entry.run, _ended_failure(entry), "", time.time()), guard=guard)
 
 
 def _failure_state(step: Step, outcome: Outcome, failures: int, last_failure: Mapping[str, str]) -> str:
