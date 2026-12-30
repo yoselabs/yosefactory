@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,7 @@ _PRIVATE_TEMP = "/tmp/yose-tmp"
 _TEMP = "/tmp"
 _DIRECTORY_CONTROLS = ("hooks", "info", "refs")
 _SUCCESS_CODES = (0, None)
+_MIN_LEFT_S = 0.05
 
 _CONTROLS = ("config", "config.worktree", "hooks", "info", "commondir", "gitdir", "packed-refs", "refs", "logs/refs", "objects/info")
 
@@ -341,6 +343,9 @@ def command(
 
 def run(argv: tuple[str, ...], cwd: Path, options: LaunchOptions = LaunchOptions()) -> tuple[int | None, str]:
 
+    # The limit covers building the box too: its probes are subprocesses that stretch with load, and a command must not
+    # get its whole timeout again after them.
+    deadline = None if options.timeout is None else time.monotonic() + options.timeout
     try:
         with command(
             argv,
@@ -349,7 +354,8 @@ def run(argv: tuple[str, ...], cwd: Path, options: LaunchOptions = LaunchOptions
                 env=options.env, place=options.place, home=options.home, writable=options.writable, readable=options.readable
             ),
         ) as (args, clean):
-            code, output = proc.run(args, cwd, env=clean, timeout=options.timeout, slot=options.slot)
+            left = None if deadline is None else max(deadline - time.monotonic(), _MIN_LEFT_S)
+            code, output = proc.run(args, cwd, env=clean, timeout=left, slot=options.slot)
             if code not in _SUCCESS_CODES and output.startswith("bwrap:"):
                 return 126, f"sandbox launch failed: {output}"
             return code, output
