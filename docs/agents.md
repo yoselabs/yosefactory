@@ -45,6 +45,15 @@ Repository commands use `repo_box.run` / `repo_box.command`: every shell node, t
 flag or script-path exemption. Enforcement failure fails the step with its reason. Linux is supported; other systems fail
 closed until they can enforce the same git metadata pins.
 
+Shell nodes accept `{task}` only as a whole data argument (`"{task}"` or `"--flag={task}"`), never as the program,
+inside other text, or as interpreter code after options such as `-c`, `-lc`, `-ec`, `-e`, `--eval` or `--command`.
+Unsafe forms fail the node before launch. Pass shell data positionally: `[bash, -c, 'echo "$1"', _, "{task}"]`.
+`shape.yaml` passes `"{task}"` whole to `checks/source.sh`.
+This keeps task text out of the script; it does not vet what the program that receives the argument does with it.
+
+A shell node written `just check` or `uv run just check` is the gate, with the comparison against the base commit. Any
+other command in a `kind: gate` node runs as a plain step, and its output says so.
+
 These commands get no harness login or transcript folders, no tokens and no `SSH_AUTH_SOCK`. HOME, denied paths and host
 sockets stay hidden. Installed tools, the workflow folder, adjacent skills and factory Python package/venv are read-only.
 The slot and its own git admin directory are writable, along with common objects and the `refs/heads/yose` and corresponding

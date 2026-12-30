@@ -206,8 +206,11 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
     """One boxed CLI launch through the license's adapter, with its own permission mode nested inside."""
     lic = choice.license
     chosen = adapter(lic.harness)
+    codex_sandbox = lic.sandbox
     if lic.harness == "codex":
-        place = "direct" if lic.sandbox == "danger-full-access" else "sandbox"
+        place = "direct" if lic.sandbox == "danger-full-access" and ctx.place.where != "sandbox" else "sandbox"
+        if place == "sandbox" and lic.sandbox == "danger-full-access":
+            codex_sandbox = "workspace-write"
     else:
         place = "sandbox" if ctx.place.where == "sandbox" or (ctx.place.protect and lic.harness == "claude") else "direct"
     live = ctx.events.sink(node.id, ctx.attempt, choice.choice.model) if ctx.events else None
@@ -229,7 +232,7 @@ def _launch(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[str, 
         live=live,
         hooks=RunHooks(started=note),
         credits=lic.credits,
-        codex_sandbox="" if place == "direct" else lic.sandbox,
+        codex_sandbox="" if place == "direct" else codex_sandbox,
         box=box.policy(ctx.slot, ctx.place, lic.harness, lic.exe or chosen.exe, os.environ),
     )
     try:

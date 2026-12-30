@@ -7,18 +7,21 @@ import os
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+from any_sandbox import Box
 from any_workflow import compile_plan, load
 
+from yosefactory import agent as agent_module
 from yosefactory import usage
+from yosefactory.adapters import AgentReport, Launch
 from yosefactory.agent import agent, compose, routed
 from yosefactory.place import Place
-from yosefactory.routing import Choice, License, Routes
+from yosefactory.routing import Choice, License, Pick, Routes
 from yosefactory.runner import Context
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from any_workflow import Node
 
 SOON = int(time.time()) + 3600  # a reset the ledger believes: within a plan window from now
@@ -266,3 +269,36 @@ def test_a_refusal_whose_reset_is_already_over_is_not_launched_again(tmp_path: P
     )
     assert outcome.wait_until == 1600.0
     assert len(count.read_text(encoding="utf-8").splitlines()) == 1
+
+
+@pytest.mark.parametrize("where", ["direct", "sandbox"])
+@pytest.mark.parametrize("sandbox", ["", "read-only", "workspace-write", "danger-full-access"])
+def test_codex_routes_cannot_loosen_the_project_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, sandbox: str) -> None:
+    launches: list[Launch] = []
+    report = AgentReport("codex", "done", "ok")
+
+    class FakeAdapter:
+        exe = "codex"
+
+        def start(self, launch: Launch, *_args: object, **_kwargs: object) -> AgentReport:
+            launches.append(launch)
+            return report
+
+    def fake_adapter(_kind: str) -> FakeAdapter:
+        return FakeAdapter()
+
+    def fake_policy(*_args: object) -> Box:
+        return Box(writable=(tmp_path,))
+
+    monkeypatch.setattr(agent_module, "adapter", fake_adapter)
+    monkeypatch.setattr(agent_module.box, "policy", fake_policy)
+    lic = License("codex", "codex", {"mid": (Choice("model"),)}, sandbox=sandbox)
+    ctx = Context("t", tmp_path, {}, "", 1, "run-1", place=Place(where))
+    assert agent_module._launch(_node(), ctx, Pick(lic, Choice("model"), "mid", "test"), "prompt", {}) is report
+    (launch,) = launches
+    if sandbox == "danger-full-access":
+        assert launch.place == where
+        assert launch.codex_sandbox == ("workspace-write" if where == "sandbox" else "")
+    else:
+        assert launch.place == "sandbox"
+        assert launch.codex_sandbox == sandbox

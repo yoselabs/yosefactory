@@ -5,8 +5,7 @@ The fake ``uv run just check`` stands in for blueprint's gate-runner (it runs py
 git dir); the fake ``claude`` reads the prompt on stdin, makes a small real edit by prompt kind and prints stream-json.
 Knobs are files in ``<world>/ctl`` because every child gets an allow-listed environment.
 
-The plain tests guard what works today (both workflows end in a draft PR). The strict xfails are open findings of the
-end-to-end assessment: what an operator or a supervising agent of an unattended run meets.
+The tests guard what an operator or a supervising agent of an unattended run meets, including both workflows ending in a draft PR.
 """
 
 from __future__ import annotations
@@ -34,7 +33,6 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / "workflows"
-OPEN = pytest.mark.xfail(strict=False, reason="open finding, see the end-to-end assessment")
 
 MK = r"""
 set -euo pipefail
@@ -408,9 +406,8 @@ def test_an_operator_mistake_is_a_typed_refusal(world: World, case: str) -> None
     _typed(subprocess.run(argv, cwd=ROOT, env=world.env, capture_output=True, text=True, timeout=120, check=False))
 
 
-@OPEN
 def test_publish_gets_the_token_gh_is_authenticated_with(world: World) -> None:
-    """On a headless host ``gh`` is signed in by ``GH_TOKEN``; the ``tool`` environment drops it, so publish fails after the push."""
+    """Factory Python publishes with the GH_TOKEN that authenticates gh on a headless host."""
     assert world.run("t1", GH_TOKEN="tok-123").returncode == 0
     assert "GH_TOKEN=tok-123" in (world.ctl / "gh.env").read_text(encoding="utf-8")
 

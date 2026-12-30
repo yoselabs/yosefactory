@@ -316,11 +316,10 @@ def test_a_lease_that_fails_to_reset_gives_the_slot_back(repo: Path) -> None:
 # --- 6. bootstrap ---
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_wanted_slots_is_one_when_just_is_not_on_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A machine where `just` is only reachable as `uv run just` gets one slot, not a crash before the run starts."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert wanted_slots(tmp_path) == 1  # today: FileNotFoundError out of subprocess.run
+    assert wanted_slots(tmp_path) == 1
 
 
 BOOT = """\

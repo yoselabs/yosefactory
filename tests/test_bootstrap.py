@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from any_sandbox import check
 
+from yosefactory import bootstrap, repo_box
 from yosefactory.bootstrap import BOOTSTRAP, BootstrapError, _run, prepare, wanted_slots
 from yosefactory.slots import Pool
 
@@ -76,3 +77,27 @@ def test_evaluation_is_boxed_and_cannot_read_home(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("HOME", str(home))
     code, output = _run(("just", "--evaluate", "yose_slots"), repo)
     assert code != 0 and "secret" not in output
+
+
+@pytest.mark.parametrize("missing_just", [False, True])
+def test_slot_evaluation_never_falls_back_when_the_sandbox_is_unenforceable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_just: bool
+) -> None:
+    if missing_just:
+        monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(repo_box.agent_box, "check", lambda: "test sandbox unavailable")
+    with pytest.raises(BootstrapError) as caught:
+        wanted_slots(tmp_path)
+    assert "test sandbox unavailable" in caught.value.output
+
+
+def test_a_boxed_missing_command_result_defaults_to_one_slot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    def run(argv: tuple[str, ...], cwd: Path, **_kwargs: object) -> tuple[int, str]:
+        calls.append((argv, cwd))
+        return 127, "just: not found"
+
+    monkeypatch.setattr(bootstrap.repo_box, "run", run)
+    assert wanted_slots(tmp_path) == 1
+    assert calls == [(bootstrap.COUNT, tmp_path)]
