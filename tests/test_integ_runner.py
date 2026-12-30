@@ -368,7 +368,7 @@ def test_a_budget_is_not_dropped_without_a_word_on_a_codex_license(tmp_path: Pat
         {"type": "turn.completed", "usage": {"input_tokens": 50, "cached_input_tokens": 20, "output_tokens": 7}},
     )
     count = _fake(tmp_path, "".join(f"echo '{json.dumps(x)}'\n" for x in lines), monkeypatch, name="codex")
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # apart from the fake's launch count, which a box would hide
     routes = Routes(licenses=(License("codex", "codex", {"mid": (Choice("gpt-mid", "medium"),)}),))
     ledger, log = tmp_path / ".yose" / usage.LEDGER, EventLog(tmp_path / "events.jsonl")
     outcome = routed(routes, ledger)(_node(), Context("t", _slot(tmp_path), {}, "", 1, "run-1", budget_usd=0.5, events=log))

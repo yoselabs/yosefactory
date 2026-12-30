@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from yosefactory import bootstrap
-from yosefactory.place import Place, PlaceError, claude_settings, env_for, load, parse, refuse_unprotected
+from yosefactory.place import Place, PlaceError, claude_settings, env_for, load, parse
 from yosefactory.verify import verify
 
 if TYPE_CHECKING:
@@ -162,13 +162,6 @@ def test_protect_gives_claude_one_deny_list_in_every_layer_and_cannot_be_dodged(
     assert "~/Secret" in got["sandbox"]["filesystem"]["denyRead"]
     assert "Read(~/.ssh/**)" in got["permissions"]["deny"]
     assert got["permissions"]["blockReadsOutsideWorkingDirectories"] is True
-
-
-def test_protect_refuses_an_agent_it_cannot_protect_instead_of_running_it_bare() -> None:
-    refuse_unprotected(Place(protect=True), "claude")
-    refuse_unprotected(Place(), "codex")
-    with pytest.raises(ValueError, match="cannot be protected"):
-        refuse_unprotected(Place(protect=True), "codex")
 
 
 def test_a_bad_protect_setting_is_refused_by_name() -> None:

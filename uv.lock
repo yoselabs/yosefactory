@@ -306,6 +306,11 @@ version = "0.1.0"
 source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-repo-detect&tag=any-agent-v0.44.0#2bf99673a00e8bb25f038564a281575007a0aec6" }
 
 [[package]]
+name = "any-sandbox"
+version = "0.3.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-sandbox&tag=any-agent-v0.44.0#2bf99673a00e8bb25f038564a281575007a0aec6" }
+
+[[package]]
 name = "any-test-results"
 version = "0.1.0"
 source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-test-results&tag=any-agent-v0.44.0#2bf99673a00e8bb25f038564a281575007a0aec6" }
@@ -4682,6 +4687,7 @@ dependencies = [
     { name = "any-lease" },
     { name = "any-pipeline" },
     { name = "any-repo-detect" },
+    { name = "any-sandbox" },
     { name = "any-test-results" },
     { name = "any-workflow" },
     { name = "child-env" },
@@ -4726,6 +4732,7 @@ requires-dist = [
     { name = "any-lease", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-lease&tag=any-agent-v0.44.0" },
     { name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-pipeline&tag=any-agent-v0.44.0" },
     { name = "any-repo-detect", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-repo-detect&tag=any-agent-v0.44.0" },
+    { name = "any-sandbox", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-sandbox&tag=any-agent-v0.44.0" },
     { name = "any-test-results", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-test-results&tag=any-agent-v0.44.0" },
     { name = "any-workflow", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-workflow&tag=any-agent-v0.44.0" },
     { name = "child-env", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fchild-env&tag=any-agent-v0.44.0" },

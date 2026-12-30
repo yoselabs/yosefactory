@@ -11,6 +11,7 @@ dependencies = [
     "any-lease",
     "any-pipeline",
     "any-repo-detect",
+    "any-sandbox",
     "any-test-results",
     "any-workflow",
     "child-env",
@@ -49,6 +50,7 @@ dev = [
 ]
 
 [tool.uv.sources]
+any-sandbox = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-sandbox", tag = "any-agent-v0.44.0" }
 any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-agent", tag = "any-agent-v0.44.0" }
 child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/child-env", tag = "any-agent-v0.44.0" }
 any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-lease", tag = "any-agent-v0.44.0" }
