@@ -280,7 +280,7 @@ _CLI_DESCRIPTION = (
     "il three finished runs of that\n"
     "workflow exist; unknown is never read as zero and never as a high number.\n"
     "\n"
-    "The shape of one warning is :class:`RunWarning` (``to_dict``): a stable ``id`` (the same trouble has t"
+    "The shape of one warning is :class:`Warning_` (``to_dict``): a stable ``id`` (the same trouble has t"
     "he same id on every scan, so a\n"
     "UI can show it once and let it be dismissed), ``code``, ``level`` (``notice`` | ``warn``), ``run``, "
     "``node``, ``at``, a one-line\n"

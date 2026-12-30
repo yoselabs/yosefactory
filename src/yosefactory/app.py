@@ -84,7 +84,7 @@ _EX_TEMPFAIL = 75
 class Verbs:
     @verbs.read(open_world=False, title="Slots: free, leased or blocked")
     def slot_status(self, repo: str = ".") -> list[Plain]:
-
+        """Every slot of ``repo`` with its state and, when blocked, the files and a prompt to open it in Claude Code."""
         pool = Pool(Path(repo).resolve(), dict(os.environ))
         rows: list[Plain] = []
         for slot in pool.status():
@@ -96,7 +96,10 @@ class Verbs:
 
     @verbs.read(open_world=False, title="Workflow plan (dry run)")
     def workflow_plan(self, file: str) -> Plain:
+        """Load a workflow file and print the plan it compiles to; nothing runs.
 
+        ``digest`` covers the file, the prompts it names and the script folders its commands use; ``version`` is the id a run records.
+        """
         plan = flow.pinned(
             any_workflow.compile_plan(any_workflow.load(Path(file).read_text(encoding="utf-8"))), Path(file).resolve().parent
         )
@@ -104,13 +107,17 @@ class Verbs:
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Run the repo's gate through blueprint")
     def gate_verify(self, repo: str = ".") -> Plain:
-
+        """Run ``just check`` in ``repo`` and return the result blueprint recorded, with the failed steps' log tails."""
         result = verify(Path(repo).resolve(), VerifyOptions())
         return {"ok": result.ok, "state": result.state, "steps": [asdict(s) for s in result.steps], "failures": failure_report(result)}
 
     @verbs.read(open_world=False, title="Shape gate: judge a shaped record")
     def shape_gate(self, intake: str, answers: str = "") -> Plain:
+        """Judge ``<intake>/record.json`` against ``<intake>/source.txt`` and return the findings, ticket states and digests.
 
+        ``answers`` is a JSON file mapping a decision id to the option id the owner picked. ``<intake>/review.json``,
+        when present, is the second reader's review; its objections are findings.
+        """
         folder = Path(intake)
         source = (folder / "source.txt").read_bytes().decode("utf-8")
         raw = (folder / "record.json").read_bytes()
@@ -146,13 +153,20 @@ class Verbs:
         description="What the ledger recorded: launches, tokens, the CLI's own cost figure and which license is exhausted until when.",
     )
     def usage(self, repo: str = ".") -> list[Plain]:
+        """List what the ledger recorded: launches, tokens, the CLI's own cost figure and which license is exhausted until when."""
         return usage.report(usage.read(usage.ledger_path(Path(repo).resolve(), os.environ)), time.time())
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a task in a leased slot")
     async def run(
         self, workflow: str, repo: str, task: str, run_id: str, base: str = "origin/main", *, budget_usd: float | None = None
     ) -> Plain:
+        """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
+        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Agents run where the repo's
+        ``yose.toml`` on ``origin/main`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
+        the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
+        What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
+        """
         mine = None
         try:
             _validate_run_start(run_id, base)
@@ -173,14 +187,19 @@ class Verbs:
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Freeze a task as a re-runnable case")
     def case_capture(self, repo: str, task: str, ref: str = "origin/main") -> Plain:
-
+        """Freeze ``task`` at the commit ``ref`` points to now, with a digest of the files bootstrap reads; returns the case id."""
         root = Path(repo).resolve()
         out: Plain = {**asdict(capture(root, ref, task, CaptureOptions(root=root / ".yose" / "cases")))}
         return out
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Run a workflow on a frozen case (one trial)")
     async def case_run(self, case: str, workflow: str, repo: str, *, trial: int = 0, budget_usd: float | None = None) -> Plain:
+        """Run ``workflow`` on a captured case in its own isolated checkout: the same commit, task text and environment every time.
 
+        Each call is a new numbered trial with its own run id; pass ``trial`` to resume a trial that died. The result is written next
+        to the trial record under ``.yose/cases/<case>/trials``. A trial is a run like any other: same place, routes, usage ledger
+        and event file (named by its run id).
+        """
         try:
             cases, frozen, number = await asyncio.to_thread(_open_case, repo, case, trial)
             rid = case_run_id(frozen, number)
@@ -198,7 +217,12 @@ class Verbs:
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Export finished trials to a local MLflow (optional)")
     def experiment_export(self, repo: str = ".", store: str = mlflow_export.DEFAULT_STORE, experiment: str = "yose") -> Plain:
+        """Log every finished trial under ``.yose/cases`` to a local MLflow store, one MLflow run per trial, to compare workflow versions.
 
+        Needs the ``mlflow`` extra (``uv sync --extra mlflow``); the factory works without it.
+        ``store`` is a local SQLite URI (default ``<repo>/.yose/mlflow.db``), no server, no telemetry.
+        View with ``mlflow server --backend-store-uri <store>``.
+        """
         root = Path(repo).resolve()
         rows = mlflow_export.collect(root)
         uri = mlflow_export.store_uri(root, store)
@@ -206,18 +230,29 @@ class Verbs:
 
     @verbs.write(destructive=True, idempotent=False, open_world=True, title="Land a pull request on the owner's behalf", surfaces=("cli",))
     async def land_pr(self, pr: int, head: str, repo: str = ".") -> Plain:
+        """Merge pull request ``pr`` into its target if its head is still ``head`` and the repo's policy allows it.
 
+        Command line only: no agent reaches it through the MCP server. ``repo`` is the lander's own clone, never one with slots.
+
+        Off unless ``[land]`` in ``yose.toml`` on the target branch says ``enabled = true``. The merge is built on the target's
+        current tip, must pass the gate, and is pushed as a fast-forward; one landing runs at a time. A change the policy
+        holds comes back ``held``: the owner merges that one themselves.
+        """
         return _plain(await asyncio.to_thread(make_lander(repo).land, pr, head))
 
     @verbs.write(destructive=True, idempotent=False, open_world=True, title="Land ready pull requests as one batch", surfaces=("cli",))
     async def land_batch(self, prs: str, repo: str = ".") -> list[Plain]:
+        """Land several pull requests with one run of the gate: ``prs`` is ``number=head,number=head`` in landing order.
 
+        Each one must pass every rule of ``land pr`` on its own. The ready ones are merged one on top of the other and checked
+        once; a red batch is bisected to the pull request that breaks it, which is taken out before the rest is checked again.
+        """
         requests = [(int(number), head) for number, _, head in (item.strip().partition("=") for item in prs.split(",") if item.strip())]
         return [_plain(done) for done in await asyncio.to_thread(make_lander(repo).land_many, requests)]
 
     @verbs.write(destructive=True, idempotent=False, open_world=True, title="Undo a landed commit with a revert", surfaces=("cli",))
     async def land_undo(self, sha: str, repo: str = ".") -> Plain:
-
+        """Revert the commit ``sha`` (full id) that this factory landed: the revert must pass the gate and is a fast-forward."""
         return _plain(await asyncio.to_thread(make_lander(repo).undo, sha))
 
 

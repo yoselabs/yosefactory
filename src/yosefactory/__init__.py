@@ -1,1 +1,0 @@
-"""yosefactory v2."""

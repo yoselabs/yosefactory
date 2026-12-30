@@ -1,3 +1,5 @@
+"``python -m yosefactory.loop``: run the loop, look at it, stop it, and add tickets to the local ticket file."
+
 from __future__ import annotations
 
 import argparse
