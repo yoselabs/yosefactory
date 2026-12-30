@@ -55,7 +55,9 @@ def shell(node: Node, ctx: Context) -> Outcome:
     started = time.monotonic()
     code, output = repo_box.run(argv, ctx.slot, env=env, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home)
     stopped = f"\n(stopped: ran past its {node.timeout_s}s limit)" if code is None else ""
-    note = "Ran as a plain step without a base comparison.\n" if node.kind == "gate" else ""
+    script = node.argv[1:2] if node.argv[0] in ("bash", "sh") else node.argv[:1]
+    workflow_script = bool(script and script[0].startswith("{home}/"))
+    note = "Ran as a plain step without a base comparison.\n" if node.kind == "gate" and not workflow_script else ""
     output = note + output[-(_TAIL - len(note) - len(stopped)) :] + stopped
     if ctx.events:
         ctx.events.write(

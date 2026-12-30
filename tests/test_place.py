@@ -119,10 +119,13 @@ def test_the_gate_is_spawned_with_the_check_environment(tmp_path: Path, monkeypa
     monkeypatch.setenv("GH_TOKEN", "ghp_x")
     monkeypatch.setenv("SSH_AUTH_SOCK", "/run/agent.sock")
     steps = {"lint": {"step": "lint", "status": "pass", "why": "ran", "seconds": 1, "log": ""}}
-    summary = json.dumps({"run": "r", "state": "ok", "seconds": 1, "steps": steps})
+    summary = json.dumps({"run": "r", "started": "%s", "state": "ok", "seconds": 1, "steps": steps})
     uv = tmp_path / "bin" / "uv"  # the gate command is `uv run just check`: this one writes down the environment it was given
     uv.parent.mkdir()
-    uv.write_text(f"#!/bin/sh\nmkdir -p .git/gate-logs\nenv > .git/gate-logs/env.txt\necho '{summary}' > .git/gate-logs/summary.json\n")
+    uv.write_text(
+        f'#!/bin/sh\nstarted="$(date +%Y-%m-%dT%H:%M:%S%z)"\nmkdir -p .git/gate-logs\nenv > .git/gate-logs/env.txt\n'
+        f"printf '{summary}' \"$started\" > .git/gate-logs/summary.json\n"
+    )
     uv.chmod(0o755)
     monkeypatch.setenv("PATH", f"{uv.parent}{os.pathsep}{os.environ['PATH']}")
     assert verify(repo).ok

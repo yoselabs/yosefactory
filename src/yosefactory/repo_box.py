@@ -127,6 +127,8 @@ def _metadata(cwd: Path, env: Mapping[str, str]) -> tuple[list[Path], list[Path]
     namespaces = [common / "refs/heads/yose", common / "logs/refs/heads/yose"]
     for folder in namespaces:
         folder.mkdir(parents=True, exist_ok=True)
+        # Git prunes empty ref/reflog directories even for an absent ref; mount sources must survive until launch.
+        (folder / ".keep").mkdir(exist_ok=True)
     pins = _control_pins(common, gitdir)
     if (cwd / ".git").is_file():
         pins.append(cwd / ".git")
