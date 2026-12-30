@@ -265,7 +265,13 @@ async def _loop(
             outcome = await _execute(
                 executors[node.exec],
                 node,
-                replace(shared, outputs=dict(outputs), feedback=feedback, attempt=attempt, receipts=flow.receipts(plan, outputs)),
+                replace(
+                    shared,
+                    outputs=dict(outputs),
+                    feedback=f"Node {failed_node} failed: {why or 'no output was reported'}\n{feedback}" if failure_state else feedback,
+                    attempt=attempt,
+                    receipts=flow.receipts(plan, outputs),
+                ),
             )
             if outcome.wait_until is not None:
                 return RunResult("waiting", tuple(ran), outputs, node.id, outcome.wait_until, skipped=tuple(skipped))
@@ -334,6 +340,8 @@ def _feedback(node: Node, output: str) -> str:
     mode = node.retry.feedback if node.retry else "none"
     if mode == "none":
         return ""
+    if not output.strip():
+        return f"Node {node.id} failed with no output."
     if mode == "full" or len(output) <= _CAPPED:
         return output
     cut = f"\n[... {len(output) - _CAPPED} characters cut ...]\n"  # the start names what failed, the end holds the last error

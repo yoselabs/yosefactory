@@ -197,14 +197,23 @@ async def test_a_resumed_run_does_not_work_on_a_slot_another_run_has_reset(tmp_p
     assert "plan" in second.ids() or "resumed" not in heads  # plan was read back as done although its work is gone
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-async def test_a_final_node_is_told_what_failed(tmp_path: Path) -> None:
+@pytest.mark.parametrize("retry_final", [False, True])
+async def test_a_final_node_is_told_what_failed(tmp_path: Path, retry_final: bool) -> None:
     """L6: a final node gets neither the failed node's report nor that the run failed: outputs hold ok nodes only, feedback is empty."""
-    script = Script(checks=["boom 1", "boom 2", "boom 3"])
-    result = await _run(DEFAULT, _pool(tmp_path), script)
+    text = (
+        DEFAULT.replace(REFLECT, REFLECT.replace("final: true", "final: true, depends_on: [implement], retry: {max: 1, goto: implement}"))
+        if retry_final
+        else DEFAULT
+    )
+    script = Script(checks=["boom 1", "boom 2", "boom 3"], reflect=["reflect broke"] if retry_final else [])
+    result = await _run(text, _pool(tmp_path), script)
     assert result.state == "failed"
     ctx = script.ctx("reflect")
-    assert "boom 3" in ctx.feedback or any("boom 3" in text for text in ctx.outputs.values())
+    assert "checks" in ctx.feedback
+    assert "boom 3" in ctx.feedback
+    if retry_final:
+        assert script.ids().count("reflect") == 2
+        assert "reflect broke" in ctx.feedback
 
 
 async def test_a_failed_result_carries_the_failure_report(tmp_path: Path) -> None:
@@ -237,13 +246,14 @@ async def test_a_retry_does_not_run_again_a_node_that_does_not_depend_on_the_nod
     assert script.ids().count("docs") == 1
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_a_retry_after_a_failure_with_no_output_still_says_it_is_a_retry(tmp_path: Path) -> None:
     """L7: a failure with empty output gives empty feedback; the agent prompt then has no sign that the last attempt failed."""
     script = Script(checks=["silent"])
     await _run(DEFAULT, _pool(tmp_path), script)
     assert script.ctx("implement").attempt == 2
-    assert script.ctx("implement").feedback
+    assert "checks" in script.ctx("implement").feedback
+    assert "failed" in script.ctx("implement").feedback
+    assert "no output" in script.ctx("implement").feedback
 
 
 async def test_the_event_loop_keeps_turning_while_a_node_runs(tmp_path: Path) -> None:

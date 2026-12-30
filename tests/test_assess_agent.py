@@ -219,13 +219,15 @@ def test_a_result_with_an_error_subtype_is_not_ok(tmp_path: Path, monkeypatch: p
     assert not outcome.ok
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_refused_tool_calls_are_not_a_silent_green(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A run whose edits were refused by the permission check says so in its outcome (the denials any-agent parsed are dropped)."""
     denials = [{"tool_name": "Edit", "tool_use_id": "t1", "tool_input": {"file_path": "src/x.py"}}]
     _fake_claude(tmp_path, f"echo '{_result(result='Done.', permission_denials=denials)}'", monkeypatch)
     outcome = agent(_nodes()[0], _ctx(_slot(tmp_path)))
-    assert not outcome.ok or "Edit" in outcome.output
+    assert outcome.ok
+    assert "Done." in outcome.output
+    assert "Edit" in outcome.output
+    assert "denied" in outcome.output.lower()
 
 
 # -- 4. retries start from nothing ----------------------------------------------------------------------------------------
@@ -289,19 +291,19 @@ def test_a_missing_prompt_file_is_a_failed_node_not_a_crash(tmp_path: Path, monk
     assert not outcome.ok
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_retry_after_a_silent_failure_still_says_the_last_attempt_failed(tmp_path: Path) -> None:
     """Attempt 2 is told attempt 1 failed even when the failure printed nothing (an empty feedback drops the whole section)."""
     text = compose(_nodes()[0], _ctx(_slot(tmp_path), feedback="", attempt=2))
-    assert "previous attempt failed" in text
+    assert "previous attempt failed (attempt 1)" in text
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_cut_dependency_output_says_it_was_cut(tmp_path: Path) -> None:
     """An earlier output longer than the cap is marked as cut, so the model does not read a tail as the whole (it is cut silently)."""
     long = "HEAD-OF-THE-PLAN " + "x" * 5000
     text = compose(_nodes()[1], _ctx(_slot(tmp_path), outputs={"implement": long}))
-    assert "HEAD-OF-THE-PLAN" in text or "cut" in text or "truncated" in text or "…" in text
+    assert "HEAD-OF-THE-PLAN" not in text
+    assert "cut" in text
+    assert "x" * 4000 in text
 
 
 # -- 6. the failure text --------------------------------------------------------------------------------------------------
