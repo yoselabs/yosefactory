@@ -157,7 +157,6 @@ async def test_a_resume_with_another_task_or_workflow_does_not_start_over_in_the
     assert "plan" not in second.ids()  # plan already ran in this slot for this run_id; it must be read back or the run refused
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_running_a_failed_run_again_tries_the_node_that_failed(tmp_path: Path) -> None:
     """L4: the terminal failure is journaled and replayed: the same run_id answers failed forever and runs nothing."""
     journal, pool = MemoryJournal(), _pool(tmp_path)
@@ -168,6 +167,10 @@ async def test_running_a_failed_run_again_tries_the_node_that_failed(tmp_path: P
     result = await _run(text, pool, second, journal=journal)
     assert "checks" in second.ids()
     assert result.state == "done"
+    assert second.ids() == ["checks", "reflect"]  # reflection now sees the recovered check output
+    third = Script()
+    assert (await _run(text, pool, third, journal=journal)).state == "done"
+    assert third.ids() == []
 
 
 async def test_a_resumed_run_does_not_work_on_a_slot_another_run_has_reset(tmp_path: Path) -> None:
@@ -283,3 +286,22 @@ async def test_a_run_id_that_is_not_a_plain_name_is_refused_before_anything_runs
     with pytest.raises(ValueError, match="run id"):
         await _run(DEFAULT, _pool(tmp_path), script, run_id="x; touch pwned")
     assert script.ids() == []
+
+
+@pytest.mark.parametrize("same", [False, True])
+async def test_rerunning_a_failed_run_keeps_the_spent_workflow_retries(tmp_path: Path, same: bool) -> None:
+    journal, pool = MemoryJournal(), _pool(tmp_path)
+    text = DEFAULT.replace(REFLECT, "").replace("max: 2, goto: implement", f"max: 2, goto: implement, stop_if_same: {str(same).lower()}")
+    failures = ["red", "red", "red"] if same else ["red 1", "red 2", "red 3"]
+    first = await _run(text, pool, Script(checks=failures), journal=journal)
+    assert first.state == ("stuck" if same else "failed")
+    attempt = 2 if same else 3
+    second = Script(checks=["red" if same else "still red"])
+    result = await _run(text, pool, second, journal=journal)
+    assert result.state == ("stuck" if same else "failed")
+    assert second.ids() == ["checks"]
+    assert second.ctx("checks").attempt == attempt
+    third = Script()
+    assert (await _run(text, pool, third, journal=journal)).state == "done"
+    assert third.ids() == ["checks"]
+    assert third.ctx("checks").attempt == attempt

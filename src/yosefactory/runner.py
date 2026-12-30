@@ -1,7 +1,8 @@
 """Run a compiled workflow plan: a leased slot, each node by its executor, every finished node journaled, retries back to earlier nodes.
 
 The runner decides order, retries and what is kept; executors decide what a node does. A run that dies is resumed by running
-it again with the same ``run_id``: a node whose input is unchanged is read back from the journal and not run twice.
+it again with the same ``run_id``: successful nodes and failures that led to workflow retries are replayed. A failure that
+stopped the run is tried again; replay keeps the workflow retry budget already spent.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from any_workflow import Node, Plan
+    from any_workflow import Node, Plan, Step
 
     from yosefactory.events import EventLog
     from yosefactory.slots import Lease
@@ -168,7 +169,7 @@ async def run_plan(
             # It may wait for hours and comes back in whatever slot is free then: its work is saved first, the slot is free meanwhile.
             pool.shelve(lease, run_id)
             return result
-        # The run has ended and will not come back for what it left: park it on a branch, so the slot is free for the next run.
+        # Park the work so the slot is free; a rerun can restore it through pool.resume.
         return replace(result, parked=pool.park(lease, run_id, result.state))
 
 
@@ -258,9 +259,10 @@ async def _loop(
         attempts[node.id] = attempt
         fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
         entry = kept.get(fp)
-        if entry is not None:
-            outcome = Outcome(**json.loads(entry.value))
-        else:
+        outcome = Outcome(**json.loads(entry.value)) if entry is not None else None
+        if outcome is not None and not outcome.ok and _failure_state(step, outcome, failures.get(node.id, 0) + 1, last_failure):
+            outcome = None  # Replay the retry history, but give the failure that stopped it another try.
+        if outcome is None:
             guard()  # fenced out since the last node: stop before a launch that could not be recorded, in a slot no longer ours
             outcome = await _execute(
                 executors[node.exec],
@@ -284,20 +286,27 @@ async def _loop(
             i += 1
             continue
         failures[node.id] = failures.get(node.id, 0) + 1  # a retry is spent by a failure, not by a visit another node's retry caused
-        same = last_failure.get(node.id) == outcome.output and node.retry is not None and node.retry.stop_if_same
-        # The launch's money cap was reached (a retry spends again), or the failure was there before the run: the owner decides.
-        capped = outcome.output.startswith("budget:") or outcome.final
-        if step.back_to and failures[node.id] < step.max_tries and not same and not capped:
+        state = _failure_state(step, outcome, failures[node.id], last_failure)
+        if not state:
             last_failure[node.id] = outcome.output
             feedback = _feedback(node, outcome.output)
             i = index_of[step.back_to]
             outputs = {name: text for name, text in outputs.items() if index_of[name] < i}  # the nodes it re-runs are stale now
             skipped = [name for name in skipped if index_of[name] < i]
             continue
-        state = "stuck" if step.back_to and failures[node.id] < step.max_tries and not capped else "failed"
         failure_state, failed_node, why = failure_state or state, failed_node or node.id, why or outcome.output
         i += 1
     return RunResult(failure_state or "done", tuple(ran), outputs, failed_node, skipped=tuple(skipped), failure=why)
+
+
+def _failure_state(step: Step, outcome: Outcome, failures: int, last_failure: Mapping[str, str]) -> str:
+    """Empty when the workflow retries; otherwise the state that stops this run."""
+    same = last_failure.get(step.node.id) == outcome.output and step.node.retry is not None and step.node.retry.stop_if_same
+    # The launch's cap was reached, or the failure preceded the run's work: only an explicit rerun may spend again.
+    capped = outcome.output.startswith("budget:") or outcome.final
+    if step.back_to and failures < step.max_tries and not capped:
+        return "stuck" if same else ""
+    return "failed"
 
 
 def _kept(outcome: Outcome) -> str:
