@@ -82,7 +82,9 @@ def collect(repo: Path, *, versions: Mapping[str, str] | None = None) -> list[Tr
     rows: list[TrialRow] = []
     for case_json in sorted((state / "cases").glob("*/case.json")):
         case = json.loads(case_json.read_text(encoding="utf-8"))
-        for result_file in sorted((case_json.parent / "trials").glob("[0-9][0-9][0-9].result.json")):
+        for result_file in sorted((case_json.parent / "trials").glob("*.result.json")):
+            if not result_file.name.removesuffix(".result.json").isdecimal():
+                continue
             result = json.loads(result_file.read_text(encoding="utf-8"))
             rows.append(_row(state, ledger, case, result, file=result_file, versions=versions or {}))
     return rows

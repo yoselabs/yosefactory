@@ -140,4 +140,23 @@ def test_the_same_case_runs_twice_from_the_same_start_and_both_results_are_recor
     assert [s[:2] for s in starts] == [("fix the bug", case.base)] * 2
     assert len({s[2] for s in starts}) == 2  # each trial has its own run id
     assert [json.loads(p.read_text(encoding="utf-8"))["state"] for p in results] == ["done", "done"]
-    assert sorted(p.name for p in (root / case.id / "trials").glob("*")) == ["001.json", "001.result.json", "002.json", "002.result.json"]
+    assert sorted(p.name for p in (root / case.id / "trials").glob("*")) == [
+        "001.json",
+        "001.reserve",
+        "001.result.json",
+        "002.json",
+        "002.reserve",
+        "002.result.json",
+    ]
+
+
+def test_restore_can_rerun_an_explicit_trial_without_allocating_another(repo: Path, tmp_path: Path) -> None:
+    root = tmp_path / "cases"
+    case = capture(repo, "main", "fix the bug", root=root)
+    for _ in range(2):
+        lease, trial = restore(repo, case, label="rerun", root=root, number=7, run=lambda *_: OK)
+        lease.release()
+        assert trial.number == 7
+    lease, trial = restore(repo, case, label="next", root=root, run=lambda *_: OK)
+    lease.release()
+    assert trial.number == 8

@@ -23,7 +23,7 @@ from sqlite_journal import SqliteJournal
 from yosefactory import flow, history, learn, lessons, mlflow_export, usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import wanted_slots
-from yosefactory.case import Case, CasePool, capture, next_number, save_result
+from yosefactory.case import Case, CasePool, capture, next_number, reserve_number, save_result
 from yosefactory.case import load as load_case
 from yosefactory.case import run_id as case_run_id
 from yosefactory.events import EventLog
@@ -306,7 +306,7 @@ def _plain(done: Landing) -> Plain:
 def _open_case(repo: str, case: str, trial: int) -> tuple[Path, Case, int]:
     cases = Path(repo).resolve() / ".yose" / "cases"
     frozen = load_case(case, root=cases)
-    return cases, frozen, trial or next_number(cases, frozen)
+    return cases, frozen, reserve_number(cases, frozen, trial) if trial else next_number(cases, frozen)
 
 
 def _refused(exc: BaseException) -> Plain:

@@ -361,7 +361,6 @@ def test_a_resumed_trial_does_not_continue_in_another_trials_checkout(repo: Path
     assert seen == [True]  # today: [False], finish ran on a tree without the work its journal says was done
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_trial_number_is_never_given_twice(repo: Path, tmp_path: Path) -> None:
     """``next_number`` counts the record files, so one gap (a trial started with an explicit ``--trial``, a record removed)
     makes it hand out a number that exists: the new trial overwrites that record and takes that trial's run id, so the
