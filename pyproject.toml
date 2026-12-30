@@ -14,6 +14,7 @@ dependencies = [
     "any-sandbox",
     "any-test-results",
     "any-workflow",
+    "any-yaml",
     "child-env",
     "factory-ui",
     "git-porcelain",
@@ -58,6 +59,7 @@ any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/
 child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/child-env", tag = "blueprint-v0.53.0" }
 any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-lease", tag = "blueprint-v0.53.0" }
 any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-workflow", tag = "blueprint-v0.53.0" }
+any-yaml = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-yaml", tag = "blueprint-v0.53.0" }
 verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/verbs", tag = "blueprint-v0.53.0" }
 any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-pipeline", tag = "blueprint-v0.53.0" }
 any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-json-doc", tag = "blueprint-v0.53.0" }

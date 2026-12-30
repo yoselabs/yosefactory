@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import any_fence
 import any_workflow
+import any_yaml
 import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
@@ -162,7 +163,8 @@ class Verbs:
     ) -> Plain:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
-        ``budget_usd`` is a ceiling on what the whole run may spend, retries included; leave it out and the workflow's ``defaults.budget_usd`` applies. Agents run where the repo's
+        ``budget_usd`` is a ceiling on what the whole run may spend, retries included; leave it out and the workflow file's own
+        ``defaults.budget_usd`` applies, if it sets one; otherwise the run has no cap. Agents run where the repo's
         ``yose.toml`` on ``origin/main`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
         the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
@@ -384,8 +386,8 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _
     root = Path(repo).resolve()
     state = root / ".yose"
     home = Path(workflow).resolve().parent
-    loaded = any_workflow.load(Path(workflow).read_text(encoding="utf-8"))
-    plan = flow.pinned(any_workflow.compile_plan(loaded), home)
+    text = Path(workflow).read_text(encoding="utf-8")
+    plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(text)), home)
     pool = Pool(root, dict(os.environ))
     if fetch:
         with pool.setting_up():
@@ -412,8 +414,15 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _
         place=place,
         home=home,
         workflow=str(Path(workflow).resolve()),
-        default_budget_usd=loaded.defaults.budget_usd,
+        default_budget_usd=_declared_budget(text),
     )
+
+
+def _declared_budget(text: str) -> float | None:
+    """Read the budget the workflow file itself sets; any-workflow fills in 2.0 when it does not, which is no choice at all."""
+    defaults = any_yaml.load_plain(text).get("defaults")
+    value = defaults.get("budget_usd") if isinstance(defaults, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _judged(ledger: Path) -> Executor:

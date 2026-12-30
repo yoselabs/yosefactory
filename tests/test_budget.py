@@ -214,3 +214,27 @@ def test_a_claude_worker_gets_a_fixed_tool_list_and_no_web_agents_or_mcp(tmp_pat
     assert argv[argv.index("--tools") + 1] == tools
     assert "--strict-mcp-config" in argv
     assert "--restricted" in argv
+
+
+def test_only_a_budget_the_workflow_file_sets_counts_as_its_own() -> None:
+    from yosefactory.app import _declared_budget  # noqa: PLC0415
+
+    assert _declared_budget(WORKFLOW) is None
+    assert load(WORKFLOW).defaults.budget_usd == 2.0, "any-workflow fills 2.0 in; that is no choice"
+    assert _declared_budget(WORKFLOW.replace("nodes:", "defaults:\n  budget_usd: 7.5\nnodes:")) == 7.5
+
+
+def test_a_review_is_not_asked_once_the_run_budget_is_spent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess  # noqa: PLC0415
+
+    from yosefactory import review  # noqa: PLC0415
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    usage.append(usage.ledger_path(repo, {"XDG_STATE_HOME": str(tmp_path / "state")}), _row(cost_usd=1.2))
+    ctx = Context("t", repo, {}, "", 1, "run-1", budget_usd=1.0)
+    verdict = review._ask("p", _node(), ctx, "sonnet")  # noqa: SLF001
+    assert verdict["verdict"] == "unavailable"
+    assert "budget" in str(verdict["reason"])
