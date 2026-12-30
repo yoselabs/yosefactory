@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 _BOX_DENIED = 126
 
-__all__ = ["BOOTSTRAP", "INPUTS", "BootstrapError", "fingerprint", "prepare", "wanted_slots"]
+__all__ = ["BOOTSTRAP", "INPUTS", "BootstrapError", "fingerprint", "is_ready", "prepare", "wanted_slots"]
 
 BOOTSTRAP = ("just", "bootstrap")
 COUNT = ("just", "--evaluate", "yose_slots")
@@ -51,12 +51,17 @@ def wanted_slots(repo: Path, *, run: Run = run_bootstrap) -> int:
     return int(text) if code == 0 and text.isdigit() and int(text) > 0 else 1
 
 
+def is_ready(slot: Path, inputs: tuple[str, ...] = INPUTS) -> bool:
+    marker = slot.parent / f"{slot.name}.ready"
+    return marker.exists() and json.loads(marker.read_text(encoding="utf-8")).get("inputs") == _digest(slot, inputs)
+
+
 def prepare(lease: Lease, *, run: Run = run_bootstrap, inputs: tuple[str, ...] = INPUTS) -> bool:
 
+    if is_ready(lease.path, inputs):
+        return False
     marker = lease.path.parent / f"{lease.name}.ready"
     fingerprint = _digest(lease.path, inputs)
-    if marker.exists() and json.loads(marker.read_text(encoding="utf-8")).get("inputs") == fingerprint:
-        return False
     code, output = run(BOOTSTRAP, lease.path)
     if code != 0:
         raise BootstrapError(lease.name, output)

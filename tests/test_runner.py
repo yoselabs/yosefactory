@@ -10,11 +10,13 @@ from any_pipeline import Entry, Journal, MemoryJournal, fingerprint
 from any_workflow import Plan, compile_plan, load
 from sqlite_journal import SqliteJournal
 
+from yosefactory import bootstrap
 from yosefactory import verify as verify_module
 from yosefactory.agent import compose
 from yosefactory.executors import shell
 from yosefactory.runner import Context, Outcome, RunChangedError, RunRequest, UnsupportedError, run_plan
 from yosefactory.slots import Pool
+from yosefactory.steps import install
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -341,6 +343,10 @@ async def test_an_agent_commit_cannot_replace_the_runs_trusted_gate(
     def spawn(*args: object, **kwargs: object) -> None:
         pytest.fail("the rewritten gate must never be spawned")
 
+    def no_recipes(_slot: Path) -> set[str]:
+        return set()
+
+    monkeypatch.setattr("yosefactory.runner.recipes", no_recipes)
     monkeypatch.setattr(verify_module.proc, "run", spawn)
 
     async def go() -> RunResult:
@@ -458,3 +464,88 @@ async def test_a_prompt_created_by_a_step_was_not_present_at_start(tmp_path: Pat
     assert result.state == "failed"
     assert result.failed_node == "implement"
     assert "no fixed prompt" in result.failure
+
+
+@pytest.mark.parametrize("recipe", ["", "check:\n    true\n"])
+async def test_a_run_without_bootstrap_skips_preparation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recipe: str) -> None:
+    pool = _pool(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / "justfile").write_text(recipe, encoding="utf-8")
+    _commit(repo)
+
+    def unexpected(*_args: object) -> bool:
+        pytest.fail("no bootstrap recipe")
+
+    monkeypatch.setattr(bootstrap, "prepare", unexpected)
+    assert (await _run(tmp_path, Fakes(), pool=pool)).state == "done"
+
+
+async def test_a_failed_bootstrap_is_recorded_released_and_retried(tmp_path: Path) -> None:
+    pool = _pool(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / "justfile").write_text("bootstrap:\n    echo bootstrap-broke; exit 1\n", encoding="utf-8")
+    _commit(repo)
+    journal = MemoryJournal()
+    fakes = Fakes()
+    for _ in range(2):
+        result = await _run(tmp_path, fakes, journal, pool=pool)
+        assert result.state == "failed"
+        assert "bootstrap-broke" in result.failure
+        assert pool.status()[0].state == "free"
+        assert not list((repo / ".yose" / "slots").glob("*.ready"))
+    assert fakes.calls == []
+    assert sum("bootstrap-broke" in entry.value for entry in await journal.read("run-1")) == 2
+
+
+async def test_bootstrap_cannot_write_outside_the_slot(tmp_path: Path) -> None:
+    pool = _pool(tmp_path)
+    repo = tmp_path / "repo"
+    escaped = repo / ".git" / "config"
+    original = escaped.read_bytes()
+    (repo / "justfile").write_text('bootstrap:\n    echo escaped > "$(git rev-parse --git-common-dir)/config"\n', encoding="utf-8")
+    _commit(repo)
+    result = await _run(tmp_path, Fakes(), pool=pool)
+    assert result.state == "failed"
+    assert "config" in result.failure
+    assert escaped.read_bytes() == original
+    assert not list((repo / ".yose" / "slots").glob("*.ready"))
+
+
+async def test_missing_just_skips_bootstrap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = _pool(tmp_path)
+
+    def no_just(_name: str) -> None:
+        return None
+
+    monkeypatch.setattr("yosefactory.runner.shutil.which", no_just)
+
+    def unexpected(*_args: object) -> bool:
+        pytest.fail("just is unavailable")
+
+    monkeypatch.setattr(bootstrap, "prepare", unexpected)
+    monkeypatch.setattr("yosefactory.runner.recipes", unexpected)
+    assert (await _run(tmp_path, Fakes(), pool=pool)).state == "done"
+
+
+async def test_install_does_not_run_bootstrap_again_after_the_run_prepared_the_slot(tmp_path: Path) -> None:
+    pool = _pool(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / "justfile").write_text('bootstrap:\n    echo x >> "$(git rev-parse --git-path objects)/count"\n', encoding="utf-8")
+    _commit(repo)
+    outputs: list[str] = []
+
+    def installing(node: Node, ctx: Context) -> Outcome:
+        out = install(node, ctx)
+        outputs.append(out.output)
+        return out
+
+    fakes = Fakes()
+    executors = {**fakes.executors(), "shell": installing}
+    result = await run_plan(
+        _plan(),
+        RunRequest(task="t", run_id="r", pool=pool, base="HEAD", journal=MemoryJournal(), guard=lambda: None, executors=executors),
+    )
+    assert result.state == "done"
+    assert any("already prepared" in text for text in outputs)
+    assert not any("just bootstrap: ok" in text for text in outputs)
+    assert (repo / ".git" / "objects" / "count").read_text(encoding="utf-8").count("x") == 1

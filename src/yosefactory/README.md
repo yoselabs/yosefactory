@@ -169,6 +169,9 @@ stopped or interrupted launches are partial, never silently complete.
 
 ## `runner`
 
+If the slot offers a `bootstrap` recipe, runs prepare it in the repository box before steps, once per slot and input fingerprint;
+the install step then skips its `just bootstrap` fallback. A failure reports its output and leaves the slot unready for a retry.
+
 Runs freeze prompt texts in the journal before any step and reuse them on resume;
 older slot-based runs without that record require a new run id.
 

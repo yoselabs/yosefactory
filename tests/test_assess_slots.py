@@ -319,13 +319,12 @@ nodes:
 """
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_run_bootstraps_its_slot(tmp_path: Path) -> None:
 
     origin = tmp_path / "origin"
     origin.mkdir()
     _git(origin, "init", "-q", "-b", "main")
-    (origin / "justfile").write_text("bootstrap:\n    touch ../../../booted\n", encoding="utf-8")
+    (origin / "justfile").write_text('bootstrap:\n    touch "$(git rev-parse --git-path objects)/booted"\n', encoding="utf-8")
     _git(origin, "add", "justfile")
     _git(origin, "commit", "-qm", "justfile")
     _git(tmp_path, "clone", "-q", str(origin), "repo")
@@ -335,7 +334,7 @@ def test_a_run_bootstraps_its_slot(tmp_path: Path) -> None:
     done = _yose(clone, workflow, "run-1")
     _out, err = done.communicate(timeout=120)
     assert done.returncode == 0, err
-    assert (clone / "booted").exists()
+    assert (clone / ".git" / "objects" / "booted").exists()
 
 
 async def test_a_failed_run_does_not_leave_the_factory_without_a_slot(repo: Path, tmp_path: Path) -> None:
