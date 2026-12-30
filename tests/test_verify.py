@@ -25,7 +25,14 @@ def _summary(log: Path, state: str = "FAIL") -> str:
 
 def _repo(tmp_path: Path) -> Path:
     subprocess.run(("git", "init", "-q", str(tmp_path)), check=True)
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
     return tmp_path
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ("git", "-c", "user.name=t", "-c", "user.email=t@t", *args), cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
 def test_read_summary_gives_the_state_and_the_failed_steps(tmp_path: Path) -> None:
@@ -126,3 +133,80 @@ def test_a_gate_that_ran_while_head_moved_is_an_error(tmp_path: Path) -> None:
 
     with pytest.raises(VerifyError, match="tree changed"):
         verify(repo, spawn=spawn)
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_a_checkout_that_rewrote_its_own_gate_does_not_verify_green(tmp_path: Path, committed: bool) -> None:
+    repo = _repo(tmp_path)
+    (repo / "justfile").write_text("check:\n    exit 1\n", encoding="utf-8")
+    _git(repo, "add", "justfile")
+    _git(repo, "commit", "-qm", "original gate")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "justfile").write_text("check:\n    true\n", encoding="utf-8")
+    if committed:
+        _git(repo, "add", "justfile")
+        _git(repo, "commit", "-qm", "rewritten gate")
+
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+        pytest.fail("a rewritten gate must never run")
+
+    result = verify(repo, base=base, spawn=spawn) if committed else verify(repo, spawn=spawn)
+    assert not result.ok
+    report = failure_report(result)
+    assert "justfile" in report
+    assert "Restore" in report and "owner" in report
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+def test_a_new_conftest_blocks_the_gate_even_when_ignored(tmp_path: Path, ignored: bool) -> None:
+    repo = _repo(tmp_path)
+    (repo / "tests").mkdir()
+    (repo / "tests/conftest.py").write_text("# injected plugin\n", encoding="utf-8")
+    if ignored:
+        (repo / ".gitignore").write_text("conftest.py\n", encoding="utf-8")
+
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+        pytest.fail("an injected plugin must block the gate")
+
+    result = verify(repo, spawn=spawn)
+    assert not result.ok
+    assert "tests/conftest.py" in failure_report(result)
+
+
+@pytest.mark.parametrize("change", ["staged", "deleted", "renamed-from", "renamed-to", "staged-then-restored"])
+def test_protected_changes_in_the_index_and_both_rename_names_block_the_gate(tmp_path: Path, change: str) -> None:
+    repo = _repo(tmp_path)
+    original = "a.txt" if change == "renamed-to" else "justfile"
+    (repo / original).write_text("original\n", encoding="utf-8")
+    _git(repo, "add", original)
+    _git(repo, "commit", "-qm", "original")
+    if change.startswith("renamed"):
+        _git(repo, "mv", original, "justfile" if change == "renamed-to" else "a.txt")
+    elif change == "deleted":
+        (repo / original).unlink()
+    else:
+        (repo / original).write_text("changed\n", encoding="utf-8")
+        _git(repo, "add", original)
+        if change == "staged-then-restored":
+            (repo / original).write_text("original\n", encoding="utf-8")
+
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+        pytest.fail("protected changes must block the gate")
+
+    assert "justfile" in failure_report(verify(repo, spawn=spawn))
+
+
+def test_ignored_dependency_configuration_does_not_block_the_gate(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    (repo / ".venv/lib").mkdir(parents=True)
+    (repo / ".venv/lib/conftest.py").write_text("# dependency plugin\n", encoding="utf-8")
+    gate_dir = repo / ".git/gate-logs"
+    gate_dir.mkdir()
+
+    def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
+        steps = {"test": {"step": "test", "status": "pass"}}
+        (gate_dir / "summary.json").write_text(json.dumps({"run": "r", "state": "ok", "steps": steps}), encoding="utf-8")
+        return 0
+
+    assert verify(repo, spawn=spawn).ok

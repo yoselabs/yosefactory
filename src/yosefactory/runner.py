@@ -9,11 +9,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
+import git_porcelain
 from any_pipeline import Entry, Journal, fingerprint
 
 from yosefactory import flow, writers
@@ -46,6 +48,7 @@ _HEAD = 500
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SLOT_NODE = "__slot__"
 START_NODE = "__start__"
+BASE_NODE = "__base__"
 
 
 class Slots(Protocol):
@@ -87,6 +90,7 @@ class Context:
     ``events`` is where an executor records what it does as it happens; ``None`` records nothing. ``place`` is where the project's
     agents and checks run. ``home`` is the folder the workflow file is in: its prompts and check scripts are read from there, not
     from the slot, so the agent working in the slot cannot edit what instructs or judges it; ``None`` means the slot.
+    ``base`` is the HEAD recorded at the first lease, kept across resumes independently of check receipts.
     """
 
     task: str
@@ -100,6 +104,7 @@ class Context:
     place: Place = field(default_factory=Place)
     home: Path | None = None
     receipts: Mapping[str, str] = field(default_factory=dict)  # what earlier checks recorded (``flow.receipts``), for the next check
+    base: str = "HEAD"
 
 
 type Executor = Callable[[Node, Context], Outcome]
@@ -154,9 +159,10 @@ async def run_plan(
     except ValueError as err:
         raise UnsupportedError(str(err)) from err
     with await _lease(pool, base, run_id, journal, guard) as lease:
+        trusted_base = await _starting_base(journal, guard, run_id, lease.path)
         writers.lift(lease.path)
         await _same_start(journal, guard, run_id, plan.digest, task)
-        shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home)
+        shared = Context(task, lease.path, {}, "", 0, run_id, budget_usd, events, place or Place(), home, base=trusted_base)
         result = await _loop(plan, shared, journal=journal, guard=guard, executors=executors)
         if result.state == "waiting":
             # It may wait for hours and comes back in whatever slot is free then: its work is saved first, the slot is free meanwhile.
@@ -192,6 +198,17 @@ async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, 
         what = "workflow" if json.loads(was)["plan"] != digest else "task"
         message = f"run {run_id} started with another {what}; resume it with the same one, or start a new run id"
         raise RunChangedError(message)
+
+
+async def _starting_base(journal: Journal, guard: Callable[[], None], run_id: str, slot: Path) -> str:
+    fp = fingerprint(BASE_NODE, "", run_id)
+    recorded = next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+    if recorded is not None:
+        return recorded
+    ambient = {**os.environ, **git_porcelain.hardened_env(os.environ)}
+    commit = str(git_porcelain.RealRepo(slot, ambient=ambient).commit("HEAD"))
+    await journal.append(Entry(run_id, fp, commit, time.time()), guard=guard)
+    return commit
 
 
 async def recorded_slot(journal: Journal, run_id: str) -> str | None:
