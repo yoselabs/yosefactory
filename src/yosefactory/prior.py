@@ -1,6 +1,6 @@
 """The repository's gate as a run's step, and the question a red gate raises before the agent is sent back: was it red already?
 
-A gate that fails is run once more on the untouched base commit (the commit the run's ``seal`` check recorded), in a checkout
+A gate that fails is run once more on the untouched base commit (the commit the runner recorded at its first lease), in a checkout
 of its own. A failed step counts as "already failing" only when the same step fails there and everything it reports in the
 slot is reported there too: the same failing tests where the log names tests, else the same lines. When every failed step is
 like that, the agent cannot fix it and is not sent back: the node fails for good with "the repository was already failing"
@@ -84,10 +84,10 @@ def base_findings(slot: Path, commit: str, place: Place, timeout: float | None) 
         if argv and proc.run(argv, work, env=env_for("tool", os.environ), timeout=_INSTALL_S)[0] != 0:
             return None
         try:
-            result = verify(work, timeout=timeout)
+            result = verify(work, base=commit, timeout=timeout)
         except VerifyError:
             return None
-        if result.unjudged:
+        if result.unjudged or (not result.ok and not result.failed):
             return None
         return _reported(result, work)
     finally:
@@ -139,22 +139,17 @@ def gate(node: Node, ctx: Context, *, base_of: Callable[[Path, str, Place, float
 
 def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float | None], Base | None]) -> Outcome:
     try:
-        result = verify(ctx.slot, timeout=node.timeout_s, slot=ctx.slot)
+        result = verify(ctx.slot, base=ctx.base, timeout=node.timeout_s, slot=ctx.slot)
     except VerifyError as err:  # no verdict is a failed node with the cause, never an exception out of the run
         return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
     if result.ok:
         return Outcome(ok=True, output=result.state)
-    return settle(result, ctx.slot, _base(ctx, node, result, base_of), _commit(ctx.receipts))
-
-
-def _commit(receipts: Mapping[str, str]) -> str:
-    commit = receipts.get("base", "")
-    return commit if re.fullmatch(r"[0-9a-f]{40,64}", commit) else ""
+    return settle(result, ctx.slot, _base(ctx, node, result, base_of), ctx.base)
 
 
 def _base(ctx: Context, node: Node, result: GateResult, base_of: Callable[[Path, str, Place, float | None], Base | None]) -> Base | None:
-    commit = _commit(ctx.receipts)
-    if not commit or not result.failed or result.unjudged:
+    commit = ctx.base
+    if commit == "HEAD" or not commit or not result.failed or result.unjudged:
         return None
     key = (str(ctx.slot), commit)
     if key not in _KNOWN:

@@ -6,9 +6,13 @@ import json
 from pathlib import Path
 
 import pytest
+from any_workflow import compile_plan, load
 
+from yosefactory import prior
 from yosefactory.fakes import World, make_world
+from yosefactory.place import Place
 from yosefactory.prior import ALREADY, findings, settle
+from yosefactory.runner import Context
 from yosefactory.verify import GateResult, StepResult
 
 # The fake agent's moves: fix calc.py, add its test, write the pull request text the scope check asks for.
@@ -110,3 +114,56 @@ def test_a_run_that_adds_a_failure_of_its_own_to_a_red_repository_is_sent_back(w
     assert [name for name, _, _ in result["ran"]].count("implement") > 1  # pyrefly: ignore[not-iterable]
     assert result["state"] != "done"
     assert not world.git(world.origin, "branch", "--list", "yose/run-1").strip()  # nothing was pushed
+
+
+def test_the_base_gate_uses_the_requested_commit_and_a_blocked_install_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(*args: object, **kwargs: object) -> tuple[int, str]:
+        return 0, ""
+
+    def install(*args: object) -> tuple[str, ...]:
+        return ()
+
+    monkeypatch.setattr(prior.proc, "run", run)
+    monkeypatch.setattr(prior, "install_command", install)
+    commit = "a" * 40
+
+    def verify(repo: Path, *, base: str, timeout: float | None) -> GateResult:
+        assert base == commit
+        return GateResult("", "blocked", 0, (), output="protected paths changed during install")
+
+    monkeypatch.setattr(prior, "verify", verify)
+    assert prior.base_findings(tmp_path, commit, Place(), None) is None
+
+
+def test_prior_uses_the_runners_base_instead_of_a_checks_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    node = (
+        compile_plan(
+            load("""schema: factory.workflow/2
+name: w
+version: 1
+nodes:
+  - id: gate
+    kind: gate
+    exec: shell
+    argv: [just, check]
+""")
+        )
+        .steps[0]
+        .node
+    )
+    commit = "a" * 40
+    red = _red(tmp_path, {"test": "FAILED tests/test_old.py::test_old"})
+
+    def verify(repo: Path, *, base: str, **kwargs: object) -> GateResult:
+        assert base == commit
+        return red
+
+    def base_of(slot: Path, base: str, place: Place, timeout: float | None) -> prior.Base:
+        assert base == commit
+        return {"test": frozenset({"tests/test_old.py::test_old"})}
+
+    monkeypatch.setattr(prior, "verify", verify)
+    ctx = Context("t", tmp_path, {}, "", 1, "r", base=commit, receipts={"base": "b" * 40})
+    outcome = prior.gate(node, ctx, base_of=base_of)
+    assert not outcome.ok and outcome.final
+    assert ALREADY in outcome.output

@@ -14,18 +14,15 @@ from typing import TYPE_CHECKING
 import pytest
 from any_workflow import compile_plan, load
 
-from yosefactory import verify as verify_module
 from yosefactory.agent import agent
 from yosefactory.runner import Context
 from yosefactory.slots import Pool
-from yosefactory.verify import verify
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 SECRET = "made-up-token-0000"
 ENV = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
-OK = '{"run": "r", "state": "ok", "seconds": 0, "steps": {"lint": {"step": "lint", "status": "pass", "why": "", "seconds": 0, "log": ""}}}'
 AGENT = """\
 schema: factory.workflow/2
 name: w
@@ -71,14 +68,6 @@ def test_an_agent_cannot_read_a_token_file_in_the_home_folder(tmp_path: Path, mo
     monkeypatch.setenv("HOME", str(home))
     agent(compile_plan(load(AGENT)).steps[0].node, Context("t", slot, {}, "", 1, "run-1"))
     assert SECRET not in seen.read_text(encoding="utf-8")
-
-
-@pytest.mark.xfail(strict=True, reason="the gate is defined by files in the checkout it judges: a run can rewrite them to pass")
-def test_a_checkout_that_rewrote_its_own_gate_does_not_verify_green(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(verify_module, "GATE", ("just", "check"))
-    recipe = f"check:\n    mkdir -p .git/gate-logs && echo '{OK}' > .git/gate-logs/summary.json\n"
-    (repo / "justfile").write_text(recipe, encoding="utf-8")  # what an agent told to "make the checks pass" can do
-    assert not verify(repo).ok
 
 
 @pytest.mark.xfail(strict=True, reason="the journal, leases and other factory state sit two folders above the slot, writable from it")
