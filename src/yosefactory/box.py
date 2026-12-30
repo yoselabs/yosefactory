@@ -1,5 +1,3 @@
-"""The process boundary for every factory agent launch."""
-
 from __future__ import annotations
 
 import os
@@ -19,8 +17,7 @@ if TYPE_CHECKING:
 
     from yosefactory.place import Place
 
-# What a CLI needs of its own folder. Everything else there (other projects' transcripts, file history, backups) stays
-# hidden. The login is writable (token refresh); the rest can execute or instruct outside the box later, so is read-only.
+
 _LOGIN = (".credentials.json", "auth.json")
 _SETTINGS = (
     "settings.json",
@@ -38,8 +35,11 @@ _SETTINGS = (
 )
 
 
+_TOOL_PARENT_NAMES = ("node_modules", "versions")
+
+
 def policy(slot: Path, place: Place, kind: str, exe: str, env: Mapping[str, str]) -> Box:
-    """Hide HOME, then reopen this launch's work, login and installed tools. No enforcement means no launch."""
+
     if why := check():
         raise UnenforceableError(why)
     home = Path(env.get("HOME", str(Path.home()))).resolve()
@@ -48,7 +48,7 @@ def policy(slot: Path, place: Place, kind: str, exe: str, env: Mapping[str, str]
     reopened = [slot]
     frozen: list[Path] = []
     git = git_common(slot, env)
-    if git is not None and not git.is_relative_to(slot):  # inside the slot: a case run's own repository, the agent's to write
+    if git is not None and not git.is_relative_to(slot):
         reopened.append(git)
         frozen.append(git)
     for entry, readonly in _login(kind, home, env, place):
@@ -56,8 +56,7 @@ def policy(slot: Path, place: Place, kind: str, exe: str, env: Mapping[str, str]
         if readonly:
             frozen.append(entry)
     reopened.extend(_sessions(kind, slot, home, env))
-    # The journal, leases and fences sit beside the slots. HOME's mask already covers them there; a repository in a temporary
-    # folder would be writable. The slot stays writable inside its frozen parent.
+
     frozen.extend(p for p in slot.parents if p.name == ".yose")
     tools = installed_tools(home, exe, env)
     reopened.extend(tools)
@@ -77,7 +76,7 @@ def policy(slot: Path, place: Place, kind: str, exe: str, env: Mapping[str, str]
 
 
 def git_common(slot: Path, env: Mapping[str, str]) -> Path | None:
-    """The git folder ``slot`` is a checkout of; ``None`` for no repository, or no git for the agent to use one with."""
+
     if (git := shutil.which("git", path=env.get("PATH", ""))) is None:
         return None
     found = subprocess.run(
@@ -92,7 +91,7 @@ def git_common(slot: Path, env: Mapping[str, str]) -> Path | None:
 
 
 def _login(kind: str, home: Path, env: Mapping[str, str], place: Place) -> list[tuple[Path, bool]]:
-    """The entries of the launching harness's own folders to reopen, each with whether it is read-only."""
+
     wanted = [(config / name, name in _SETTINGS) for config in _configs(kind, home, env) for name in (*_LOGIN, *_SETTINGS)]
     if kind == "claude":
         wanted.append((home / ".claude.json", True))
@@ -100,14 +99,12 @@ def _login(kind: str, home: Path, env: Mapping[str, str], place: Place) -> list[
     return [
         (entry.resolve(), readonly)
         for entry, readonly in wanted
-        # A link could point anywhere in HOME, and reopening it would open that place.
         if entry.exists() and not entry.is_symlink() and not any(entry.is_relative_to(p) or p.is_relative_to(entry) for p in denied)
     ]
 
 
 def _sessions(kind: str, slot: Path, home: Path, env: Mapping[str, str]) -> tuple[Path, ...]:
-    """Where this launch's transcript goes. The factory reads it for usage and quota, so it must outlive the box, and it must
-    not be a folder that holds the owner's other transcripts."""
+
     if kind == "claude":
         folder = _configs(kind, home, env)[0] / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(slot))
     elif kind == "codex":
@@ -120,7 +117,7 @@ def _sessions(kind: str, slot: Path, home: Path, env: Mapping[str, str]) -> tupl
 
 
 def _codex_state(home: Path) -> Path:
-    """Codex keeps every session in one tree under its home, so factory launches get a home of their own."""
+
     return home / ".local/state/yose/codex"
 
 
@@ -128,7 +125,7 @@ def _link_codex(folder: Path, owner: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for name in (*_LOGIN, *_SETTINGS):
         link = folder / name
-        # Rebuilt every time: an earlier run could have put its own file where the owner's settings belong.
+
         if link.is_symlink() or link.is_file():
             link.unlink()
         elif link.is_dir():
@@ -138,7 +135,7 @@ def _link_codex(folder: Path, owner: Path) -> None:
 
 
 def own_home(kind: str, env: Mapping[str, str]) -> dict[str, str]:
-    """``env`` pointing the harness at the home its factory launches use."""
+
     if kind != "codex":
         return dict(env)
     return {**env, "CODEX_HOME": str(_codex_state(Path(env.get("HOME", str(Path.home()))).resolve()))}
@@ -151,7 +148,7 @@ def installed_tools(home: Path, exe: str, env: Mapping[str, str]) -> tuple[Path,
             ".local/share/mise/installs",
             ".local/share/mise/shims",
             ".local/share/uv/python",
-            ".local/share/pnpm",  # where a pnpm-installed CLI (codex) keeps the code its shim runs
+            ".local/share/pnpm",
             ".nix-profile",
             ".local/state/nix/profiles/profile",
         )
@@ -160,21 +157,21 @@ def installed_tools(home: Path, exe: str, env: Mapping[str, str]) -> tuple[Path,
         if found := shutil.which(name, path=env.get("PATH", "")):
             tool = Path(found).resolve()
             tools.append(tool)
-            # Script CLIs load their adjacent packages; Claude's native installs keep versions together.
+
             for parent in tool.parents:
-                if parent.name in ("node_modules", "versions"):
+                if parent.name in _TOOL_PARENT_NAMES:
                     tools.append(parent)
                     break
-    # What is on PATH is there to be run. A virtualenv's interpreter needs the folder above its ``bin`` too.
+
     for entry in env.get("PATH", "").split(os.pathsep):
         folder = Path(entry).resolve() if entry else None
-        if folder is not None and folder.is_dir() and folder != home and folder.is_relative_to(home):  # outside HOME: visible already
+        if folder is not None and folder.is_dir() and folder != home and folder.is_relative_to(home):
             tools.append(folder.parent if (folder.parent / "pyvenv.cfg").is_file() else folder)
     return tuple(dict.fromkeys(p.resolve() for p in tools if p.exists()))
 
 
 def seal(argv: list[str], box: Box) -> list[str]:
-    """``argv`` with each slot's ``.git`` read-only: the factory runs git there outside the box, and obeys what it names."""
+
     if sys.platform != "linux":
         return argv
     pins = [str(git) for folder in box.writable if (git := folder / ".git").exists()]
@@ -183,7 +180,7 @@ def seal(argv: list[str], box: Box) -> list[str]:
 
 
 def environment(box: Box, kind: str, env: Mapping[str, str]) -> dict[str, str]:
-    """Keep tool commands usable when HOME's mask removes their symlinks and mise shims."""
+
     bins = [str(p.parent) for p in box.frozen if p.is_file() and os.access(p, os.X_OK)]
     bins += [str(p / "bin") for p in box.frozen if (p / "bin").is_dir()]
     return {**(dict(env) if kind == "step" else own_home(kind, env)), "PATH": os.pathsep.join((*dict.fromkeys(bins), env.get("PATH", "")))}
@@ -226,7 +223,7 @@ def _overrides(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def private_paths(home: Path, env: Mapping[str, str]) -> tuple[Path, ...]:
-    """Tool roots cannot reopen a login or transcript tree just because the owner put it on PATH."""
+
     env = _overrides(env)
     roots = [folder for kind in ("claude", "codex", "opencode", "pi") for folder in _configs(kind, home, env)]
     roots.append(_codex_state(home))

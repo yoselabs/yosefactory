@@ -1,9 +1,3 @@
-"""The briefing: one ``RunLine`` per run (``briefing.ts`` of shelf's ``ui-contract``), and the owner's word on warnings.
-
-Everything in a run line is folded from the run's own files. The baseline is what finished runs of the same workflow name and
-version used; with fewer than :data:`MIN_HISTORY` of them there is none, and none is sent: a usual is never invented.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -25,7 +19,6 @@ def _label(node: str) -> str:
 
 
 def _active(fold: RunFold) -> float | None:
-    """Seconds the run's nodes were actually running: waits for the owner, for quota or for a slot are not in it."""
     known = [use["activeSec"] for use in fold.uses if isinstance(use["activeSec"], float)]
     return sum(known) if known else None
 
@@ -36,7 +29,6 @@ def _usual(values: Sequence[float]) -> Row:
 
 
 def baseline(fold: RunFold, others: Iterable[RunFold]) -> Row | None:
-    """The contract's ``Baseline`` from finished runs of this run's workflow version, or ``None`` with too little history."""
     same = [
         o
         for o in others
@@ -63,7 +55,7 @@ def _stop(fold: RunFold, state: str, *, asks: bool) -> str:
     found = [
         (state == "done", "landed"),
         (fold.result == "stopped", "stopped"),
-        (state in ("failed", "stuck"), "failed"),
+        (state in {"failed", "stuck"}, "failed"),
         (asks, "answer"),
         (fold.result == "waiting", "quota"),
         (state == "ready", "queue"),
@@ -87,7 +79,7 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
         out["stage"] = stage
     if stop == "failed":
         out["failed"] = True
-    if stop in ("answer", "quota"):
+    if stop in {"answer", "quota"}:
         out["waitsOn"] = "your answer" if stop == "answer" else "quota"
     elif health == "stuck":
         out["waitsOn"] = "no activity"
@@ -95,7 +87,6 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
 
 
 def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold], now: float) -> Row:
-    """``view`` is what the read model already worked out for the run: state, health, title, slot, plan, asks, warnings."""
     state, asks = str(view["state"]), view["asks"] is True
     steps = fold.steps or list(fold.stages)
     name = fold.plan_name or (fold.workflow.rsplit("/", 1)[-1].removesuffix(".yaml") if fold.workflow else "?")
@@ -139,14 +130,10 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
 
 
 def mark(warnings: Sequence[Row], intents: Sequence[Row]) -> list[Row]:
-    """The detector's warnings as they came, each with the owner's ``dismissed`` mark when the intent log holds one for its id.
-
-    A dismissal is the owner's own statement, so the log is its source of truth; the newest one per warning counts.
-    """
     said: dict[str, Row] = {}
     for intent in intents:
         kind = text(intent, "kind")
-        if kind in ("dismiss_warning", "confirm_warning"):
+        if kind in {"dismiss_warning", "confirm_warning"}:
             verdict = "expected" if kind == "dismiss_warning" else "real"
             said[text(intent, "question")] = {"at": intent.get("at"), "verdict": verdict, "action": text(intent, "value")}
     return [{**w, "dismissed": said[text(w, "id")]} if text(w, "id") in said else dict(w) for w in warnings]

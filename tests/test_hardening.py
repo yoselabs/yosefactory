@@ -1,5 +1,3 @@
-"""Bad input does not steer the factory: a gate log outside its folder is not read, a slot's git config runs nothing, a run id is plain."""
-
 from __future__ import annotations
 
 import json
@@ -13,9 +11,9 @@ from any_workflow import compile_plan, load
 from yosefactory import verify as verify_module
 from yosefactory.app import Verbs
 from yosefactory.protected import protected, touched
-from yosefactory.review import _diff
+from yosefactory.review import repository_diff
 from yosefactory.slots import Pool
-from yosefactory.verify import failure_report, read_summary, verify
+from yosefactory.verify import VerifyOptions, failure_report, read_summary, verify
 
 SECRET = "made-up-token-0000"
 ENV = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
@@ -44,7 +42,7 @@ def _summary(log: Path) -> str:
 
 
 def _gate_leaving(repo: Path, log: Path, link_to: Path | None = None) -> str:
-    """Run verify with a gate that names ``log`` as the failed step's log (a link to ``link_to`` when given); the failure report."""
+
     folder = repo / ".git" / "gate-logs"
 
     def spawn(_argv: tuple[str, ...], _cwd: Path) -> int:
@@ -57,7 +55,7 @@ def _gate_leaving(repo: Path, log: Path, link_to: Path | None = None) -> str:
         return 1
 
     folder.mkdir(exist_ok=True)
-    return failure_report(verify(repo, spawn=spawn))
+    return failure_report(verify(repo, VerifyOptions(spawn=spawn)))
 
 
 def test_a_step_log_inside_the_gate_folder_is_read(repo: Path) -> None:
@@ -65,7 +63,7 @@ def test_a_step_log_inside_the_gate_folder_is_read(repo: Path) -> None:
 
 
 def test_a_step_log_that_is_a_link_out_of_the_gate_folder_is_not_read(repo: Path, tmp_path: Path) -> None:
-    """A test run by the gate can swap its own log for a link to any file; the report goes into prompts and comments."""
+
     secret = tmp_path / "home" / "token"
     secret.parent.mkdir()
     secret.write_text(SECRET, encoding="utf-8")
@@ -92,7 +90,7 @@ def test_the_failure_report_never_follows_a_link(tmp_path: Path) -> None:
 
 
 def _plant(repo: Path, marker: Path) -> None:
-    """What an agent in a slot can leave in the git folder every slot shares: an fsmonitor command and a hook."""
+
     script = repo / ".git" / "planted.sh"
     script.write_text(f"#!/bin/sh\necho ran >> {marker}\n", encoding="utf-8")
     script.chmod(0o755)
@@ -108,15 +106,15 @@ def test_git_config_and_hooks_planted_from_a_slot_run_nothing_in_the_factory(rep
     _plant(repo, marker)
     _git(repo, "status")
     _git(repo, "update-ref", "refs/heads/probe", "HEAD")
-    assert marker.exists()  # the plant is live: plain git runs it
+    assert marker.exists()
     marker.unlink()
 
     pool = Pool(repo, ENV)
     pool.ensure(1, "HEAD")
     pool.status()
     with pool.acquire("HEAD", label="run-1") as lease:
-        verify_module._snapshot(lease.path)
-        verify_module._gate_dir(lease.path)
+        verify_module.snapshot_tree(lease.path)
+        verify_module.gate_directory(lease.path)
     assert not marker.exists()
 
 
@@ -129,7 +127,7 @@ def test_first_run_no_longer_embeds_run_id_in_shell_source() -> None:
 @pytest.mark.parametrize("run_id", ["x; touch pwned; #", "../../outside", "-rf", "", "a" * 65, "a/b", "$(id)"])
 async def test_an_unsafe_run_id_is_refused_before_anything_starts(run_id: str, tmp_path: Path) -> None:
     result = await Verbs().run(str(FIRST_RUN), str(tmp_path), "t", run_id)
-    assert (result["state"], result["kind"]) == ("refused", "ValueError")  # a refusal is a result the caller can read
+    assert (result["state"], result["kind"]) == ("refused", "ValueError")
     assert "run_id" in str(result["reason"])
     assert not (tmp_path / ".yose").exists()
 
@@ -174,5 +172,5 @@ def test_review_diff_never_runs_repository_diff_drivers(repo: Path, tmp_path: Pa
     script.chmod(0o755)
     _git(repo, "config", "diff.external", str(script))
     (repo / "a.txt").write_text("two")
-    assert "+two" in _diff(repo, "HEAD")
+    assert "+two" in repository_diff(repo, "HEAD")
     assert not (tmp_path / "executed").exists()

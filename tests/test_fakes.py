@@ -1,5 +1,3 @@
-"""Fake gates produce the same start timestamp as gate-runner."""
-
 from __future__ import annotations
 
 import datetime as dt
@@ -21,7 +19,7 @@ def test_fake_gate_records_when_it_began(tmp_path: Path, code: int) -> None:
     subprocess.run(("git", "init", "-q", str(tmp_path)), check=True)
     tools = tmp_path / "bin"
     tools.mkdir()
-    # Advance the fake clock during pytest: summary.started must precede the test, not follow it.
+
     clock = tmp_path / "clock"
     clock.write_text("2026-12-30T10:00:00+0000")
     (tools / "date").write_text(f"#!/bin/sh\ncat '{clock}'\n")

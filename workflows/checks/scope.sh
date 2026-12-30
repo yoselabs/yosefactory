@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# scope <max changed lines> <frozen path>...: the change is real, small, reported, and leaves what judges it alone. Then it is committed.
+
 set -euo pipefail
 export NODE=scope
-# shellcheck source=lib.sh
+# shellcheck source=workflows/checks/lib.sh
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"
 scope "$base" "$@"

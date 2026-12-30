@@ -1,5 +1,3 @@
-"""The server writes what the page reads: snapshot and event lines are checked against the schemas shelf generates from the UI types."""
-
 from __future__ import annotations
 
 import json
@@ -9,7 +7,7 @@ import jsonschema
 import pytest
 from factory_ui import event_schema, snapshot_schema
 
-from yosefactory.serve.fake import FakeRun, lease_slots
+from yosefactory.serve.fake import FakeRun, ToolResult, lease_slots
 from yosefactory.serve.model import ReadModel, Thresholds
 
 if TYPE_CHECKING:
@@ -35,12 +33,12 @@ def _played(repo: Path) -> tuple[ReadModel, Clock]:
     c.start("Lease check", "slot-3")
     for run, model in ((a, "sonnet"), (b, "gpt-5")):
         run.node_start("implement", model=model)
-        run.tool("implement", "t1", "rg x", done=False)
-        run.tool("implement", "t1", "rg x", done=True)
+        run.tool("implement", "t1", "rg x", ToolResult(done=False))
+        run.tool("implement", "t1", "rg x", ToolResult(done=True))
         run.tokens("implement", input_=3000, cached=2500, output=120, cache_write=300)
         run.node_end("implement", cost_usd=0.25)
     a.usage("claude", "sonnet")
-    b.tool("gate", "t2", "pytest", done=True, ok=False, exit_=1)
+    b.tool("gate", "t2", "pytest", ToolResult(done=True, ok=False, exit_=1))
     c.node_start("gate")
     c.node_end("gate", ok=False)
     c.finish("failed", "gate")
@@ -51,7 +49,7 @@ def _played(repo: Path) -> tuple[ReadModel, Clock]:
 
 def test_the_snapshot_of_several_runs_is_what_the_page_reads(tmp_path: Path) -> None:
     model, clock = _played(tmp_path)
-    snap = model.snapshot(clock.now + 5)
+    snap = model.snapshot_tree(clock.now + 5)
     assert snap["cards"]
     jsonschema.validate(snap, snapshot_schema())
 
@@ -68,7 +66,7 @@ def test_every_event_line_the_runs_wrote_is_what_the_page_follows(tmp_path: Path
 
 def test_a_snapshot_that_drifts_from_the_contract_is_refused(tmp_path: Path) -> None:
     model, clock = _played(tmp_path)
-    snap = dict(model.snapshot(clock.now + 5))
+    snap = dict(model.snapshot_tree(clock.now + 5))
     snap["cards"] = "none"
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(snap, snapshot_schema())

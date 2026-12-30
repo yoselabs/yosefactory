@@ -1,5 +1,3 @@
-"""The place a project sets, the environment each role gets, and what a sandbox place changes."""
-
 from __future__ import annotations
 
 import json
@@ -11,7 +9,7 @@ import pytest
 
 from yosefactory import bootstrap
 from yosefactory.place import Place, PlaceError, claude_settings, env_for, load, parse
-from yosefactory.verify import verify
+from yosefactory.verify import VerifyOptions, verify
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,7 +49,7 @@ def test_a_project_without_the_file_runs_directly(tmp_path: Path) -> None:
 
 def test_the_place_is_read_from_the_ref_not_from_the_working_files(tmp_path: Path) -> None:
     repo = _repo(tmp_path, '[run]\nwhere = "sandbox"\n')
-    (repo / "yose.toml").write_text('[run]\nwhere = "direct"\n', encoding="utf-8")  # what a run could write in its slot
+    (repo / "yose.toml").write_text('[run]\nwhere = "direct"\n', encoding="utf-8")
     assert load(repo, "main") == Place("sandbox")
 
 
@@ -61,7 +59,7 @@ def test_a_ref_that_does_not_exist_is_an_error_not_a_direct_place(tmp_path: Path
         with pytest.raises(PlaceError, match="not a commit"):
             load(repo, ref)
     with pytest.raises(PlaceError):
-        load(tmp_path, "main")  # not a repository
+        load(tmp_path, "main")
 
 
 def test_a_check_cannot_ask_the_users_git_credential_helper(tmp_path: Path) -> None:
@@ -84,7 +82,7 @@ def test_a_check_cannot_ask_the_users_git_credential_helper(tmp_path: Path) -> N
 
 def test_bootstrap_commands_get_the_tool_environment_not_the_callers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GH_TOKEN", "ghp_x")
-    assert bootstrap._run(("sh", "-c", "echo [$GH_TOKEN]"), tmp_path) == (0, "[]\n")
+    assert bootstrap.run_bootstrap(("sh", "-c", "echo [$GH_TOKEN]"), tmp_path) == (0, "[]\n")
 
 
 def test_an_unknown_place_is_refused_by_name() -> None:
@@ -120,7 +118,7 @@ def test_the_gate_is_spawned_with_the_check_environment(tmp_path: Path, monkeypa
     monkeypatch.setenv("SSH_AUTH_SOCK", "/run/agent.sock")
     steps = {"lint": {"step": "lint", "status": "pass", "why": "ran", "seconds": 1, "log": ""}}
     summary = json.dumps({"run": "r", "started": "%s", "state": "ok", "seconds": 1, "steps": steps})
-    uv = tmp_path / "bin" / "uv"  # the gate command is `uv run just check`: this one writes down the environment it was given
+    uv = tmp_path / "bin" / "uv"
     uv.parent.mkdir()
     uv.write_text(
         f'#!/bin/sh\nstarted="$(date +%Y-%m-%dT%H:%M:%S%z)"\nmkdir -p .git/gate-logs\nenv > .git/gate-logs/env.txt\n'
@@ -128,7 +126,7 @@ def test_the_gate_is_spawned_with_the_check_environment(tmp_path: Path, monkeypa
     )
     uv.chmod(0o755)
     monkeypatch.setenv("PATH", f"{uv.parent}{os.pathsep}{os.environ['PATH']}")
-    assert verify(repo).ok
+    assert verify(repo, VerifyOptions()).ok
     seen = (repo / ".git/gate-logs/env.txt").read_text(encoding="utf-8")
     assert "PATH=" in seen
     assert "GH_TOKEN" not in seen

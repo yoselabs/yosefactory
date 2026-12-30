@@ -1,5 +1,3 @@
-"""``shape`` end to end with a fake agent: real runner, slot, check scripts, shape gate and git; no model, no network."""
-
 from __future__ import annotations
 
 import json
@@ -32,7 +30,6 @@ ASK: dict[str, object] = {
 HELD: dict[str, object] = {"decisions.1": ASK, "tickets.0.gated_by": ["D2"]}
 VAGUE: dict[str, object] = {"tickets.0.acceptance.0.then": "the run result works properly"}
 
-# The fake agent's moves. ``again`` (this is a retry) is given by the fake claude.
 SETUP = """
 import hashlib, json, pathlib
 intake = pathlib.Path("docs/intake/run-1")
@@ -42,7 +39,6 @@ def write(record):
 
 
 def _agent(moves: str, **records: str) -> str:
-    """The fake agent: ``moves`` run with each record bound to its name as JSON text."""
     return SETUP + "".join(f"{name} = {text!r}\n" for name, text in records.items()) + moves
 
 
@@ -53,13 +49,12 @@ def test_shape_publishes_the_record_beside_the_owners_words(world: World, shaped
     assert world.published() == ["Shape: 1 ready, 0 held", "first"]
     changed = world.git(world.origin, "diff", "--name-only", "main", "yose/run-1").splitlines()
     assert changed == [f"{INTAKE}/record.json", f"{INTAKE}/source.txt"]
-    # `git show` output loses its last newline to World.git; the gate has already matched the stored bytes to the record's digest
     assert world.git(world.origin, "show", f"yose/run-1:{INTAKE}/source.txt") == source_text.strip()
     assert json.loads(world.git(world.origin, "show", f"yose/run-1:{INTAKE}/record.json"))["schema"] == "yose.shaped/1"
     body = world.pr_body()
     assert "- T1 [ready] Journal each gate step as its own entry" in body
     assert "## Questions\n\nnone" in body
-    assert "D1 How does the factory learn the steps under just check?" in body  # the owner's read-back
+    assert "D1 How does the factory learn the steps under just check?" in body
 
 
 def test_shape_gives_the_agent_the_skill_and_the_place_of_the_message(world: World, shaped: Shaped, source_text: str) -> None:
@@ -88,7 +83,6 @@ def test_shape_rejects_a_record_that_is_not_the_schema(world: World, source_text
 
 
 def test_shape_rejects_an_agent_that_rewrites_the_owners_words(world: World, shaped: Shaped, source_text: str) -> None:
-    # The agent tidies the message and makes the record's digest agree, so the gate alone would pass it.
     moves = (
         "tidy = ' '.join((intake / 'source.txt').read_text().split())\n"
         "(intake / 'source.txt').write_text(tidy)\n"

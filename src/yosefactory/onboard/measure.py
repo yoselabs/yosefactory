@@ -1,17 +1,10 @@
-"""Run the detected commands and record what happened: install, build, the tests several times, then canaries.
-
-Repeating the tests separates a test that always fails here (already broken) from one that changes its mind (flaky). A
-canary is a source file replaced with text that cannot compile or import: a check that stays green with it does not look at
-that file. The code is someone else's: it runs with a small environment that leaves out anything that looks like a secret,
-and inside the mandatory repository process box. ``Options.wrap`` is an additional inner wrapper.
-"""
-
 from __future__ import annotations
 
 import hashlib
 import os
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,26 +17,85 @@ from yosefactory.onboard.model import Canary, Measurement, Options, Step, TestRu
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-__all__ = ["Run", "environment", "instrument", "measure", "pick_canaries", "run_tests"]
+__all__ = ["Probe", "Run", "environment", "instrument", "measure", "pick_canaries", "run_tests"]
 
 type Run = Callable[[tuple[str, ...], Path, Mapping[str, str], float, Path], tuple[int | None, float]]
 
 _TAIL = 4000
+_MIN_CANARY_BYTES = 200
+_PROBE_PLACEHOLDER = "{probe}"
 _GARBAGE = "<<<<<<< yose canary: this file was broken on purpose by `yose onboard`; restore it from git\n"
 _KEEP = {
-    "PATH", "HOME", "USER", "LANG", "TMPDIR", "TMP", "TEMP", "SHELL", "TERM", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
-    "GOPATH", "GOROOT", "GOPROXY", "GOFLAGS", "GOCACHE", "GOMODCACHE", "GONOSUMDB", "GOPRIVATE", "GOSUMDB", "GOTOOLCHAIN", "GOBIN",
-    "_JAVA_OPTIONS", "RUSTFLAGS", "RUSTC_WRAPPER", "CC", "CXX", "LD_LIBRARY_PATH", "PKG_CONFIG_PATH", "BUN_INSTALL", "RBENV_ROOT",
-    "NVM_DIR", "DOTNET_ROOT", "HEX_CACERTS_PATH", "DENO_CERT", "NIX_SSL_CERT_FILE", "AWS_CA_BUNDLE",
-}  # fmt: skip
+    "PATH",
+    "HOME",
+    "USER",
+    "LANG",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "SHELL",
+    "TERM",
+    "NO_PROXY",
+    "no_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "GOPATH",
+    "GOROOT",
+    "GOPROXY",
+    "GOFLAGS",
+    "GOCACHE",
+    "GOMODCACHE",
+    "GONOSUMDB",
+    "GOPRIVATE",
+    "GOSUMDB",
+    "GOTOOLCHAIN",
+    "GOBIN",
+    "_JAVA_OPTIONS",
+    "RUSTFLAGS",
+    "RUSTC_WRAPPER",
+    "CC",
+    "CXX",
+    "LD_LIBRARY_PATH",
+    "PKG_CONFIG_PATH",
+    "BUN_INSTALL",
+    "RBENV_ROOT",
+    "NVM_DIR",
+    "DOTNET_ROOT",
+    "HEX_CACERTS_PATH",
+    "DENO_CERT",
+    "NIX_SSL_CERT_FILE",
+    "AWS_CA_BUNDLE",
+}
 _KEEP_PREFIXES = (
-    "LC_", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "SSL_", "REQUESTS_CA", "CURL_CA", "NODE_", "NPM_CONFIG_",
-    "npm_config_", "YARN_", "UV_", "PIP_", "CARGO_", "RUSTUP_", "CGO_", "JAVA_", "MAVEN_", "GRADLE_", "MISE_", "XDG_", "GIT_SSL",
-    "PYENV_", "ASDF_",
-)  # fmt: skip
-_KEEP_WHOLE = ("GIT_CONFIG_",)  # git's settings from the environment (a proxy's CA): GIT_CONFIG_KEY_0 is a key name, not a key
+    "LC_",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "SSL_",
+    "REQUESTS_CA",
+    "CURL_CA",
+    "NODE_",
+    "NPM_CONFIG_",
+    "npm_config_",
+    "YARN_",
+    "UV_",
+    "PIP_",
+    "CARGO_",
+    "RUSTUP_",
+    "CGO_",
+    "JAVA_",
+    "MAVEN_",
+    "GRADLE_",
+    "MISE_",
+    "XDG_",
+    "GIT_SSL",
+    "PYENV_",
+    "ASDF_",
+)
+_KEEP_WHOLE = ("GIT_CONFIG_",)
 _SECRET = re.compile(r"TOKEN|SECRET|PASS|CREDENTIAL|AUTH|_KEY|APIKEY|PRIVATE_|_PAT$", re.IGNORECASE)
-_SECRET_VALUE = re.compile(r"authorization|://[^/@\s]+:[^/@\s]+@", re.IGNORECASE)  # a header, or a URL with a password in it
+_SECRET_VALUE = re.compile(r"authorization|://[^/@\s]+:[^/@\s]+@", re.IGNORECASE)
 _NOT_SOURCE = re.compile(
     r"(^|/)(tests?|testing|specs?|__tests__|e2e|docs?|examples?|samples?|vendor|third_party|node_modules|migrations|fixtures|"
     r"benchmarks?|benches|scripts|tools|\.[^/]+)/"
@@ -57,17 +109,18 @@ _NODE_EXTRA = {
 }
 
 
-def _run(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout: float, log: Path) -> tuple[int | None, float]:
+def run_process(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout: float, log: Path) -> tuple[int | None, float]:
     started = time.monotonic()
     probe = Path(env[PROBE_DIR_ENV]) if PROBE_DIR_ENV in env else None
     plugins = tuple(Path(p) for p in env.get("PYTHONPATH", "").split(os.pathsep) if p)
-    code, output = repo_box.run(argv, cwd, env=env, timeout=timeout, writable=(probe,) if probe else (), readable=plugins)
+    code, output = repo_box.run(
+        argv, cwd, options=repo_box.LaunchOptions(env=env, timeout=timeout, writable=(probe,) if probe else (), readable=plugins)
+    )
     log.write_text(output, encoding="utf-8")
     return code, time.monotonic() - started
 
 
 def environment(ambient: Mapping[str, str], probe: Path, plugin: Path, work: Path) -> dict[str, str]:
-    """The environment untrusted commands get: toolchain and proxy settings, nothing that looks like a secret, plus the probe."""
     env = {
         k: v
         for k, v in ambient.items()
@@ -82,33 +135,38 @@ def environment(ambient: Mapping[str, str], probe: Path, plugin: Path, work: Pat
 
 
 def instrument(command: Command, probe: Path) -> tuple[str, ...]:
-    """The test command with whatever makes it report each test; unchanged when the environment alone does that (pytest)."""
     argv = command.argv
     if argv[:2] == ("go", "test") and "-json" not in argv:
         return ("go", "test", "-json", *argv[2:])
     if argv[0] in {"npm", "pnpm", "yarn", "bun"} and argv[1:] in {("test",), ("run", "test")} and command.runner in _NODE_EXTRA:
-        extra = tuple(part.replace("{probe}", str(probe)) for part in _NODE_EXTRA[command.runner])
+        extra = tuple(part.replace(_PROBE_PLACEHOLDER, str(probe)) for part in _NODE_EXTRA[command.runner])
         return (*argv, *extra) if argv[0] in {"pnpm", "yarn"} else (*argv, "--", *extra)
     return argv
 
 
 def pick_canaries(files: tuple[str, ...], kinds: tuple[str, ...], count: int, work: Path) -> tuple[str, ...]:
-    """Up to ``count`` source files to break, the same ones every time for the same repository (ordered by a hash of the path)."""
     suffixes = tuple(s for kind in kinds for s in SOURCE_SUFFIXES.get(kind, ()))
     chosen: list[str] = []
     for name in sorted(files, key=lambda n: hashlib.sha256(n.encode()).hexdigest()):
         if len(chosen) >= count:
             break
         path = work / name
-        usable = path.is_file() and not path.is_symlink() and path.stat().st_size >= 200  # a link may point outside the checkout
+        usable = path.is_file() and not path.is_symlink() and path.stat().st_size >= _MIN_CANARY_BYTES
         if name.endswith(suffixes) and not _NOT_SOURCE.search(name) and usable:
             chosen.append(name)
     return tuple(chosen)
 
 
-class _Session:
-    """One measurement's moving parts: where it runs, its environment, its clock and its budget."""
+@dataclass(frozen=True, slots=True)
+class Probe:
+    work: Path
+    out: Path
+    options: Options
+    ambient: Mapping[str, str]
+    run: Run = run_process
 
+
+class _Session:
     def __init__(self, work: Path, out: Path, options: Options, ambient: Mapping[str, str], run: Run) -> None:
         self.work, self.options, self.run = work, options, run
         self.logs, self.probe, plugin = out / "logs", out / "probe", out / "plugin"
@@ -136,15 +194,9 @@ class _Session:
         return TestRun(step, {k: v[0] for k, v in found.items()}, {k: v[1] for k, v in found.items()})
 
 
-def run_tests(
-    work: Path, argv: tuple[str, ...], out: Path, options: Options, *, ambient: Mapping[str, str], run: Run = _run, label: str = "check"
-) -> TestRun:
-    """Run a test command once, exactly as onboarding measured it, and read its tests: what a later check uses.
-
-    ``{probe}`` in ``argv`` is this run's probe folder (the baseline keeps report paths that way).
-    """
-    session = _Session(work, out, options, ambient, run)
-    return session.test(tuple(part.replace("{probe}", str(session.probe)) for part in argv), label)
+def run_tests(probe: Probe, argv: tuple[str, ...], *, label: str = "check") -> TestRun:
+    session = _Session(probe.work, probe.out, probe.options, probe.ambient, probe.run)
+    return session.test(tuple(part.replace(_PROBE_PLACEHOLDER, str(session.probe)) for part in argv), label)
 
 
 def _baseline_runs(session: _Session, command: Command, notes: list[str]) -> list[TestRun]:
@@ -199,20 +251,12 @@ def _canaries(session: _Session, argv: tuple[str, ...], runs: list[TestRun], nam
 
 
 def measure(
-    work: Path,
+    probe: Probe,
     found: Detection,
-    out: Path,
-    options: Options,
     *,
-    ambient: Mapping[str, str],
     files: tuple[str, ...] = (),
-    run: Run = _run,
 ) -> Measurement:
-    """Install, build, run the tests ``options.runs`` times and try canaries, stopping at the first step that cannot work.
-
-    ``files`` are the repository's tracked files (canaries are picked from them); logs go under ``out``/logs.
-    """
-    session = _Session(work, out, options, ambient, run)
+    session = _Session(probe.work, probe.out, probe.options, probe.ambient, probe.run)
     notes: list[str] = []
     install: list[Step] = []
     for at, command in enumerate(found.install, 1):
@@ -225,8 +269,8 @@ def measure(
     runs = _baseline_runs(session, found.test, notes)
     argv = runs[-1].step.argv
     canaries: list[Canary] = []
-    if options.canaries > 0 and runs[0].step.exit_code is not None:
-        names = pick_canaries(files, found.kinds, options.canaries, work)
+    if probe.options.canaries > 0 and runs[0].step.exit_code is not None:
+        names = pick_canaries(files, found.kinds, probe.options.canaries, probe.work)
         if not names:
             notes.append("Canaries skipped: no source files were recognised to break.")
         canaries = _canaries(session, argv, runs, names, notes)

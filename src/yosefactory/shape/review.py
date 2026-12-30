@@ -1,5 +1,3 @@
-"""The intent review (`yose.review/1`): a second reader's opinion of a shaped record, loaded as strictly as the record."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -82,7 +80,6 @@ def _decision(n: Node) -> DecisionReview:
 
 
 def load(text: str) -> Review:
-    """Parse one review; what :func:`yosefactory.shape.record.load` refuses in a record is refused here."""
     n = parse(text, "review")
     review = Review(
         schema=n.text("schema", enum=(SCHEMA,)),

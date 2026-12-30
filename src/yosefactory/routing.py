@@ -1,10 +1,3 @@
-"""Which license, model and effort an agent node runs on. Pure: no clock, no file but the routes file, no model decides.
-
-A node asks for a tier (``tier:high``, ``tier:mid``, ``tier:low``) through its ``model`` or, when that is the workflow default,
-through its ``role``. A license is one paid plan behind one CLI; each maps the tiers to its own model and effort. Licenses are tried
-in the order of the routes file. A license whose window is exhausted is skipped until the reset the vendor reported.
-"""
-
 from __future__ import annotations
 
 import re
@@ -24,17 +17,13 @@ TIERS = ("high", "mid", "low")
 _PREFIX = "tier:"
 _DEFAULT_TIER = "mid"
 _WEEK_MINUTES = 10080
+_SPARE_ELAPSED_SHARE = 0.75
 _PROGRAM = re.compile(r"[A-Za-z0-9._-]*")
-_HARNESSES = ("claude", "codex", "opencode", "pi")  # the agents yosefactory.adapters can launch through any-agent
+_HARNESSES = ("claude", "codex", "opencode", "pi")
 _SANDBOXES = ("", "read-only", "workspace-write", "danger-full-access")
 
 
 def routes_path(env: Mapping[str, str]) -> Path:
-    """The owner's routes file: ``$XDG_CONFIG_HOME/yose/routes.toml``, else ``~/.config/yose/routes.toml``.
-
-    Never inside a repository: a run works in a slot under ``<repo>/.yose``, and a file it can reach must not name the next
-    run's program, sandbox or credits.
-    """
     base = Path(env["XDG_CONFIG_HOME"]) if env.get("XDG_CONFIG_HOME") else Path(env.get("HOME", "~")).expanduser() / ".config"
     return base / "yose" / "routes.toml"
 
@@ -47,34 +36,22 @@ class Choice:
 
 @dataclass(frozen=True, slots=True)
 class License:
-    """One paid plan behind one CLI. ``harness`` is the agent CLI; ``exe`` is the program, the harness's own name when empty.
-
-    A tier lists its models in order of preference: a model whose own weekly cap is exhausted hands over to the next one.
-    ``credits`` says whether a launch may go on once the plan starts billing usage credits; off unless the routes file turns it on.
-    """
-
     name: str
     harness: str
     models: Mapping[str, tuple[Choice, ...]]
     exe: str = ""
-    sandbox: str = ""  # codex: read-only | workspace-write | danger-full-access
+    sandbox: str = ""
     credits: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Routes:
-    """``roles`` maps a node's role to a tier. A node on its third attempt or later goes one tier up (``escalate_from``).
-
-    A first license that resets within ``wait_under_s`` is waited for, since a switch throws its warm prompt cache away. With every
-    license exhausted the run waits, unless the wait is longer than ``max_wait_s``: then the node goes one tier down where one is open.
-    """
-
     licenses: tuple[License, ...]
     roles: Mapping[str, str] = field(default_factory=dict)
     escalate_from: int = 3
     wait_under_s: int = 900
     max_wait_s: int = 6 * 3600
-    retry_unknown_s: int = 1800  # an exhausted window that named no reset is tried again after this
+    retry_unknown_s: int = 1800
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +74,7 @@ DEFAULT = Routes(
             name="claude",
             harness="claude",
             models={
-                "high": (Choice("opus", "high"), Choice("fable", "high")),  # Fable has a weekly cap of its own: spare capacity
+                "high": (Choice("opus", "high"), Choice("fable", "high")),
                 "mid": (Choice("sonnet", "medium"),),
                 "low": (Choice("haiku"),),
             },
@@ -108,13 +85,12 @@ DEFAULT = Routes(
 
 
 def tier_of(node: Node, routes: Routes, attempt: int) -> tuple[str, Choice | None]:
-    """The tier the node asks for, or the exact model it pins (then the tier is empty and no license is switched)."""
     asked = node.model
     if asked and not asked.startswith(_PREFIX):
         return "", Choice(asked)
     named = asked.removeprefix(_PREFIX)
     by_role = routes.roles.get(node.role, "")
-    tier = by_role if by_role and named in ("", _DEFAULT_TIER) else named or _DEFAULT_TIER
+    tier = by_role if by_role and named in {"", _DEFAULT_TIER} else named or _DEFAULT_TIER
     if tier not in TIERS:
         message = f"node {node.id}: unknown tier {tier!r}; one of {', '.join(TIERS)}"
         raise ValueError(message)
@@ -124,18 +100,13 @@ def tier_of(node: Node, routes: Routes, attempt: int) -> tuple[str, Choice | Non
 
 
 def spare(used_percent: float, window_minutes: int, resets_at: float | None, now: float) -> bool:
-    """Whether a weekly window will expire with quota left: three quarters of it gone and usage a quarter or more behind the clock."""
     if resets_at is None or window_minutes < _WEEK_MINUTES:
         return False
     elapsed = 1 - (resets_at - now) / (window_minutes * 60)
-    return 0.75 <= elapsed <= 1 and used_percent <= elapsed * 100 - 25
+    return _SPARE_ELAPSED_SHARE <= elapsed <= 1 and used_percent <= elapsed * 100 - 25
 
 
 def pick(routes: Routes, tier: str, blocked: Mapping[str, float], now: float, spare_on: Collection[str] = ()) -> Pick | Wait:
-    """The first license open for ``tier``. ``blocked`` maps a license name, or ``name/model``, to the time it opens again.
-
-    ``spare_on`` names licenses whose weekly window is about to expire unused: a mid node runs one tier up there.
-    """
 
     earliest = 0.0
     for want in TIERS[TIERS.index(tier) :]:
@@ -165,7 +136,6 @@ def pick(routes: Routes, tier: str, blocked: Mapping[str, float], now: float, sp
 def _offers(
     routes: Routes, want: str, blocked: Mapping[str, float], now: float, spare_on: Collection[str]
 ) -> list[tuple[License, Choice, str, float]]:
-    """Every (license, model) for the tier in order, with the tier it runs as and when it opens (0 = open now)."""
     out: list[tuple[License, Choice, str, float]] = []
     for lic in routes.licenses:
         got = "high" if want == "mid" and lic.name in spare_on and "high" in lic.models else want
@@ -175,15 +145,12 @@ def _offers(
     return out
 
 
-def _choices(raw: object) -> tuple[Choice, ...]:
+def _choices(raw: dict[str, object] | list[dict[str, object]]) -> tuple[Choice, ...]:
     items = raw if isinstance(raw, list) else [raw]
     return tuple(Choice(str(m["model"]), str(m.get("effort", ""))) for m in items)
 
 
 def load_routes(path: Path) -> Routes:
-    """Read a routes file (TOML): ``[[license]]`` tables in order of preference, an optional ``[roles]`` table and the waits.
-
-    A tier is one ``{ model, effort }`` table or a list of them. ``credits = true`` on a license lets it bill usage credits."""
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     licenses = tuple(
         License(

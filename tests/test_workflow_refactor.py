@@ -1,16 +1,15 @@
-"""``refactor`` end to end with a fake agent: real runner, slot, check scripts and git; no model, no network."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from yosefactory.fakes import World
 
 TASK = "Extract the doubling in calc.py into a helper"
 NODES = ["install", "seal", "baseline", "refactor", "preserve", "checks", "publish", "findings"]
 
-# The fake agent's moves. ``prompt`` and ``again`` (this is a retry) are given by the fake claude.
 SETUP = """
 import pathlib
 source, test, yose = pathlib.Path("calc.py"), pathlib.Path("tests/test_double.py"), pathlib.Path(".yose")
@@ -33,10 +32,11 @@ SILENCES = SETUP + "refactor() if again else refactor(add + helper + double.repl
 FIXES_UNTESTED_BUG = SETUP + "refactor(add.replace('a - b', 'a + b') + helper + double)\n"
 
 
-def _findings(result: dict[str, object]) -> str:
+def _findings(result: Mapping[str, object]) -> str:
     outputs = result["outputs"]
     assert isinstance(outputs, dict)
-    return str(outputs["findings"])
+    results: dict[str, object] = outputs
+    return str(results["findings"])
 
 
 def test_refactor_records_a_baseline_and_publishes_a_change_that_keeps_it(world: World) -> None:
@@ -100,6 +100,6 @@ def test_refactor_fails_at_preserve_when_the_change_breaks_a_test(world: World) 
 
 
 def test_refactor_cannot_see_a_behaviour_change_no_test_covers(world: World) -> None:
-    result = world.run("refactor", FIXES_UNTESTED_BUG, task=TASK)  # the known hole: the proof is only as strong as the tests
+    result = world.run("refactor", FIXES_UNTESTED_BUG, task=TASK)
     assert result["state"] == "done"
     assert "a + b" in world.git(world.origin, "show", "yose/run-1:calc.py")

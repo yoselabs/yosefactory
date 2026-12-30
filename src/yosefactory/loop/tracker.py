@@ -1,14 +1,3 @@
-"""The tracker shape the loop is written against, and a local stand-in that keeps tickets in one file.
-
-``Held``, ``Claim``, ``TrackerError`` and ``Dispatch`` mirror shelf any-tracker's dispatch protocol (shelf PR 636) name for name, so
-the real package replaces them by changing an import once it is tagged. ``Tickets`` adds the two calls the loop needs beyond
-dispatch: the text of a ticket and a note on it (any-tracker: ``history(held)[-1]`` and ``comment(held, text)``).
-
-``LocalTracker`` is the stand-in: tickets in ``<repo>/.yose/tickets.json``, every call under a file lock and every write an atomic
-replace, so several processes (the loop, a person adding a ticket) can use it and a kill leaves a whole file. A claim is a lease:
-it lapses ``lease_s`` after its last renew, and a lapsed one can be claimed by another holder.
-"""
-
 from __future__ import annotations
 
 import fcntl
@@ -16,13 +5,14 @@ import hashlib
 import json
 import os
 import time
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
+    from types import TracebackType
 
 __all__ = ["Claim", "Dispatch", "ErrorKind", "Held", "LocalTracker", "StaleError", "Tickets", "TrackerError"]
 
@@ -84,40 +74,28 @@ def _fingerprint(title: str, body: str, acceptance: str) -> str:
 
 
 class LocalTracker:
-    """Tickets in one JSON file. ``add`` and ``tasks`` are for people and tests; the rest is :class:`Tickets`."""
-
     def __init__(self, path: Path, *, lease_s: float = 900.0, clock: Callable[[], float] = time.time) -> None:
         self.path = path
         self._lease_s = lease_s
         self._clock = clock
 
-    @contextmanager
-    def _open(self, *, write: bool) -> Generator[dict[str, _Task]]:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.with_suffix(".lock").open("a", encoding="utf-8") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                tasks = self._read()
-            except (OSError, ValueError, TypeError) as error:
-                message = f"{self.path} could not be read: {error}"
-                raise TrackerError(message) from error
-            yield tasks
-            if write:
-                tmp = self.path.with_suffix(".tmp")
-                with tmp.open("w", encoding="utf-8") as out:
-                    json.dump(tasks, out, indent=1, sort_keys=True)
-                    out.flush()
-                    os.fsync(out.fileno())
-                tmp.replace(self.path)
+    def _open(self, *, write: bool) -> _Transaction:
+        return _Transaction(self, write=write)
 
-    def _read(self) -> dict[str, _Task]:
+    def read_tasks(self) -> dict[str, _Task]:
         if not self.path.exists():
             return {}
         raw: object = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             message = "not an object"
             raise TypeError(message)
-        return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+        entries: dict[object, object] = raw
+        tasks: dict[str, _Task] = {}
+        for key, value in entries.items():
+            if isinstance(value, dict):
+                task: _Task = value
+                tasks[str(key)] = task
+        return tasks
 
     def _held(self, task_id: str, t: _Task) -> Held:
         holder = self._holder(t)
@@ -133,14 +111,13 @@ class LocalTracker:
         )
 
     def _holder(self, t: _Task) -> str:
-        """Who holds the task now; a lapsed lease holds nothing."""
         expires = t.get("expires")
         live = isinstance(expires, (int, float)) and expires > self._clock()
         return str(t.get("holder", "")) if live else ""
 
     def _mine(self, tasks: dict[str, _Task], claim: Claim) -> _Task:
         t = tasks.get(claim.id)
-        # A lapsed lease nobody took is still its holder's (any-tracker's rule), so the stored holder decides, not the expiry.
+
         if t is None or t.get("closed") or t.get("holder") != claim.holder:
             message = f"{claim.id} is no longer held by {claim.holder}"
             raise StaleError(message)
@@ -169,7 +146,8 @@ class LocalTracker:
     def notes(self, task_id: str) -> list[str]:
         with self._open(write=False) as tasks:
             notes = tasks[task_id].get("notes")
-            return [str(n) for n in notes] if isinstance(notes, list) else []
+            entries: list[object] = notes if isinstance(notes, list) else []
+            return [str(n) for n in entries]
 
     def ready(self, label: str, /) -> Sequence[Held]:
         with self._open(write=False) as tasks:
@@ -223,3 +201,41 @@ class LocalTracker:
 def _labels(t: _Task) -> list[object]:
     labels = t.get("labels")
     return labels if isinstance(labels, list) else []
+
+
+class _Transaction(AbstractContextManager[dict[str, _Task]]):
+    def __init__(self, tracker: LocalTracker, *, write: bool) -> None:
+        self.tracker = tracker
+        self.write = write
+        self.cleanup = ExitStack()
+        self.tasks: dict[str, _Task] = {}
+
+    def __enter__(self) -> dict[str, _Task]:
+        path = self.tracker.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = self.cleanup.enter_context(path.with_suffix(".lock").open("a", encoding="utf-8"))
+        entered = False
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                self.tasks = self.tracker.read_tasks()
+            except (OSError, ValueError, TypeError) as error:
+                message = f"{path} could not be read: {error}"
+                raise TrackerError(message) from error
+            entered = True
+            return self.tasks
+        finally:
+            if not entered:
+                self.cleanup.close()
+
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None) -> None:
+        try:
+            if exc_type is None and self.write:
+                tmp = self.tracker.path.with_suffix(".tmp")
+                with tmp.open("w", encoding="utf-8") as out:
+                    json.dump(self.tasks, out, indent=1, sort_keys=True)
+                    out.flush()
+                    os.fsync(out.fileno())
+                tmp.replace(self.tracker.path)
+        finally:
+            self.cleanup.close()

@@ -1,5 +1,3 @@
-"""``direct`` and ``bugfix`` end to end with a fake agent: real runner, slot, check scripts and git; no model, no network."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,7 +11,6 @@ if TYPE_CHECKING:
 
 WORKFLOWS = Path(__file__).parent.parent / "workflows"
 
-# The fake agent's moves. ``prompt`` and ``again`` (this is a retry) are given by the fake claude.
 SETUP = """
 import pathlib
 test, source, yose = pathlib.Path("tests/test_add.py"), pathlib.Path("calc.py"), pathlib.Path(".yose")
@@ -54,7 +51,7 @@ def test_a_shipped_workflow_compiles_and_everything_it_names_is_in_its_folder(pa
         for arg in step.node.argv:
             if arg.startswith("{home}/"):
                 assert (WORKFLOWS / arg.removeprefix("{home}/")).is_file()
-        if step.node.kind == "agent":  # an agent's own word never ends a run: a check it cannot edit follows it
+        if step.node.kind == "agent":
             assert any(s.back_to == step.node.id and s.node.kind == "gate" for s in plan.steps)
 
 
@@ -95,7 +92,7 @@ def test_bugfix_rejects_a_fix_that_rewrites_the_gate(world: World) -> None:
 
 
 def test_bugfix_returns_a_red_gate_to_the_fix_and_publishes_only_the_green_commit(world: World) -> None:
-    result = world.run("bugfix", BREAKS_OTHER)  # the first fix passes the reproduction and breaks another test
+    result = world.run("bugfix", BREAKS_OTHER)
     assert result["state"] == "done"
     assert world.ran(result)[4:] == ["fix", "proof", "checks!", "fix", "proof", "checks", "publish", "findings"]
 

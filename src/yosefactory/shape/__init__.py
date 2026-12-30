@@ -1,5 +1,3 @@
-"""The shape gate: load a shaped record (`yose.shaped/1`) and its review (`yose.review/1`), judge them, render tickets and digests."""
-
 from __future__ import annotations
 
 from yosefactory.shape.gate import judge

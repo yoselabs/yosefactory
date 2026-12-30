@@ -1,7 +1,6 @@
-"""What a worker reads (the ticket body) and what the owner reads: the digest on a phone, the full digest on demand."""
-
 from __future__ import annotations
 
+import string
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -12,7 +11,7 @@ __all__ = ["MAX_LINE", "digest", "full_digest", "ticket_body"]
 
 MAX_LINE = 110
 
-_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_LETTERS = string.ascii_uppercase
 
 
 def _chosen(decision: Decision) -> str:
@@ -40,7 +39,6 @@ def _decision_lines(record: Record, ticket: Ticket) -> list[str]:
 
 
 def ticket_body(record: Record, ticket: Ticket) -> str:
-    """The contract a worker gets: outcome, acceptance, what is out, the decisions it stands on, what it waits for."""
     titles = {t.key: t.title for t in record.tickets}
     build = [ticket.outcome]
     if ticket.repo:
@@ -79,8 +77,7 @@ def _tickets(record: Record, verdict: Verdict) -> list[str]:
         held = waits.get(ticket.key, ())
         state = f"waits on {', '.join(held)}" if held else "ready"
         after = f" (after {', '.join(ticket.start_after)})" if ticket.start_after else ""
-        lines.append(f"{ticket.key} [{state}] {ticket.title}{after}")
-        lines.append(f"   {ticket.outcome}")
+        lines.extend((f"{ticket.key} [{state}] {ticket.title}{after}", f"   {ticket.outcome}"))
     return lines
 
 
@@ -94,7 +91,6 @@ def _question(decision: Decision) -> list[str]:
 
 
 def full_digest(record: Record, verdict: Verdict) -> str:
-    """Everything the record holds for the owner: every intent, every ticket's outcome, each question with all its options."""
     by_id = {d.id: d for d in record.decisions}
     lines: list[str] = []
     if verdict.findings:
@@ -120,7 +116,6 @@ def _cut(text: str, width: int = MAX_LINE) -> str:
 
 
 def _fit(head: str, tail: str) -> str:
-    """``head + tail`` in one line; ``head`` gives way first, down to half the line."""
     return _cut(_cut(head, max(MAX_LINE - len(tail), MAX_LINE // 2)) + tail)
 
 
@@ -160,7 +155,6 @@ def _phone_question(decision: Decision) -> list[str]:
 
 
 def digest(record: Record, verdict: Verdict) -> str:
-    """The owner's message on a phone: counts, tickets, dropped work, answers, defaults and questions, a line each."""
     by_id = {d.id: d for d in record.decisions}
     ticketed = {i for t in record.tickets for i in t.intents}
     ready, held = _phone_tickets(record, verdict)
@@ -190,5 +184,4 @@ def digest(record: Record, verdict: Verdict) -> str:
     for head, part in sections:
         if part:
             body += [head, *part] if head else part
-    # the summary is bounded by its form and carries the second-reader mark at its end: never cut
     return "\n".join([*map(_cut, lines), _summary(record, verdict), *map(_cut, body)]) + "\n"

@@ -1,10 +1,3 @@
-"""One adapter per agent CLI (claude, codex, opencode, pi): how the factory launches it and one report shape for what it did.
-
-shelf's any-agent knows each CLI (argv, stream, outcome ladder). An adapter adds what the factory decides: the environment the
-worker gets, what "direct on this machine" and "sandboxed" mean for that CLI, and how its result reads as an :class:`AgentReport`.
-Every adapter must pass the same behaviour tests (``tests/conformance``).
-"""
-
 from __future__ import annotations
 
 import shutil
@@ -39,21 +32,20 @@ if TYPE_CHECKING:
     from any_agent import Evidence, Harness, LiveSink, Summary
     from any_sandbox import Box
 
+_STOPPED_STATES = ("stopped", "interrupted")
+
 __all__ = ["ADAPTERS", "Adapter", "AgentReport", "Context", "Launch", "Place", "Usage", "Verdict", "adapter"]
 
 type Place = Literal["direct", "sandbox"]
 type Verdict = Literal["ok", "refused", "denied", "limit", "credit", "budget", "login", "timeout", "stopped", "failed"]
 
 _BASE = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SSH_AUTH_SOCK")
-_STOP = "caller"  # the word our stop request carries through any-agent's lane watcher
-_REFUSALS = ("refusal", "content-filter", "content_filter")  # how a CLI's own stop reason names a model that declined
+_STOP = "caller"
+_REFUSALS = ("refusal", "content-filter", "content_filter")
 
 
 @dataclass(frozen=True, slots=True)
 class Launch:
-    """One launch, the same for every agent. ``resume`` is the session ref an earlier report gave; ``settings`` is Claude's own
-    settings JSON (its sandbox, a guard hook); ``stop`` is asked while the run lives and ends it cleanly when it says yes."""
-
     cwd: Path
     prompt: str
     timeout_s: float
@@ -61,20 +53,18 @@ class Launch:
     effort: str = ""
     budget_usd: float | None = None
     resume: str | None = None
-    place: Place | None = None  # None = the adapter's own default
+    place: Place | None = None
     settings: str = ""
     stop: Callable[[], bool] | None = None
     live: LiveSink | None = None
     hooks: RunHooks | None = None
-    credits: bool = True  # False: stop at the first report that the plan bills usage credits (only Claude Code reports it)
+    credits: bool = True
     box: Box | None = None
-    codex_sandbox: str = ""  # Codex's own word for a sandboxed place (read-only | workspace-write); empty = workspace-write
+    codex_sandbox: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class Usage:
-    """Token counts of one launch. A count the CLI did not report is None, never 0."""
-
     input: int | None = None
     cached: int | None = None
     output: int | None = None
@@ -86,8 +76,6 @@ class Usage:
 
 @dataclass(frozen=True, slots=True)
 class Context:
-    """The model's context: the last request's input, the largest seen, the window size and how often the CLI compacted."""
-
     tokens: int | None = None
     peak_tokens: int | None = None
     window_tokens: int | None = None
@@ -96,30 +84,8 @@ class Context:
 
 @dataclass(frozen=True, slots=True)
 class AgentReport:
-    """What one launch did, in one shape for every agent. ``verdict`` tells the ways of not finishing apart:
-
-    ========  ==========================================================  ==========================================
-    verdict   what happened                                               what the runner should do
-    ========  ==========================================================  ==========================================
-    ok        the agent finished                                          go on
-    refused   the model declined the request (the CLI's own stop reason)  do not retry as is: other agent, or the owner
-    denied    the run was stopped for touching a secret path              do not retry: the place or its rules must change
-    limit     throttled; ``exhausted`` when a quota window is proven      wait until ``resets_at``, or switch agent
-              spent, ``resets_at`` when the CLI says when it opens again
-    credit    the account has no balance, or its spend cap is reached     switch agent; ask the owner
-    budget    the cap this launch was given (``budget_usd``) was reached  stop and ask the owner; a retry spends again
-    login     not signed in, or the key is missing or wrong               stop and ask the owner
-    timeout   our deadline or the watchdog stopped a silent run           retry the same agent once
-    stopped   we asked it to stop                                         nothing: the caller knows why
-    failed    anything else (the CLI died, the API failed)                retry the same agent, then switch
-    ========  ==========================================================  ==========================================
-
-    ``denials`` lists refused tool calls even when the run finished. ``cost_usd`` is the CLI's own figure, None when it gave
-    none (never 0 for unknown). ``ref`` resumes the session. ``seconds`` is the wall time of the launch.
-    """
-
     kind: str
-    state: str  # done | failed | stopped | interrupted
+    state: str
     verdict: Verdict
     text: str = ""
     reason: str = ""
@@ -134,9 +100,9 @@ class AgentReport:
     model: str = ""
     harness_version: str = ""
     seconds: float = 0.0
-    on_credits: bool = False  # the plan billed usage credits during this launch
+    on_credits: bool = False
     notice: str = ""
-    raw: AttemptResult | None = field(default=None, repr=False, compare=False)  # any-agent's own result, for a caller's ledger
+    raw: AttemptResult | None = field(default=None, repr=False, compare=False)
     turns: int | None = None
 
     @property
@@ -146,9 +112,6 @@ class AgentReport:
 
 @dataclass(frozen=True, slots=True)
 class Adapter:
-    """``keep`` names the environment variables the worker gets beside the base ones; ``places`` the places the CLI can run in,
-    the first being its default; ``inputs`` turns a launch into any-agent's launch inputs."""
-
     kind: str
     exe: str
     keep: tuple[str, ...]
@@ -158,7 +121,7 @@ class Adapter:
     cost: Callable[[Summary], float | None]
 
     def env(self, environ: Mapping[str, str]) -> dict[str, str]:
-        """The worker's environment: the allow-list only, so no key or token of the factory's own reaches it by accident."""
+
         return {k: environ[k] for k in (*_BASE, *self.keep) if k in environ}
 
     def place(self, launch: Launch) -> Place:
@@ -169,11 +132,7 @@ class Adapter:
         return place
 
     def start(self, launch: Launch, environ: Mapping[str, str], *, exe: str = "", base: Mapping[str, str] | None = None) -> AgentReport:
-        """Run one launch to its end and report it. Nothing is raised for a run that failed; a signal to this process still is.
 
-        ``base`` is an environment the caller already cut down (the project's own allow-list for agents); the CLI's own names
-        (``keep``) are added to it from ``environ``. Without it the adapter's allow-list is the whole environment.
-        """
         env = self.env(environ) if base is None else {**base, **{k: environ[k] for k in self.keep if k in environ}}
         place = self.place(launch)
         with tempfile.TemporaryDirectory(prefix=f"yose-{self.kind}-") as scratch:
@@ -225,23 +184,23 @@ class Adapter:
             )
 
     def report(self, result: AttemptResult, evidence: Evidence | None = None) -> AgentReport:
-        """Pure: any-agent's result (and the stream evidence, when the caller has it) as the factory's one shape."""
-        summary, outcome = result.summary, result.outcome
+
+        summary = result.summary
         raw = result.raw
         asked = raw is not None and raw.watch.why == _STOP
-        state = "stopped" if asked else outcome.state
+        state = "stopped" if asked else result.outcome.state
         denials = tuple(f"{d.tool}: {d.reason or d.kind}" for d in (evidence.denials if evidence else ()))
         limit = next((r for r in summary.rate_limits if r.exhausted), None)
-        cls = outcome.classification
+        cls = result.outcome.classification
         exhaustion = cls.exhaustion if cls is not None else "none"
         counts = summary.usage()
         final = evidence.final if evidence and evidence.final else {}
-        errors = _errors(final)  # an error result of Claude has ``errors`` and no answer: any-agent's text is then raw stream
+        errors = _errors(final)
         subtype = _text(final.get("subtype"))
         capped = subtype == "error_max_budget_usd"
-        # Without a final result Claude's summary.text is raw stdout; evidence.last is the parsed assistant message.
+
         text = evidence.last if self.kind == "claude" and evidence is not None and not evidence.final else summary.text
-        early = subtype.startswith("error_") and not capped and state == "done"  # Claude says it stopped early, whatever is_error says
+        early = subtype.startswith("error_") and not capped and state == "done"
         if early:
             state = "failed"
         return AgentReport(
@@ -249,10 +208,10 @@ class Adapter:
             state=state,
             verdict="budget"
             if capped and not asked
-            else _verdict(state, outcome.reason, exhaustion, refused=bool(summary.refusal) or _refused(evidence)),
+            else _verdict(state, result.outcome.reason, exhaustion, refused=bool(summary.refusal) or _refused(evidence)),
             text="" if errors else text,
-            reason="" if asked else "budget_exhausted" if capped else subtype if early else outcome.reason,
-            detail="" if asked else errors or outcome.detail,
+            reason="" if asked else "budget_exhausted" if capped else subtype if early else result.outcome.reason,
+            detail="" if asked else errors or result.outcome.detail,
             usage=Usage(
                 counts.input, counts.cached, counts.output, counts.reasoning, counts.requests, counts.incomplete, _cache_write(summary)
             )
@@ -271,7 +230,7 @@ class Adapter:
 
 
 def _verdict(state: str, reason: str, exhaustion: str, *, refused: bool) -> Verdict:
-    if state in ("stopped", "interrupted"):
+    if state in _STOPPED_STATES:
         return "stopped"
     if refused:
         return "refused"
@@ -285,29 +244,30 @@ def _verdict(state: str, reason: str, exhaustion: str, *, refused: bool) -> Verd
         "hung": "timeout",
         "secrets": "denied",
     }
-    if reason in by_reason:  # what any-agent measured comes first: a timeout with a spent window on record is still a timeout
+    if reason in by_reason:
         return by_reason[reason]
     spent: dict[str, Verdict] = {"credit_exhausted": "credit", "window_exhausted": "limit"}
-    return spent.get(
-        exhaustion, "failed"
-    )  # refused tool calls are listed in ``denials``; they do not explain a failure that came after them
+    return spent.get(exhaustion, "failed")
 
 
 def _refused(evidence: Evidence | None) -> bool:
-    """The CLI's own stop reason says the model declined. The answer's words never count: a model that writes "I refuse" is text."""
+
     final = evidence.final if evidence and evidence.final else {}
     return bool(evidence and evidence.refusal) or _text(final.get("stop_reason")) in _REFUSALS
 
 
 def _cache_write(summary: Summary) -> int | None:
-    # The pinned any-agent's typed Usage omits cache writes; its accounting record retains them.
+
     acct = summary.res.get("acct")
     return _whole(acct.get("cache_write")) if isinstance(acct, dict) else None
 
 
 def _errors(final: Mapping[str, object]) -> str:
     errors = final.get("errors")
-    return "; ".join(e for e in errors if isinstance(e, str)) if isinstance(errors, list) and "result" not in final else ""
+    if isinstance(errors, list) and "result" not in final:
+        entries: list[object] = errors
+        return "; ".join(e for e in entries if isinstance(e, str))
+    return ""
 
 
 def _text(value: object) -> str:
@@ -319,7 +279,7 @@ def _whole(value: object) -> int | None:
 
 
 def _context(summary: Summary) -> Context:
-    """any-agent 0.42 types this as ``Summary.context``; the pinned 0.40 has only ``res["context_k"]`` (thousands, rounded)."""
+
     typed: object = getattr(summary, "context", None)
     if typed is not None:
         return Context(*(_whole(getattr(typed, name, None)) for name in ("tokens", "peak_tokens", "window_tokens", "compactions")))
@@ -332,22 +292,22 @@ def _reported_cost(summary: Summary) -> float | None:
 
 
 def _opencode_cost(summary: Summary) -> float | None:
-    """OpenCode's summary says 0.0 when no step carried a cost; its accounting record says whether the figure is the CLI's own."""
+
     acct = summary.res.get("acct")
     source = acct.get("cost_source") if isinstance(acct, dict) else None
     if source == "free":
         return summary.cost
-    return summary.cost if source == "harness" and summary.cost else None  # 0 from a priced lane = no price known, not free
+    return summary.cost if source == "harness" and summary.cost else None
 
 
 def _pi_cost(summary: Summary) -> float | None:
-    """Pi's summary sums the steps and says 0.0 for none; a cost counts only when a step reported one."""
+
     steps = summary.res.get("steps")
     for step in steps if isinstance(steps, list) else ():
         usage = step.get("usage") if isinstance(step, dict) else None
         cost = usage.get("cost") if isinstance(usage, dict) else None
         if isinstance(cost, dict) and isinstance(cost.get("total"), int | float) and cost["total"]:
-            return summary.cost  # Pi says 0 for a model it has no price for: that is unknown, so only a real figure counts
+            return summary.cost
     return None
 
 
@@ -365,7 +325,7 @@ def _common(launch: Launch, env: dict[str, str], exe: str) -> LaunchInputs:
 
 
 def _claude(launch: Launch, place: Place, env: dict[str, str], exe: str) -> LaunchInputs:
-    """Direct = Claude's auto mode: its own classifier reviews each call. Sandboxed = the same plus the caller's sandbox settings."""
+
     if place == "sandbox" and not launch.settings:
         message = "claude cannot run sandbox without settings: pass Claude's sandbox settings JSON, or it would run direct"
         raise ValueError(message)
@@ -373,8 +333,7 @@ def _claude(launch: Launch, place: Place, env: dict[str, str], exe: str) -> Laun
 
 
 def _codex(launch: Launch, place: Place, env: dict[str, str], exe: str) -> LaunchInputs:
-    """Sandboxed = workspace-write with the network off. Direct = no sandbox at all: Codex has no reviewer without one, so direct is
-    only for work that cannot run boxed (Unity). Approval is ``never`` in both: nobody is there to answer."""
+
     access = (
         CodexAccess(sandbox=CodexSandbox.DANGER_FULL_ACCESS, approval=CodexApproval.NEVER)
         if place == "direct"
@@ -383,11 +342,11 @@ def _codex(launch: Launch, place: Place, env: dict[str, str], exe: str) -> Launc
     return replace(_common(launch, env, exe), access_policy=access)
 
 
-def _opencode(launch: Launch, place: Place, env: dict[str, str], exe: str) -> LaunchInputs:  # noqa: ARG001 - sandbox only
+def _opencode(launch: Launch, _place: Place, env: dict[str, str], exe: str) -> LaunchInputs:
     return _common(launch, env, exe)
 
 
-def _pi(launch: Launch, place: Place, env: dict[str, str], exe: str) -> LaunchInputs:  # noqa: ARG001 - direct only
+def _pi(launch: Launch, _place: Place, env: dict[str, str], exe: str) -> LaunchInputs:
     return replace(_common(launch, env, exe), access_policy=PiAccess())
 
 
@@ -399,7 +358,7 @@ ADAPTERS: Mapping[str, Adapter] = {
             exe="claude",
             keep=("XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"),
             places=("direct", "sandbox"),
-            harness=lambda env, scratch: CreditsAwareClaude(env=env),  # noqa: ARG005
+            harness=lambda env, _scratch: CreditsAwareClaude(env=env),
             inputs=_claude,
             cost=_reported_cost,
         ),
@@ -408,7 +367,7 @@ ADAPTERS: Mapping[str, Adapter] = {
             exe="codex",
             keep=("CODEX_HOME",),
             places=("sandbox", "direct"),
-            harness=lambda env, scratch: CodexHarness(env=env),  # noqa: ARG005
+            harness=lambda env, _scratch: CodexHarness(env=env),
             inputs=_codex,
             cost=_reported_cost,
         ),
@@ -416,7 +375,7 @@ ADAPTERS: Mapping[str, Adapter] = {
             kind="opencode",
             exe="opencode",
             keep=("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"),
-            places=("sandbox",),  # any-agent's OpenCode launch always boxes commands (macOS sandbox-exec); it has no direct launch
+            places=("sandbox",),
             harness=lambda env, scratch: OpenCodeHarness(root=scratch, env=env),
             inputs=_opencode,
             cost=_opencode_cost,
@@ -425,8 +384,8 @@ ADAPTERS: Mapping[str, Adapter] = {
             kind="pi",
             exe="pi",
             keep=("PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"),
-            places=("direct",),  # Pi has no sandbox of its own
-            harness=lambda env, scratch: PiHarness(env=env),  # noqa: ARG005
+            places=("direct",),
+            harness=lambda env, _scratch: PiHarness(env=env),
             inputs=_pi,
             cost=_pi_cost,
         ),

@@ -1,5 +1,3 @@
-"""Editor runs against the fake Unity command: every verdict rests on what the run left, and a doubtful run is never a pass."""
-
 from __future__ import annotations
 
 import os

@@ -1,10 +1,3 @@
-# ruff: noqa: INP001 (a script the checks run by path, not a package)
-"""api_dump <excluded path>...: the public surface of every tracked .py file outside the excluded paths, one sorted line per name.
-
-Read with ``ast`` only (the code is never imported). A line is ``<file>: <kind> <name><signature>``. Defaults are shown as ``...``:
-their count is part of the surface, their spelling is not. Files and folders whose name starts with ``_`` are private (not ``__init__``).
-"""
-
 import ast
 import subprocess
 import sys

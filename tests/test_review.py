@@ -1,5 +1,3 @@
-"""The review step against a fake ``claude`` on PATH and a real git slot: the packet, the verdict parsing, and that it never fails a run."""
-
 from __future__ import annotations
 
 import json
@@ -61,7 +59,6 @@ def _node() -> Node:
 
 
 def _slot(tmp_path: Path) -> Path:
-    """A repo on ``main`` with one commit, then a branch with a committed edit, an uncommitted edit and a new untracked file."""
     slot = tmp_path / "repo"
     slot.mkdir()
     (slot / "a.py").write_text("one = 1\n", encoding="utf-8")
@@ -81,7 +78,6 @@ def _ctx(slot: Path) -> Context:
 
 
 def _fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str = "", *, body: str = "") -> Path:
-    """A ``claude`` that keeps its stdin and argv, then answers with ``answer`` (or runs ``body``)."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     result = {"type": "result", "result": answer, "session_id": "s1", "is_error": False, "num_turns": 1}
@@ -122,10 +118,10 @@ def test_the_reviewer_gets_the_shipped_prompt_and_the_commits_edits_and_new_file
     review(_node(), _ctx(slot))
     sent = (bin_dir / "stdin.txt").read_text(encoding="utf-8")
     assert sent.startswith(PROMPT.read_text(encoding="utf-8").strip())
-    assert "+one = 11" in sent  # committed on the branch
-    assert "+two = 22" in sent  # not committed yet
-    assert "+three = 3" in sent  # not tracked yet
-    assert "+two = 2\n" not in sent  # what main already had is not the change
+    assert "+one = 11" in sent, "committed on the branch"
+    assert "+two = 22" in sent, "not committed yet"
+    assert "+three = 3" in sent, "not tracked yet"
+    assert "+two = 2\n" not in sent, "what main already had is not the change"
 
 
 def test_a_base_given_to_the_review_replaces_the_default_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,7 +176,7 @@ def test_the_node_is_ok_when_the_review_asks_for_changes_and_the_verdict_is_writ
 ) -> None:
     slot = _slot(tmp_path)
     _fake_claude(tmp_path, monkeypatch, f"```json\n{json.dumps(CHANGES)}\n```")
-    outcome = named(_node(), _ctx(slot))  # through the executor the app registers for `exec: python`
+    outcome = named(_node(), _ctx(slot))
     assert outcome.ok
     assert outcome.output.startswith("review: request_changes (advisory): One defect.\n- major a.py:3")
     assert _written(slot) == {"run": "run-1", "node": "review", "model": "sonnet", **CHANGES}

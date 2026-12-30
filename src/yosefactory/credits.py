@@ -1,5 +1,3 @@
-"""Claude Code says in its rate-limit report when a request was billed to usage credits; any-agent does not keep that yet."""
-
 from __future__ import annotations
 
 import json
@@ -14,8 +12,6 @@ __all__ = ["CreditsAwareClaude"]
 
 
 class CreditsAwareClaude(ClaudeHarness):
-    """Claude Code's harness, remembering in ``on_credits`` that the plan began billing usage credits during this launch."""
-
     on_credits = False
 
     @override

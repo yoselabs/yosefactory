@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# red <test path>...: the reproduction fails on the unfixed code, for a failed assertion, and only test files changed. Then it is committed.
+
 set -euo pipefail
 export NODE=red
-# shellcheck source=lib.sh
+# shellcheck source=workflows/checks/lib.sh
 . "$(dirname "$0")/lib.sh"
 base="$(commit_of base)"
 [ -s .yose/repro.txt ] || die "no .yose/repro.txt: list the failing pytest ids there, one per line" "$(cat .yose/blocked.md 2>/dev/null || true)"

@@ -1,5 +1,3 @@
-"""Onboarding's verbs, declared here so the factory's interface only has to include them."""
-
 from __future__ import annotations
 
 import os
@@ -10,7 +8,7 @@ import verbs
 
 from yosefactory.onboard.model import Options
 from yosefactory.onboard.report import HEADLINES
-from yosefactory.onboard.run import check, onboard
+from yosefactory.onboard.run import Request, check, onboard
 
 __all__ = ["ALIASES", "OnboardVerbs"]
 
@@ -47,15 +45,17 @@ class OnboardVerbs:
         """
         options = Options(runs=runs, canaries=canaries, timeout_s=timeout_s, budget_s=budget_s, wrap=tuple(shlex.split(wrap)))
         done = onboard(
-            repo,
+            Request(
+                target=repo,
+                options=options,
+                out=Path(out).resolve() if out else None,
+                look_only=look_only,
+                in_place=in_place,
+                install=install,
+                build=build,
+                test=test,
+            ),
             ambient=dict(os.environ),
-            options=options,
-            out=Path(out).resolve() if out else None,
-            look_only=look_only,
-            in_place=in_place,
-            install=install,
-            build=build,
-            test=test,
         )
         verdict = done.verdict
         answer: Plain = {

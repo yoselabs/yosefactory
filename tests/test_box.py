@@ -1,5 +1,3 @@
-"""Default factory launches put the entire CLI behind the process boundary."""
-
 from __future__ import annotations
 
 import json
@@ -86,7 +84,7 @@ def test_an_unenforceable_machine_never_starts_the_adapter(tmp_path: Path, monke
 
 
 @pytest.mark.parametrize(
-    "kind,folder", [("claude", ".claude"), ("codex", ".codex"), ("pi", ".pi/agent"), ("opencode", ".local/share/opencode")]
+    ("kind", "folder"), [("claude", ".claude"), ("codex", ".codex"), ("pi", ".pi/agent"), ("opencode", ".local/share/opencode")]
 )
 def test_only_the_launching_harness_config_is_reopened_and_executable_config_is_frozen(tmp_path: Path, kind: str, folder: str) -> None:
     home, slot = tmp_path / "home", tmp_path / "home/slot"
@@ -182,7 +180,8 @@ def test_git_common_directory_is_reopened_read_only(tmp_path: Path, monkeypatch:
         boundary = box.policy(slot, Place(), "claude", "/bin/sh", env)
     assert common in boundary.reopened
     assert common in boundary.frozen
-    assert boundary.network == "on" and boundary.temp
+    assert boundary.network == "on"
+    assert boundary.temp
     result = run(boundary, ["/bin/sh", "-c", f"cat {common}/marker && ! echo changed > {common}/marker"], cwd=slot, env=env)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "original"

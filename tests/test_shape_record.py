@@ -1,5 +1,3 @@
-"""The loader takes a `yose.shaped/1` record and nothing else."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

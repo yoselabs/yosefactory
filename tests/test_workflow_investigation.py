@@ -1,5 +1,3 @@
-"""``investigation`` end to end with a fake agent: real runner, slot, check scripts and git; no model, no network."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -10,7 +8,6 @@ if TYPE_CHECKING:
 TASK = "Why does add(2, 3) return -1?"
 REPORT = "docs/investigations/run-1.md"
 
-# The fake agent's moves. ``prompt`` and ``again`` (this is a retry) are given by the fake claude.
 SETUP = """
 import pathlib
 source, yose = pathlib.Path("calc.py"), pathlib.Path(".yose")
@@ -60,7 +57,7 @@ def test_investigation_sends_back_a_quote_that_is_not_at_the_cited_line(world: W
 
 
 def test_investigation_rejects_a_real_quote_cited_too_far_from_where_it_is(world: World) -> None:
-    result = world.run("investigation", WRONG_LINE, task=TASK)  # line 6 is `return a * 2`; `return a - b` is four lines up
+    result = world.run("investigation", WRONG_LINE, task=TASK)
     assert (result["state"], result["failed_node"]) == ("stuck", "report_check")
     assert not world.pr_body()
 

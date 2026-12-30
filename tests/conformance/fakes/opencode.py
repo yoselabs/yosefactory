@@ -1,12 +1,3 @@
-"""A fake ``opencode run --format json``: the event shapes of OpenCode 1.19.6 (the V1 line any-agent speaks), no model.
-
-Shapes are V1's ``packages/opencode/src/cli/cmd/run.ts``: a tool row has ``callID`` and appears when it ends, an error is
-``{name, data: {message}}`` and sets exit 1. A provider's content filter (a refusal) ends as ``step_finish`` reason
-``content-filter`` followed by a ``ContentFilterError`` (``session/prompt.ts``). A rule that forbids a call answers the tool with
-``permission.ts``'s DeniedError text and the run goes on. Compaction, the context window and quota are not in this stream.
-OpenCode 2.x (``@opencode/cli``) is another dialect: ``error: {type, message}``, other flags; no fake for it yet.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -85,7 +76,6 @@ SCENARIOS: dict[str, Scenario] = {
     "credit": (error("APIError", "Insufficient credits. Add more using https://openrouter.ai/settings/credits", statusCode=402), "", 1),
     "login": (error("ProviderAuthError", "Invalid API key", providerID="openrouter"), "", 1),
     "refusal": (REFUSAL, "", 1),
-    # V1 sets exit 1 with its error line; this is the stream saying failed while the exit code says 0
     "softfail": (error("APIError", "Internal server error", statusCode=500), "", 0),
     "crash": ([], "boom: the CLI fell over\n", 1),
 }

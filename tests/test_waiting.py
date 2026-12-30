@@ -1,5 +1,3 @@
-"""A waiting run's work is saved before it lets go of its slot, and is put back when it returns, in whatever slot is free."""
-
 from __future__ import annotations
 
 import os
@@ -14,7 +12,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ENV = {
-    **{k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
+    **{k: v for k, v in os.environ.items() if k in {"PATH", "HOME"}},
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@x",
     "GIT_COMMITTER_NAME": "t",
@@ -41,7 +39,6 @@ def pool(tmp_path: Path) -> Pool:
 
 
 def _work(slot: Path) -> None:
-    """What a run has half way: a commit on its own branch, an edit, a new file, and installed dependencies git ignores."""
     _git(slot, "checkout", "-q", "-b", "work/run-1")
     (slot / "b.txt").write_text("committed", encoding="utf-8")
     _git(slot, "add", ".")
@@ -67,7 +64,7 @@ def test_a_waiting_runs_work_comes_back_in_another_slot_after_its_own_was_taken(
         assert pool.shelve(first, "run-1") == "yose/waiting/run-1"
     assert [s.state for s in pool.status()] == ["free", "free"]
     with pool.acquire("main", label="run-2") as second, pool.acquire("main", label="run-3") as third:
-        assert {second.name, third.name} == {"slot-1", "slot-2"}  # both taken while run-1 waits
+        assert {second.name, third.name} == {"slot-1", "slot-2"}, "both taken while run-1 waits"
         assert not (third.path / "new.txt").exists()
     with pool.acquire("main", label="run-4") as held, pool.resume(first.name, "main", label="run-1") as back:
         assert back.name != held.name
@@ -81,7 +78,7 @@ def test_a_waiting_run_gets_its_own_slot_back_with_what_it_installed_when_anothe
         _work(first.path)
         pool.shelve(first, "run-1")
     with pool.acquire("main", label="run-2") as other:
-        assert other.name != first.name  # the waiting run's slot is offered last
+        assert other.name != first.name, "the waiting run's slot is offered last"
     with pool.resume(first.name, "main", label="run-1") as back:
         assert back.name == first.name
         _same_work(back.path)
@@ -89,7 +86,6 @@ def test_a_waiting_run_gets_its_own_slot_back_with_what_it_installed_when_anothe
 
 
 def test_putting_the_work_back_twice_gives_the_same_slot(pool: Pool) -> None:
-    """The runner is killed after the work is back and before the slot is recorded: the next start does it again."""
     with pool.acquire("main", label="run-1") as first:
         _work(first.path)
         pool.shelve(first, "run-1")

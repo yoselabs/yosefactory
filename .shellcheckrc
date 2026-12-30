@@ -1,3 +1,2 @@
 # Follow `. lib.sh` the way the scripts do (the `# shellcheck source=` lines name it).
 external-sources=true
-source-path=SCRIPTDIR

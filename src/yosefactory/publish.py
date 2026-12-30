@@ -1,5 +1,3 @@
-"""Publish journaled commits without executing a slot's configuration or scripts."""
-
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +11,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from yosefactory import proc
 from yosefactory.git_env import for_repo
@@ -24,12 +22,17 @@ if TYPE_CHECKING:
 
     from yosefactory.runner import Context
 
+_GH_ENVIRONMENT_KEYS = ("GH_REPO", "GH_HOST")
+_SPACE_CODEPOINT = 32
+_PR_NOT_FOUND_CODES = (2, 3)
+_PR_NOT_FOUND = 3
+
 _LIMIT = 1024 * 1024
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
 class PublishError(Exception):
-    """Only factory-authored reasons are safe to return; subprocess output may contain credentials."""
+    pass
 
 
 def _refuse(reason: str) -> NoReturn:
@@ -52,7 +55,7 @@ def _data(parent: Path, name: str) -> str:
 
 
 def _ambient() -> dict[str, str]:
-    env = for_repo({k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in ("GH_REPO", "GH_HOST")})
+    env = for_repo({k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in _GH_ENVIRONMENT_KEYS})
     env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
     return env
 
@@ -61,7 +64,7 @@ def _program(name: str, slot: Path) -> str:
     path = shutil.which(name)
     if path is None or any(p.is_relative_to(slot.resolve()) for p in (Path(path).resolve(), Path(path).parent.resolve())):
         _refuse(f"no trusted {name} executable")
-    return str(Path(path).absolute())  # not resolved: a version manager's shim is a link that acts by the name it is called
+    return str(Path(path).absolute())
 
 
 @dataclass(frozen=True)
@@ -122,17 +125,7 @@ def _inputs(ctx: Context, git: _Commands) -> _Inputs:
 def _remote(common: Path, cwd: Path, git: _Commands) -> str:
     url = git.read(cwd, "config", "--no-includes", "--file", str(common / "config"), "--get", "remote.origin.url")
     parsed = urlsplit(url)
-    if (
-        not url
-        or url.startswith("-")
-        or any(ord(c) < 32 for c in url)
-        or "::" in url
-        or (parsed.scheme and parsed.scheme not in {"https", "ssh", "file"})
-        or parsed.query
-        or parsed.fragment
-        or parsed.password
-        or (parsed.scheme == "https" and parsed.username)
-    ):
+    if _unsafe_url_prefix(url) or _unsupported_scheme(parsed.scheme) or _unsafe_url_options(parsed):
         _refuse("origin URL is not a supported credential-free transport")
     if not parsed.scheme and not (Path(url).is_absolute() or re.fullmatch(r"[\w.-]+@[\w.-]+:[\w./-]+", url)):
         _refuse("origin URL must be absolute or an SSH repository")
@@ -145,7 +138,7 @@ def _repo_arg(remote: str) -> str:
         return f"{parsed.hostname}/{parsed.path.lstrip('/').removesuffix('.git')}"
     if match := re.fullmatch(r"[\w.-]+@([\w.-]+):([\w./-]+)", remote):
         return f"{match[1]}/{match[2].removesuffix('.git')}"
-    return remote  # local remotes, used by offline publication tests
+    return remote
 
 
 def _push(root: Path, data: _Inputs, branch: str, gh: str, git: _Commands) -> str:
@@ -199,7 +192,7 @@ def _body(data: _Inputs, run: str, workflow: str, *, no_gate: bool) -> str:
 
 
 def publish(node: Node, ctx: Context) -> Outcome:
-    """Publish takes only run, journaled receipts, plain report data and the node's workflow/base/no-gate arguments."""
+
     started = time.monotonic()
     try:
         outcome = _publish(node, ctx)
@@ -207,7 +200,7 @@ def publish(node: Node, ctx: Context) -> Outcome:
         outcome = Outcome(ok=False, output=f"publish refused: {exc}")
     except (OSError, UnicodeError, ValueError):
         outcome = Outcome(ok=False, output="publish refused: unsafe or unreadable publication data")
-    if ctx.events:  # what a shell step records, so a watcher still sees the publication
+    if ctx.events:
         ctx.events.write(
             "tool",
             node=node.id,
@@ -224,7 +217,7 @@ def publish(node: Node, ctx: Context) -> Outcome:
 
 
 def _publish(node: Node, ctx: Context) -> Outcome:
-    if len(node.argv) not in (2, 3) or (len(node.argv) == 3 and node.argv[2] != "no-gate"):
+    if len(node.argv) not in _PR_NOT_FOUND_CODES or (len(node.argv) == _PR_NOT_FOUND and node.argv[2] != "no-gate"):
         _refuse("publish expects workflow, base branch, optional no-gate")
     workflow, into = node.argv[:2]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ctx.run) or ".." in ctx.run or into.startswith("-") or not into:
@@ -244,7 +237,7 @@ def _publish(node: Node, ctx: Context) -> Outcome:
             _refuse("publication time limit reached")
         title = re.sub(r"^#+ *", "", data.report.splitlines()[0])[:72]
         body_file = root / "body.md"
-        body_file.write_text(_body(data, ctx.run, workflow, no_gate=len(node.argv) == 3))
+        body_file.write_text(_body(data, ctx.run, workflow, no_gate=len(node.argv) == _PR_NOT_FOUND))
         code, url = git.run(
             root,
             (
@@ -271,7 +264,7 @@ def _publish(node: Node, ctx: Context) -> Outcome:
 
 def _published(gitdir: Path, url: str) -> Outcome:
     parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.netloc or parsed.username or any(ord(c) < 32 for c in url):
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or any(ord(c) < _SPACE_CODEPOINT for c in url):
         _refuse("gh returned an invalid PR URL")
     folder = gitdir / "yose"
     folder.mkdir(exist_ok=True)
@@ -285,3 +278,15 @@ def _published(gitdir: Path, url: str) -> Outcome:
     finally:
         os.close(directory)
     return Outcome(ok=True, output=url)
+
+
+def _unsafe_url_prefix(url: str) -> bool:
+    return not url or url.startswith("-") or any(ord(c) < _SPACE_CODEPOINT for c in url) or "::" in url
+
+
+def _unsupported_scheme(scheme: str) -> str | bool:
+    return scheme and scheme not in {"https", "ssh", "file"}
+
+
+def _unsafe_url_options(parsed: SplitResult) -> str | bool | None:
+    return parsed.query or parsed.fragment or parsed.password or (parsed.scheme == "https" and parsed.username)

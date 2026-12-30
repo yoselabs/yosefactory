@@ -1,5 +1,3 @@
-"""A killed run resumes without redoing finished stages; a fenced writer journals nothing."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -9,10 +7,10 @@ import pytest
 from any_pipeline import Flow, Limit, run_one
 from sqlite_journal import SqliteJournal
 
-from yosefactory.resume import Journaled
+from yosefactory.resume import Checkpoint, Journaled
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Coroutine
     from pathlib import Path
 
 LIMIT = Limit(calls=1, seconds=10, tries=1)
@@ -37,17 +35,9 @@ def _flow(counts: Counts, journal: SqliteJournal, guard: Callable[[], None]) -> 
             raise RuntimeError(message)
         return f"code for {plan_text}"
 
-    def stage(name: str, fn: Callable[[str], object]) -> Journaled[str, str]:
+    def stage(name: str, fn: Callable[[str], Coroutine[None, None, str]]) -> Journaled[str, str]:
         return Journaled(
-            name,
-            fn,  # type: ignore[arg-type]
-            LIMIT,
-            journal=journal,
-            version="1",
-            guard=guard,
-            input_of=_same,
-            encode=_same,
-            decode=_same,
+            name, fn, LIMIT, checkpoint=Checkpoint(journal=journal, version="1", guard=guard, input_of=_same, encode=_same, decode=_same)
         )
 
     return stage("plan", plan) >> stage("code", code)
@@ -72,7 +62,7 @@ async def test_a_killed_run_resumes_without_redoing_finished_stages(
     counts.die = False
     result = await run_one(_flow(counts, SqliteJournal(tmp_path / "j.sqlite"), _nothing), "t1", key="run-1")
     assert result == "code for plan of t1"
-    assert (counts.plan, counts.code) == (1, 2)  # plan was read back, code ran again
+    assert (counts.plan, counts.code) == (1, 2), "plan was read back, code ran again"
 
 
 async def test_a_changed_input_is_not_reused(tmp_path: Path) -> None:

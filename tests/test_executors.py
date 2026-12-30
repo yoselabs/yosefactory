@@ -1,5 +1,3 @@
-"""The shell executor fills ``{task}``, ``{slot}`` and ``{run}`` once, in one pass."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

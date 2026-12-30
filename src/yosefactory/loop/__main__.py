@@ -1,5 +1,3 @@
-"""``python -m yosefactory.loop``: run the loop, look at it, stop it, and add tickets to the local ticket file."""
-
 from __future__ import annotations
 
 import argparse
@@ -17,11 +15,13 @@ from yosefactory.loop import AlreadyRunningError, LocalTracker, Store, build, lo
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+_RETRYABLE_STATES = ("parked", "done", "lost")
+
 __all__ = ["main", "status"]
 
 
 def status(repo: Path) -> dict[str, object]:
-    """Whether a loop runs here, whether it tripped, and every ticket it knows with its state and why it waits."""
+
     state = repo / ".yose"
     leases = Leases(state / "leases")
     store = Store(state / "loop" / "loop.sqlite")
@@ -38,9 +38,9 @@ def _retry(repo: Path, ticket: str) -> str:
     store = Store(repo / ".yose" / "loop" / "loop.sqlite")
     try:
         work = store.get(ticket)
-        if work is None or work.state not in ("parked", "done", "lost"):
+        if work is None or work.state not in _RETRYABLE_STATES:
             return f"{ticket}: nothing to retry"
-        store.put(replace(work, fingerprint=""))  # reads as changed text: the next look starts a new run of it
+        store.put(replace(work, fingerprint=""))
         store.set_meta("streak", "0")
         store.set_meta("tripped", "")
         return f"{ticket}: starts again as a new run when it is ready in the tracker"
@@ -79,14 +79,14 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-_DIRECT = Path(__file__).resolve().parents[3] / "workflows" / "direct.yaml"  # beside the factory's own source
+_DIRECT = Path(__file__).resolve().parents[3] / "workflows" / "direct.yaml"
 
 
 def _run(repo: Path, args: argparse.Namespace) -> object:
     config = load(
         repo, workflow=args.workflow, label=args.label, base=args.base, max_parallel=args.max_parallel, budget_usd=args.budget_usd
     )
-    if not config.workflow:  # nothing named: the factory's own direct workflow, the default the comparison kept
+    if not config.workflow:
         if not _DIRECT.is_file():
             message = f"no workflow: pass --workflow or set workflow in .yose/loop.toml ({_DIRECT} is not there)"
             raise SystemExit(message)
@@ -94,7 +94,7 @@ def _run(repo: Path, args: argparse.Namespace) -> object:
     ui = None
     try:
         loop = build(repo, config)
-        if not args.no_ui and not args.once:  # the UI server lives and ends with the loop: one command starts the factory
+        if not args.no_ui and not args.once:
             ui = subprocess.Popen((sys.executable, "-I", "-m", "yosefactory.serve", str(repo), "--port", str(args.ui_port)))
         return {"ended": loop.run(once=args.once)}
     except AlreadyRunningError:

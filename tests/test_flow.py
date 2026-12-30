@@ -1,5 +1,3 @@
-"""Branches, named steps, the owner's question and the workflow version: unit checks, then the real runner with the fake agent."""
-
 from __future__ import annotations
 
 import json
@@ -40,7 +38,6 @@ ASKING = (
   - {id: stay, kind: tool, exec: shell, argv: [echo, stayed], depends_on: [approve], when: approve != Approve}
 """
 )
-# The fake agent: a failing test when asked to reproduce, else the fix (with the test, when there is no reproduce step) and a report.
 AGENT = """
 import pathlib
 test, yose = pathlib.Path("tests/test_add.py"), pathlib.Path(".yose")
@@ -56,7 +53,6 @@ else:
 
 
 def _taken(outputs: dict[str, str]) -> list[str]:
-    """Which nodes of BRANCHES run, given the outputs so far, walking the plan the way the runner does."""
     skipped: list[str] = []
     ran: list[str] = []
     for step in compile_plan(load(BRANCHES)).steps:
@@ -75,7 +71,7 @@ def test_the_result_of_a_step_is_its_last_line_that_is_not_blank() -> None:
 
 def test_a_branch_skips_the_other_path_and_the_steps_after_it_and_the_paths_join_again() -> None:
     assert _taken({"route": "log line\nleft\n"}) == ["route", "left", "after_left", "join", "last"]
-    assert _taken({"route": "right"}) == ["route", "right", "join", "last"]  # a final step runs though all it depends on was skipped
+    assert _taken({"route": "right"}) == ["route", "right", "join", "last"], "a final step runs though all it depends on was skipped"
 
 
 @pytest.mark.parametrize("when", ["route.ok", "route == ", "nowhere == x", "join == x"])
@@ -96,12 +92,12 @@ def test_the_version_changes_with_a_prompt_or_any_script_in_a_folder_the_workflo
 
     first = version()
     assert first.startswith("w@3+")
-    assert first != flow.version_id(plan)  # the file alone is not the version
+    assert first != flow.version_id(plan), "the file alone is not the version"
     for name in ("prompts/unused.md", "notes.md"):
         (tmp_path / name).write_text("two\n", encoding="utf-8")
         assert version() == first, name
     seen = {first}
-    for name in ("prompts/left.md", "checks/route.sh", "checks/lib.sh"):  # lib.sh is named nowhere: route.sh may source it
+    for name in ("prompts/left.md", "checks/route.sh", "checks/lib.sh"):
         (tmp_path / name).write_text("two\n", encoding="utf-8")
         seen.add(version())
     (tmp_path / "prompts" / "right.md").unlink()
@@ -150,7 +146,7 @@ def test_an_ask_step_waits_for_the_owner_and_the_answer_picks_the_branch(world: 
     events = [json.loads(line) for line in (world.repo / ".yose" / "events" / "run-1.jsonl").read_text(encoding="utf-8").splitlines()]
     asked = next(e for e in events if e["type"] == "question")
     assert (asked["text"], asked["options"]) == ("Publish this change?", ["Approve", "Reject"])
-    assert asking.run("asking", "")["state"] == "waiting"  # still no answer: nothing ran, nothing was spent
+    assert asking.run("asking", "")["state"] == "waiting", "still no answer: nothing ran, nothing was spent"
     intent = {"id": "i1", "at": 1.0, "run": "run-1", "kind": "answer", "question": asked["id"], "value": "Approve"}
     with (world.repo / ".yose" / "intents.jsonl").open("a", encoding="utf-8") as out:
         out.write(json.dumps(intent) + "\n")
@@ -158,7 +154,9 @@ def test_an_ask_step_waits_for_the_owner_and_the_answer_picks_the_branch(world: 
     assert second["state"] == "done", second
     assert world.ran(second) == ["approve", "go"]
     assert second["skipped"] == ["stay"]
-    assert second["outputs"]["approve"] == "Approve"  # pyrefly: ignore[bad-index]
+    outputs = second["outputs"]
+    assert isinstance(outputs, dict)
+    assert outputs["approve"] == "Approve"
 
 
 def test_install_is_the_projects_setting_else_the_first_usual_command_the_checkout_has(tmp_path: Path) -> None:
@@ -166,7 +164,7 @@ def test_install_is_the_projects_setting_else_the_first_usual_command_the_checko
     with pytest.raises(PlaceError, match="install must be a command"):
         parse('[run]\ninstall = "make deps"\n')
     assert install_command(Place(install=("make", "deps")), tmp_path) == ("make", "deps")
-    assert install_command(Place(), tmp_path) == ()  # nothing to install is not a failure
+    assert install_command(Place(), tmp_path) == (), "nothing to install is not a failure"
     (tmp_path / "uv.lock").write_text("", encoding="utf-8")
     assert install_command(Place(), tmp_path) == ("uv", "sync")
     (tmp_path / "justfile").write_text("bootstrap:\n    @true\n", encoding="utf-8")
@@ -182,5 +180,5 @@ def test_a_recipe_the_repository_does_not_have_is_caught_before_the_run_starts(t
         preflight(old, Place(), tmp_path)
     with pytest.raises(ValueError, match=r"\[run\] install runs `just setup`"):
         preflight(compile_plan(load(BRANCHES)), Place(install=("just", "setup")), tmp_path)
-    for name in ("direct", "bugfix", "auto"):  # the shipped ones ask the project, so they start on a repository with no install recipe
+    for name in ("direct", "bugfix", "auto"):
         preflight(compile_plan(load((WORKFLOWS / f"{name}.yaml").read_text(encoding="utf-8"))), Place(), tmp_path)

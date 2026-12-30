@@ -1,5 +1,3 @@
-"""The real things behind the read model's seams: the slot pool, a ticket file per run, and starting a run again."""
-
 from __future__ import annotations
 
 import importlib
@@ -25,7 +23,6 @@ __all__ = ["file_tracker", "pool_slots", "relaunch", "watch_warnings"]
 
 
 def pool_slots(repo: Path, *, every: float = 2.0) -> Callable[[], Sequence[SlotRow]]:
-    """The pool's own status. Asking runs git in every slot, so the answer is reused for ``every`` seconds."""
     pool = Pool(repo, dict(os.environ))
     kept: list[tuple[float, tuple[SlotRow, ...]]] = []
 
@@ -39,7 +36,6 @@ def pool_slots(repo: Path, *, every: float = 2.0) -> Callable[[], Sequence[SlotR
 
 
 def file_tracker(repo: Path) -> Callable[[str], Row | None]:
-    """A ticket per run in ``.yose/tickets/<run>.json`` (the contract's ``Ticket``), until a tracker adapter replaces this."""
 
     def ticket(run: str) -> Row | None:
         path = repo / ".yose" / "tickets" / f"{run}.json"
@@ -55,11 +51,6 @@ def file_tracker(repo: Path) -> Callable[[str], Row | None]:
 
 
 def relaunch(repo: Path, model: ReadModel) -> Callable[[Intent], bool]:
-    """Start ``yose run`` again for a retry, with what the run's own record says it was started with.
-
-    The new process is the runner: it confirms the intent when it starts. A run with no record cannot be started from here:
-    the answer is then ``False``. Values go as ``--name=value`` so a task that begins with ``--`` stays a value.
-    """
 
     def launch(intent: Intent) -> bool:
         fold = model.run(intent.run)
@@ -80,10 +71,6 @@ def relaunch(repo: Path, model: ReadModel) -> Callable[[Intent], bool]:
 
 
 def watch_warnings(repo: Path, *, every: float = 5.0) -> Callable[[float], Row] | None:
-    """The warnings detector (``yosefactory.watch.scan_repo``) when this checkout has it, asked at most once per ``every`` seconds.
-
-    It reads every event file on each scan, so its answer is reused in between. ``None`` when the module is not there.
-    """
     try:
         scan = importlib.import_module("yosefactory.watch").scan_repo
     except (ImportError, AttributeError):

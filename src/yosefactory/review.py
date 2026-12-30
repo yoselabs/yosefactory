@@ -1,9 +1,3 @@
-"""The advisory review step: one read-only Claude run reads the change after the gate and leaves a verdict for the person who merges.
-
-The node is ok whatever the review says. A reviewer that fails, times out or answers with no readable verdict is recorded as
-``unavailable``, never as an approval. The prompt is ``workflows/prompts/advisory-review.md`` of this checkout, read at each run.
-"""
-
 from __future__ import annotations
 
 import json
@@ -37,15 +31,14 @@ type Verdict = dict[str, object]
 
 
 def review(node: Node, ctx: Context, *, base: str = "", prompt: Path = PROMPT) -> Outcome:
-    """Review the slot's change against ``base`` (default: where it left the default branch), write the verdict, always ok."""
     model = node.model if node.model and not node.model.startswith("tier:") else MODEL
     try:
-        text = packet(prompt.read_text(encoding="utf-8"), node, ctx, _diff(ctx.slot, base))
+        text = packet(prompt.read_text(encoding="utf-8"), node, ctx, repository_diff(ctx.slot, base))
         verdict = _ask(text, ctx, model, float(node.timeout_s))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         verdict = _unavailable(f"{type(exc).__name__}: {exc}")
     record = {"run": ctx.run, "node": node.id, "model": model, **verdict}
-    lines = summary(verdict)[: _TAIL - 500]  # the verdict leads, so a long list loses its end
+    lines = summary(verdict)[: _TAIL - 500]
     try:
         path = _run_dir(ctx) / f"{node.id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,7 +50,6 @@ def review(node: Node, ctx: Context, *, base: str = "", prompt: Path = PROMPT) -
 
 
 def packet(prompt: str, node: Node, ctx: Context, diff: str) -> str:
-    """What the reviewer reads: the prompt, the ticket, what the nodes it depends on said, and the diff."""
     parts = [prompt.strip(), f"## Ticket\n{ctx.task}"]
     claims = [(name, text) for name, text in ctx.outputs.items() if name in node.depends_on and text.strip()]
     parts += [f"## Author's claim (output of {name})\n{text[-_TAIL:]}" for name, text in claims]
@@ -69,7 +61,6 @@ def packet(prompt: str, node: Node, ctx: Context, diff: str) -> str:
 
 
 def parse(text: str) -> Verdict:
-    """The last JSON object in ``text`` that carries a known verdict, whatever surrounds it; ``unavailable`` when there is none."""
     decoder = json.JSONDecoder()
     found: Verdict | None = None
     for match in re.finditer(r"\{", text):
@@ -77,28 +68,33 @@ def parse(text: str) -> Verdict:
             value, _ = decoder.raw_decode(text, match.start())
         except ValueError:
             continue
-        if isinstance(value, dict) and value.get("verdict") in _VERDICTS:
-            found = value
+        if isinstance(value, dict):
+            candidate: Verdict = value
+            if candidate.get("verdict") in _VERDICTS:
+                found = candidate
     if found is None:
         return {**_unavailable("no readable verdict in the reviewer's answer"), "raw": text[-_TAIL:]}
     findings = found.get("findings")
+    items: list[object] = findings if isinstance(findings, list) else []
     return {
         "verdict": found["verdict"],
         "summary": str(found.get("summary", "")),
-        "findings": [f for f in findings if isinstance(f, dict)] if isinstance(findings, list) else [],
+        "findings": [f for f in items if isinstance(f, dict)],
     }
 
 
 def summary(verdict: Verdict) -> str:
-    """The node's output: the verdict, its summary or the reason there is none, and one line per blocker or major finding."""
     head = f"review: {verdict['verdict']} (advisory)"
     note = str(verdict.get("summary") or verdict.get("reason") or "")
     lines = [f"{head}: {note}" if note else head]
     findings = verdict.get("findings")
-    for item in findings if isinstance(findings, list) else []:
-        if isinstance(item, dict) and item.get("severity") in _LOUD:
-            what = " ".join(str(item.get("what", "")).split())
-            lines.append(f"- {item['severity']} {item.get('file', '?')}:{item.get('line', '?')} {what}")
+    items: list[object] = findings if isinstance(findings, list) else []
+    for item in items:
+        if isinstance(item, dict):
+            finding: Verdict = item
+            if finding.get("severity") in _LOUD:
+                what = " ".join(str(finding.get("what", "")).split())
+                lines.append(f"- {finding['severity']} {finding.get('file', '?')}:{finding.get('line', '?')} {what}")
     return "\n".join(lines)
 
 
@@ -123,7 +119,7 @@ def _ask(text: str, ctx: Context, model: str, timeout_s: float) -> Verdict:
     return parse(result.summary.text)
 
 
-def _git(slot: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
+def git_command(slot: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
     if args and args[0] == "diff":
         args = ("diff", "--no-ext-diff", "--no-textconv", *args[1:])
     done = subprocess.run(("git", *args), cwd=slot, env=for_repo(), check=False, capture_output=True, text=True, errors="replace")
@@ -132,24 +128,22 @@ def _git(slot: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
     return done.stdout
 
 
-def _diff(slot: Path, base: str) -> str:
-    """Everything the slot holds beyond ``base``: commits, uncommitted edits and new files git does not track yet."""
-    start = _git(slot, "merge-base", base or _default_branch(slot), "HEAD").strip()
-    parts = [_git(slot, "diff", start)]
-    new = [name for name in _git(slot, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if name]
-    parts += [_git(slot, "diff", "--no-index", "--", os.devnull, name, ok=(0, 1)) for name in new]  # 1 is "they differ"
+def repository_diff(slot: Path, base: str) -> str:
+    start = git_command(slot, "merge-base", base or _default_branch(slot), "HEAD").strip()
+    parts = [git_command(slot, "diff", start)]
+    new = [name for name in git_command(slot, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if name]
+    parts += [git_command(slot, "diff", "--no-index", "--", os.devnull, name, ok=(0, 1)) for name in new]
     return "".join(parts)
 
 
 def _default_branch(slot: Path) -> str:
     for name in _DEFAULT_BRANCHES:
-        if _git(slot, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", ok=(0, 1)):
+        if git_command(slot, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", ok=(0, 1)):
             return name
     message = f"no default branch among {', '.join(_DEFAULT_BRANCHES)}; give the review a base"
     raise ValueError(message)
 
 
 def _run_dir(ctx: Context) -> Path:
-    """``<repo>/.yose/runs/<run>``, beside the journal: outside the slot's tree, so the review is never committed with the change."""
-    common = _git(ctx.slot, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common = git_command(ctx.slot, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
     return Path(common).parent / RUNS / re.sub(r"[^\w.-]", "_", ctx.run)

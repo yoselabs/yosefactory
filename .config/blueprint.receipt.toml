@@ -1,0 +1,5 @@
+# What `blueprint apply` wrote: path, sha256, row, version. Derived: never edit; commit it.
+[files]
+".claude/settings.json" = { sha256 = "f1120c9f00f0967a652a150f8c882719707df5f7b42dc02252eaf2bc34274dd4", row = "agents.gate-allowlist", version = "0.51.0", write = "merged" }
+".config/pre-commit-config.yaml" = { sha256 = "bb57d06c91efb8311a1ddc8fc074b2533897c8c47e33456e6a67b55f307e37b6", row = "hooks.entry-is-the-recipe", version = "0.51.0", write = "merged" }
+"pyproject.toml" = { sha256 = "5c315ea535950d3542da7bd648b2778a18b3bc3341d20739fa4fd27a1d7c4018", row = "init.write-files", version = "0.51.0", write = "merged" }

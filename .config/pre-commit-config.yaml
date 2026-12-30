@@ -79,7 +79,7 @@ repos:
     # just is pinned as the `rust-just` dev dependency (ADR 0023); a repo without uv runs `just check` from brew.
     # Skipped only when the working tree is clean and HEAD's tree already passed `just check` (gate-runner, a dev dependency
     # pinned by git tag); any doubt runs it. A repo with no python runs `just check` directly.
-    entry: uv run python -m gate_runner pre-push --gate check -- uv run just check
+    entry: uv run --frozen python -m gate_runner pre-push --gate check -- uv run --frozen just check
     language: system
     always_run: true
     pass_filenames: false

@@ -1,5 +1,3 @@
-"""Shared fixtures: the fake world the workflow tests run in; a golden shaped record and review; builders for the Unity tests."""
-
 from __future__ import annotations
 
 import copy
@@ -8,7 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -18,12 +16,29 @@ from yosefactory.unity.editor import EDITOR_ENV, PROBE, Editor, editor_for, find
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-# A hook exports repository selectors before pytest imports test modules and their captured environments.
-for _name in subprocess.check_output(("git", "rev-parse", "--local-env-vars"), text=True).split():
-    os.environ.pop(_name, None)
+
+def _clear_git_selectors_exported_by_hooks_before_test_imports() -> None:
+    for name in subprocess.check_output(("git", "rev-parse", "--local-env-vars"), text=True).split():
+        os.environ.pop(name, None)
+
+
+_clear_git_selectors_exported_by_hooks_before_test_imports()
 
 WORKFLOWS = Path(__file__).parent.parent / "workflows"
 FAKE = Path(__file__).parent / "fakes" / "unity"
+
+
+def object_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict), f"Expected an object, got {type(value).__name__}"
+    entries: dict[str, object] = value
+    assert all(isinstance(key, str) for key in entries), "Expected string keys"
+    return entries
+
+
+def object_list(value: object) -> list[object]:
+    assert isinstance(value, list), f"Expected a list, got {type(value).__name__}"
+    entries: list[object] = value
+    return entries
 
 
 def _make_project(root: Path, *, probe: bool = False) -> Path:
@@ -51,13 +66,11 @@ def _make_editor(root: Path, scenario: str = "ok") -> Editor:
 
 @pytest.fixture
 def make_project() -> Callable[..., Path]:
-    """``make_project(root, probe=False)``: a folder Unity would open."""
     return _make_project
 
 
 @pytest.fixture
 def make_editor() -> Callable[..., Editor]:
-    """``make_editor(root, scenario="ok")``: an Editor for the project at ``root`` that starts the fake."""
     return _make_editor
 
 
@@ -135,8 +148,8 @@ REVIEW = """\
 
 def _step(node: object, part: str) -> object:
     if isinstance(node, list):
-        return cast("list[object]", node)[int(part)]
-    return cast("dict[str, object]", node)[part]
+        return object_list(node)[int(part)]
+    return object_dict(node)[part]
 
 
 def _bend(raw: object, path: str, value: object) -> None:
@@ -145,12 +158,12 @@ def _bend(raw: object, path: str, value: object) -> None:
     for part in parents:
         node = _step(node, part)
     if isinstance(node, list):
-        items = cast("list[object]", node)
-        items[int(last) :] = [value, *items[int(last) + 1 :]]  # one past the end appends
+        items = object_list(node)
+        items[int(last) :] = [value, *items[int(last) + 1 :]]
     elif value is ...:
-        del cast("dict[str, object]", node)[last]
+        del object_dict(node)[last]
     else:
-        cast("dict[str, object]", node)[last] = value
+        object_dict(node)[last] = value
 
 
 def _edited(text: str, edits: dict[str, object]) -> str:
@@ -167,12 +180,10 @@ def source_text() -> str:
 
 @pytest.fixture
 def second_reading() -> Callable[[dict[str, object]], str]:
-    """The golden review as JSON after ``edits``, as :func:`shaped` takes them."""
     return lambda edits: _edited(REVIEW, edits)
 
 
 @pytest.fixture
 def shaped() -> Callable[[dict[str, object]], str]:
-    """The golden record as JSON after ``edits``: a dotted path (``tickets.0.title``) to its new value, ``...`` to drop the key."""
 
     return lambda edits: _edited(GOLDEN.replace("<sha>", hashlib.sha256(SOURCE.encode()).hexdigest()), edits)

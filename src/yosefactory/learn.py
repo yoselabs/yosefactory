@@ -1,14 +1,3 @@
-"""The learning loop: count repeated causes in the run history, propose at most a few changes, and leave the deciding to the owner.
-
-One pass reads the history and the lessons file and returns a report. It writes nothing: proposals are worked out again on every
-pass, so there is no queue of notes to grow. The only things that persist are the history (one line per run, read by no model) and
-the lessons file, which only the owner's ``accept``, ``decline`` and ``fixed`` commands write and which holds a capped number of rules.
-
-What a repeated cause becomes is decided by kind, not by a model: a gate step that keeps failing across several days becomes a
-rule proposal (testable, see ``lessons``); an agent run or a tool that keeps failing, or a burst on a single day, becomes a ticket
-proposal, because telling agents to be careful does not fix a broken environment.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -45,14 +34,11 @@ _RULES_HEAD = "## Standing rules for this repo"
 
 
 class LearnError(Exception):
-    """An owner's command could not be carried out; nothing was written."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
 class Proposal:
-    """A change the owner may accept. ``id`` names the change itself (kind, workflow, cause, text), not the counts behind it,
-    so an acceptance is tied to exactly the text that was shown. ``blocked`` says why it cannot be accepted as it stands."""
-
     id: str
     kind: str
     workflow: str
@@ -66,7 +52,6 @@ class Proposal:
 
 
 def propose(history: Sequence[Record], lessons: Sequence[Lesson], now: float) -> tuple[list[Proposal], int]:
-    """The strongest few repeated causes nothing answers yet, and how many more were left below the cap."""
     recent = [r for r in history if now - WINDOW_DAYS * DAY <= r.at <= now]
     found: list[Proposal] = []
     for workflow in sorted({r.workflow for r in recent}):
@@ -89,7 +74,6 @@ def propose(history: Sequence[Record], lessons: Sequence[Lesson], now: float) ->
 
 
 def _since(lessons: Sequence[Lesson], history: Sequence[Record], workflow: str, signature: str, now: float) -> float | None:
-    """From when hits of this cause count, or ``None`` while something already answers it or the owner's no still stands."""
     since = 0.0
     for lesson in lessons:
         if (lesson.workflow, lesson.signature) != (workflow, signature):
@@ -97,7 +81,7 @@ def _since(lessons: Sequence[Lesson], history: Sequence[Record], workflow: str, 
         state = book.status(lesson, history, now)
         if state.applies:
             return None
-        if lesson.kind == "ticket":  # an open ticket answers its cause until its fix lands
+        if lesson.kind == "ticket":
             if lesson.fixed_at is None:
                 return None
             since = max(since, lesson.fixed_at)
@@ -135,7 +119,6 @@ def _proposal(workflow: str, signature: str, records: Sequence[Record]) -> Propo
 
 
 def report(history: Sequence[Record], lessons: Sequence[Lesson], now: float) -> dict[str, object]:
-    """Everything the owner needs on one screen: the proposals, each lesson's state, and what can be deleted from the file."""
     proposals, more = propose(history, lessons, now)
     rows: list[dict[str, object]] = []
     prunable: list[str] = []
@@ -159,7 +142,6 @@ def report(history: Sequence[Record], lessons: Sequence[Lesson], now: float) -> 
 
 
 def accept(repo: Path, proposal: str, by: str, *, text: str = "", now: float | None = None) -> Lesson:
-    """The owner accepts a proposal as shown, or with their own ``text``. This and ``decline`` and ``fixed`` are the only writers."""
     at, path, found = _find(repo, proposal, by, now)
     lesson = Lesson(_lesson_id(found, at), found.kind, found.workflow, found.signature, text.strip() or found.text, at, by)
     if found.blocked:
@@ -172,7 +154,6 @@ def accept(repo: Path, proposal: str, by: str, *, text: str = "", now: float | N
 
 
 def decline(repo: Path, proposal: str, by: str, *, now: float | None = None) -> Lesson:
-    """The owner says no; the same cause is not proposed again for ``TOMBSTONE_DAYS``."""
     at, path, found = _find(repo, proposal, by, now)
     lesson = Lesson(_lesson_id(found, at), "declined", found.workflow, found.signature, "", at, by)
     book.save(path, [*book.load(path), lesson])
@@ -180,7 +161,6 @@ def decline(repo: Path, proposal: str, by: str, *, now: float | None = None) -> 
 
 
 def fixed(repo: Path, lesson: str, *, now: float | None = None) -> Lesson:
-    """The owner says a ticket's fix has landed. If the cause comes back after this, it is proposed again."""
     path = repo / LESSONS
     known = book.load(path)
     for i, item in enumerate(known):
@@ -193,13 +173,13 @@ def fixed(repo: Path, lesson: str, *, now: float | None = None) -> Lesson:
 
 
 def prune(repo: Path, *, now: float | None = None) -> list[str]:
-    """The owner deletes every entry that has ended and whose three months of not being proposed again are over."""
     at, path = time.time() if now is None else now, repo / LESSONS
     known = book.load(path)
     gone = report(runs.read(repo / HISTORY), known, at)["prunable"]
     if isinstance(gone, list) and gone:
         book.save(path, [x for x in known if x.id not in gone])
-        return [str(x) for x in gone]
+        prunable: list[object] = gone
+        return [str(x) for x in prunable]
     return []
 
 
@@ -221,8 +201,6 @@ def _lesson_id(found: Proposal, at: float) -> str:
 
 
 class Session:
-    """One run's part in the loop: which rules it gets, the causes it hits, and its line in the history at the end."""
-
     def __init__(self, repo: Path, workflow: str, task: str, run_id: str, *, now: float | None = None) -> None:
         self._at = time.time() if now is None else now
         self._history, self._workflow, self._task, self._run = repo / HISTORY, workflow, runs.task_id(task), run_id
@@ -231,7 +209,6 @@ class Session:
         self.hits: list[str] = []
 
     def wrap(self, executors: Mapping[str, Executor]) -> dict[str, Executor]:
-        """The same executors, noting each failed attempt's cause and giving agent nodes this run's rules after the task."""
         return {name: self._watched(executor) for name, executor in executors.items()}
 
     def _watched(self, executor: Executor) -> Executor:

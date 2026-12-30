@@ -1,15 +1,14 @@
-"""The learning loop on made-up run histories, most of them built to mislead it."""
-
 from __future__ import annotations
 
 import json
-from dataclasses import replace
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import any_workflow
 import pytest
 
 from yosefactory import learn, lessons
+from yosefactory.app import app
 from yosefactory.history import DAY, Record, cause_of, read
 from yosefactory.lessons import Lesson, Terms
 from yosefactory.runner import Context, Outcome
@@ -44,33 +43,54 @@ def _run(i: int, task: str, *hits: str, day: float = 390, state: str = "done", w
 
 
 def _spread(n: int, hit_tasks: int, signature: str = LINT, *, days: int = 5, workflow: str = "bugfix") -> list[Record]:
-    """``n`` tasks over ``days`` days; the first ``hit_tasks`` of them hit ``signature`` once and then recover."""
     return [_run(i, f"task{i}", *([signature] if i < hit_tasks else []), day=380 + i % days, workflow=workflow) for i in range(n)]
 
 
-def _rule(**changes: object) -> Lesson:
+class LessonChanges(TypedDict, total=False):
+    id: str
+    kind: str
+    signature: str
+    accepted_at: float
+    fixed_at: float | None
+    terms: Terms
+
+
+def _rule(**changes: Unpack[LessonChanges]) -> Lesson:
     base = Lesson("L-1", "rule", "bugfix", LINT, "Run lint before you finish.", 300 * DAY, "deni")
-    return replace(base, **changes)  # type: ignore[arg-type]
+    return replace(
+        base,
+        id=changes.get("id", base.id),
+        kind=changes.get("kind", base.kind),
+        signature=changes.get("signature", base.signature),
+        accepted_at=changes.get("accepted_at", base.accepted_at),
+        fixed_at=changes.get("fixed_at", base.fixed_at),
+        terms=changes.get("terms", base.terms),
+    )
 
 
-def _lived(
-    lesson: Lesson, n: int, *, with_rule: float, without: float, start: float, before: list[Record] | None = None, fail_with: float = 0
-) -> list[Record]:
-    """``n`` more tasks, one a day from ``start``, put in a group the way a real run would be. In each group the given share
-    of tasks hits the lesson's cause, spread evenly."""
-    history = list(before or [])
+@dataclass(frozen=True, kw_only=True)
+class Exposure:
+    with_rule: float
+    without: float
+    start: float
+    before: list[Record] | None = None
+    fail_with: float = 0
+
+
+def _lived(lesson: Lesson, n: int, scenario: Exposure) -> list[Record]:
+    history = list(scenario.before or [])
     seen = {True: 0, False: 0}
     for i in range(n):
-        at = start + i * DAY / 4
-        task = f"{lesson.id}-{start}-{i}"
+        at = scenario.start + i * DAY / 4
+        task = f"{lesson.id}-{scenario.start}-{i}"
         applied, held = lessons.for_task([lesson], history, lesson.workflow, task, at)
         if not applied and not held:
             break
         treated = bool(applied)
-        j, share = seen[treated], with_rule if treated else without
+        j, share = seen[treated], scenario.with_rule if treated else scenario.without
         seen[treated] += 1
         hit = int((j + 1) * share) > int(j * share)
-        failed = treated and int((j + 1) * fail_with) > int(j * fail_with)
+        failed = treated and int((j + 1) * scenario.fail_with) > int(j * scenario.fail_with)
         ids = (lesson.id,)
         history.append(
             Record(
@@ -85,9 +105,6 @@ def _lived(
             )
         )
     return history
-
-
-# --- what gets proposed ------------------------------------------------------------------------------------------------
 
 
 def test_a_gate_step_failing_across_days_becomes_one_rule_proposal() -> None:
@@ -141,9 +158,6 @@ def test_the_cause_is_the_failed_step_not_the_log_text() -> None:
     assert cause_of(AGENT, "stopped: budget reached after a long answer...") == ("agent:stopped",)
 
 
-# --- a rule has to prove itself, and keep proving itself ---------------------------------------------------------------
-
-
 def test_a_rule_on_trial_goes_to_half_the_tasks_and_every_run_of_a_task_is_treated_alike() -> None:
     rule = _rule(accepted_at=NOW - DAY)
     groups = [bool(lessons.for_task([rule], [], "bugfix", f"task{i}", NOW)[0]) for i in range(200)]
@@ -153,10 +167,13 @@ def test_a_rule_on_trial_goes_to_half_the_tasks_and_every_run_of_a_task_is_treat
 
 
 def test_everything_got_better_after_the_rule_but_also_without_it_so_it_is_dropped() -> None:
-    """The before-and-after trap: the cause was at 60% before, and falls to 10% for tasks with the rule AND for tasks without."""
     rule = _rule()
     history = _lived(
-        rule, 40, with_rule=0.1, without=0.1, start=rule.accepted_at, before=[replace(r, at=r.at - 100 * DAY) for r in _spread(20, 12)]
+        rule,
+        40,
+        scenario=Exposure(
+            with_rule=0.1, without=0.1, start=rule.accepted_at, before=[replace(r, at=r.at - 100 * DAY) for r in _spread(20, 12)]
+        ),
     )
     state = lessons.status(rule, history, NOW)
     assert (state.state, state.applies) == ("dropped", False)
@@ -166,7 +183,7 @@ def test_everything_got_better_after_the_rule_but_also_without_it_so_it_is_dropp
 
 def test_a_rule_that_really_helps_is_kept_and_still_held_back_from_a_fifth() -> None:
     rule = _rule()
-    history = _lived(rule, 30, with_rule=0.1, without=0.6, start=rule.accepted_at)
+    history = _lived(rule, 30, scenario=Exposure(with_rule=0.1, without=0.6, start=rule.accepted_at))
     state = lessons.status(rule, history, rule.accepted_at + 10 * DAY)
     assert (state.state, state.applies, state.holdout) == ("kept", True, 0.2)
     assert state.with_rule.rate < state.without_rule.rate
@@ -174,13 +191,13 @@ def test_a_rule_that_really_helps_is_kept_and_still_held_back_from_a_fifth() -> 
 
 def test_a_small_difference_is_not_proof() -> None:
     rule = _rule()
-    history = _lived(rule, 30, with_rule=0.3, without=0.4, start=rule.accepted_at)
+    history = _lived(rule, 30, scenario=Exposure(with_rule=0.3, without=0.4, start=rule.accepted_at))
     assert lessons.status(rule, history, NOW).state == "dropped"
 
 
 def test_a_rule_whose_tasks_fail_more_is_dropped_before_the_trial_ends() -> None:
     rule = _rule()
-    history = _lived(rule, 24, with_rule=0.0, without=0.5, fail_with=0.6, start=rule.accepted_at)
+    history = _lived(rule, 24, scenario=Exposure(with_rule=0.0, without=0.5, fail_with=0.6, start=rule.accepted_at))
     state = lessons.status(rule, history, rule.accepted_at + 8 * DAY)
     assert state.state == "dropped"
     assert state.reason.startswith("harm")
@@ -188,7 +205,7 @@ def test_a_rule_whose_tasks_fail_more_is_dropped_before_the_trial_ends() -> None
 
 def test_a_trial_without_enough_tasks_runs_until_its_deadline_and_then_ends() -> None:
     rule = _rule()
-    history = _lived(rule, 6, with_rule=0.0, without=1.0, start=rule.accepted_at)
+    history = _lived(rule, 6, scenario=Exposure(with_rule=0.0, without=1.0, start=rule.accepted_at))
     assert lessons.status(rule, history, rule.accepted_at + 44 * DAY).state == "trial"
     late = lessons.status(rule, history, rule.accepted_at + 46 * DAY)
     assert (late.state, late.applies) == ("dropped", False)
@@ -213,8 +230,8 @@ def test_a_task_seen_in_both_groups_is_left_out() -> None:
 
 def test_a_kept_rule_is_retired_when_the_cause_goes_away_by_itself() -> None:
     rule = _rule()
-    trial = _lived(rule, 30, with_rule=0.1, without=0.6, start=rule.accepted_at)
-    history = _lived(rule, 60, with_rule=0.0, without=0.0, start=rule.accepted_at + 10 * DAY, before=trial)
+    trial = _lived(rule, 30, scenario=Exposure(with_rule=0.1, without=0.6, start=rule.accepted_at))
+    history = _lived(rule, 60, scenario=Exposure(with_rule=0.0, without=0.0, start=rule.accepted_at + 10 * DAY, before=trial))
     state = lessons.status(rule, history, rule.accepted_at + 30 * DAY)
     assert (state.state, state.applies) == ("retired", False)
     assert state.reason.startswith("cause gone")
@@ -225,15 +242,15 @@ def test_a_kept_rule_is_retired_when_the_cause_goes_away_by_itself() -> None:
 
 def test_a_kept_rule_is_retired_when_it_stops_helping() -> None:
     rule = _rule()
-    trial = _lived(rule, 30, with_rule=0.1, without=0.6, start=rule.accepted_at)
-    history = _lived(rule, 60, with_rule=0.4, without=0.3, start=rule.accepted_at + 10 * DAY, before=trial)
+    trial = _lived(rule, 30, scenario=Exposure(with_rule=0.1, without=0.6, start=rule.accepted_at))
+    history = _lived(rule, 60, scenario=Exposure(with_rule=0.4, without=0.3, start=rule.accepted_at + 10 * DAY, before=trial))
     assert lessons.status(rule, history, NOW).reason.startswith("no longer helps")
 
 
 def test_a_kept_rule_that_keeps_winning_stays() -> None:
     rule = _rule()
-    trial = _lived(rule, 30, with_rule=0.1, without=0.6, start=rule.accepted_at)
-    history = _lived(rule, 130, with_rule=0.1, without=0.5, start=rule.accepted_at + 10 * DAY, before=trial)
+    trial = _lived(rule, 30, scenario=Exposure(with_rule=0.1, without=0.6, start=rule.accepted_at))
+    history = _lived(rule, 130, scenario=Exposure(with_rule=0.1, without=0.5, start=rule.accepted_at + 10 * DAY, before=trial))
     assert lessons.status(rule, history, rule.accepted_at + 50 * DAY).state == "kept"
 
 
@@ -244,12 +261,9 @@ def test_history_alone_cannot_switch_a_lesson_on() -> None:
     assert lessons.for_task([declined], forged, "bugfix", "t-new", NOW) == ([], [])
 
 
-# --- what the owner decided stands -------------------------------------------------------------------------------------
-
-
 def test_an_answered_cause_is_not_proposed_again_while_the_answer_stands() -> None:
     history = _spread(10, 5)
-    assert learn.propose(history, [_rule(accepted_at=NOW - DAY)], NOW) == ([], 0)  # on trial
+    assert learn.propose(history, [_rule(accepted_at=NOW - DAY)], NOW) == ([], 0), "on trial"
     assert learn.propose(history, [_rule(kind="declined", accepted_at=NOW - 30 * DAY)], NOW) == ([], 0)
     assert learn.propose(history, [_rule(kind="ticket", accepted_at=NOW - 30 * DAY)], NOW) == ([], 0)
     assert len(learn.propose(history, [_rule(kind="declined", accepted_at=NOW - 91 * DAY)], NOW)[0]) == 1
@@ -274,9 +288,6 @@ def test_a_full_workflow_takes_no_more_rules(tmp_path: Path) -> None:
         learn.accept(tmp_path, p.id, "deni", now=NOW)
 
 
-# --- nothing changes without the owner ---------------------------------------------------------------------------------
-
-
 def _write(repo: Path, history: list[Record], known: list[Lesson] | None = None) -> None:
     for record in history:
         learn.runs.append(repo / learn.HISTORY, record)
@@ -293,7 +304,9 @@ def test_a_learning_pass_writes_nothing_and_applies_nothing(tmp_path: Path) -> N
     _write(tmp_path, history)
     before = _files(tmp_path)
     report = learn.report(read(tmp_path / learn.HISTORY), lessons.load(tmp_path / learn.LESSONS), NOW)
-    assert len(report["proposals"]) == 1  # type: ignore[arg-type]
+    proposals = report["proposals"]
+    assert isinstance(proposals, list)
+    assert len(proposals) == 1
     assert _files(tmp_path) == before
     session = learn.Session(tmp_path, "bugfix", "a new task", "run-1", now=NOW)
     assert (session.rules, session.applied, session.held) == ((), (), ())
@@ -316,7 +329,7 @@ def test_accept_writes_only_the_lessons_file_and_only_for_a_current_proposal(tmp
     assert lessons.load(tmp_path / learn.LESSONS) == [lesson]
     assert (lesson.kind, lesson.accepted_by, lesson.text) == ("rule", "deni", p.text)
     assert lessons.status(lesson, read(tmp_path / learn.HISTORY), NOW).state == "trial"
-    with pytest.raises(learn.LearnError, match="no current proposal"):  # it is answered now
+    with pytest.raises(learn.LearnError, match="no current proposal"):
         learn.accept(tmp_path, p.id, "deni", now=NOW)
 
 
@@ -331,9 +344,6 @@ def test_decline_and_fixed_are_remembered(tmp_path: Path) -> None:
     assert done.fixed_at == NOW + DAY
     with pytest.raises(learn.LearnError):
         learn.fixed(tmp_path, "L-nope")
-
-
-# --- a run's part ------------------------------------------------------------------------------------------------------
 
 
 def test_a_run_gives_agent_nodes_its_rules_and_writes_one_history_line(tmp_path: Path) -> None:
@@ -355,7 +365,7 @@ def test_a_run_gives_agent_nodes_its_rules_and_writes_one_history_line(tmp_path:
     wrapped["shell"](GATE, ctx)
     assert seen[0].startswith(task)
     assert seen[0].endswith(f"- {rule.text}")
-    assert seen[1] == task  # a gate gets no rules
+    assert seen[1] == task, "a gate gets no rules"
     session.finish("failed", base="origin/main")
     held = learn.Session(tmp_path, "bugfix", other, "run-2", now=NOW + 1)
     held.wrap({"prompt": fake})["prompt"](AGENT, replace(ctx, task=other))
@@ -374,31 +384,35 @@ def test_a_damaged_history_line_is_skipped(tmp_path: Path) -> None:
     assert len(read(path)) == 2
 
 
-# --- histories a second reviewer built to fool the loop -----------------------------------------------------------------
+@dataclass(frozen=True, kw_only=True)
+class Group:
+    treated: bool
+    hits: int = 0
+    failed: int = 0
+    start: float = 0
+    name: str = "g"
 
 
-def _group(rule: Lesson, n: int, *, treated: bool, hits: int = 0, failed: int = 0, start: float = 0, name: str = "g") -> list[Record]:
-    """``n`` tasks in one group, a minute apart: the first ``hits`` hit the cause, the last ``failed`` end failed."""
+def _group(rule: Lesson, n: int, scenario: Group) -> list[Record]:
     ids = (rule.id,)
     return [
         Record(
-            f"{name}{treated}{i}",
-            (start or rule.accepted_at) + 60 * i + treated,
-            f"{name}{treated}{i}",
+            f"{scenario.name}{scenario.treated}{i}",
+            (scenario.start or rule.accepted_at) + 60 * i + scenario.treated,
+            f"{scenario.name}{scenario.treated}{i}",
             rule.workflow,
-            "failed" if i >= n - failed else "done",
-            (rule.signature,) if i < hits else (),
-            applied=ids if treated else (),
-            held=() if treated else ids,
+            "failed" if i >= n - scenario.failed else "done",
+            (rule.signature,) if i < scenario.hits else (),
+            applied=ids if scenario.treated else (),
+            held=() if scenario.treated else ids,
         )
         for i in range(n)
     ]
 
 
 def test_a_rule_that_stops_tasks_before_the_check_has_not_helped() -> None:
-    """Three of fifteen tasks with the rule die at the agent and never reach lint; counting lint hits alone would call that a win."""
     rule = _rule()
-    history = _group(rule, 15, treated=True, failed=3) + _group(rule, 15, treated=False, hits=5)
+    history = _group(rule, 15, scenario=Group(treated=True, failed=3)) + _group(rule, 15, scenario=Group(treated=False, hits=5))
     state = lessons.status(rule, history, rule.accepted_at + DAY)
     assert state.state == "dropped"
     assert (state.with_rule.bad, state.without_rule.bad) == (3, 5)
@@ -406,11 +420,13 @@ def test_a_rule_that_stops_tasks_before_the_check_has_not_helped() -> None:
 
 def test_lines_added_after_a_rule_ended_do_not_bring_it_back() -> None:
     rule = _rule()
-    assert lessons.status(rule, [], NOW).state == "dropped"  # no task in 45 days
-    forged = _group(rule, 15, treated=True, start=NOW - DAY) + _group(rule, 15, treated=False, hits=15, start=NOW - DAY)
+    assert lessons.status(rule, [], NOW).state == "dropped", "no task in 45 days"
+    forged = _group(rule, 15, scenario=Group(treated=True, start=NOW - DAY)) + _group(
+        rule, 15, scenario=Group(treated=False, hits=15, start=NOW - DAY)
+    )
     assert lessons.status(rule, forged, NOW).state == "dropped"
-    harmed = _group(rule, 3, treated=True, failed=3) + _group(rule, 3, treated=False)
-    late = _group(rule, 3, treated=True, start=rule.accepted_at + DAY, name="late")
+    harmed = _group(rule, 3, scenario=Group(treated=True, failed=3)) + _group(rule, 3, scenario=Group(treated=False))
+    late = _group(rule, 3, scenario=Group(treated=True, start=rule.accepted_at + DAY, name="late"))
     assert lessons.status(rule, harmed + late, rule.accepted_at + 2 * DAY).reason.startswith("harm")
 
 
@@ -454,9 +470,9 @@ def test_log_text_cannot_name_a_cause() -> None:
 
 def test_a_kept_rule_with_few_tasks_is_reviewed_on_time_anyway() -> None:
     rule = _rule()
-    trial = _lived(rule, 30, with_rule=0.1, without=0.6, start=rule.accepted_at)
+    trial = _lived(rule, 30, scenario=Exposure(with_rule=0.1, without=0.6, start=rule.accepted_at))
     kept_at = trial[-1].at
-    quiet = _lived(rule, 20, with_rule=0.0, without=0.0, start=kept_at + DAY, before=trial)
+    quiet = _lived(rule, 20, scenario=Exposure(with_rule=0.0, without=0.0, start=kept_at + DAY, before=trial))
     assert lessons.status(rule, quiet, kept_at + 89 * DAY).state == "kept"
     assert lessons.status(rule, quiet, kept_at + 91 * DAY).reason.startswith("cause gone")
     assert lessons.status(rule, trial, kept_at + 91 * DAY).reason.startswith("unused")
@@ -492,8 +508,6 @@ def test_a_broken_lessons_file_is_an_error_not_an_empty_list(tmp_path: Path, bod
 
 
 async def test_only_the_command_line_can_decide() -> None:
-    from yosefactory.app import app  # noqa: PLC0415
-
     offered = {tool.name for tool in await (await app.server()).list_tools()}
     assert "learn" in offered
     assert not offered & {"lesson_accept", "lesson_decline", "lesson_fixed", "lesson_prune"}

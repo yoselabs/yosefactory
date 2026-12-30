@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Export a run's journal from .yose/journal.sqlite as JSON the UI can load (stdlib only).
 
     python tools/export_journal.py .yose/journal.sqlite [run-id] > journal.json
@@ -11,7 +12,7 @@ import sqlite3
 import sys
 
 
-def export(path: str, run: str | None = None) -> list[dict]:
+def export(path: str, run: str | None = None) -> list[dict[str, object]]:
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     if run is None:
         row = con.execute("SELECT run FROM journal ORDER BY id DESC LIMIT 1").fetchone()
@@ -23,6 +24,7 @@ def export(path: str, run: str | None = None) -> list[dict]:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
+    arguments = sys.argv[1:]
+    if not arguments:
         sys.exit(__doc__)
-    json.dump(export(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None), sys.stdout, indent=1)
+    json.dump(export(arguments[0], next(iter(arguments[1:]), None)), sys.stdout, indent=1)

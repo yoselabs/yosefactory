@@ -15,6 +15,7 @@ import json
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,7 +24,7 @@ from any_pipeline import Entry, fingerprint
 from sqlite_journal import SqliteJournal
 
 from yosefactory.serve.fold import SLOT_NODE
-from yosefactory.serve.hooks import RunRecord
+from yosefactory.serve.hooks import RunRecord, StartOptions
 from yosefactory.serve.intents import Inbox, append_line
 from yosefactory.serve.model import ReadModel, SlotRow, Thresholds
 from yosefactory.serve.web import Config, serve
@@ -33,12 +34,32 @@ if TYPE_CHECKING:
 
     from any_lease import Held
 
-__all__ = ["FakeRun", "lease_slots"]
+__all__ = ["FakeRun", "ToolResult", "Workflow", "lease_slots"]
+
+_FAILED_TOOL = 2
+_ASKING_RUN = 2
+_FAILING_RUN = 3
+
+
+@dataclass(frozen=True, slots=True)
+class Workflow:
+    path: str = "workflows/fake.yaml"
+    steps: Sequence[str] = ()
+    plan: Mapping[str, object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResult:
+    done: bool
+    ok: bool = True
+    exit_: int = 0
+    ms: int = 100
+
+
+_DEFAULT_WORKFLOW = Workflow()
 
 
 class FakeRun:
-    """One run's writer. Every method appends what the runner or an executor would append at that moment."""
-
     def __init__(self, repo: Path, run: str, *, clock: Callable[[], float] = time.time) -> None:
         self.repo, self.run, self.clock = repo, run, clock
         self.record = RunRecord(repo, run, clock=clock)
@@ -60,11 +81,13 @@ class FakeRun:
         slot: str,
         *,
         budget_usd: float | None = None,
-        workflow: str = "workflows/fake.yaml",
-        steps: Sequence[str] = (),
-        plan: Mapping[str, object] | None = None,
+        workflow: Workflow = _DEFAULT_WORKFLOW,
     ) -> None:
-        self.record.start(task=task, workflow=workflow, base="origin/main", budget_usd=budget_usd, steps=steps, plan=plan)
+        self.record.start(
+            StartOptions(
+                task=task, workflow=workflow.path, base="origin/main", budget_usd=budget_usd, steps=workflow.steps, plan=workflow.plan
+            )
+        )
         self._held = Leases(self.repo / ".yose" / "leases").try_claim(f"slot/{slot}", label=self.run)
         self._entry(SLOT_NODE, slot)
 
@@ -73,9 +96,9 @@ class FakeRun:
         if model:
             self._event("start", node=node, attempt=attempt, model=model, pid=1)
 
-    def tool(self, node: str, id_: str, text: str, *, done: bool, ok: bool = True, exit_: int = 0, ms: int = 100) -> None:
-        if done:
-            self._event("tool", node=node, attempt=1, id=id_, text=text, done=True, ok=ok, exit=exit_, ms=ms, out="")
+    def tool(self, node: str, id_: str, text: str, result: ToolResult) -> None:
+        if result.done:
+            self._event("tool", node=node, attempt=1, id=id_, text=text, done=True, ok=result.ok, exit=result.exit_, ms=result.ms, out="")
         else:
             self._event("tool", node=node, attempt=1, id=id_, text=text, done=False)
 
@@ -97,14 +120,12 @@ class FakeRun:
         self.release()
 
     def release(self) -> None:
-        """Let go of the slot without a verdict: what a runner that died looks like."""
         if self._held is not None:
             self._held.release()
             self._held = None
 
 
 def lease_slots(repo: Path, names: Sequence[str]) -> Callable[[], Sequence[SlotRow]]:
-    """A slot source for a folder that is no git repository: the named slots, leased when a fake run holds the lease."""
     leases = Leases(repo / ".yose" / "leases")
     return lambda: [SlotRow(n, "leased" if leases.probe_claim(f"slot/{n}").held else "free") for n in names]
 
@@ -112,23 +133,28 @@ def lease_slots(repo: Path, names: Sequence[str]) -> Callable[[], Sequence[SlotR
 def _play(repo: Path, index: int, seconds: float) -> None:
     run = FakeRun(repo, f"demo-{index}")
     step = seconds / 8
-    run.start(f"Demo task {index}: tidy module {index}", f"slot-{index}", budget_usd=2.0, steps=["implement", "gate"])
+    run.start(f"Demo task {index}: tidy module {index}", f"slot-{index}", budget_usd=2.0, workflow=Workflow(steps=["implement", "gate"]))
     run.node_start("implement", model="sonnet")
     run.usage("claude" if index % 2 else "codex", "sonnet" if index % 2 else "gpt-5")
     for n in range(4):
-        run.tool("implement", f"t{n}", f"rg -n todo src/module_{index}", done=False)
+        run.tool("implement", f"t{n}", f"rg -n todo src/module_{index}", ToolResult(done=False))
         time.sleep(step)
-        run.tool("implement", f"t{n}", f"rg -n todo src/module_{index}", done=True, ok=n != 2, exit_=int(n == 2))
+        run.tool(
+            "implement",
+            f"t{n}",
+            f"rg -n todo src/module_{index}",
+            ToolResult(done=True, ok=n != _FAILED_TOOL, exit_=int(n == _FAILED_TOOL)),
+        )
         run.tokens("implement", input_=3000, cached=2500, output=120)
     run.node_end("implement", cost_usd=0.03 * index)
     run.node_start("gate")
     time.sleep(step)
-    if index == 2:
+    if index == _ASKING_RUN:
         run.record.ask("q-merge", "Gate passed. Merge the pull request?", ["Approve", "Reject"], kind="gate")
         while run.record.answer("q-merge") is None and not run.record.stop_requested():
             time.sleep(0.5)
-    run.node_end("gate", ok=index != 3, output="212 passed" if index != 3 else "FAILED tests/test_b.py")
-    run.finish("done" if index != 3 else "failed", "" if index != 3 else "gate")
+    run.node_end("gate", ok=index != _FAILING_RUN, output="212 passed" if index != _FAILING_RUN else "FAILED tests/test_b.py")
+    run.finish("done" if index != _FAILING_RUN else "failed", "" if index != _FAILING_RUN else "gate")
 
 
 def main(argv: list[str]) -> int:

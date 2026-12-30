@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# seal <run>: start from a clean slot on the run's own branch and record the base commit every later proof is measured against.
+
 set -euo pipefail
 export NODE=seal
-# shellcheck source=lib.sh
+# shellcheck source=workflows/checks/lib.sh
 . "$(dirname "$0")/lib.sh"
 rm -rf "$R" .yose
 mkdir -p "$R" .yose

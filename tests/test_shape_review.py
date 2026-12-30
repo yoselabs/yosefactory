@@ -1,5 +1,3 @@
-"""A second reader's review is loaded as strictly as the record, and each of its objections is an `intent` finding."""
-
 from __future__ import annotations
 
 import hashlib
@@ -10,6 +8,7 @@ import pytest
 
 from yosefactory.app import ALIASES, app
 from yosefactory.shape import RecordError, digest, judge, load, load_review
+from yosefactory.shape.gate import JudgeOptions
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,10 +26,10 @@ def test_the_golden_review_loads_and_passes(shaped: Bent, second_reading: Bent, 
     assert [(t.key, t.verdict, t.asks) for t in review.tickets] == [("T1", "matches", ("R1",))]
     assert (review.missed, review.decisions[0].verdict) == ((), "fine")
     record = load(shaped({}))
-    verdict = judge(record, source_text, review=review)
+    verdict = judge(record, source_text, options=JudgeOptions(review=review))
     assert (verdict.ok, verdict.reviewed) == (True, True)
     assert digest(record, verdict).startswith("Heard 2 things. 1 ticket: 1 ready, 0 waiting. 1 decided for you. 0 questions. Checked by a")
-    assert not judge(record, source_text).reviewed
+    assert not judge(record, source_text, options=JudgeOptions()).reviewed
 
 
 @pytest.mark.parametrize(
@@ -92,12 +91,12 @@ def test_one_objection_is_exactly_one_intent_finding(
     shaped: Bent, second_reading: Bent, source_text: str, edits: dict[str, object], expected: tuple[str, str]
 ) -> None:
     record = load(shaped({}))
-    verdict = judge(record, source_text, review=load_review(second_reading(edits)))
+    verdict = judge(record, source_text, options=JudgeOptions(review=load_review(second_reading(edits))))
     assert [(f.rule, f.where, f.why) for f in verdict.findings] == [("intent", *expected)]
     assert verdict.reviewed
     first, summary = digest(record, verdict).splitlines()[:3:2]
     assert first == "NOT READY: 1 findings"
-    assert summary.endswith("0 questions.")  # neither checked nor unchecked: the finding says which
+    assert summary.endswith("0 questions."), "neither checked nor unchecked: the finding says which"
 
 
 def test_a_review_of_another_revision_is_a_finding_when_the_record_digest_is_given(
@@ -105,9 +104,9 @@ def test_a_review_of_another_revision_is_a_finding_when_the_record_digest_is_giv
 ) -> None:
     record = load(shaped({}))
     review = load_review(second_reading({"record_sha256": "a" * 64}))
-    assert judge(record, source_text, review=review, record_sha256="a" * 64).ok
-    assert judge(record, source_text, review=review).ok
-    (finding,) = judge(record, source_text, review=review, record_sha256="b" * 64).findings
+    assert judge(record, source_text, options=JudgeOptions(review=review, record_sha256="a" * 64)).ok
+    assert judge(record, source_text, options=JudgeOptions(review=review)).ok
+    (finding,) = judge(record, source_text, options=JudgeOptions(review=review, record_sha256="b" * 64)).findings
     assert (finding.rule, finding.where, finding.why) == ("intent", "review.record_sha256", "review is of another revision")
 
 
@@ -134,7 +133,7 @@ async def test_the_verb_reads_the_review_beside_the_record(
     assert (out["ok"], out["reviewed"], out["findings"]) == (True, True, [])
     assert " Checked by a second reader.\n" in str(out["digest"])
 
-    (tmp_path / "record.json").write_text(shaped({}) + "\n", encoding="utf-8")  # the record moved on; the review did not
+    (tmp_path / "record.json").write_text(shaped({}) + "\n", encoding="utf-8")
     out = await _gate(tmp_path, capsys)
     assert out["findings"] == [{"rule": "intent", "where": "review.record_sha256", "why": "review is of another revision"}]
     assert (out["ok"], out["reviewed"]) == (False, True)

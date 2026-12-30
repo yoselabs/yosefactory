@@ -1,10 +1,3 @@
-"""Start a Unity Editor in batch mode and judge the run from what it left behind, never from its exit code alone.
-
-Every verdict is one of three: ``pass``; ``fail`` (the work is wrong: compiler errors, failing tests) to hand back to whoever
-wrote it; ``error`` (licence, a second Editor, a timeout, a crash, no proof) which says nothing about the work. The strings
-matched in the log are Unity 6.x's, kept in one table: ``confirm.py`` confirms them on a real Editor.
-"""
-
 from __future__ import annotations
 
 import json
@@ -14,12 +7,14 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from yosefactory import repo_box
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+_BOX_DENIED = 126
 
 __all__ = ["EDITOR_ENV", "ERROR", "FAIL", "PASS", "PROBE", "Editor", "Failure", "Outcome", "Project", "UnityError"]
 __all__ += ["editor_for", "find_project", "launch", "render", "scan"]
@@ -32,7 +27,7 @@ PASS, FAIL, ERROR = "pass", "fail", "error"
 _MAX_XML = 64 * 1024 * 1024
 _SHOWN = 20
 _PNG = b"\x89PNG\r\n\x1a\n"
-# In priority order: a licence or lock failure explains every later line of the log.
+
 _MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("licence", re.compile(r"No valid Unity Editor license|No valid entitlement found|Acquiring license failed")),
     ("locked", re.compile(r"another Unity instance is running with this project open|Multiple Unity instances cannot open")),
@@ -44,14 +39,23 @@ _COMPILE_LINE = re.compile(r"^.*\berror CS\d+.*$", re.MULTILINE)
 type Launch = Callable[[tuple[str, ...], Mapping[str, str], float], int | None]
 
 
+class _OutcomeDetails(TypedDict, total=False):
+    total: int
+    passed: int
+    failed: int
+    skipped: int
+    errors: tuple[str, ...]
+    failures: tuple[Failure, ...]
+    evidence: str
+    proof: str
+
+
 class UnityError(Exception):
-    """Nothing was started: the project, its Editor or the slot is not in a state to run."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
 class Project:
-    """A Unity project folder and the Editor version it asks for."""
-
     root: Path
     version: str
 
@@ -64,8 +68,6 @@ class Failure:
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """One Editor run as judged. ``kind`` names the reason when it is not a pass; ``proof`` says what a pass rests on."""
-
     verb: str
     verdict: str
     kind: str
@@ -87,7 +89,7 @@ class Outcome:
 
 
 def find_project(root: Path) -> Project:
-    """The Unity project at ``root``, by its ``ProjectSettings/ProjectVersion.txt``."""
+
     root = root.resolve()
     try:
         text = (root / "ProjectSettings" / "ProjectVersion.txt").read_text(encoding="utf-8")
@@ -102,7 +104,7 @@ def find_project(root: Path) -> Project:
 
 
 def editor_for(project: Project, ambient: Mapping[str, str]) -> Path:
-    """The Editor binary for the project's version: ``$YOSE_UNITY`` when set, else the Hub's install folder on macOS."""
+
     binary = Path(ambient[EDITOR_ENV]) if ambient.get(EDITOR_ENV) else HUB / project.version / "Unity.app" / "Contents" / "MacOS" / "Unity"
     if not binary.is_file():
         message = f"no Unity Editor {project.version} at {binary}; install it (`unity install {project.version}`) or set {EDITOR_ENV}"
@@ -111,19 +113,21 @@ def editor_for(project: Project, ambient: Mapping[str, str]) -> Path:
 
 
 def launch(argv: tuple[str, ...], env: Mapping[str, str], timeout: float) -> int | None:
-    """Run the Editor inside the repository box; at ``timeout`` kill its whole process group and return None."""
+
     project = Path(argv[argv.index("-projectPath") + 1])
     outputs = tuple(Path(argv[argv.index(flag) + 1]).parent for flag in ("-logFile", "-testResults", "-yoseOut") if flag in argv)
     for folder in outputs:
         folder.mkdir(parents=True, exist_ok=True)
-    code, output = repo_box.run(argv, project, env=env, timeout=timeout, writable=tuple(dict.fromkeys(outputs)))
-    if code == 126:
+    code, output = repo_box.run(
+        argv, project, options=repo_box.LaunchOptions(env=env, timeout=timeout, writable=tuple(dict.fromkeys(outputs)))
+    )
+    if code == _BOX_DENIED:
         raise UnityError(output)
     return code
 
 
 def scan(log: str) -> tuple[str, tuple[str, ...]]:
-    """The first kind of trouble a log shows (``""`` for none) and its distinct compiler error lines."""
+
     kind = next((name for name, pattern in _MARKERS if pattern.search(log)), "")
     errors = tuple(dict.fromkeys(line.strip() for line in _COMPILE_LINE.findall(log)))
     return kind, errors
@@ -139,8 +143,6 @@ class _Ran:
 
 @dataclass(frozen=True, slots=True)
 class Editor:
-    """One project's Editor command. ``out`` receives logs, results and proofs; ``target`` is passed as ``-buildTarget``."""
-
     project: Project
     binary: Path
     env: Mapping[str, str]
@@ -150,7 +152,7 @@ class Editor:
     launch: Launch = launch
 
     def compile(self, timeout: float) -> Outcome:
-        """Open the project, let it import and compile, quit. With the probe in the project a pass needs its proof."""
+
         probe = (self.project.root / PROBE).is_file()
         proof = self.out / f"compile-{secrets.token_hex(6)}.json"
         extra = ("-executeMethod", "YoseFactory.Probe.Ready", "-yoseOut", str(proof)) if probe else ()
@@ -163,13 +165,13 @@ class Editor:
         return self._outcome("compile", PASS, "", ran, proof="probe" if probe else "exit")
 
     def tests(self, platform: str, timeout: float, *, only: str = "") -> Outcome:
-        """Run the Test Framework for ``EditMode`` or ``PlayMode`` and read its NUnit result file; no result is never a pass."""
+
         if platform not in {"EditMode", "PlayMode"}:
             message = f"platform must be EditMode or PlayMode, not {platform!r}"
             raise UnityError(message)
         verb = f"test-{platform.lower()}"
         results = self.out / f"{verb}-{secrets.token_hex(6)}.xml"
-        extra = ["-runTests", "-testPlatform", platform, "-testResults", str(results)]  # -quit is not supported with -runTests
+        extra = ["-runTests", "-testPlatform", platform, "-testResults", str(results)]
         extra += ["-nographics"] if platform == "EditMode" else []
         extra += ["-testFilter", only] if only else []
         ran = self._start(verb, tuple(extra), timeout)
@@ -181,15 +183,57 @@ class Editor:
             return self._outcome(verb, ERROR, "no-results", ran)
         counts, failures = read
         if counts["total"] == 0:
-            return self._outcome(verb, ERROR, "no-tests", ran, evidence=str(results), **counts)
+            return self._outcome(
+                verb,
+                ERROR,
+                "no-tests",
+                ran,
+                evidence=str(results),
+                total=counts["total"],
+                passed=counts["passed"],
+                failed=counts["failed"],
+                skipped=counts["skipped"],
+            )
         if counts["failed"] or failures:
-            return self._outcome(verb, FAIL, "tests", ran, failures=failures, evidence=str(results), **counts)
-        if ran.code != 0:  # every test passed and the Editor still exited non-zero: something outside the tests broke
-            return self._outcome(verb, ERROR, "abort", ran, evidence=str(results), **counts)
-        return self._outcome(verb, PASS, "", ran, evidence=str(results), proof="results", **counts)
+            return self._outcome(
+                verb,
+                FAIL,
+                "tests",
+                ran,
+                failures=failures,
+                evidence=str(results),
+                total=counts["total"],
+                passed=counts["passed"],
+                failed=counts["failed"],
+                skipped=counts["skipped"],
+            )
+        if ran.code != 0:
+            return self._outcome(
+                verb,
+                ERROR,
+                "abort",
+                ran,
+                evidence=str(results),
+                total=counts["total"],
+                passed=counts["passed"],
+                failed=counts["failed"],
+                skipped=counts["skipped"],
+            )
+        return self._outcome(
+            verb,
+            PASS,
+            "",
+            ran,
+            evidence=str(results),
+            proof="results",
+            total=counts["total"],
+            passed=counts["passed"],
+            failed=counts["failed"],
+            skipped=counts["skipped"],
+        )
 
     def shot(self, png: Path, timeout: float, *, scene: str = "") -> Outcome:
-        """Render a scene's camera to ``png`` through the probe; needs a graphics device, so no ``-nographics``."""
+
         if not (self.project.root / PROBE).is_file():
             message = f"a screenshot needs the probe at {PROBE} in the project"
             raise UnityError(message)
@@ -216,7 +260,7 @@ class Editor:
         return _Ran(code, round(time.monotonic() - started, 1), log, nonce)
 
     def _common(self, verb: str, ran: _Ran, *, allowed: tuple[int, ...]) -> Outcome | None:
-        """What the log and the exit decide by themselves, whatever the verb; None when the verb's own evidence must decide."""
+
         try:
             text = ran.log.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -224,7 +268,7 @@ class Editor:
         kind, errors = scan(text)
         if kind in {"licence", "locked"}:
             return self._outcome(verb, ERROR, kind, ran)
-        if kind == "compile":  # checked before the exit code: Unity has exited 0 with compiler errors
+        if kind == "compile":
             return self._outcome(verb, FAIL, "compile", ran, errors=errors)
         if ran.code is None:
             return self._outcome(verb, ERROR, "timeout", ran)
@@ -234,12 +278,27 @@ class Editor:
             return self._outcome(verb, ERROR, "abort", ran)
         return None
 
-    def _outcome(self, verb: str, verdict: str, kind: str, ran: _Ran, **more: object) -> Outcome:
-        return Outcome(verb, verdict, kind, ran.seconds, ran.code, str(ran.log), **more)  # pyrefly: ignore[bad-argument-type]
+    def _outcome(self, verb: str, verdict: str, kind: str, ran: _Ran, **more: Unpack[_OutcomeDetails]) -> Outcome:
+        return Outcome(
+            verb,
+            verdict,
+            kind,
+            ran.seconds,
+            ran.code,
+            str(ran.log),
+            errors=more.get("errors", ()),
+            total=more.get("total", 0),
+            passed=more.get("passed", 0),
+            failed=more.get("failed", 0),
+            skipped=more.get("skipped", 0),
+            failures=more.get("failures", ()),
+            evidence=more.get("evidence", ""),
+            proof=more.get("proof", ""),
+        )
 
 
 def _proved(proof: Path, nonce: str) -> bool:
-    """True when the probe wrote this launch's nonce after import and compile ended cleanly."""
+
     try:
         said = json.loads(proof.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -248,11 +307,11 @@ def _proved(proof: Path, nonce: str) -> bool:
 
 
 def _results(path: Path) -> tuple[dict[str, int], tuple[Failure, ...]] | None:
-    """Counts and failed cases of an NUnit 3 result file; None when it is missing, too large or not a test run."""
+
     try:
         if path.stat().st_size > _MAX_XML:
             return None
-        root = ET.parse(path).getroot()  # noqa: S314 - see the import
+        root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
         return None
     if root.tag != "test-run":
@@ -271,7 +330,7 @@ def _results(path: Path) -> tuple[dict[str, int], tuple[Failure, ...]] | None:
 
 
 def render(outcome: Outcome, *, shown: int = _SHOWN) -> str:
-    """The few lines an agent needs: the verdict, then only what failed. The full log stays on disk at ``outcome.log``."""
+
     head = f"unity {outcome.verb}: {outcome.verdict}" + (f" ({outcome.kind})" if outcome.kind else "") + f" in {outcome.seconds}s"
     lines = [head]
     if outcome.total:

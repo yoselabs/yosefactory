@@ -1,0 +1,23 @@
+{
+  "pyrefly:inactive-code src/yosefactory/box.py": 1,
+  "pyrefly:inactive-code src/yosefactory/repo_box.py": 1,
+  "ruff:BLE001 src/yosefactory/events.py": 1,
+  "ruff:BLE001 src/yosefactory/serve/web.py": 1,
+  "ruff:BLE001 src/yosefactory/watch.py": 1,
+  "ruff:PLC0415 src/yosefactory/mlflow_export.py": 4,
+  "ruff:PLC0415 src/yosefactory/watch.py": 3,
+  "ruff:PLR0913 src/yosefactory/app.py": 1,
+  "ruff:PLR0913 src/yosefactory/onboard/verbs.py": 1,
+  "ruff:RUF069 tests/test_agent.py": 1,
+  "ruff:RUF069 tests/test_assess_agent.py": 1,
+  "ruff:RUF069 tests/test_factory_e2e.py": 1,
+  "ruff:RUF069 tests/test_integ_e2e.py": 1,
+  "ruff:RUF069 tests/test_integ_runner.py": 1,
+  "ruff:RUF069 tests/test_outcome.py": 1,
+  "ruff:S108 src/yosefactory/repo_box.py": 2,
+  "ruff:S108 tests/test_assess_agent.py": 1,
+  "ruff:S112 src/yosefactory/serve/web.py": 1,
+  "ruff:S311 tests/test_loop_kill.py": 2,
+  "ruff:S314 src/yosefactory/unity/editor.py": 1,
+  "ruff:TRY004 src/yosefactory/loop/files.py": 1
+}

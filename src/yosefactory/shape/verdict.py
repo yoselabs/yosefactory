@@ -1,5 +1,3 @@
-"""What the gate says about a record."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,8 +14,6 @@ class Finding:
 
 @dataclass(frozen=True, slots=True)
 class TicketState:
-    """``held`` while any decision in ``waits_on`` has no answer."""
-
     key: str
     state: str
     waits_on: tuple[str, ...] = ()

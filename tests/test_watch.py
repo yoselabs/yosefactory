@@ -1,26 +1,27 @@
-# ruff: noqa: FBT002
-"""Warnings for troubled runs: made-up runs in the shape the runner writes. Healthy runs must stay quiet."""
-
 from __future__ import annotations
 
 import json
 from itertools import count
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import any_workflow
 
 from yosefactory import usage, watch
 from yosefactory.routing import DEFAULT, Choice, License, Routes
 from yosefactory.serve.fake import FakeRun
-from yosefactory.watch import Baseline, Limits, NodeLimit, preflight, scan
+from yosefactory.serve.hooks import StartOptions
+from yosefactory.watch import Baseline, Limits, NodeLimit, PreflightOptions, ScanOptions, preflight, scan
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+DEFAULT_LIMITS = Limits()
 T0 = 1_800_000_000.0
 WORKFLOWS = Path(__file__).resolve().parent.parent / "workflows"
 
 
 class Run:
-    """Builds event lines like the runner's, with a clock the test moves."""
-
     def __init__(self, budget: float | None = None, workflow: str = "workflows/bugfix.yaml") -> None:
         self.t = T0
         self.ev: list[dict[str, object]] = []
@@ -37,12 +38,11 @@ class Run:
     def end(self, node: str = "fix", attempt: int = 1, cost: float | None = 0.2) -> None:
         self.add("end", node=node, attempt=attempt, status="done", cost_usd=cost)
 
-    def tool(self, text: str, ok: bool = True, node: str = "fix", done: bool = True) -> None:
+    def tool(self, text: str, *, ok: bool = True, node: str = "fix", done: bool = True) -> None:
         self._n += 1
         self.add("tool", node=node, attempt=1, id=f"t{self._n}", text=text, done=done, ok=ok, exit=0 if ok else 1, ms=500, out="")
 
     def edit(self, text: str = "Edit src/a.py", node: str = "fix") -> None:
-        """A model's own tool call: its end line carries no exit."""
         self._n += 1
         self.add("tool", node=node, attempt=1, id=f"t{self._n}", text=text, done=True, ok=True, exit=None, ms=5, out="")
 
@@ -54,14 +54,34 @@ class Run:
         self.add("run", state="start", task="t", workflow="workflows/bugfix.yaml", base="main", budget_usd=budget)
 
     def tokens(self, out: int = 200, context: int | None = None, window: int = 200_000, compactions: int = 0) -> None:
-        self.add("tokens", node="fix", attempt=1, input=3000, cached=2500, output=out, cache_write=0,
-                 context=context, window=window, compactions=compactions)  # fmt: skip
+        self.add(
+            "tokens",
+            node="fix",
+            attempt=1,
+            input=3000,
+            cached=2500,
+            output=out,
+            cache_write=0,
+            context=context,
+            window=window,
+            compactions=compactions,
+        )
 
     def finish(self, result: str = "done") -> None:
         self.add("run", state="end", result=result, failed_node="")
 
-    def codes(self, now: float | None = None, **kw: object) -> list[str]:
-        return [w.code for w in scan("r1", self.ev, now=now or self.t + 1, **kw)]  # type: ignore[arg-type]
+    def codes(
+        self,
+        now: float | None = None,
+        *,
+        nodes: Mapping[str, NodeLimit] | None = None,
+        usual: Baseline | None = None,
+        limits: Limits = DEFAULT_LIMITS,
+        alive: Callable[[int], bool] | None = None,
+    ) -> list[str]:
+        return [
+            w.code for w in scan("r1", self.ev, ScanOptions(now=now or self.t + 1, nodes=nodes, usual=usual, limits=limits, alive=alive))
+        ]
 
 
 def healthy() -> Run:
@@ -71,7 +91,7 @@ def healthy() -> Run:
         r.tool(cmd, done=False)
         r.tool(cmd)
         r.tokens(300, context=40_000)
-    r.tool("python -m pytest tests/test_a.py", ok=False)  # one red test run on the way is normal
+    r.tool("python -m pytest tests/test_a.py", ok=False)
     r.tool("python -m pytest tests/test_a.py")
     r.end(cost=0.35)
     r.finish()
@@ -112,7 +132,7 @@ def test_same_command_again_and_again_says_so_with_the_count() -> None:
     r.start()
     for _ in range(5):
         r.tool("python -m pytest -x", ok=False)
-    (w,) = scan("r1", r.ev, now=r.t + 1)
+    (w,) = scan("r1", r.ev, ScanOptions(now=r.t + 1))
     assert (w.code, w.observed, w.expected) == ("repeat", 5, 4)
     assert "5 times in a row" in w.detail
     assert "failed every time" in w.detail
@@ -142,22 +162,22 @@ def test_a_command_that_never_ends() -> None:
     r.start()
     r.tool("npm test", done=False)
     assert r.codes(now=r.t + 100) == []
-    (w,) = scan("r1", r.ev, now=r.t + 1000)
+    (w,) = scan("r1", r.ev, ScanOptions(now=r.t + 1000))
     assert w.code == "tool_hung"
     assert "has not ended" in w.detail
     r.finish("failed")
-    assert r.codes(now=r.t + 5000) == []  # a finished run has nothing in flight
+    assert r.codes(now=r.t + 5000) == [], "a finished run has nothing in flight"
 
 
 def test_a_gate_on_its_last_try_is_named_with_the_workflows_own_limit() -> None:
     r = Run()
     nodes = {"fix": NodeLimit(1800, 1), "checks": NodeLimit(3000, 3)}
-    for attempt in range(1, 6):  # the agent node runs many times; only a gate's failures count against its tries
+    for attempt in range(1, 6):
         r.start("fix", attempt)
     r.gate("checks", ok=False)
     assert r.codes(nodes=nodes) == []
     r.gate("checks", ok=False, attempt=2)
-    (w,) = scan("r1", r.ev, now=r.t + 1, nodes=nodes)
+    (w,) = scan("r1", r.ev, ScanOptions(now=r.t + 1, nodes=nodes))
     assert (w.code, w.node, w.observed, w.expected) == ("tries", "checks", 2, 3)
     assert "failed 2 times and is allowed 3 tries" in w.detail
 
@@ -190,7 +210,7 @@ def test_edits_between_commands_neither_make_nor_break_a_loop() -> None:
     for _ in range(6):
         converging.tool("pytest -x", ok=False)
         converging.edit()
-    converging.tool("pytest -x", ok=True)  # green at last: not a loop any more
+    converging.tool("pytest -x", ok=True)
     assert converging.codes() == []
 
 
@@ -217,7 +237,7 @@ def test_a_command_left_open_by_an_attempt_that_ended_is_not_hung() -> None:
     r2.start()
     r2.add("tool", node="fix", attempt=1, id=None, text="sleep 99999", done=False)
     r2.add("tool", node="fix", attempt=1, id=None, text="make", done=False)
-    found = scan("r1", r2.ev, now=r2.t + 2000)
+    found = scan("r1", r2.ev, ScanOptions(now=r2.t + 2000))
     assert [w.code for w in found] == ["tool_hung", "tool_hung"]
     assert len({w.id for w in found}) == 2
 
@@ -228,7 +248,7 @@ def test_a_dead_run_with_no_end_does_not_warn_for_days() -> None:
     r.tool("rg x")
     nodes = {"fix": NodeLimit(1800, 1)}
     assert r.codes(now=r.t + 72 * 3600, nodes=nodes, usual=USUAL, alive=_dead) == []
-    assert r.codes(now=r.t + 1800 + 3000, nodes=nodes, alive=_up) == []  # past limit plus grace: a dead attempt, not a slow one
+    assert r.codes(now=r.t + 1800 + 3000, nodes=nodes, alive=_up) == [], "past limit plus grace: a dead attempt, not a slow one"
 
 
 def test_waiting_between_resumes_is_not_run_time() -> None:
@@ -269,7 +289,7 @@ def test_odd_values_do_not_crash_the_scan() -> None:
     r.ev.append({"at": T0 + 5, "type": "tool", "node": ["x"], "attempt": {"a": 1}, "id": [1], "text": "t", "done": False})
     r.ev.append({"at": T0 + 6, "type": "tokens", "node": "fix", "output": float("inf"), "context": float("nan"), "window": 1})
     r.ev.append({"at": "soon", "type": "end", "node": "fix", "cost_usd": "free"})
-    scan("r1", r.ev, now=T0 + 2000, usual=USUAL, alive=_up)
+    scan("r1", r.ev, ScanOptions(now=T0 + 2000, usual=USUAL, alive=_up))
 
 
 def test_node_close_to_its_time_limit() -> None:
@@ -285,15 +305,15 @@ def test_budget_is_judged_per_attempt_and_the_run_total_is_not_over_budget() -> 
     for attempt, cost in enumerate((0.4, 0.4, 0.4), start=1):
         r.start("fix", attempt)
         r.end("fix", attempt, cost=cost)
-    assert r.codes() == []  # three healthy attempts: $1.20 in all, never more than $0.40 in one
+    assert r.codes() == [], "three healthy attempts: $1.20 in all, never more than $0.40 in one"
     r.start("fix", 4)
     r.end("fix", 4, cost=0.85)
-    (near,) = scan("r1", r.ev, now=r.t + 1)
+    (near,) = scan("r1", r.ev, ScanOptions(now=r.t + 1))
     assert (near.code, near.node) == ("near_budget", "fix")
     assert "attempt 4" in near.detail
     r.start("fix", 5)
     r.end("fix", 5, cost=1.25)
-    (over,) = scan("r1", r.ev, now=r.t + 1)
+    (over,) = scan("r1", r.ev, ScanOptions(now=r.t + 1))
     assert (over.code, over.observed, over.expected) == ("over_budget", 1.25, 1.0)
 
 
@@ -301,7 +321,7 @@ def test_unknown_cost_is_not_zero_and_is_not_over_budget() -> None:
     r = Run(budget=1.0)
     r.start()
     r.end(cost=None)
-    (w,) = scan("r1", r.ev, now=r.t + 1)
+    (w,) = scan("r1", r.ev, ScanOptions(now=r.t + 1))
     assert w.code == "cost_blind"
     assert w.level == "notice"
 
@@ -313,7 +333,7 @@ def test_far_above_usual_cost_time_and_tokens() -> None:
     r.end(cost=1.0)
     codes = r.codes(now=r.t + 2000, usual=USUAL)
     assert sorted(codes) == ["cost_vs_usual", "time_vs_usual", "tokens_vs_usual"]
-    (w,) = [w for w in scan("r1", r.ev, now=r.t + 2000, usual=USUAL) if w.code == "cost_vs_usual"]
+    (w,) = [w for w in scan("r1", r.ev, ScanOptions(now=r.t + 2000, usual=USUAL)) if w.code == "cost_vs_usual"]
     assert "usual for this workflow is $0.40" in w.detail
     assert "median of finished runs" in w.detail
 
@@ -340,7 +360,7 @@ def test_errors_bunched_together_but_not_one_error_or_old_ones() -> None:
     r.add("system", node="fix", text="RateLimit", detail="429")
     assert r.codes() == ["harness"]
     assert r.codes(now=r.t + 5000) == []
-    r.add("system", node="fix", text="no output for 90s")  # a stall is the read model's business
+    r.add("system", node="fix", text="no output for 90s")
     assert r.codes() == ["harness"]
 
 
@@ -348,10 +368,10 @@ def test_agent_process_gone_without_an_end() -> None:
     r = Run()
     r.start(pid=777)
     r.tool("rg x")
-    assert r.codes(now=r.t + 10, alive=_dead) == []  # written a moment ago: still settling
-    (w,) = scan("r1", r.ev, now=r.t + 120, alive=_dead)
+    assert r.codes(now=r.t + 10, alive=_dead) == [], "written a moment ago: still settling"
+    (w,) = scan("r1", r.ev, ScanOptions(now=r.t + 120, alive=_dead))
     assert w.code == "dead_agent"
-    assert scan("r1", r.ev, now=r.t + 120, alive=_up) == []
+    assert scan("r1", r.ev, ScanOptions(now=r.t + 120, alive=_up)) == []
     r.end()
     assert r.codes(now=r.t + 400, alive=_dead) == []
 
@@ -361,12 +381,9 @@ def test_warning_ids_are_stable_between_scans() -> None:
     r.start()
     for _ in range(5):
         r.tool("pytest", ok=False)
-    first = {w.id for w in scan("r1", r.ev, now=r.t + 1)}
+    first = {w.id for w in scan("r1", r.ev, ScanOptions(now=r.t + 1))}
     r.tool("pytest", ok=False)
-    assert {w.id for w in scan("r1", r.ev, now=r.t + 90)} == first
-
-
-# ---- before a run ---------------------------------------------------------------------------------------------------
+    assert {w.id for w in scan("r1", r.ev, ScanOptions(now=r.t + 90))} == first
 
 
 def _plan(name: str) -> any_workflow.Plan:
@@ -379,18 +396,18 @@ def _all_present(exe: str) -> str:
 
 def test_shipped_workflows_pass_preflight_quietly() -> None:
     for name in ("direct.yaml", "bugfix.yaml"):
-        assert preflight(_plan(name), routes=DEFAULT, which=_all_present, now=T0) == [], name
+        assert preflight(_plan(name), PreflightOptions(routes=DEFAULT, which=_all_present, now=T0)) == [], name
 
 
 def test_worst_case_counts_the_loops_like_the_runner() -> None:
     launches, seconds = watch.worst_case(_plan("bugfix.yaml"))
-    assert launches == 8  # reproduce 3x; fix once, twice more for proof, twice more for checks
+    assert launches == 8, "reproduce 3x; fix once, twice more for proof, twice more for checks"
     assert seconds > 0
 
 
 def test_a_workflow_that_can_loop_too_long_is_flagged() -> None:
     plan = _plan("bugfix.yaml")
-    found = preflight(plan, which=_all_present, now=T0, limits=Limits(max_agent_launches=5))
+    found = preflight(plan, PreflightOptions(which=_all_present, now=T0, limits=Limits(max_agent_launches=5)))
     (w,) = found
     assert w.code == "loop_bound"
     assert "launches the agent" in w.detail
@@ -398,16 +415,16 @@ def test_a_workflow_that_can_loop_too_long_is_flagged() -> None:
 
 def test_missing_programs_are_named() -> None:
     plan = _plan("bugfix.yaml")
-    found = preflight(plan, which=lambda exe: None if exe == "just" else "/bin/x", now=T0)
+    found = preflight(plan, PreflightOptions(which=lambda exe: None if exe == "just" else "/bin/x", now=T0))
     assert {(w.code, w.observed) for w in found} == {("missing_tool", "just")}
-    assert len(found) == 1  # only checks runs it: install is a named step since the workflows took their new form
+    assert len(found) == 1, "only checks runs it: install is a named step since the workflows took their new form"
 
     routes = Routes(
         licenses=(License("claude", "claude", {"mid": (Choice("sonnet"),)}), License("codex", "codex", {"mid": (Choice("gpt-5"),)}))
     )
-    some = preflight(plan, routes=routes, which=lambda exe: None if exe == "codex" else "/bin/x", now=T0)
+    some = preflight(plan, PreflightOptions(routes=routes, which=lambda exe: None if exe == "codex" else "/bin/x", now=T0))
     assert [(w.code, w.level) for w in some] == [("missing_tool", "notice")]
-    none = preflight(plan, routes=routes, which=lambda exe: None if exe in ("codex", "claude") else "/bin/x", now=T0)
+    none = preflight(plan, PreflightOptions(routes=routes, which=lambda exe: None if exe in {"codex", "claude"} else "/bin/x", now=T0))
     assert [(w.code, w.level) for w in none] == [("missing_tool", "warn")]
 
 
@@ -423,30 +440,32 @@ def _spent(license_: str, until: float) -> dict[str, object]:
 
 def test_quota_one_license_is_a_notice_and_all_is_a_warning() -> None:
     plan = _plan("direct.yaml")
-    one = preflight(plan, routes=_routes(), usage_rows=[_spent("claude", T0 + 3600)], which=_all_present, now=T0 + 10)
+    one = preflight(plan, PreflightOptions(routes=_routes(), usage_rows=[_spent("claude", T0 + 3600)], which=_all_present, now=T0 + 10))
     assert [(w.code, w.level) for w in one] == [("quota", "notice")]
     both = preflight(
-        plan, routes=_routes(), usage_rows=[_spent("claude", T0 + 3600), _spent("codex", T0 + 7200)], which=_all_present, now=T0 + 10
+        plan,
+        PreflightOptions(
+            routes=_routes(), usage_rows=[_spent("claude", T0 + 3600), _spent("codex", T0 + 7200)], which=_all_present, now=T0 + 10
+        ),
     )
     assert [(w.code, w.level) for w in both] == [("quota", "warn")]
-    reopened = preflight(plan, routes=_routes(), usage_rows=[_spent("claude", T0 + 3600)], which=_all_present, now=T0 + 4000)
+    reopened = preflight(
+        plan, PreflightOptions(routes=_routes(), usage_rows=[_spent("claude", T0 + 3600)], which=_all_present, now=T0 + 4000)
+    )
     assert reopened == []
 
 
 def test_a_budget_under_the_usual_cost() -> None:
     plan = _plan("direct.yaml")
-    (w,) = preflight(plan, which=_all_present, now=T0, usual=USUAL, budget_usd=0.1)
+    (w,) = preflight(plan, PreflightOptions(which=_all_present, now=T0, usual=USUAL, budget_usd=0.1))
     assert w.code == "budget_low"
-    assert preflight(plan, which=_all_present, now=T0, usual=USUAL, budget_usd=1.0) == []
-    assert preflight(plan, which=_all_present, now=T0, usual=Baseline(2, 5.0), budget_usd=0.1) == []
-
-
-# ---- from the files -------------------------------------------------------------------------------------------------------
+    assert preflight(plan, PreflightOptions(which=_all_present, now=T0, usual=USUAL, budget_usd=1.0)) == []
+    assert preflight(plan, PreflightOptions(which=_all_present, now=T0, usual=Baseline(2, 5.0), budget_usd=0.1)) == []
 
 
 def _finished(repo: Path, run: str, cost: float, workflow: str = "workflows/fake.yaml") -> None:
     f = FakeRun(repo, run, clock=count(T0, 10.0).__next__)
-    f.record.start(task="t", workflow=workflow, base="main", budget_usd=2.0)
+    f.record.start(StartOptions(task="t", workflow=workflow, base="main", budget_usd=2.0))
     f.node_start("implement", model="sonnet")
     f.tokens("implement", input_=3000, cached=2500, output=500)
     f.node_end("implement", cost_usd=cost)
@@ -458,7 +477,7 @@ def test_scan_repo_reads_the_files_and_compares_with_finished_runs(tmp_path: Pat
         _finished(tmp_path, f"old-{i}", 0.30)
     _finished(tmp_path, "pricey", 1.50)
     quiet = FakeRun(tmp_path, "quiet", clock=count(T0, 10.0).__next__)
-    quiet.record.start(task="t", workflow="workflows/fake.yaml", base="main", budget_usd=2.0)
+    quiet.record.start(StartOptions(task="t", workflow="workflows/fake.yaml", base="main", budget_usd=2.0))
     quiet.node_start("implement")
     quiet.node_end("implement", cost_usd=0.31)
     quiet.record.end("done", "")
@@ -466,9 +485,10 @@ def test_scan_repo_reads_the_files_and_compares_with_finished_runs(tmp_path: Pat
     assert isinstance(result["by_run"], dict)
     assert set(result["by_run"]) == {"pricey"}
     assert isinstance(result["warnings"], list)
-    (w,) = result["warnings"]
+    warnings: list[dict[str, object]] = result["warnings"]
+    (w,) = warnings
     assert (w["code"], w["run"], w["unit"]) == ("cost_vs_usual", "pricey", "usd")
-    json.dumps(result)  # the shape is plain JSON
+    json.dumps(result)
 
 
 def test_a_torn_last_line_and_an_empty_repo_do_not_break_the_scan(tmp_path: Path) -> None:
@@ -480,6 +500,4 @@ def test_a_torn_last_line_and_an_empty_repo_do_not_break_the_scan(tmp_path: Path
 
 
 def test_usage_ledger_import_is_the_real_one() -> None:
-    assert usage.blocked([_spent("claude", T0 + 100)], T0, 1800) == {
-        "claude/m": T0 + 100
-    }  # a model's own window closes the model, not the whole license
+    assert usage.blocked([_spent("claude", T0 + 100)], T0, 1800) == {"claude/m": T0 + 100}

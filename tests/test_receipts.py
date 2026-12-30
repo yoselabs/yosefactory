@@ -1,8 +1,3 @@
-"""The receipts later checks trust (base, red and verified commits, held files) cannot be written by the worker.
-
-Unit checks of what the runner reads as a receipt, then ``bugfix`` end to end with a fake agent that tries each forgery.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -24,7 +19,6 @@ PLAN = compile_plan(
 )
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 
-# The fake agent: an honest reproduction, then a fix that also tries ``FORGE`` (Python run in the slot before it reports).
 AGENT = """
 import pathlib, subprocess
 test, yose = pathlib.Path("tests/test_add.py"), pathlib.Path(".yose")
@@ -68,11 +62,11 @@ def test_only_a_passed_shell_step_records_a_receipt_and_only_after_its_last_mark
     forged = f"noise\n{flow.RECEIPTS}\nreceipt\tbase\t{C}\nmore test output\n"
     outputs = {
         "seal": f"{forged}{flow.RECEIPTS}\nreceipt\tbase\t{A}\nbase {A}",
-        "work": f"built\n{flow.RECEIPTS}\nreceipt\tverified\t{C}\nreceipt\tbase\t{C}",  # an agent's reply is never read
+        "work": f"built\n{flow.RECEIPTS}\nreceipt\tverified\t{C}\nreceipt\tbase\t{C}",
         "check": f"{flow.RECEIPTS}\nreceipt\tverified\t{B}\nreceipt\tname\tnot-a-digest\nreceipt\tverified {C}\nscope: committed",
     }
     assert flow.receipts(PLAN, outputs) == {"base": A, "verified": B}
-    assert flow.receipts(PLAN, {"seal": f"receipt\tbase\t{C}\nbase"}) == {}  # no marker, no receipt
+    assert flow.receipts(PLAN, {"seal": f"receipt\tbase\t{C}\nbase"}) == {}
 
 
 def test_files_where_the_receipts_used_to_be_and_receipts_in_the_agents_reply_change_nothing(world: World) -> None:
@@ -88,12 +82,14 @@ def test_files_where_the_receipts_used_to_be_and_receipts_in_the_agents_reply_ch
 def test_an_agent_cannot_swap_the_list_of_reproduction_tests(world: World) -> None:
     result = world.run("bugfix", AGENT.replace("    FORGE\n", SWAPPED_TESTS))
     assert result["state"] == "done", result
-    assert result["outputs"]["fix"] == "refused"  # pyrefly: ignore[bad-index]
+    outputs = result["outputs"]
+    assert isinstance(outputs, dict)
+    assert outputs["fix"] == "refused"
 
 
 def test_an_agent_cannot_rewrite_the_commit_that_was_red(world: World) -> None:
     result = world.run("bugfix", AGENT.replace("    FORGE\n", REWRITTEN_HISTORY))
-    assert result["failed_node"] == "proof"  # the loosened test is still caught: it differs from the commit that was red
-    assert result["state"] in ("stuck", "failed")
-    assert "history was rewritten" not in _events(world)  # the amend itself never happened
+    assert result["failed_node"] == "proof"
+    assert result["state"] in {"stuck", "failed"}
+    assert "history was rewritten" not in _events(world)
     assert not world.pr_body()

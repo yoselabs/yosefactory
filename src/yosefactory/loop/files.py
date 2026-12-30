@@ -1,5 +1,3 @@
-"""Small JSON files that are either whole or absent, kept by any-json-doc: written to a temporary name, synced, then renamed into place."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -11,16 +9,16 @@ if TYPE_CHECKING:
 
 __all__ = ["BUSY", "document"]
 
-BUSY = 75  # the exit code of a launch that found its run alive already
+BUSY = 75
 
 
 def _object(data: object) -> dict[str, object]:
     if not isinstance(data, dict):
         msg = "not a JSON object"
-        raise ValueError(msg)  # noqa: TRY004
-    return {str(k): v for k, v in data.items()}
+        raise ValueError(msg)
+    entries: dict[object, object] = data
+    return {str(k): v for k, v in entries.items()}
 
 
 def document(path: Path) -> Doc[dict[str, object]]:
-    """The JSON object in ``path``: ``get()`` is None when it is missing or not a whole object; ``write`` replaces it whole."""
     return Doc(path, _object, fsync=True)

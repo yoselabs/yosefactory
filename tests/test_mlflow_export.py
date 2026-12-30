@@ -1,8 +1,7 @@
-"""Finished trials become rows, then MLflow runs, with unknown kept unknown and a second export updating, not duplicating."""
-
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,34 +14,57 @@ if TYPE_CHECKING:
 WORKFLOW = "name: w\nsteps: []\n"
 
 
-def _trial(
-    repo: Path, case: str, number: int, *, workflow: Path, state: str = "done", cost: float | None = 0.5, passed: bool | None = None
-) -> None:
+@dataclass(frozen=True, kw_only=True)
+class Trial:
+    workflow: Path
+    state: str = "done"
+    cost: float | None = 0.5
+    passed: bool | None = None
+
+
+def _trial(repo: Path, case: str, number: int, scenario: Trial) -> None:
     state_dir = repo / ".yose"
     folder = state_dir / "cases" / case
     (folder / "trials").mkdir(parents=True, exist_ok=True)
     (folder / "case.json").write_text(json.dumps({"id": case, "base": "b" * 40, "task": "fix", "env": "e", "inputs": []}), encoding="utf-8")
     run = f"case-{case}-t{number:03d}"
     (folder / "trials" / f"{number:03d}.result.json").write_text(
-        json.dumps({"case": case, "trial": number, "run_id": run, "state": state, "failed_node": "" if state == "done" else "gate"}),
+        json.dumps(
+            {
+                "case": case,
+                "trial": number,
+                "run_id": run,
+                "state": scenario.state,
+                "failed_node": "" if scenario.state == "done" else "gate",
+            }
+        ),
         encoding="utf-8",
     )
-    if passed is not None:
-        (folder / "trials" / f"{number:03d}.score.json").write_text(json.dumps({"pass": passed}), encoding="utf-8")
+    if scenario.passed is not None:
+        (folder / "trials" / f"{number:03d}.score.json").write_text(json.dumps({"pass": scenario.passed}), encoding="utf-8")
     events = state_dir / "events"
     events.mkdir(exist_ok=True)
     lines = [
-        {"at": 100.0, "type": "run", "state": "start", "workflow": str(workflow)},
-        {"at": 160.0, "type": "run", "state": "end", "result": state},
+        {"at": 100.0, "type": "run", "state": "start", "workflow": str(scenario.workflow)},
+        {"at": 160.0, "type": "run", "state": "end", "result": scenario.state},
     ]
     (events / f"{run}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
     usage.append(
         state_dir / usage.LEDGER,
-        {"run": run, "license": "claude", "model": "sonnet", "input": 10, "cached": 5, "output": 3, "cost_usd": cost, "seconds": 40.0},
+        {
+            "run": run,
+            "license": "claude",
+            "model": "sonnet",
+            "input": 10,
+            "cached": 5,
+            "output": 3,
+            "cost_usd": scenario.cost,
+            "seconds": 40.0,
+        },
     )
     usage.append(
         state_dir / usage.LEDGER,
-        {"run": run, "license": "claude", "model": "opus", "input": 1, "cached": 0, "output": 1, "cost_usd": cost, "seconds": 5.0},
+        {"run": run, "license": "claude", "model": "opus", "input": 1, "cached": 0, "output": 1, "cost_usd": scenario.cost, "seconds": 5.0},
     )
 
 
@@ -53,7 +75,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def test_collect_joins_trial_ledger_and_events(repo: Path) -> None:
-    _trial(repo, "c1", 1, workflow=repo / "direct.yaml")
+    _trial(repo, "c1", 1, scenario=Trial(workflow=repo / "direct.yaml"))
     (row,) = mlflow_export.collect(repo, versions={"direct.yaml": "v-direct"})
     assert (row.case, row.trial, row.workflow, row.workflow_version) == ("c1", 1, "direct.yaml", "v-direct")
     assert (row.input, row.cached, row.output, row.cost_usd, row.launches) == (11, 5, 4, 1.0, 2)
@@ -61,14 +83,14 @@ def test_collect_joins_trial_ledger_and_events(repo: Path) -> None:
 
 
 def test_unknown_cost_is_not_zero_and_a_score_file_beats_the_run_state(repo: Path) -> None:
-    _trial(repo, "c1", 1, workflow=repo / "direct.yaml", cost=None, passed=False)
+    _trial(repo, "c1", 1, scenario=Trial(workflow=repo / "direct.yaml", cost=None, passed=False))
     (row,) = mlflow_export.collect(repo, versions={"direct.yaml": "v"})
     assert row.cost_usd is None
     assert (row.passed, row.scored) == (False, True)
 
 
 def test_a_workflow_file_that_is_gone_is_an_unknown_version(repo: Path) -> None:
-    _trial(repo, "c1", 1, workflow=repo / "gone.yaml")
+    _trial(repo, "c1", 1, scenario=Trial(workflow=repo / "gone.yaml"))
     assert mlflow_export.collect(repo)[0].workflow_version == mlflow_export.UNKNOWN
 
 
@@ -78,8 +100,8 @@ def test_no_cases_no_rows(tmp_path: Path) -> None:
 
 def test_export_makes_runs_and_a_second_export_updates_them(repo: Path, tmp_path: Path) -> None:
     mlflow = pytest.importorskip("mlflow")
-    _trial(repo, "c1", 1, workflow=repo / "direct.yaml", passed=True)
-    _trial(repo, "c1", 2, workflow=repo / "direct.yaml", cost=None, passed=False)
+    _trial(repo, "c1", 1, scenario=Trial(workflow=repo / "direct.yaml", passed=True))
+    _trial(repo, "c1", 2, scenario=Trial(workflow=repo / "direct.yaml", cost=None, passed=False))
     rows = mlflow_export.collect(repo, versions={"direct.yaml": "vA"})
     store = f"sqlite:///{tmp_path / 'm.db'}"
     assert mlflow_export.export(rows, store=store) == {"made": 2, "updated": 0}
