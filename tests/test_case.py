@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from yosefactory.case import DriftError, capture, load, restore
+from yosefactory.case import CasePool, DriftError, capture, load, restore, save_result
+from yosefactory.slots import SlotReusedError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,7 +64,12 @@ def test_restore_twice_starts_from_the_same_commit_and_bootstraps_once(repo: Pat
     for _ in range(2):
         lease, trial = restore(repo, case, label="trial", root=tmp_path / "cases", run=run)
         seen.append((_git(lease.path, "rev-parse", "HEAD"), trial))
+        assert _git(lease.path, "status", "--porcelain") == ""
+        assert (lease.path / "uv.lock").read_text(encoding="utf-8") == "v1"
+        assert not (lease.path / "scratch.txt").exists()
+        _commit(lease.path, "trial work")
         (lease.path / "scratch.txt").write_text("x", encoding="utf-8")  # a run leaves output behind
+        save_result(tmp_path / "cases", case, trial.number, {"state": "done"})
         lease.release()
     assert [head for head, _ in seen] == [case.base, case.base]
     assert [t.number for _, t in seen] == [1, 2]
@@ -160,3 +166,117 @@ def test_restore_can_rerun_an_explicit_trial_without_allocating_another(repo: Pa
     lease, trial = restore(repo, case, label="next", root=root, run=lambda *_: OK)
     lease.release()
     assert trial.number == 8
+
+
+def test_dead_trials_keep_all_work_without_using_up_slots(repo: Path, tmp_path: Path) -> None:
+    root = tmp_path / "cases"
+    case = capture(repo, "main", "fix the bug", root=root)
+    commits = []
+    for number in range(1, 8):
+        lease, _ = restore(repo, case, label="dead", root=root, run=lambda *_: OK)
+        with lease:
+            assert _git(lease.path, "rev-parse", "HEAD") == case.base
+            assert _git(lease.path, "status", "--porcelain") == ""
+            assert _git(lease.path, "for-each-ref") == ""
+            for commit in commits:
+                found = subprocess.run(("git", "cat-file", "-e", commit), cwd=lease.path, check=False, capture_output=True)
+                assert found.returncode != 0
+            (lease.path / "committed.txt").write_text(str(number), encoding="utf-8")
+            _git(lease.path, "add", ".")
+            _git(lease.path, "commit", "-qm", "work")
+            commits.append(_git(lease.path, "rev-parse", "HEAD"))
+            (lease.path / "uv.lock").write_text("changed", encoding="utf-8")
+            (lease.path / "new.txt").write_text("untracked", encoding="utf-8")
+    kept = sorted((root / case.id / "kept").glob("*/slot-1"))
+    assert len(kept) == 6
+    for path in kept:
+        assert (path / "uv.lock").read_text(encoding="utf-8") == "changed"
+        assert (path / "new.txt").read_text(encoding="utf-8") == "untracked"
+        number = int((path / "committed.txt").read_text(encoding="utf-8"))
+        assert _git(path, "rev-parse", "HEAD") == commits[number - 1]
+
+
+def test_death_during_prepare_keeps_work_before_the_trial_record_exists(repo: Path, tmp_path: Path) -> None:
+    root = tmp_path / "cases"
+    case = capture(repo, "main", "fix the bug", root=root)
+
+    def dies(_argv: tuple[str, ...], path: Path) -> tuple[int, str]:
+        (path / "precious.txt").write_text("prepare work", encoding="utf-8")
+        message = "died during prepare"
+        raise RuntimeError(message)
+
+    with pytest.raises(RuntimeError, match="died during prepare"):
+        restore(repo, case, label="dead", root=root, run=dies)
+    assert not (root / case.id / "trials" / "001.json").exists()
+    with restore(repo, case, label="next", root=root, run=lambda *_: OK)[0] as lease:
+        assert not (lease.path / "precious.txt").exists()
+    kept = next((root / case.id / "kept").glob("*/slot-1"))
+    assert (kept / "precious.txt").read_text(encoding="utf-8") == "prepare work"
+
+
+def test_resume_keeps_own_work_but_refuses_a_reused_checkout(repo: Path, tmp_path: Path) -> None:
+    root = tmp_path / "cases"
+    case = capture(repo, "main", "fix the bug", root=root)
+    pool = CasePool(repo, case, root=root, number=1, run=lambda *_: OK)
+    with pool.acquire(case.base, label="first") as lease:
+        (lease.path / "own.txt").write_text("mine", encoding="utf-8")
+        name = lease.name
+    with pool.reacquire(name, label="resume") as resumed:
+        assert (resumed.path / "own.txt").read_text(encoding="utf-8") == "mine"
+    with restore(repo, case, label="next", root=root, run=lambda *_: OK)[0]:
+        pass
+    with pytest.raises(SlotReusedError, match="cannot resume"):
+        pool.reacquire(name, label="resume")
+    with restore(repo, case, label="after refusal", root=root, run=lambda *_: OK)[0] as lease:
+        assert lease.name == name
+
+
+def test_rerun_invalidates_the_previous_result_before_prepare(repo: Path, tmp_path: Path) -> None:
+    root = tmp_path / "cases"
+    case = capture(repo, "main", "fix the bug", root=root)
+    with restore(repo, case, label="first", root=root, number=7, run=lambda *_: OK)[0]:
+        pass
+    result = save_result(root, case, 7, {"state": "done"})
+    (root / case.id / "slots" / "slot-1.ready").unlink()
+
+    def dies(_argv: tuple[str, ...], path: Path) -> tuple[int, str]:
+        assert not result.exists()
+        (path / "rerun.txt").write_text("unsaved rerun", encoding="utf-8")
+        message = "rerun died during prepare"
+        raise RuntimeError(message)
+
+    with pytest.raises(RuntimeError, match="rerun died during prepare"):
+        restore(repo, case, label="rerun", root=root, number=7, run=dies)
+    assert not result.exists()
+    assert result.with_suffix(".previous").read_text(encoding="utf-8")
+    with restore(repo, case, label="next", root=root, run=lambda *_: OK)[0]:
+        pass
+    kept = next((root / case.id / "kept").glob("*/slot-1"))
+    assert (kept / "rerun.txt").read_text(encoding="utf-8") == "unsaved rerun"
+
+
+def test_unsaved_rerun_of_the_same_number_retains_each_attempt(repo: Path, tmp_path: Path) -> None:
+    root = tmp_path / "cases"
+    case = capture(repo, "main", "fix the bug", root=root)
+    for attempt in range(3):
+        with restore(repo, case, label="rerun", root=root, number=7, run=lambda *_: OK)[0] as lease:
+            assert not (lease.path / "attempt.txt").exists()
+            (lease.path / "attempt.txt").write_text(str(attempt), encoding="utf-8")
+    kept = (root / case.id / "kept").glob("*/slot-1")
+    assert sorted((path / "attempt.txt").read_text(encoding="utf-8") for path in kept) == ["0", "1"]
+
+
+def test_unrecorded_legacy_checkout_is_preserved_and_cannot_be_resumed(repo: Path, tmp_path: Path) -> None:
+    root = tmp_path / "cases"
+    case = capture(repo, "main", "fix the bug", root=root)
+    with restore(repo, case, label="legacy", root=root, run=lambda *_: OK)[0] as lease:
+        name = lease.name
+        (lease.path / "legacy.txt").write_text("keep", encoding="utf-8")
+        (lease.path.parent / f"{name}.trial").unlink()
+    pool = CasePool(repo, case, root=root, number=1)
+    with pytest.raises(SlotReusedError, match="unknown"):
+        pool.reacquire(name, label="resume")
+    with restore(repo, case, label="next", root=root, run=lambda *_: OK)[0] as lease:
+        assert not (lease.path / "legacy.txt").exists()
+    kept = next((root / case.id / "kept").glob("*/slot-1"))
+    assert (kept / "legacy.txt").read_text(encoding="utf-8") == "keep"
