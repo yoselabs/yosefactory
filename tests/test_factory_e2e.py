@@ -66,9 +66,11 @@ if args[:2] == ["pr", "create"]:
     sha = git("rev-parse", f"refs/heads/{{head}}")
     git("update-ref", "refs/pull/1/head", sha)
     here = {{"full_name": "o/r"}}
-    pull.write_text(json.dumps({{"state": "open", "draft": False, "title": title, "base": {{"ref": "main", "repo": here}},
+    pull.write_text(json.dumps({{"state": "open", "draft": True, "title": title, "base": {{"ref": "main", "repo": here}},
                                 "head": {{"ref": head, "sha": sha, "repo": here}}}}))
     print("https://example.test/pr/1")
+elif args[:2] == ["pr", "ready"]:
+    data = json.loads(pull.read_text()); data["draft"] = False; pull.write_text(json.dumps(data))
 elif args[0] == "api" and args[1].endswith("/pulls/1"):
     print(pull.read_text())
 elif args[0] == "api" and "/reviews" in args[1]:
@@ -150,18 +152,15 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     assert "https://example.test/pr/1" in publish
     head = _git(origin, env, "rev-parse", f"refs/heads/yose/{RUN}")
     assert _git(origin, env, "rev-parse", "refs/pull/1/head") == head
-    assert _git(origin, env, "show", "main:calc.py").endswith("a - b")
+    assert _git(origin, env, "rev-parse", "main") == head
 
     _assert_run_records(world)
 
-    lander = repo.parent / "lander"
-    _git(repo.parent, env, "clone", "-q", str(origin), str(lander))
-    landed = _result(_yose((lander, env), "land", "pr", "--pr", "1", "--head", head))
-    assert isinstance(landed, dict)
+    lander = repo / ".yose" / "landing"
+    landed = object_dict(result["landing"])
     assert landed["state"] == "landed", landed["detail"]
-    assert _git(origin, env, "rev-parse", "main") == landed["sha"]
+    assert _git(origin, env, "rev-parse", "main") == landed["sha"] == head
     assert _git(origin, env, "show", "main:calc.py").endswith("a + b")
-    assert _git(origin, env, "merge-base", "--is-ancestor", head, "main") == ""
     assert "yose land: **landed**" in (home / "gh-posts.txt").read_text(encoding="utf-8")
     assert [line["state"] for line in _lines(lander / ".yose" / "land.jsonl")] == ["landed"]
 

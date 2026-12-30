@@ -5,7 +5,7 @@ import json
 import re
 import subprocess
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -43,6 +43,7 @@ class LandingOptions:
     ambient: Mapping[str, str]
     wait_s: float = 3600
     configure_git: Callable[[Mapping[str, str]], Mapping[str, str]] | None = None
+    ready: Callable[[int], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,7 @@ class Lander:
         self._repo: Repo = git_porcelain.RealRepo(repo, ambient=self.ambient)
         self._github = github
         self._gate = gate
+        self._ready = options.ready
         self._leases = Leases(repo / _LEASES)
         self._wait_s = wait_s
 
@@ -116,6 +118,55 @@ class Lander:
             if one.state not in {"off", "busy"}:
                 self._tell(number, one)
         return done
+
+    def land_run(self, number: int, head: str, branch: str) -> Landing:
+        done = self._queued(f"#{number}", lambda: self._run_pr(number, head, branch))
+        if done.state not in {"off", "busy"}:
+            self._tell(number, done)
+        return done
+
+    def _run_pr(self, number: int, head: str, branch: str) -> Landing:
+        pr = self._github.pull(number)
+        if pr.head_ref != branch:
+            return Landing("held", f"#{number}", head, detail="not this run's pull request")
+        self._repo.fetch("origin", refspecs=[f"+refs/pull/{number}/head:refs/yose/land/pr-{number}", *_target_spec(pr.base_ref)])
+        base = self._repo.commit(_tracking(pr.base_ref))
+        at = _At(f"#{number}", head, pr.base_ref, base)
+        fetched = self._repo.commit(f"refs/yose/land/pr-{number}")
+        if not (head == pr.head_sha == fetched):
+            return at.end("held", detail="the published head moved after the run's gate")
+        if head == base or self._repo.is_ancestor(head, base):
+            return at.end("landed", sha=head, detail="the target already holds this run's head")
+        policy = parse(self._repo.read_regular(base, POLICY_PATH))
+        checkout = self._checkout(pr.base_ref, base)
+        verdict = self._judge(replace(pr, draft=False), policy, at, checkout)
+        if verdict is not None:
+            return verdict
+        if not self._repo.is_ancestor(base, head):
+            return at.end("held", detail="the target moved; the exact gated head cannot fast-forward it")
+        return self._run_green(checkout, at, pr, fetched)
+
+    def _run_green(self, checkout: Worktree, at: _At, pr: PullRequest, fetched: Sha) -> Landing:
+        checkout.reset(at.head, mode="hard")
+        gate = self._gate(self._root / _CHECKOUT / pr.base_ref)
+        if not gate.ok:
+            return at.end("red", detail=gate.report)
+        current = self._github.pull(pr.number)
+        if current != pr or self._changed(at, pr):
+            return at.end("held", detail="the pull request or target changed during the landing gate")
+        if self._github.changes_requested(pr.number):
+            return at.end("held", detail="changes requested during the landing gate")
+        if pr.draft:
+            if self._ready is None:
+                return at.end("held", detail="no coordinator can mark the pull request ready")
+            self._ready(pr.number)
+        done = self._publish(checkout, fetched, at)
+        return done or at.end("held", detail="the target changed before delivery; PR remains open")
+
+    def _changed(self, at: _At, pr: PullRequest) -> bool:
+        pin = f"refs/yose/land/pr-{pr.number}"
+        self._repo.fetch("origin", refspecs=[f"+refs/pull/{pr.number}/head:{pin}", *_target_spec(at.target)])
+        return self._repo.commit(pin) != at.head or self._repo.commit(_tracking(at.target)) != at.base
 
     def undo(self, sha: str) -> Landing:
         change = f"undo {sha[:12]}"
