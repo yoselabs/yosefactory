@@ -11,13 +11,14 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
 import git_porcelain
 from any_pipeline import Entry, Journal, fingerprint
 
 from yosefactory import flow, writers
+from yosefactory.adapters import Usage
 from yosefactory.git_env import for_repo
 from yosefactory.place import Place
 
@@ -75,12 +76,18 @@ class UnsupportedError(Exception):
 class Outcome:
     """``wait_until`` (epoch seconds) says the node could not start yet (no license has quota): nothing is journaled, no attempt is
     spent, and the run stops as ``waiting``. ``final`` says another attempt cannot change this failure (it was there before the
-    run touched anything): the node's retry is not taken and the run ends ``failed``."""
+    run touched anything): the node's retry is not taken and the run ends ``failed``.
+    Measurements describe the terminal agent launch, with None for figures it did not report; other launches stay in the ledger.
+    """
 
     ok: bool
     output: str
     wait_until: float | None = None
     final: bool = False
+    usage: Usage = field(default_factory=Usage)
+    cost_usd: float | None = None
+    turns: int | None = None
+    session: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,7 +266,7 @@ async def _loop(
         fp = fingerprint(node.id, plan.digest, {"task": task, "outputs": outputs, "feedback": feedback, "attempt": attempt})
         entry = kept.get(fp)
         if entry is not None:
-            outcome = Outcome(**json.loads(entry.value))
+            outcome = _restored(entry.value)
         else:
             guard()  # fenced out since the last node: stop before a launch that could not be recorded, in a slot no longer ours
             outcome = await _execute(
@@ -301,8 +308,24 @@ async def _loop(
 
 
 def _kept(outcome: Outcome) -> str:
-    """An outcome as the journal keeps it; ``final`` is written only when set, so older entries read the same."""
-    return json.dumps({"ok": outcome.ok, "output": outcome.output, **({"final": True} if outcome.final else {})})
+    """Keep reported measurements; outcomes without them retain the old journal shape."""
+    return json.dumps(
+        {
+            "ok": outcome.ok,
+            "output": outcome.output,
+            **({"final": True} if outcome.final else {}),
+            **({"usage": asdict(outcome.usage)} if outcome.usage != Usage() else {}),
+            **{name: getattr(outcome, name) for name in ("cost_usd", "turns", "session") if getattr(outcome, name) is not None},
+        }
+    )
+
+
+def _restored(value: str) -> Outcome:
+    """Old entries have no measurements; new entries restore the typed token counts."""
+    data = json.loads(value)
+    if "usage" in data:
+        data["usage"] = Usage(**data["usage"])
+    return Outcome(**data)
 
 
 def _off_branch(node: Node, outputs: Mapping[str, str], skipped: list[str], events: EventLog | None) -> bool:
