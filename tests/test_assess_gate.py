@@ -221,13 +221,13 @@ def test_the_gate_writes_nothing_to_our_stdout(tmp_path: Path, monkeypatch: pyte
 def test_a_gate_node_honours_its_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     repo = _repo(tmp_path / "repo")
-    _gate_script(monkeypatch, "sleep 4")
+    _gate_script(monkeypatch, "sleep 30")
     began = time.monotonic()
     try:
-        outcome = shell(_node(["just", "check"], kind="gate", timeout_s=1), _ctx(repo))
+        outcome = shell(_node(["just", "check"], kind="gate", timeout_s=3), _ctx(repo))
     except VerifyError:
         outcome = None
-    assert time.monotonic() - began < 3, "the gate ran past the node's timeout_s"
+    assert time.monotonic() - began < 6, "the gate ran past the node's timeout_s"
     assert outcome is not None
     assert not outcome.ok
 
@@ -378,7 +378,7 @@ def test_output_that_is_not_utf8_does_not_crash_the_shell_executor(tmp_path: Pat
 def test_a_shell_node_over_its_timeout_is_a_failed_node(tmp_path: Path) -> None:
 
     try:
-        outcome = shell(_node(["bash", "-c", "echo started; sleep 5"], timeout_s=1), _ctx(tmp_path))
+        outcome = shell(_node(["bash", "-c", "echo started; sleep 20"], timeout_s=4), _ctx(tmp_path))
     except subprocess.TimeoutExpired as err:
         pytest.fail(f"the executor raised instead of returning a failed Outcome: {err}")
     assert not outcome.ok

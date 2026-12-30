@@ -371,11 +371,11 @@ def test_a_commands_limit_includes_building_its_box(tmp_path: Path, monkeypatch:
     folder.mkdir()
     wrapper = folder / "git"
     wrapper.write_text(
-        f'#!/bin/sh\n[ -e "{folder}/slept" ] || {{ touch "{folder}/slept"; sleep 1.2; }}\nexec {real} "$@"\n', encoding="utf-8"
+        f'#!/bin/sh\n[ -e "{folder}/slept" ] || {{ touch "{folder}/slept"; sleep 3; }}\nexec {real} "$@"\n', encoding="utf-8"
     )
     wrapper.chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     began = time.monotonic()
-    code, _out = repo_box.run(("sleep", "30"), tmp_path, repo_box.LaunchOptions(timeout=2))
+    code, _out = repo_box.run(("sleep", "30"), tmp_path, repo_box.LaunchOptions(timeout=4))
     assert code is None
-    assert time.monotonic() - began < 3
+    assert time.monotonic() - began < 6.5, "the limit covers the box build: without it the run would take the build plus the whole limit"
