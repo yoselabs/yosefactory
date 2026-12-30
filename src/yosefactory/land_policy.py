@@ -44,6 +44,8 @@ FACTORY = (
     "*/yosefactory/executors.py",
     "*/yosefactory/flow.py",
     "*/yosefactory/git_env.py",
+    "*/yosefactory/writers.py",
+    "*/yosefactory/git_view.py",
     "*/yosefactory/git_view.py",
     "*/yosefactory/land_guard.py",
     "*/yosefactory/place.py",

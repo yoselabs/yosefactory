@@ -188,11 +188,16 @@ def _policy(
     return boundary, pins, common, tuple(p for p in trusted if p.exists())
 
 
-def _remove_placeholder(path: Path) -> None:
-    if path.is_dir():
-        path.rmdir()
-    else:
-        path.unlink()
+def _remove_placeholder(path: Path, made: tuple[int, bytes]) -> None:
+    """Remove a placeholder only while it is still what this launch made: git on the host may have put a real file there."""
+    inode, content = made
+    with contextlib.suppress(OSError):  # gone, or a folder that now has something in it
+        if path.lstat().st_ino != inode:
+            return
+        if path.is_dir():
+            path.rmdir()
+        elif path.read_bytes() == content:
+            path.unlink()
 
 
 @contextmanager
@@ -212,7 +217,7 @@ def _pins(paths: list[Path]) -> Generator[list[str]]:
                     # while its child runs, even when the original file was absent.
                     with path.open("x") as file:
                         file.write(source.read_text())
-                cleanup.callback(_remove_placeholder, path)
+                cleanup.callback(_remove_placeholder, path, (path.lstat().st_ino, b"" if path.is_dir() else path.read_bytes()))
             tail.extend(("--ro-bind", str(source), str(path)))
         yield tail
 

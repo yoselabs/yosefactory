@@ -59,9 +59,9 @@ def _ambient() -> dict[str, str]:
 
 def _program(name: str, slot: Path) -> str:
     path = shutil.which(name)
-    if path is None or Path(path).resolve().is_relative_to(slot.resolve()):
+    if path is None or any(p.is_relative_to(slot.resolve()) for p in (Path(path).resolve(), Path(path).parent.resolve())):
         _refuse(f"no trusted {name} executable")
-    return str(Path(path).resolve())
+    return str(Path(path).absolute())  # not resolved: a version manager's shim is a link that acts by the name it is called
 
 
 @dataclass(frozen=True)
