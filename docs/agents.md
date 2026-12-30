@@ -53,6 +53,9 @@ including absent control-file names and ordinary `.git` directories inside a che
 factory-created placeholders, removed when the command ends. The factory adds `.yose/` to `info/exclude` before boxing;
 `seal.sh` cannot edit that file.
 
+The repository's issue tracker (`.beads` of the main checkout) is mounted as a copy that is thrown away: a gate can lint it,
+and nothing a step writes reaches it.
+
 Temporary files use a private tmpfs, never writable host `/tmp`. Caches persist under `~/.local/state/yose/cache`
 (`UV_LINK_MODE=copy`), while `GATE_LEASE_ROOT` uses the account's existing gate lease namespace. Git author/committer identity
 is read outside the box. Onboarding additionally opens its probe output for writing and its probe plugin for reading;

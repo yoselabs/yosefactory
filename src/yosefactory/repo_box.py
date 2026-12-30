@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -215,6 +216,21 @@ def _pins(paths: list[Path]) -> Generator[list[str]]:
 
 
 @contextmanager
+def _tracker(cwd: Path, common: Path | None) -> Generator[list[str]]:
+    """The repository's issue tracker as a copy thrown away afterwards: a gate may read it (``beads-lint``), and repository
+    code may not write it, since the factory takes its tickets from it."""
+    root = common.parent if common is not None and common.name == ".git" else cwd
+    beads = root / ".beads"
+    if beads.is_symlink() or not beads.is_dir():
+        yield []
+        return
+    with tempfile.TemporaryDirectory(prefix="yose-tracker-") as scratch:
+        copy = Path(scratch) / ".beads"
+        shutil.copytree(beads, copy, symlinks=True)
+        yield ["--bind", str(copy), str(beads)]
+
+
+@contextmanager
 def command(
     argv: tuple[str, ...],
     cwd: Path,
@@ -243,8 +259,8 @@ def command(
         writable=writable,
         readable=readable,
     )
-    with _pins(pins) as control, normal_git(cwd, common) as view:
-        tail: list[str] = list(view)
+    with _pins(pins) as control, normal_git(cwd, common) as view, _tracker(cwd, common) as tracker:
+        tail: list[str] = [*view, *tracker]
         args = wrap(boundary, argv)
         at = args.index("--ro-bind") + 3
         args[at:at] = ["--tmpfs", _TEMP, "--tmpfs", _PRIVATE_TEMP]  # both die with the child

@@ -180,3 +180,25 @@ def test_unreadable_repository_metadata_fails_closed(tmp_path: Path) -> None:
     code, output = repo_box.run(("sh", "-c", "touch launched"), tmp_path)
     assert code == 126 and "git metadata" in output
     assert not (tmp_path / "launched").exists()
+
+
+@pytest.mark.parametrize("worktree", [False, True])
+def test_the_issue_tracker_can_be_read_and_never_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool) -> None:
+    if why := check():
+        pytest.skip(why)
+    home = tmp_path / "home"
+    repo = home / "repo"  # hidden with the rest of HOME, as a real checkout is
+    repo.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    (repo / ".beads").mkdir()
+    (repo / ".beads/issues").write_text("factory")
+    slot = repo
+    if worktree:
+        slot = home / "slot"
+        git(repo, "worktree", "add", "-q", "-b", "yose/r", str(slot))
+    probe = f'test "$(cat {repo}/.beads/issues)" = factory && echo planted > {repo}/.beads/issues'
+    code, output = repo_box.run(("sh", "-c", probe), slot)
+    assert code == 0, output
+    assert (repo / ".beads/issues").read_text() == "factory"
