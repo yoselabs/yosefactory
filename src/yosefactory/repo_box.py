@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -215,6 +216,12 @@ def _pins(paths: list[Path]) -> Generator[list[str]]:
         yield tail
 
 
+def _copy_present(source: str, target: str) -> None:
+    """A live database drops temporary files while it is copied: one that is already gone is not part of the copy."""
+    with contextlib.suppress(FileNotFoundError):
+        shutil.copy2(source, target)
+
+
 @contextmanager
 def _tracker(cwd: Path, common: Path | None) -> Generator[list[str]]:
     """The repository's issue tracker as a copy thrown away afterwards: a gate may read it (``beads-lint``), and repository
@@ -226,7 +233,7 @@ def _tracker(cwd: Path, common: Path | None) -> Generator[list[str]]:
         return
     with tempfile.TemporaryDirectory(prefix="yose-tracker-") as scratch:
         copy = Path(scratch) / ".beads"
-        shutil.copytree(beads, copy, symlinks=True)
+        shutil.copytree(beads, copy, symlinks=True, copy_function=_copy_present)
         yield ["--bind", str(copy), str(beads)]
 
 
