@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING
 
 from yosefactory.serve import briefing, landing, views
 from yosefactory.serve.fold import RunFold
-from yosefactory.serve.intents import GATE
-from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, read_from, text
+from yosefactory.serve.sources import GATE, RUN_ID, JournalTail, JsonlTail, Row, read_from, text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -70,7 +69,7 @@ class ReadModel:
     ledger: Path | None = None
     pool: str = ""
     visits: Visits | None = None
-    codex: Callable[[], list[Row]] | None = None
+    codex: Callable[[], Sequence[Row]] | None = None
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)

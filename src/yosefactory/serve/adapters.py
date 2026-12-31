@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from any_agent.harnesses import codex_quota
+
 from yosefactory.serve.model import SlotRow
 from yosefactory.serve.sources import RUN_ID, Row
 from yosefactory.slots import Pool
@@ -93,26 +95,19 @@ _CODEX_STALE_S = 300.0
 
 
 def codex_meters(env: Mapping[str, str], *, clock: Callable[[], float] = time.time) -> Callable[[], list[Row]]:
-    """Return a cached, never-blocking reader of Codex's own plan windows.
-
-    Reads the session files Codex itself writes every minute; when those are older than five minutes it asks `codex app-server`
-    (Codex's own login, no token handled here) at most every ten minutes, in a background thread with its own timeout. Missing,
-    signed-out or slow Codex leaves the last figure (with its age) or nothing; it never delays or fails the page.
-    """
     state: dict[str, object] = {"rows": [], "files_at": float("-inf"), "ask_at": float("-inf"), "busy": False}
     lock = threading.Lock()
 
-    def readings() -> tuple[object, ...]:
-        quota = importlib.import_module("any_agent.harnesses.codex_quota")
+    def readings() -> tuple[codex_quota.QuotaReading, ...]:
         home = Path(env.get("CODEX_HOME") or Path(env.get("HOME", "~")).expanduser() / ".codex")
-        found = quota.read(home / "sessions", 2)
+        found = codex_quota.read(home / "sessions", 2)
         if found and clock() - max(r.at for r in found) < _CODEX_STALE_S:
             return found
         with lock:
             asked = clock() - float(str(state["ask_at"])) >= _CODEX_ASK_EVERY_S
             if asked:
                 state["ask_at"] = clock()
-        return (quota.read_fresh(dict(env)) or found) if asked else found
+        return (codex_quota.read_fresh(dict(env)) or found) if asked else found
 
     def refresh() -> None:
         try:
@@ -129,7 +124,7 @@ def codex_meters(env: Mapping[str, str], *, clock: Callable[[], float] = time.ti
             ]
             with lock:
                 state["rows"] = rows
-        except Exception:  # noqa: BLE001
+        except (OSError, ValueError, KeyError, ImportError, RuntimeError):
             return
         finally:
             with lock:

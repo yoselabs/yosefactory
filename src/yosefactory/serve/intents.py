@@ -8,21 +8,20 @@ import time
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from yosefactory.serve.sources import RUN_ID, Row, read_from, text
+from yosefactory.serve.sources import GATE, RUN_ID, Row, read_from, text
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from yosefactory.serve.model import ReadModel
 
-__all__ = ["APPROVAL_WORDS", "GATE", "KINDS", "Inbox", "Intent", "IntentError", "append_line"]
+__all__ = ["APPROVAL_WORDS", "KINDS", "Inbox", "Intent", "IntentError", "append_line"]
 
 _SUBMIT = threading.RLock()
 
 KINDS = ("answer", "approve", "stop", "retry")
 WARNING_KINDS = ("dismiss_warning", "confirm_warning")
 _VALUE_MAX = 4000
-GATE = "gate"
 APPROVAL_WORDS = frozenset({"approve", "approved", "yes", "ok", "merge"})
 
 

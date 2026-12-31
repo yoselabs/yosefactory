@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from yosefactory.serve.sources import Row
+
 T0 = 1_800_000_000.0
 SLOTS = ("slot-1", "slot-2", "slot-3", "slot-4")
 
@@ -730,7 +732,7 @@ def test_a_codex_plan_shows_the_figures_codex_gave_and_a_reset_window_drops_off(
     run = FakeRun(tmp_path, "r", clock=clock)
     run.start("t", "slot-1")
     run.usage("codex", "gpt-5", harness="codex")
-    codex = [{"window": "5 h", "usedPct": 61.0, "at": T0 - 30, "resetsAt": T0 + 900, "source": "codex"}]
+    codex: list[Row] = [{"window": "5 h", "usedPct": 61.0, "at": T0 - 30, "resetsAt": T0 + 900, "source": "codex"}]
     model = _model(tmp_path)
     model.codex = lambda: codex
     model.refresh()

@@ -1,5 +1,3 @@
-"""When the owner was last here: one small file, touched by the page's own requests."""
-
 from __future__ import annotations
 
 import json
@@ -18,8 +16,6 @@ GAP_S = 30 * 60.0
 
 
 class Visits:
-    """A visit is a run of requests with no gap over ``GAP_S``; ``before`` is when the previous visit was last seen."""
-
     def __init__(self, repo: Path, clock: Callable[[], float] = time.time) -> None:
         self._path = repo / ".yose" / "visits.json"
         self._clock = clock
@@ -30,9 +26,8 @@ class Visits:
             found = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        return (
-            {k: v for k, v in found.items() if k in {"last", "before"} and isinstance(v, (int, float))} if isinstance(found, dict) else {}
-        )
+        stored: dict[str, object] = found if isinstance(found, dict) else {}
+        return {k: v for k, v in stored.items() if k in {"last", "before"} and isinstance(v, (int, float))}
 
     def touch(self) -> None:
         now = self._clock()

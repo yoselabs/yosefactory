@@ -45,11 +45,6 @@ def _guard(cwd: Path, place: Place, environ: Mapping[str, str]) -> box.Box | Non
 
 
 def hardened_settings(place: Place, environ: Mapping[str, str]) -> str:
-    """Return Claude's settings for a call whose prompt holds untrusted words: no shell, no web, no reading its own login.
-
-    The prompts of the shaping and planning calls are self-contained, so the model needs only to answer. Without a shell or a
-    web tool a hostile idea has no way to send anything out, and with the login files unreadable it has nothing worth sending.
-    """
     settings = json.loads(claude_settings(place) or "{}")
     home = Path(environ.get("HOME", str(Path.home())))
     config = Path(environ.get("CLAUDE_CONFIG_DIR", str(home / ".claude")))

@@ -86,15 +86,13 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
     return out
 
 
-def can(fold: RunFold, state: str, live: bool) -> list[str]:  # noqa: FBT001
-    """Name the actions the server takes for this run now: exactly what ``Inbox`` would accept."""
+def can(fold: RunFold, state: str, *, live: bool) -> list[str]:
     if live:
         return ["stop"]
     return [] if state == "done" and fold.result == "done" else ["retry"]
 
 
 def doing(fold: RunFold, state: str, now: float) -> Row | None:
-    """Say what a live run is doing and the last thing the agent said."""
     if fold.result or state not in {"running", "hold"}:
         return None
     if state == "hold":
@@ -114,7 +112,6 @@ def doing(fold: RunFold, state: str, now: float) -> Row | None:
 
 
 def stop_cost(fold: RunFold, state: str) -> Row | None:
-    """Say what stopping keeps and what it loses, from what is on disk now."""
     if fold.result or state not in {"running", "hold"}:
         return None
     done = [str(use["stage"]) for use in fold.uses if use["state"] == "ok"]
@@ -159,7 +156,7 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
         ],
         "warnings": view["warnings"],
     }
-    line["can"] = can(fold, state, view["live"] is True)
+    line["can"] = can(fold, state, live=view["live"] is True)
     for key, value in (("doing", doing(fold, state, now)), ("stopCost", stop_cost(fold, state) if "stop" in line["can"] else None)):
         if value is not None:
             line[key] = value
@@ -202,7 +199,6 @@ def _number(value: object) -> float | None:
 
 
 def contract_warning(w: Row) -> Row:
-    """Say a detector warning in the UI contract's words, keeping every field the detector gave."""
     code, wid = text(w, "code"), text(w, "id")
     preflight = wid.startswith("pre")
     bad = code in _BAD
@@ -241,8 +237,10 @@ def mark(warnings: Sequence[Row], intents: Sequence[Row]) -> list[Row]:
         if kind in {"dismiss_warning", "confirm_warning"}:
             verdict = "expected" if kind == "dismiss_warning" else "real"
             row: Row = {"at": intent.get("at"), "verdict": verdict, "action": text(intent, "value")}
-            if "shown" in intent and isinstance(intent["shown"], dict):
-                row |= {k: v for k, v in intent["shown"].items() if k in {"value", "severity"}}
+            shown = intent.get("shown")
+            if isinstance(shown, dict):
+                seen: Row = shown
+                row |= {k: seen[k] for k in ("value", "severity") if k in seen}
             said[text(intent, "question")] = row
     return [
         {**w, "dismissed": said[text(w, "id")]} if text(w, "id") in said and not _reopened(w, said[text(w, "id")]) else dict(w)

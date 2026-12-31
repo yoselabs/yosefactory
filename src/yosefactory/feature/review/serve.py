@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from yosefactory.feature import intents
 from yosefactory.feature.controller import observe
 from yosefactory.feature.derive import derive
-from yosefactory.feature.jsonx import text
+from yosefactory.feature.jsonx import JsonError, items, text
 from yosefactory.feature.record import Record
 from yosefactory.feature.review.view import Extra, feature_view, merges_from_git
 from yosefactory.feature.reviewing import review_of
@@ -34,6 +34,13 @@ _TITLE_MAX = 80
 __all__ = ["MAX_UNSHAPED", "SAFE_TYPES", "FeatureSource"]
 
 
+def _objects(value: object) -> list[Obj]:
+    try:
+        return items(value)
+    except JsonError:
+        return []
+
+
 def _since(folder: Path) -> float:
     try:
         return max((p.stat().st_mtime for p in folder.iterdir() if p.is_file()), default=0.0)
@@ -42,17 +49,20 @@ def _since(folder: Path) -> float:
 
 
 class FeatureSource:
-    def __init__(self, root: Path, repo: Path, world_for: Callable[[Record], World]) -> None:
+    def __init__(
+        self, root: Path, repo: Path, world_for: Callable[[Record], World], token: Callable[[int], str] = secrets.token_hex
+    ) -> None:
+        self.token = token
         self.root = root
         self.repo = repo
         self.world_for = world_for
 
-    def _ids(self) -> list[str]:
+    def ids(self) -> list[str]:
         folder = self.root / "features" / self.repo.name
         return sorted(p.name for p in folder.iterdir() if p.is_dir() and _ID.fullmatch(p.name)) if folder.is_dir() else []
 
     def one(self, feature: str, /) -> Obj | None:
-        if feature not in self._ids():
+        if feature not in self.ids():
             return None
         record = Record(self.root, self.repo.name, feature)
         world = self.world_for(record)
@@ -63,7 +73,7 @@ class FeatureSource:
         return feature_view(inputs, view, base, Extra(merges, dict(review_of(record)), world.prover.artifacts(feature)))
 
     def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None:
-        if feature not in self._ids():
+        if feature not in self.ids():
             return None
         record = Record(self.root, self.repo.name, feature)
         world = self.world_for(record)
@@ -76,11 +86,10 @@ class FeatureSource:
         return None
 
     def listing(self) -> list[Obj]:
-        rows = [self.one(i) for i in self._ids()]
+        rows = [self.one(i) for i in self.ids()]
         return [r for r in rows if r is not None]
 
     def create(self, words: str, title: str, /) -> Obj:
-        """Record the owner's words verbatim as a new feature; start no agent. Refused while too many ideas are unshaped."""
         try:
             words.encode("utf-8")
             title.encode("utf-8")
@@ -88,7 +97,7 @@ class FeatureSource:
             message = "the text is not valid Unicode"
             raise intents.IntentError(message) from exc
         with _CREATE:
-            unshaped = sum(1 for i in self._ids() if Record(self.root, self.repo.name, i).spec() is None)
+            unshaped = sum(1 for i in self.ids() if Record(self.root, self.repo.name, i).spec() is None)
             if unshaped >= MAX_UNSHAPED:
                 message = f"{unshaped} ideas are still waiting to be shaped; shape or drop one first"
                 raise intents.IntentError(message, 429)
@@ -105,7 +114,7 @@ class FeatureSource:
     def _fresh(self) -> Record:
         stamp = time.strftime("%Y%m%d", time.gmtime())
         for _ in range(_ID_TRIES):
-            record = Record(self.root, self.repo.name, f"F-{stamp}-{secrets.token_hex(2)}")
+            record = Record(self.root, self.repo.name, f"F-{stamp}-{self.token(2)}")
             try:
                 record.dir.mkdir(parents=True, exist_ok=False)
             except FileExistsError:
@@ -115,7 +124,6 @@ class FeatureSource:
         raise intents.IntentError(message, 503)
 
     def waiting(self) -> list[Obj]:
-        """List what each feature waits on the owner for: a review, a stuck state or an open question."""
         out: list[Obj] = []
         for feature in self.listing():
             fid = text(feature, "id")
@@ -126,6 +134,7 @@ class FeatureSource:
             elif feature.get("state") == "stuck":
                 out.append({"kind": "feature", "id": fid, "title": title, "since": since, "why": "stuck"})
             questions = feature.get("questions")
+            asked = _objects(questions)
             out.extend(
                 {
                     "kind": "feature",
@@ -134,14 +143,13 @@ class FeatureSource:
                     "since": since,
                     "why": "question",
                 }
-                for q in (questions if isinstance(questions, list) else [])
-                if isinstance(q, dict)
+                for q in asked
             )
         return out
 
     def submit(self, body: Obj, /) -> Obj:
         feature = text(body, "feature")
-        if feature not in self._ids():
+        if feature not in self.ids():
             message = f"no such feature {feature}"
             raise intents.IntentError(message)
         record = Record(self.root, self.repo.name, feature)

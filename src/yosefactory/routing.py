@@ -157,7 +157,6 @@ def pick(routes: Routes, tier: str, blocked: Mapping[str, float], now: float, sp
 
 
 def any_open(routes: Routes, blocked: Mapping[str, float], now: float) -> bool:
-    """Say whether some license still has a model that is not closed: a plan out of quota must not hold the others back."""
     return any(
         max(blocked.get(lic.name, 0.0), blocked.get(f"{lic.name}/{choice.model}", 0.0)) <= now
         for lic in routes.licenses

@@ -106,7 +106,6 @@ class RunRecord:
         return None
 
     def approved(self, question: str) -> bool | None:
-        """Tell whether the owner approved: True for an explicit approval, False for any other answer, None while open."""
         _, lines = read_from(self._path, 0)
         intents = {i.id: i for i in self.inbox.all(self.run)}
         out: bool | None = None

@@ -190,7 +190,8 @@ class RunFold:
             stage.attempts = max(0, stage.attempts - 1)
             self.wait = (name, num(line, "until"))
             plans = line.get("plans")
-            self.wait_plans = [str(p) for p in plans] if isinstance(plans, list) else []
+            listed: list[object] = plans if isinstance(plans, list) else []
+            self.wait_plans = [str(p) for p in listed]
             self.waits.append({"node": name, "from": at})
         else:
             stage.last_ok = line.get("ok") is not False
@@ -252,6 +253,7 @@ class RunFold:
             return
         options, effects = line.get("options"), line.get("effects")
         choices: list[object] = options if isinstance(options, list) else []
+        leads: dict[object, object] = effects if isinstance(effects, dict) else {}
         self.questions[qid] = Question(
             qid,
             text(line, "text"),
@@ -259,7 +261,7 @@ class RunFold:
             text(line, "kind") or "question",
             at,
             text(line, "context"),
-            {str(k): str(v) for k, v in effects.items()} if isinstance(effects, dict) else {},
+            {str(k): str(v) for k, v in leads.items()},
         )
 
     def _said(self, line: Row, at: float) -> None:

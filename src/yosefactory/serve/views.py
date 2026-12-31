@@ -132,7 +132,6 @@ def license_of(usage: Sequence[Row], run: str) -> str:
 
 
 def lanes(usage_rows: Sequence[Row], holders: Mapping[str, str], runs: Mapping[str, Row], now: float, retry_unknown_s: float) -> list[Row]:
-    """One lane per plan (license), each with its own closures: the router's own reading of the ledger, not a shared number."""
     closed = usage.blocked(usage_rows, now, int(retry_unknown_s))
     newest: dict[str, Row] = {}
     for row in usage_rows:
@@ -170,7 +169,7 @@ def _windows(usage_rows: Sequence[Row], closed: Mapping[str, float], name: str) 
         lic, _, model = key.partition("/")
         if lic != name:
             continue
-        said = next(
+        said: Row = next(
             (
                 r
                 for r in reversed(usage_rows)
@@ -187,16 +186,19 @@ def _windows(usage_rows: Sequence[Row], closed: Mapping[str, float], name: str) 
 
 
 def _meters(usage_rows: Sequence[Row], name: str, now: float) -> list[Row]:
-    """List how much of each window the harness itself last reported, if it did: never a guess, absent when unknown."""
     seen: dict[str, Row] = {}
     for row in usage_rows:
         if text(row, "license") != name or not isinstance(row.get("limits"), list):
             continue
-        for item in row["limits"]:
-            used, resets = (num(item, "used"), num(item, "resets_at")) if isinstance(item, dict) else (None, None)
+        limits: list[object] = row["limits"]
+        for item in limits:
+            if not isinstance(item, dict):
+                continue
+            entry: Row = item
+            used, resets = num(entry, "used"), num(entry, "resets_at")
             if used is not None and (resets is None or resets > now):
-                seen[text(item, "window") or "limit"] = {
-                    "window": text(item, "window").replace("_", " ") or "limit",
+                seen[text(entry, "window") or "limit"] = {
+                    "window": text(entry, "window").replace("_", " ") or "limit",
                     "usedPct": round(used * 100, 1),
                     "at": num(row, "at"),
                     **({"resetsAt": resets} if resets is not None else {}),
@@ -210,7 +212,6 @@ def _fresh(meter: Row, now: float) -> bool:
 
 
 def with_codex(lanes_: list[Row], codex: Sequence[Row], now: float) -> list[Row]:
-    """Give each Codex plan the figures Codex itself last reported, unless their window has already reset."""
     for lane in lanes_:
         if lane.get("harness") == "codex":
             lane["meters"] = [dict(m) for m in codex if _fresh(m, now)]
