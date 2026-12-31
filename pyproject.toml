@@ -145,8 +145,93 @@ asyncio_default_fixture_loop_scope = "function"
 coverage = "coverage"
 floor = 65
 
+[tool.blueprint.test.units.assess]
+paths = ["tests/test_assess_agent.py", "tests/test_assess_gate.py", "tests/test_assess_loop.py"]
+observe = true
+
+[tool.blueprint.test.units.assess-slots]
+paths = ["tests/test_assess_slots.py"]
+observe = true
+
+[tool.blueprint.test.units.budget]
+paths = ["tests/budget/test_budget.py"]
+observe = true
+
+[tool.blueprint.test.units.conformance]
+paths = ["tests/conformance/test_adapters.py", "tests/conformance/test_routed.py"]
+observe = true
+
+[tool.blueprint.test.units.e2e]
+paths = ["tests/feature/test_e2e.py"]
+observe = true
+
+[tool.blueprint.test.units.feature]
+paths = ["tests/feature/test_agent_ask.py", "tests/feature/test_boxed.py", "tests/feature/test_looping.py", "tests/feature/test_pix_real.py", "tests/feature/test_real.py", "tests/feature/test_review_fixes.py", "tests/feature/test_runner_builder.py", "tests/feature/test_shaping_cost.py", "tests/feature/test_verbs.py"]
+observe = true
+
+[tool.blueprint.test.units.first-run]
+paths = ["tests/test_first_run.py"]
+observe = true
+
+[tool.blueprint.test.units.integ]
+paths = ["tests/test_integ_agent.py", "tests/test_integ_e2e.py", "tests/test_integ_land.py", "tests/test_integ_place.py", "tests/test_integ_runner.py"]
+observe = true
+
+[tool.blueprint.test.units.land]
+paths = ["tests/test_land.py"]
+observe = true
+
+[tool.blueprint.test.units.loop]
+paths = ["tests/test_loop.py", "tests/test_loop_kill.py", "tests/test_loop_procs.py"]
+observe = true
+
+[tool.blueprint.test.units.misc1]
+paths = ["tests/test_events.py", "tests/test_git_environment.py", "tests/test_receipts.py", "tests/test_resume.py", "tests/test_retry_scope.py", "tests/test_waiting.py"]
+observe = true
+
+[tool.blueprint.test.units.misc2]
+paths = ["tests/test_agent_limit.py", "tests/test_boxed_steps.py", "tests/test_case.py", "tests/test_hardening.py", "tests/test_prior.py", "tests/test_routing.py"]
+observe = true
+
+[tool.blueprint.test.units.misc3]
+paths = ["tests/test_app.py", "tests/test_executors.py", "tests/test_factory_e2e.py", "tests/test_outcome.py", "tests/test_runner.py", "tests/test_trial_numbers.py", "tests/test_usage.py"]
+observe = true
+
+[tool.blueprint.test.units.misc4]
+paths = ["tests/test_agent.py", "tests/test_fakes.py", "tests/test_mlflow_export.py", "tests/test_place.py", "tests/test_publish.py", "tests/test_slots.py", "tests/test_watch.py"]
+observe = true
+
+[tool.blueprint.test.units.misc5]
+paths = ["tests/test_bootstrap.py", "tests/test_box.py", "tests/test_flow.py", "tests/test_learn.py", "tests/test_package.py", "tests/test_review.py", "tests/test_verify.py", "tests/test_writers.py"]
+observe = true
+
+[tool.blueprint.test.units.onboard]
+paths = ["tests/test_onboard_instrument.py", "tests/test_onboard_measure.py"]
+observe = true
+
+[tool.blueprint.test.units.review-flow]
+paths = ["tests/feature/test_review_flow.py"]
+observe = true
+
+[tool.blueprint.test.units.serve]
+paths = ["tests/test_serve_contract.py", "tests/test_serve_hooks.py", "tests/test_serve_model.py", "tests/test_serve_web.py"]
+observe = true
+
+[tool.blueprint.test.units.shape]
+paths = ["tests/test_shape_gate.py", "tests/test_shape_record.py", "tests/test_shape_render.py", "tests/test_shape_review.py"]
+observe = true
+
+[tool.blueprint.test.units.unity]
+paths = ["tests/test_unity_confirm.py", "tests/test_unity_editor.py", "tests/test_unity_repo.py", "tests/test_unity_slot.py"]
+observe = true
+
+[tool.blueprint.test.units.workflow]
+paths = ["tests/test_workflow_investigation.py", "tests/test_workflow_refactor.py", "tests/test_workflow_shape.py", "tests/test_workflow_small_feature.py", "tests/test_workflows.py"]
+observe = true
+
 [tool.blueprint.test.units.root]
 rest = true
+observe = true
 
 [tool.coverage.run]
 data_file = ".cache/coverage"
