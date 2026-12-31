@@ -61,6 +61,7 @@ class Land:
         wrapped: Checks = _Adapter(checks) if isinstance(checks, BoxedLandChecks) else checks
         self.root = root
         self.source = source
+        self.base_from = ""
         self.inner = Integrator(root, source, wrapped, ambient=ambient, identity=_IDENTITY)
         if clock is not None:
             self.inner.set_clock(clock)
@@ -73,8 +74,17 @@ class Land:
         return self.inner.branch(feature)
 
     def open_feature(self, feature: str, base: str, /) -> str:
-        event = self.inner.open_feature(feature, base)
+        event = self.inner.open_feature(feature, self._pinned(), base)
         return str(event.data.get("base", ""))
+
+    def _pinned(self) -> str:
+        if self.base_from:
+            return self.base_from
+        mirror = self.root / "base.git"
+        if not mirror.is_dir():
+            self.root.mkdir(parents=True, exist_ok=True)
+            git(self.source, "clone", "-q", "--bare", str(self.source), str(mirror))
+        return str(mirror)
 
     def submit(self, feature: str, task: str, head: str, started_from: str, ref: str, /) -> None:
         self.inner.submit(feature, short(task), head, started_from, ref)

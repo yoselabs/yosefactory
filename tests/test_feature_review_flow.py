@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import urllib.error
 import urllib.request
@@ -257,3 +258,19 @@ def test_a_revert_the_library_refuses_marks_the_feature_stuck_and_is_not_retried
     assert attempts.count("T2") == 1
     questions = [str(q["id"]) for q in obj_list(page["questions"])]
     assert any(q.startswith("revert-failed-") for q in questions), questions
+
+
+def test_the_base_is_a_mirror_the_factory_owns_and_an_unreadable_one_stops_and_asks(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}}, hold={f"{FEATURE}/T1", f"{FEATURE}/T2"})
+    scene.start()
+    driver = _driver(scene)
+    driver.pass_once()
+    mirror = tmp_path / "state" / "integrate" / "base.git"
+    assert mirror.is_dir()
+    (scene.repo / "later.txt").write_text("x\n", encoding="utf-8")
+    git(scene.repo, "add", "-A")
+    git(scene.repo, "commit", "-q", "-m", "main moves in the source")
+    shutil.rmtree(mirror)
+    assert driver.pass_once() == []
+    questions = [q.id for q in Record(tmp_path / "records", "repo", FEATURE).questions()]
+    assert "source-unreadable" in questions

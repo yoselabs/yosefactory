@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from any_land import SourceUnreadableError
 from any_tracker import Claim, Policy, apply
 from any_tracker import Item as TrackedItem
 from any_tracker import plan as any_plan
@@ -321,12 +322,20 @@ def _budget(feature: Feature, view: View) -> tuple[str, ...]:
 
 def advance(world: World) -> Report:
     with _one_pass(world):
-        return _advance(world)
+        return _guarded(world)
 
 
 def status_tip(world: World, feature: Feature) -> str:
     status = world.integrator.status(feature.id, ())
     return status.tip if status else ""
+
+
+def _guarded(world: World) -> Report:
+    try:
+        return _advance(world)
+    except SourceUnreadableError as exc:
+        world.record.ask(Question("source-unreadable", str(exc), (), "costly"))
+        return Report(None, (), (f"stopped: {exc}",))
 
 
 def _advance(world: World) -> Report:
@@ -369,9 +378,9 @@ def _advance(world: World) -> Report:
 
 def settle(world: World, passes: int = 20) -> Report:
     with _one_pass(world):
-        report = _advance(world)
+        report = _guarded(world)
         for _ in range(passes):
             if not report.did:
                 break
-            report = _advance(world)
+            report = _guarded(world)
         return report

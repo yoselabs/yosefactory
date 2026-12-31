@@ -87,9 +87,12 @@ def _tasks(inputs: Inputs) -> tuple[TaskView, ...]:
 _TIP_EVENTS = {"tip_red", "merged", "reverted", "synced", "complete", "culprit", "full_red"}
 
 
+_UNREVERTED = frozenset({"revert_failed", "revert_refused"})
+
+
 def revert_failed(events: Sequence[Event]) -> tuple[str, ...]:
     last = {e.task: e.kind for e in events if e.task}
-    return tuple(task for task, kind in last.items() if kind == "revert_failed")
+    return tuple(task for task, kind in last.items() if kind in _UNREVERTED)
 
 
 def _tip_red(events: Sequence[Event]) -> bool:

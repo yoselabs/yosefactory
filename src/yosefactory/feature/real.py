@@ -46,6 +46,10 @@ class Settings:
                 return tuple(words)
         return tuple(default)
 
+    def text(self, key: str, default: str = "") -> str:
+        value = self.table.get(key, default)
+        return value if isinstance(value, str) else default
+
     def number(self, key: str, default: int) -> int:
         value = self.table.get(key, default)
         return value if isinstance(value, int) and not isinstance(value, bool) else default
@@ -64,6 +68,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     state = repo / ".yose" / "feature"
     beads = BeadsTracker(Bd("feature", cwd=str(repo), env=env))
     land = Land(state / "integrate", repo, BoxedLandChecks(boxed_run("check", _CHECK_TIMEOUT_S, env)), env)
+    land.base_from = cfg.text("base_from")
     preparer = BoxedPreparer(
         run=boxed_run("tool", _PREPARE_TIMEOUT_S, env),
         prepare_argv=cfg.argv("prepare", ("just", "bootstrap")),
