@@ -67,11 +67,11 @@ class FeatureVerbs:
         return {"kept": not problems, "problems": problems, "revision": spec.revision}
 
     @verbs.write(destructive=False, idempotent=False, open_world=True, title="Let an agent draft and grill the spec")
-    def feature_draft(self, feature: str, enough: bool = False, repo: str = ".") -> Plain:
+    def feature_draft(self, feature: str, repo: str = ".", *, enough: bool = False) -> Plain:
         """Draft the spec from the stored words with an agent, then grill it with a fresh one; ``enough`` defaults cheap open items."""
         record = _record(repo, feature)
         ask = ClaudeAsk(Path(repo).resolve())
-        spec, problems = steps.propose_spec(ask, record)
+        problems = steps.propose_spec(ask, record)[1]
         if problems:
             return {"ready": False, "open": problems, "spent_usd": ask.spent_usd}
         result = steps.grill(ask, record, enough=enough)
