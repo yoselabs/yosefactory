@@ -72,27 +72,38 @@ _IP = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _SECRET = re.compile(
     r"(?i)\b(?:gh[pousr]_|github_pat_|sk-|xox[a-z]-|AKIA|AIza|eyJ)\s?[\w\-.]{6,}|\b[A-Za-z0-9+_\-]{20,}\b|\b[0-9a-f]{20,}\b"
 )
-_ALLOWED = re.compile(r"[^\w .,:;!?'\"%+=-]")
+_ALLOWED = re.compile(r"[^\w .,:;!?'\"%+=\ue001-\ue004-]")
+
+
+_MARKS = (
+    ("\ue001", "[link]"),
+    ("\ue002", "[address]"),
+    ("\ue003", "[secret]"),
+    ("\ue004", "[path]"),
+)
 
 
 def clean(text: str, limit: int = _TEXT) -> str:
     kept = "".join(
         " " if c in "\n\r\t" else c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c)[0] != "C" or c in "\n\r\t"
     )
+    for char, word in _MARKS:
+        kept = kept.replace(word, char)
     for pattern, mark in (
-        (_HOME, "[path]"),
-        (_UNC, "[path]"),
-        (_PAIR, "[secret]"),
-        (_URL, "[link]"),
-        (_EMAIL, "[address]"),
-        (_SECRET, "[secret]"),
-        (_PATH, "[path]"),
-        (_SLASHED, "[path]"),
-        (_IP, "[address]"),
+        (_HOME, "\ue004"),
+        (_UNC, "\ue004"),
+        (_PAIR, "\ue003"),
+        (_URL, "\ue001"),
+        (_EMAIL, "\ue002"),
+        (_SECRET, "\ue003"),
+        (_PATH, "\ue004"),
+        (_SLASHED, "\ue004"),
+        (_IP, "\ue002"),
     ):
         kept = pattern.sub(mark, kept)
-    kept = _ALLOWED.sub(" ", kept)
-    kept = re.sub(r"\[\s*(link|address|secret|path)\s*\]", r"[\1]", kept)
+    kept = re.sub(r"([\ue001-\ue004])\1+", r"\1", _ALLOWED.sub(" ", kept))
+    for char, word in _MARKS:
+        kept = kept.replace(char, word)
     kept = " ".join(kept.split())
     return kept if len(kept) <= limit else kept[: limit - 1].rstrip() + "…"
 

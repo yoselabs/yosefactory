@@ -76,6 +76,8 @@ def _run(row: Obj) -> Run:
         text(row, "started_from"),
         number(row, "cost_usd"),
         text(row, "report_ref"),
+        text(row, "run_id"),
+        text(row, "changed"),
     )
 
 
@@ -168,7 +170,9 @@ class RunnerBuilder:
             return self._pause(row, seen.result.wake_at, seen.result.waiting_on)
         if end == "done":
             return self._built(row)
-        return self._failed(row, f"run {end}: {seen.result.failed_node} {seen.result.detail}"[-_TAIL:])
+        changed = seen.result.detail.strip() if end == "changed" else ""
+        why = "the workflow changed while this run was paused" if changed else f"run {end}: {seen.result.failed_node} {seen.result.detail}"
+        return self._failed(row, why[-_TAIL:], changed=changed)
 
     def _died(self, row: Obj) -> bool:
         launch = int(number(row, "launch"))
@@ -197,7 +201,7 @@ class RunnerBuilder:
         row.update({"state": "built", "head": head})
         return True
 
-    def _failed(self, row: Obj, why: str) -> bool:
+    def _failed(self, row: Obj, why: str, *, changed: str = "") -> bool:
         row["cost_usd"] = self._cost(text(row, "run_id"))
         slot = self._slot(row)
         try:
@@ -205,7 +209,7 @@ class RunnerBuilder:
         except SlotError as exc:
             why = f"{why}\nslot left for a person: {type(exc).__name__}: {exc}"
         self.held.pop(text(row, "run_id"), None)
-        row.update({"state": "failed", "report_ref": why[-_TAIL:]})
+        row.update({"state": "failed", "report_ref": why[-_TAIL:], "changed": changed})
         return True
 
     def _pause(self, row: Obj, wake_at: float | None, waiting_on: str) -> bool:

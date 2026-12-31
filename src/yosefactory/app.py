@@ -304,6 +304,7 @@ def _refused(exc: BaseException) -> Plain:
     return {
         "state": "refused",
         "reason": reason,
+        "digest": getattr(exc, "digest", ""),
         "kind": type(exc).__name__,
         "ran": [],
         "failed_node": "",
@@ -367,7 +368,7 @@ async def setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Se
     given = await asyncio.to_thread(given_slot.lookup, Path(repo), run_id)
     base_ref = base if recorded is None else recorded
     setup = await asyncio.to_thread(assemble, workflow, repo, base_ref, resume=recorded is not None, own_slots=given is None)
-    slot = await recorded_slot(setup.journal, run_id)
+    slot = await recorded_slot(setup.journal, run_id, setup.plan.digest)
     if given is None and slot is not None and setup.pool.held(slot):
         raise RunLiveError(run_id, slot)
     return replace(setup, given=given)

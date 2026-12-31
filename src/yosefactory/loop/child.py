@@ -38,6 +38,8 @@ def _result(launch: object, code: int, stdout: str, log: str, events: Path | Non
     kind = ""
     if printed is not None and printed.get("state") == "refused":
         kind = str(printed.get("kind", ""))
+        if kind == "WorkflowChangedError" and printed.get("digest"):
+            return {"launch": launch, "state": "changed", "detail": str(printed["digest"])[:128]}
         log = f"{printed.get('reason', '')}\n{log}"
         printed = None
     if printed is None or not isinstance(printed.get("state"), str):
