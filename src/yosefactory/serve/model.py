@@ -70,6 +70,7 @@ class ReadModel:
     ledger: Path | None = None
     pool: str = ""
     visits: Visits | None = None
+    codex: Callable[[], list[Row]] | None = None
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)
@@ -255,7 +256,11 @@ class ReadModel:
                 "cards": snapshot.cards,
                 "slots": self._floor(holders, snapshot.runs, snapshot.tickets, now),
                 "queue": [{"id": c["id"], "title": c["title"]} for c in snapshot.cards if c["lane"] == "ready"],
-                "lanes": views.lanes(self._usage, holders, snapshot.runs, now, self.thresholds.retry_unknown_s),
+                "lanes": views.with_codex(
+                    views.lanes(self._usage, holders, snapshot.runs, now, self.thresholds.retry_unknown_s),
+                    self.codex() if self.codex else (),
+                    now,
+                ),
                 "waiting": [
                     {"kind": "pull", "id": n["id"], "title": n["prompt"], "since": n["since"], "why": "merge", "url": n.get("url", "")}
                     for n in landing.needs(self._landing)

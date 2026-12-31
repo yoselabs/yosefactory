@@ -723,3 +723,17 @@ def test_a_plans_meters_show_only_what_the_harness_reported_and_not_after_the_re
     assert [(m["window"], m["usedPct"], m["resetsAt"]) for m in meter] == [("five hour", 42.0, T0 + 900)]
     assert lanes["codex"]["meters"] == [], "nothing reported, nothing drawn"
     assert _by(model.snapshot_tree(T0 + 901)["lanes"])["claude"]["meters"] == []
+
+
+def test_a_codex_plan_shows_the_figures_codex_gave_and_a_reset_window_drops_off(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("codex", "gpt-5", harness="codex")
+    codex = [{"window": "5 h", "usedPct": 61.0, "at": T0 - 30, "resetsAt": T0 + 900, "source": "codex"}]
+    model = _model(tmp_path)
+    model.codex = lambda: codex
+    model.refresh()
+    lane = _by(model.snapshot_tree(T0 + 60)["lanes"])["codex"]
+    assert [(m["window"], m["usedPct"], m["at"]) for m in object_rows(lane["meters"])] == [("5 h", 61.0, T0 - 30)]
+    assert _by(model.snapshot_tree(T0 + 901)["lanes"])["codex"]["meters"] == []

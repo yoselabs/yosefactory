@@ -202,3 +202,16 @@ def _meters(usage_rows: Sequence[Row], name: str, now: float) -> list[Row]:
                     **({"resetsAt": resets} if resets is not None else {}),
                 }
     return sorted(seen.values(), key=lambda m: str(m["window"]))
+
+
+def _fresh(meter: Row, now: float) -> bool:
+    resets = num(meter, "resetsAt")
+    return resets is None or resets > now
+
+
+def with_codex(lanes_: list[Row], codex: Sequence[Row], now: float) -> list[Row]:
+    """Give each Codex plan the figures Codex itself last reported, unless their window has already reset."""
+    for lane in lanes_:
+        if lane.get("harness") == "codex":
+            lane["meters"] = [dict(m) for m in codex if _fresh(m, now)]
+    return lanes_
