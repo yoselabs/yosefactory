@@ -17,7 +17,7 @@ run *args:
 [group('gate')]
 shfmt:
     command -v shfmt >/dev/null || { echo "shfmt: not installed -- run just tools" >&2; exit 2; }
-    shfmt -d $(git ls-files '*.sh')
+    git ls-files -z '*.sh' | xargs -0 shfmt -d
 
 # The check scripts' own tests: bats, with every outside program a stub on PATH (tests/shell/stubs).
 [group('gate')]

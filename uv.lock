@@ -3,23 +3,13 @@ revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'win32'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'win32'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform != 'win32'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform != 'win32'",
     "python_full_version < '3.14' and sys_platform == 'win32'",
     "python_full_version < '3.14' and sys_platform != 'win32'",
-]
-
-[manifest]
-overrides = [
-    { name = "any-lease", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-lease&tag=factory-ui-v0.2.2" },
-    { name = "any-printable", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-printable&rev=factory-ui-v0.2.2" },
-    { name = "atomic-io", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fatomic-io&rev=factory-ui-v0.2.2" },
-    { name = "child-env", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fchild-env&tag=factory-ui-v0.2.2" },
-    { name = "content-digest", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fcontent-digest&tag=factory-ui-v0.2.2" },
-    { name = "stream-proc", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fstream-proc&tag=factory-ui-v0.2.2" },
 ]
 
 [[package]]
@@ -254,7 +244,7 @@ dependencies = [
 [[package]]
 name = "any-agent-session"
 version = "0.2.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-agent-session&tag=blueprint-v0.53.0#677dda4ac778950275fa87ee2437f0fb29805427" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-agent-session&tag=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
 dependencies = [
     { name = "any-printable" },
 ]
@@ -287,8 +277,8 @@ dependencies = [
 
 [[package]]
 name = "any-knowledge"
-version = "0.9.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-knowledge&tag=blueprint-v0.53.0#677dda4ac778950275fa87ee2437f0fb29805427" }
+version = "0.12.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-knowledge&tag=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
 
 [[package]]
 name = "any-land"
@@ -322,7 +312,7 @@ dependencies = [
 [[package]]
 name = "any-printable"
 version = "0.3.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-printable&rev=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-printable&tag=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
 
 [[package]]
 name = "any-proc"
@@ -457,7 +447,7 @@ source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fasync-
 [[package]]
 name = "atomic-io"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fatomic-io&rev=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fatomic-io&tag=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
 
 [[package]]
 name = "attrs"
@@ -511,14 +501,17 @@ wheels = [
 
 [[package]]
 name = "blueprint"
-version = "0.53.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=blueprint-v0.53.0#677dda4ac778950275fa87ee2437f0fb29805427" }
+version = "0.56.1"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
 dependencies = [
     { name = "any-knowledge" },
     { name = "ast-grep-cli" },
+    { name = "child-env" },
+    { name = "content-digest" },
     { name = "gate-runner" },
     { name = "gate-runner-python" },
     { name = "grimp" },
+    { name = "stream-proc" },
 ]
 
 [[package]]
@@ -1576,21 +1569,22 @@ wheels = [
 
 [[package]]
 name = "gate-runner"
-version = "0.20.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner&tag=blueprint-v0.53.0#677dda4ac778950275fa87ee2437f0fb29805427" }
+version = "0.23.1"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner&tag=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
 dependencies = [
     { name = "any-agent-session" },
     { name = "any-lease" },
     { name = "atomic-io" },
     { name = "child-env" },
     { name = "content-digest" },
+    { name = "process-lock" },
     { name = "stream-proc" },
 ]
 
 [[package]]
 name = "gate-runner-python"
-version = "0.10.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=blueprint-v0.53.0#677dda4ac778950275fa87ee2437f0fb29805427" }
+version = "0.12.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=factory-ui-v0.2.2#35aadd510275e08d4411b3d3aa586d1f81b413a4" }
 dependencies = [
     { name = "any-printable" },
     { name = "child-env" },
@@ -4918,11 +4912,11 @@ provides-extras = ["mlflow"]
 [package.metadata.requires-dev]
 dev = [
     { name = "alembic", specifier = ">=1.9,<2" },
-    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=blueprint-v0.53.0" },
+    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=factory-ui-v0.2.2" },
     { name = "codespell", specifier = ">=2.4.3" },
     { name = "deptry", specifier = ">=0.25.1" },
-    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner&tag=blueprint-v0.53.0" },
-    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=blueprint-v0.53.0" },
+    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner&tag=factory-ui-v0.2.2" },
+    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=factory-ui-v0.2.2" },
     { name = "import-linter", specifier = ">=2.15,<3" },
     { name = "jsonschema", specifier = ">=4,<5" },
     { name = "mlflow-skinny", specifier = ">=3.4,<4" },
