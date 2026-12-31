@@ -21,8 +21,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-    from yosefactory.findings import Observer
     from yosefactory.loop.config import Config
+    from yosefactory.loop.findings import Observer
     from yosefactory.loop.procs import Launcher, Result
 
 __all__ = ["AlreadyRunningError", "Loop", "Services", "request_stop"]

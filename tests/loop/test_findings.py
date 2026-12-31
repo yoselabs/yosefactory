@@ -7,7 +7,7 @@ import pytest
 from any_tracker import TrackerError
 from any_tracker.testing import FakeTracker
 
-from yosefactory.findings import LABEL, PER_DAY, PER_RUN, Filer, Finding, Observer, clean, enabled_on, parse_agent_notes
+from yosefactory.loop.findings import LABEL, PER_DAY, PER_RUN, Filer, Finding, Observer, clean, enabled_on, parse_agent_notes
 from yosefactory.loop.procs import Result
 from yosefactory.loop.state import Store, Work
 

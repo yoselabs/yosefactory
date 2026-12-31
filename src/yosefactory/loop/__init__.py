@@ -3,9 +3,12 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from any_tracker.beads import BeadsTracker
+from beads_client import Bd
+
 from yosefactory import usage
-from yosefactory.findings import Filer, Observer, enabled_on
 from yosefactory.loop.config import Config, load
+from yosefactory.loop.findings import Filer, Observer, enabled_on
 from yosefactory.loop.procs import Procs
 from yosefactory.loop.state import Store, Work
 from yosefactory.loop.supervisor import AlreadyRunningError, Loop, Services, request_stop
@@ -33,12 +36,7 @@ def _safe_text(tickets: LocalTracker, ticket: str) -> str:
         return ""
 
 
-def _observer(repo: Path, config: Config, store: Store, text: Callable[[str], str]) -> Observer | None:
-    try:
-        from any_tracker.beads import BeadsTracker  # noqa: PLC0415
-        from beads_client import Bd  # noqa: PLC0415
-    except ImportError:
-        return None
+def _observer(repo: Path, config: Config, store: Store, text: Callable[[str], str]) -> Observer:
     tracker = BeadsTracker(Bd(f"{config.holder}/findings", cwd=str(repo), env=dict(os.environ), timeout=20))
     runs = repo / ".yose" / "loop" / "runs"
 

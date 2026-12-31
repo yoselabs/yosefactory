@@ -1146,7 +1146,7 @@ repo_box.py:295: # both die with the child
 
 repo_box.py:328: # The final tool binds must not undo any-sandbox's dotenv masks.
 
-## `findings`
+## `loop.findings`
 
 Only the loop files tickets, never an agent. Text comes from fixed templates and known facts (counts, step names, ticket ids
 reduced to plain tokens). An agent's note is cleaned, shortened, quoted and marked untrusted; it is withheld if it repeats the
