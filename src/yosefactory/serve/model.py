@@ -281,7 +281,7 @@ class ReadModel:
             card["budgetUsd"] = fold.budget_usd
         if failed := fold.failed_node or (fold.last_failed[0] if fold.last_failed and state == "failed" else ""):
             card["failedNode"] = failed
-        if flag := self._costs.flag(fold.run, self.limits):
+        if flag := self._costs.flag(fold.run, self.limits, until=_cutoff(fold, state)):
             card["costFlag"] = flag
         return card
 
@@ -374,6 +374,14 @@ class ReadModel:
 
     def digest(self, snapshot: Row) -> str:
         return json.dumps({k: v for k, v in snapshot.items() if k != "at"}, sort_keys=True, default=str)
+
+
+def _cutoff(fold: RunFold, state: str) -> float | None:
+    if fold.result == "waiting":
+        return None
+    if fold.result:
+        return fold.ended_at
+    return fold.last_at if state == "failed" else None
 
 
 def _grown(rows: list[Row], tail: JsonlTail) -> list[Row]:
