@@ -16,7 +16,7 @@ from yosefactory.loop.procs import Result, Seen
 from yosefactory.loop.tracker import Claim, Held, StaleError, TrackerError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 
@@ -87,7 +87,7 @@ class Launcher:
 
 
 class Bench:
-    def __init__(self, tmp_path: Path, **settings: Unpack[ConfigChanges]) -> None:
+    def __init__(self, tmp_path: Path, *, quota_open: Callable[[float], bool] | None = None, **settings: Unpack[ConfigChanges]) -> None:
         self.now = [1000.0]
         self.tracker = LocalTracker(tmp_path / "tickets.json", clock=lambda: self.now[0])
         self.store = Store(tmp_path / "loop.sqlite")
@@ -115,6 +115,7 @@ class Bench:
                 launcher=self.launcher,
                 clock=lambda: self.now[0],
                 intents=lambda run_id: self.asked.get(run_id, []),
+                quota_open=quota_open,
             ),
         )
 
@@ -177,6 +178,23 @@ def test_a_run_that_waits_for_quota_is_started_again_at_the_reset_and_no_new_tic
     bench.loop.tick()
     assert bench.launcher.spawned == [("t-1-1", 1), ("t-1-1", 2)], "the same run, so it resumes"
     assert bench.tracker.ready("factory")[0].id == "t-2"
+
+
+def test_one_plan_out_of_quota_does_not_hold_back_new_tickets_while_another_plan_is_open(tmp_path: Path) -> None:
+    open_plans = [True]
+    bench = Bench(tmp_path, quota_open=lambda _now: open_plans[0], max_parallel=3)
+    bench.add("alpha")
+    bench.add("beta")
+    bench.tick()
+    bench.launcher.end("t-1-1", "waiting", wake_at=5000.0)
+    bench.tick()
+    assert [run for run, _ in bench.launcher.spawned] == ["t-1-1", "t-2-1"], "beta runs on the plan that still has quota"
+
+    open_plans[0] = False
+    bench.add("gamma")
+    bench.launcher.end("t-2-1", "done")
+    bench.tick()
+    assert [run for run, _ in bench.launcher.spawned] == ["t-1-1", "t-2-1"], "every plan is out: gamma waits for the reset"
 
 
 def test_the_claim_of_a_waiting_ticket_is_kept_alive(tmp_path: Path) -> None:

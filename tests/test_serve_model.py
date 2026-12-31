@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from yosefactory.serve.sources import Row
+
 T0 = 1_800_000_000.0
 SLOTS = ("slot-1", "slot-2", "slot-3", "slot-4")
 
@@ -164,22 +166,30 @@ def test_a_question_stays_open_until_the_runner_confirms_the_answer(tmp_path: Pa
     model.refresh()
     snap = model.snapshot_tree(clock.now)
     assert snap["questions"] == [
-        {"id": "q1", "run": "r", "prompt": "Merge?", "options": ["Approve", "Reject"], "kind": "gate", "since": clock.now}
+        {
+            "id": "q1",
+            "run": "r",
+            "prompt": "Merge?",
+            "options": ["Approve", "Reject"],
+            "kind": "gate",
+            "since": clock.now,
+            "freeText": False,
+        }
     ]
     assert (object_dict(object_rows(snap["cards"])[0])["lane"], object_dict(object_rows(snap["slots"])[0])["state"]) == ("hold", "held")
 
-    intent, new = inbox.submit({"run": "r", "kind": "answer", "question": "q1", "value": "Approve"}, model)
+    intent, new = inbox.submit({"run": "r", "kind": "answer", "question": "q1", "value": "Reject"}, model)
     model.refresh()
     snap = model.snapshot_tree(clock.now)
     assert new
     assert "answer" not in object_rows(snap["questions"])[0], "the UI said it; the runner has not"
     assert [(i["id"], i["state"]) for i in object_rows(snap["intents"])] == [(intent.id, "pending")]
-    assert inbox.submit({"run": "r", "kind": "answer", "question": "q1", "value": "Approve"}, model) == (intent, False)
+    assert inbox.submit({"run": "r", "kind": "answer", "question": "q1", "value": "Reject"}, model) == (intent, False)
 
-    assert RunRecord(tmp_path, "r", clock=clock).answer("q1") == "Approve"
+    assert RunRecord(tmp_path, "r", clock=clock).answer("q1") == "Reject"
     model.refresh()
     snap = model.snapshot_tree(clock.now)
-    assert object_dict(object_rows(snap["questions"])[0])["answer"] == "Approve"
+    assert object_dict(object_rows(snap["questions"])[0])["answer"] == "Reject"
     assert object_dict(object_rows(snap["intents"])[0])["state"] == "applied"
     assert object_dict(object_rows(snap["cards"])[0])["lane"] == "gate"
 
@@ -541,7 +551,13 @@ def test_warnings_pass_through_as_they_came_and_the_owners_word_marks_them(tmp_p
     inbox = Inbox(tmp_path)
     model.refresh()
     snap = model.snapshot_tree(clock.now)
-    assert snap["warnings"] == found["warnings"]
+    given = _by(found["warnings"])
+    for row in object_rows(snap["warnings"]):
+        assert {k: row[k] for k in given[str(row["id"])]} == given[str(row["id"])], "every field the detector gave is kept"
+    slow = _by(snap["warnings"])["r:slow"]
+    assert (slow["kind"], slow["severity"], slow["scope"], slow["text"], slow["stage"]) == ("slow", "warn", "run", "Slow", "fix")
+    assert slow["actions"] == ["stop", "retry"], "only what the server takes"
+    assert _by(snap["warnings"])["pre:disk"]["kind"] == "preflight"
     assert object_dict(_by(snap["runLines"])["r"])["warnings"] == ["r:slow"]
 
     with pytest.raises(IntentError) as gone:
@@ -594,3 +610,132 @@ def test_a_finished_run_drops_its_warnings_and_a_run_waiting_on_a_question_is_bl
     assert object_dict(object_dict(snap["statuses"])["r"])["health"] == "done"
     with pytest.raises(IntentError):
         Inbox(tmp_path).submit({"kind": "dismiss_warning", "id": "r:slow"}, model)
+
+
+def test_a_run_line_says_what_can_be_done_what_it_is_doing_and_what_stopping_costs(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.node_start("implement")
+    append_line(
+        tmp_path / ".yose" / "events" / "r.jsonl", {"at": clock(), "type": "assistant", "text": "I read\nthe   tests", "final": False}
+    )
+    model = _model(tmp_path)
+    model.refresh()
+    line = _by(model.snapshot_tree(clock.now)["runLines"])["r"]
+    assert line["can"] == ["stop"]
+    assert line["pool"] == tmp_path.name
+    assert object_dict(line["doing"])["now"] == "Implement"
+    assert object_dict(line["doing"])["said"] == "I read the tests"
+    cost = object_dict(line["stopCost"])
+    assert any("Implement" in str(x) for x in object_list(cost["loses"]))
+    assert any("slot" in str(x) for x in object_list(cost["keeps"]))
+
+    run.finish("failed", "implement")
+    model.refresh()
+    line = _by(model.snapshot_tree(clock.now)["runLines"])["r"]
+    assert line["can"] == ["retry"]
+    assert "doing" not in line
+    assert "stopCost" not in line
+
+
+def test_a_dismissed_warning_comes_back_when_it_grows_by_half_or_turns_bad(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.node_start("fix")
+    seen: dict[str, object] = {
+        "warnings": [{"id": "r:slow", "code": "slow", "level": "warn", "run": "r", "observed": 100.0, "expected": 60.0}]
+    }
+    model = _model(tmp_path, warnings=lambda _now: seen)
+    model.refresh()
+    Inbox(tmp_path).submit({"kind": "dismiss_warning", "id": "r:slow"}, model)
+
+    def now() -> dict[str, object]:
+        model.refresh()
+        return _by(model.snapshot_tree(clock.now)["warnings"])["r:slow"]
+
+    assert "dismissed" in now()
+    seen["warnings"] = [{"id": "r:slow", "code": "slow", "level": "warn", "run": "r", "observed": 140.0, "expected": 60.0}]
+    assert "dismissed" in now(), "40% more is still the thing you called expected"
+    seen["warnings"] = [{"id": "r:slow", "code": "slow", "level": "warn", "run": "r", "observed": 150.0, "expected": 60.0}]
+    assert "dismissed" not in now(), "half again: it warns again"
+    seen["warnings"] = [{"id": "r:slow", "code": "tries", "level": "warn", "run": "r", "observed": 100.0}]
+    assert "dismissed" not in now(), "it got worse in kind"
+
+
+def test_each_plan_has_its_own_closures_and_one_plan_out_does_not_lock_the_other(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("claude", "opus", harness="claude", state="failed", exhaustion="window_exhausted", window="seven_day", resets_at=T0 + 5000)
+    run.usage("codex", "gpt-5", harness="codex", state="failed", exhaustion="window_exhausted", window="primary", resets_at=T0 + 900)
+    model = _model(tmp_path)
+    model.refresh()
+    lanes = _by(model.snapshot_tree(T0 + 60)["lanes"])
+    assert (lanes["claude"]["state"], lanes["claude"]["harness"]) == ("locked", "claude")
+    assert (lanes["codex"]["state"], lanes["codex"]["harness"]) == ("locked", "codex")
+    assert [w["resetsAt"] for w in object_rows(lanes["claude"]["windows"])] == [T0 + 5000]
+    later = _by(model.snapshot_tree(T0 + 901)["lanes"])
+    assert (later["codex"]["state"], later["claude"]["state"]) == ("ok", "locked"), "each plan comes back at its own reset"
+
+
+def test_a_closure_of_one_model_is_a_model_window_not_a_locked_plan_and_credits_count(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("claude", "opus", state="failed", exhaustion="window_exhausted", window="opus_week", resets_at=T0 + 900)
+    run.usage("codex", "gpt-5", state="failed", exhaustion="usage_credits", resets_at=T0 + 900)
+    model = _model(tmp_path)
+    model.refresh()
+    lanes = _by(model.snapshot_tree(T0 + 60)["lanes"])
+    assert lanes["claude"]["state"] == "ok"
+    assert object_rows(lanes["claude"]["windows"]) == [{"scope": "model", "model": "opus", "label": "opus week", "resetsAt": T0 + 900}]
+    assert lanes["codex"]["state"] == "locked", "the router counts running out of credits; the page now does too"
+
+
+def test_a_run_waiting_for_quota_says_which_plans_it_waits_on(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.node_start("fix")
+    run.usage("claude", "opus")
+    append_line(
+        tmp_path / ".yose" / "events" / "r.jsonl",
+        {"at": clock(), "type": "node", "node": "fix", "attempt": 1, "state": "waiting", "until": T0 + 900, "plans": ["claude", "codex"]},
+    )
+    append_line(tmp_path / ".yose" / "events" / "r.jsonl", {"at": clock(), "type": "run", "state": "end", "result": "waiting"})
+    run.release()
+    model = _model(tmp_path)
+    model.refresh()
+    wait = object_rows(model.snapshot_tree(clock.now)["waitingRuns"])[0]
+    assert (wait["plans"], wait["plan"]) == (["claude", "codex"], "claude")
+
+
+def test_a_plans_meters_show_only_what_the_harness_reported_and_not_after_the_reset(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("claude", "opus", limits=[{"window": "five_hour", "used": 0.42, "resets_at": T0 + 900, "status": "allowed_warning"}])
+    run.usage("codex", "gpt-5")
+    model = _model(tmp_path)
+    model.refresh()
+    lanes = _by(model.snapshot_tree(T0 + 60)["lanes"])
+    meter = object_rows(lanes["claude"]["meters"])
+    assert [(m["window"], m["usedPct"], m["resetsAt"]) for m in meter] == [("five hour", 42.0, T0 + 900)]
+    assert lanes["codex"]["meters"] == [], "nothing reported, nothing drawn"
+    assert _by(model.snapshot_tree(T0 + 901)["lanes"])["claude"]["meters"] == []
+
+
+def test_a_codex_plan_shows_the_figures_codex_gave_and_a_reset_window_drops_off(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("codex", "gpt-5", harness="codex")
+    codex: list[Row] = [{"window": "5 h", "usedPct": 61.0, "at": T0 - 30, "resetsAt": T0 + 900, "source": "codex"}]
+    model = _model(tmp_path)
+    model.codex = lambda: codex
+    model.refresh()
+    lane = _by(model.snapshot_tree(T0 + 60)["lanes"])["codex"]
+    assert [(m["window"], m["usedPct"], m["at"]) for m in object_rows(lane["meters"])] == [("5 h", 61.0, T0 - 30)]
+    assert _by(model.snapshot_tree(T0 + 901)["lanes"])["codex"]["meters"] == []
