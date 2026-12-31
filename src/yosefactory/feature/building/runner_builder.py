@@ -51,6 +51,7 @@ class Wiring:
     feature: str
     clock: Callable[[], float] = time.time
     run_budget_usd: float = DEFAULT_RUN_BUDGET_USD
+    answered: Callable[[str], bool] = lambda _run: False
 
 
 def task_text(item: Item, notes: Sequence[str]) -> str:
@@ -221,7 +222,10 @@ class RunnerBuilder:
             return self.pool.acquire(run_id, branch.stdout.strip() or base, ticket=text(row, "task").rsplit("/", 1)[-1])
 
     def _wake(self, row: Obj) -> bool:
-        if text(row, "waiting_on") == "owner" or number(row, "wake_at") > self.wiring.clock():
+        if text(row, "waiting_on") == "owner":
+            if not self.wiring.answered(text(row, "run_id")):
+                return False
+        elif number(row, "wake_at") > self.wiring.clock():
             return False
         slot = self._reopen(row)
         self.held[text(row, "run_id")] = slot

@@ -15,7 +15,7 @@ from yosefactory.feature.ports import Item
 from yosefactory.loop.procs import Result, Seen
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 FEATURE = "F-20261231-0001"
 ITEM = Item(f"{FEATURE}/T1", "badge", "A1: a badge", "write the badge", (), ())
@@ -46,7 +46,9 @@ class FakeProcs:
         return Seen(alive=False, result=self.script.pop(0) if self.script else Result("done"))
 
 
-def _scene(tmp_path: Path) -> tuple[Path, Pool, FakeProcs, RunnerBuilder, list[float]]:
+def _scene(
+    tmp_path: Path, answered: Callable[[str], bool] = lambda _run: False
+) -> tuple[Path, Pool, FakeProcs, RunnerBuilder, list[float]]:
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -64,7 +66,7 @@ def _scene(tmp_path: Path) -> tuple[Path, Pool, FakeProcs, RunnerBuilder, list[f
     )
     procs = FakeProcs(repo)
     now = [1000.0]
-    wiring = Wiring(tmp_path / "runs.json", repo, repo / "workflows" / "subtask.yaml", FEATURE, lambda: now[0])
+    wiring = Wiring(tmp_path / "runs.json", repo, repo / "workflows" / "subtask.yaml", FEATURE, lambda: now[0], answered=answered)
     return repo, pool, procs, RunnerBuilder(wiring, pool, procs), now
 
 
@@ -104,6 +106,19 @@ def test_a_waiting_run_pauses_its_slot_and_resumes_at_the_wake_time(tmp_path: Pa
     assert [launch for _, launch, _ in procs.launches] == [1, 2]
     [run] = builder.runs(ITEM.key)
     assert run.state == "built"
+
+
+def test_a_run_waiting_for_the_owner_resumes_when_the_owner_has_answered(tmp_path: Path) -> None:
+    answered = [False]
+    repo, _pool, procs, builder, _ = _scene(tmp_path, lambda _run: answered[0])
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    procs.script = [Result("waiting", wake_at=999999.0, waiting_on="owner")]
+    builder.start(ITEM, base, [])
+    builder.runs(ITEM.key)
+    assert len(procs.launches) == 1
+    answered[0] = True
+    builder.runs(ITEM.key)
+    assert [launch for _, launch, _ in procs.launches] == [1, 2]
 
 
 def test_a_run_that_dies_without_a_result_is_resumed_then_given_up(tmp_path: Path) -> None:
