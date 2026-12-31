@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,7 @@ def _clear_git_selectors_exported_by_hooks_before_test_imports() -> None:
 
 
 _clear_git_selectors_exported_by_hooks_before_test_imports()
+os.environ["YOSE_CHECK_LOCK"] = str(Path(tempfile.mkdtemp(prefix="yose-check-lock-")) / "check.lock")
 
 WORKFLOWS = Path(__file__).parent.parent / "workflows"
 FAKE = Path(__file__).parent / "fakes" / "unity"

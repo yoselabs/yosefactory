@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from yosefactory import proc, repo_box
@@ -12,9 +15,11 @@ from yosefactory.prior import gate
 from yosefactory.runner import Context, Outcome
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from any_workflow import Node
 
-__all__ = ["proc", "shell"]
+__all__ = ["one_check_at_a_time", "proc", "shell"]
 
 _TAIL = 4000
 _GATE_ARGVS = (("just", "check"), ("uv", "run", "just", "check"))
@@ -26,7 +31,26 @@ _PLACEHOLDER = re.compile(r"\{(?:task|slot|run|home)\}")
 _SHELLS = ("bash", "sh")
 
 
+@contextmanager
+def one_check_at_a_time() -> Generator[None]:
+    path = Path(os.environ.get("YOSE_CHECK_LOCK") or Path.home() / ".yose" / "check.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def shell(node: Node, ctx: Context) -> Outcome:
+    if node.kind == "gate" or tuple(node.argv) in _GATE_ARGVS:
+        with one_check_at_a_time():
+            return _shell(node, ctx)
+    return _shell(node, ctx)
+
+
+def _shell(node: Node, ctx: Context) -> Outcome:
 
     for index, arg in enumerate(node.argv):
         if "{task}" in arg and (
