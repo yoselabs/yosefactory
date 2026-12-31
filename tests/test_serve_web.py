@@ -145,9 +145,9 @@ def test_an_intent_is_recorded_once_checked_against_the_run_and_never_applied_by
     )
 
     fake.record.ask("q1", "Which?", ["a", "b"])
-    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "c"})[0] == 400
-    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "a"})[0] == 202
-    assert _post(server, {"run": "r", "kind": "approve", "question": "q1"})[0] == 202
+    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "c"})[0] == 202, "typed words are an answer too"
+    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "a"})[0] == 409, "one answer at a time"
+    assert _post(server, {"run": "r", "kind": "approve", "question": "q1"})[0] == 409, "only a gate is approved"
 
     fake.finish("failed", "implement")
     assert _post(server, {"run": "r", "kind": "stop"})[0] == 409, "it has ended: there is nothing to stop"
@@ -199,3 +199,35 @@ def test_an_answer_to_a_run_that_stopped_to_wait_starts_it_again_once(server: Se
     assert (status, answer["launched"], started) == (202, True, ["r"])
     assert _post(server, {"run": "r", "kind": "retry"})[1]["launched"] is False, "one start, not two runners for one run"
     assert started == ["r"]
+
+
+def test_a_typed_answer_is_taken_when_a_question_has_options_but_a_gate_takes_only_its_options(server: Server) -> None:
+    fake = _running(server)
+    fake.record.ask("q1", "Which?", ["a", "b"])
+    fake.record.ask("g1", "Merge?", ["Approve", "Reject"], kind="gate")
+    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "something else"})[0] == 202
+    assert _post(server, {"run": "r", "kind": "answer", "question": "g1", "value": "maybe"})[0] == 400
+    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": ""})[0] == 400
+
+
+def test_only_an_explicit_approval_of_a_gate_is_an_approval(server: Server) -> None:
+    fake = _running(server)
+    fake.record.ask("q1", "Which?", ["a", "b"])
+    fake.record.ask("g1", "Merge?", ["Approve", "Reject"], kind="gate")
+    assert _post(server, {"run": "r", "kind": "approve", "question": "q1"})[0] == 409, "a plain question is answered, not approved"
+    assert _post(server, {"run": "r", "kind": "answer", "question": "g1", "value": "Approve"})[0] == 400, "approval has its own kind"
+    assert _post(server, {"run": "r", "kind": "answer", "question": "g1", "value": "Reject"})[0] == 202
+    record = fake.record
+    assert record.approved("g1") is None
+    assert record.answer("g1") == "Reject"
+    assert record.approved("g1") is False
+    fake.record.ask("g2", "Merge again?", ["Approve", "Reject"], kind="gate")
+    assert _post(server, {"run": "r", "kind": "approve", "question": "g2"})[0] == 202
+    assert record.answer("g2") == "approve"
+    assert record.approved("g2") is True
+
+
+def test_hold_and_park_are_not_things_the_server_does(server: Server) -> None:
+    _running(server)
+    for kind in ("hold", "park", "hold_queue"):
+        assert _post(server, {"run": "r", "kind": kind})[0] == 400

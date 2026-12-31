@@ -87,6 +87,17 @@ class RunRecord:
                 return intent.value or intent.kind
         return None
 
+    def approved(self, question: str) -> bool | None:
+        """Tell whether the owner approved: True for an explicit approval, False for any other answer, None while open."""
+        _, lines = read_from(self._path, 0)
+        intents = {i.id: i for i in self.inbox.all(self.run)}
+        out: bool | None = None
+        for line in lines:
+            intent = intents.get(text(line, "id")) if line.get("type") == "intent" and line.get("state") == "applied" else None
+            if intent is not None and intent.question == question and intent.kind in {"answer", "approve"}:
+                out = intent.kind == "approve"
+        return out
+
     def asked(self, node: str) -> dict[str, tuple[str, str | None]]:
         _, lines = read_from(self._path, 0)
         intents = {i.id: i for i in self.inbox.all(self.run)}

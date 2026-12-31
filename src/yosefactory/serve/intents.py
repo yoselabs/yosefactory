@@ -15,13 +15,15 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.model import ReadModel
 
-__all__ = ["KINDS", "Inbox", "Intent", "IntentError", "append_line"]
+__all__ = ["APPROVAL_WORDS", "GATE", "KINDS", "Inbox", "Intent", "IntentError", "append_line"]
 
 _SUBMIT = threading.RLock()
 
 KINDS = ("answer", "approve", "stop", "retry")
 WARNING_KINDS = ("dismiss_warning", "confirm_warning")
 _VALUE_MAX = 4000
+GATE = "gate"
+APPROVAL_WORDS = frozenset({"approve", "approved", "yes", "ok", "merge"})
 
 
 class IntentError(Exception):
@@ -99,8 +101,13 @@ class Inbox:
             options = model.open_questions(run).get(question)
             if options is None:
                 raise IntentError(409, "that question is not open")
-            if kind == "answer" and (not value or (options and value not in options)):
-                raise IntentError(400, "value must be one of the question's options" if options else "value is required")
+            gate = model.question_kind(run, question) == GATE
+            if kind == "approve" and not gate:
+                raise IntentError(409, "only a gate can be approved; answer a plain question")
+            if kind == "answer" and not value:
+                raise IntentError(400, "value is required")
+            if kind == "answer" and gate and (value not in options or value.strip().casefold() in APPROVAL_WORDS):
+                raise IntentError(400, "a gate is answered with one of its options other than approval; approval is its own kind")
         elif question:
             raise IntentError(400, f"{kind} takes no question")
         elif kind == "stop" and not model.live(run):

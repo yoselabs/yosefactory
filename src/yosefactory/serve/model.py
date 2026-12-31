@@ -364,6 +364,11 @@ class ReadModel:
             fold = self._runs.get(run)
             return {q: list(fold.questions[q].options) for q in self._open(fold)} if fold else {}
 
+    def question_kind(self, run: str, question: str) -> str:
+        with self._lock:
+            fold = self._runs.get(run)
+            return fold.questions[question].kind if fold and question in fold.questions else ""
+
     def digest(self, snapshot: Row) -> str:
         return json.dumps({k: v for k, v in snapshot.items() if k != "at"}, sort_keys=True, default=str)
 

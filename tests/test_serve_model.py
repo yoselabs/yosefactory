@@ -168,18 +168,18 @@ def test_a_question_stays_open_until_the_runner_confirms_the_answer(tmp_path: Pa
     ]
     assert (object_dict(object_rows(snap["cards"])[0])["lane"], object_dict(object_rows(snap["slots"])[0])["state"]) == ("hold", "held")
 
-    intent, new = inbox.submit({"run": "r", "kind": "answer", "question": "q1", "value": "Approve"}, model)
+    intent, new = inbox.submit({"run": "r", "kind": "answer", "question": "q1", "value": "Reject"}, model)
     model.refresh()
     snap = model.snapshot_tree(clock.now)
     assert new
     assert "answer" not in object_rows(snap["questions"])[0], "the UI said it; the runner has not"
     assert [(i["id"], i["state"]) for i in object_rows(snap["intents"])] == [(intent.id, "pending")]
-    assert inbox.submit({"run": "r", "kind": "answer", "question": "q1", "value": "Approve"}, model) == (intent, False)
+    assert inbox.submit({"run": "r", "kind": "answer", "question": "q1", "value": "Reject"}, model) == (intent, False)
 
-    assert RunRecord(tmp_path, "r", clock=clock).answer("q1") == "Approve"
+    assert RunRecord(tmp_path, "r", clock=clock).answer("q1") == "Reject"
     model.refresh()
     snap = model.snapshot_tree(clock.now)
-    assert object_dict(object_rows(snap["questions"])[0])["answer"] == "Approve"
+    assert object_dict(object_rows(snap["questions"])[0])["answer"] == "Reject"
     assert object_dict(object_rows(snap["intents"])[0])["state"] == "applied"
     assert object_dict(object_rows(snap["cards"])[0])["lane"] == "gate"
 
