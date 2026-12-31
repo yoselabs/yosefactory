@@ -20,7 +20,7 @@ import git_porcelain
 from any_lease import LeaseTimeoutError
 from any_pipeline import Entry, Journal, fingerprint
 
-from yosefactory import flow, proc
+from yosefactory import flow, lowering, proc
 from yosefactory.git_env import for_repo
 from yosefactory.github import GitHubError
 from yosefactory.land import GateRun, Lander, Landing
@@ -109,6 +109,21 @@ class _Inputs:
     report: str
     receipts: dict[str, str]
     repro_text: str
+    lowered: str = ""
+
+
+def _lowered(slot: Path, git: _Commands, receipts: dict[str, str]) -> str:
+    def at(commit: str) -> Callable[[str], bytes | None]:
+        def read(name: str) -> bytes | None:
+            if not git.read(slot, "ls-tree", "-r", commit, "--", name):
+                return None
+            code, text = git.run(slot, (git.git, "show", f"{commit}:{name}"))
+            return text.encode() if code == 0 else None
+
+        return read
+
+    old, new = at(receipts["base"]), at(receipts["verified"])
+    return lowering.section(lambda name: (old(name), new(name)))
 
 
 def _inputs(ctx: Context, git: _Commands) -> _Inputs:
@@ -134,7 +149,9 @@ def _inputs(ctx: Context, git: _Commands) -> _Inputs:
         repro_text = _data(gitdir / "yose", "repro.txt")
         if hashlib.sha256(repro_text.encode()).hexdigest() != ctx.receipts.get("repro.txt"):
             _refuse("repro.txt changed")
-    return _Inputs(common, gitdir, report, receipts, repro_text)
+
+    lowered = _lowered(ctx.slot, git, receipts)
+    return _Inputs(common, gitdir, report, receipts, repro_text, lowered)
 
 
 def _remote(common: Path, cwd: Path, git: _Commands) -> str:
@@ -202,6 +219,7 @@ def _body(data: _Inputs, run: str, workflow: str, *, no_gate: bool) -> str:
     body += f"| checked and green | {data.receipts['verified']} |\n"
     if "repro" in data.receipts:
         body += f"\nRed before the fix, green after: `{' '.join(data.repro_text.splitlines())}`\n"
+    body += f"\n{data.lowered}" if data.lowered else ""
     body += f"\nMade by `yose run {run}`, workflow `{workflow}`."
     return body + (" No code changed, so the gate was not run.\n" if no_gate else " The gate (`just check`) passed on the last commit.\n")
 
