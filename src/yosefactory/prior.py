@@ -153,7 +153,7 @@ def _watch(node: Node, ctx: Context) -> AbstractContextManager[None] | None:
     if ctx.events is None:
         return None
     try:
-        return GateWatch(ctx.events, node.id, ctx.attempt, gate_directory(ctx.slot)).watching()
+        return GateWatch(ctx.events, node.id, ctx.attempt, gate_directory(ctx.slot), env=os.environ).watching()
     except VerifyError:
         return None
 

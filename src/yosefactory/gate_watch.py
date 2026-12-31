@@ -48,6 +48,7 @@ class GateWatch:
     folder: Path
     label: str = ""
     clock: Callable[[], float] = time.time
+    env: Mapping[str, str] = field(default_factory=dict)
     began: float = field(init=False)
     last: tuple[object, ...] | None = field(default=None, init=False)
     sent: float = field(default=0.0, init=False)
@@ -63,7 +64,7 @@ class GateWatch:
 
     def poll(self, *, final: bool = False) -> None:
         found = trace.read(self.folder, history.read(self.folder), now=self.clock())
-        if found is None or not self._mine(found):
+        if isinstance(found, trace.Unreadable) or not self._mine(found):
             return
         steps = [_step(step) for step in found.steps]
         signature = (found.verdict, found.queue, tuple((s["step"], s["state"], s.get("wait"), s.get("slow")) for s in steps), final)
@@ -79,8 +80,8 @@ class GateWatch:
         if final:
             failed = [(step, original) for step, original in zip(steps, found.steps, strict=True) if original.state == "fail"]
             for step, original in failed[:TAILED]:
-                tail = trace.log_tail(self.folder, original)
-                if tail:
+                tail = trace.log_tail(self.folder, original, self.env)
+                if isinstance(tail, str) and tail:
                     step["tail"] = tail
         self.events.write("gate", **event)
         self.last, self.sent = signature, now
