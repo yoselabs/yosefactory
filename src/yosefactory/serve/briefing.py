@@ -141,7 +141,7 @@ def stop_cost(fold: RunFold, state: str) -> Row | None:
     keeps = [
         f"the {len(done)} finished step{'s' if len(done) != 1 else ''} ({', '.join(done)}), recorded in the journal" if done else "",
         "the slot and the files in it, as they are now",
-        f"what was spent so far (${fold.cost_usd:.2f})" if fold.cost_usd is not None else "",
+        f"what was spent so far (${fold.total_usd:.2f})" if fold.total_usd is not None else "",
         "the ability to retry: the run continues from the first unfinished step",
     ]
     loses = [
@@ -173,7 +173,8 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
         "freshTokens": fold.tokens["input"],
         "workTokens": _work(fold),
         "waitsOn": list(fold.wait_plans) if fold.wait is not None else [],
-        "costUsd": fold.cost_usd,
+        "costUsd": fold.total_usd,
+        "latestUsd": fold.cost_usd,
         "stagesUsed": [dict(use) for use in fold.uses],
         "waits": [
             {"kind": "answer" if asks and "to" not in wait else "quota", **{k: v for k, v in wait.items() if k != "node"}}

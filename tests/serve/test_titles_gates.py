@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests.test_serve_model import T0, Clock, _by, _model, object_dict, object_rows
 from yosefactory.serve.fake import FakeRun
 from yosefactory.serve.intents import append_line
@@ -86,3 +88,19 @@ def test_the_harness_comes_from_the_start_event_of_the_step_before_the_ledger(tm
     model = _model(tmp_path)
     model.refresh()
     assert object_dict(object_dict(model.snapshot_tree(clock.now)["statuses"])["r"])["harness"] == "codex"
+
+
+def test_what_was_spent_counts_every_attempt_of_a_run_id_and_the_latest_is_a_detail(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("claude", "opus", cost_usd=3.0)
+    run.usage("claude", "opus", cost_usd=0.8)
+    append_line(tmp_path / ".yose" / "events" / "r.jsonl", {"at": clock(), "type": "end", "node": "implement", "cost_usd": 0.8})
+    model = _model(tmp_path)
+    model.refresh()
+    tree = model.snapshot_tree(clock.now)
+    line = _by(tree["runLines"])["r"]
+    assert (line["costUsd"], line["latestUsd"]) == (pytest.approx(3.8), pytest.approx(0.8))
+    assert _by(tree["cards"])["r"]["cost"] == pytest.approx(3.8)
+    assert _by(tree["costs"], "run")["r"]["spent"] == pytest.approx(3.8)

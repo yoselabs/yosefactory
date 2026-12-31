@@ -118,6 +118,7 @@ class RunFold:
     model: str = ""
     harness: str = ""
     cost_usd: float | None = None
+    ledger_usd: float = 0.0
     node: str = ""
     attempt: int = 0
     node_since: float | None = None
@@ -169,6 +170,11 @@ class RunFold:
     def _seen(self, at: float) -> None:
         self.started_at = at if self.started_at is None else min(self.started_at, at)
         self.last_at = at if self.last_at is None else max(self.last_at, at)
+
+    @property
+    def total_usd(self) -> float | None:
+        known = max(self.ledger_usd, self.cost_usd or 0.0)
+        return known if known > 0 or self.cost_usd is not None else None
 
     def _run(self, line: Row, at: float) -> None:
         if line.get("state") == "start":
@@ -352,7 +358,8 @@ class RunFold:
                 "recentFailed": sum(1 for ok in self.recent if not ok),
                 "failures": list(self.failures),
             },
-            "costUsd": self.cost_usd,
+            "costUsd": self.total_usd,
+            "latestUsd": self.cost_usd,
             "compactions": self.compactions,
             "context": dict(self.context),
         }
