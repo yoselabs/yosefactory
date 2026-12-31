@@ -7,6 +7,7 @@ import time
 from typing import TYPE_CHECKING
 
 from yosefactory import proc, repo_box
+from yosefactory.check_lock import one_check_at_a_time
 from yosefactory.place import env_for
 from yosefactory.prior import gate
 from yosefactory.runner import Context, Outcome
@@ -27,6 +28,13 @@ _SHELLS = ("bash", "sh")
 
 
 def shell(node: Node, ctx: Context) -> Outcome:
+    if node.kind == "gate" or tuple(node.argv) in _GATE_ARGVS:
+        with one_check_at_a_time():
+            return _shell(node, ctx)
+    return _shell(node, ctx)
+
+
+def _shell(node: Node, ctx: Context) -> Outcome:
 
     for index, arg in enumerate(node.argv):
         if "{task}" in arg and (
