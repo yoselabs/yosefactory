@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from any_land import parse
 
 from tests.feature.test_e2e import FEATURE, Scene
 from yosefactory.feature import receipts
@@ -266,7 +265,7 @@ def test_the_feature_view_says_publishing_is_off_when_the_repository_has_it_off(
     assert page["publish"] == "off"
 
 
-def test_a_task_that_changes_the_factorys_config_is_held_and_the_policy_itself_no_longer_asks_for_the_records(
+def test_a_task_that_changes_a_record_without_the_factorys_own_lowering_commit_is_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -283,5 +282,3 @@ def test_a_task_that_changes_the_factorys_config_is_held_and_the_policy_itself_n
     states = {t.key.split("/")[-1]: t.state for t in report.view.tasks}
     assert states["T1"] != "merged"
     assert states["T2"] == "merged"
-    held, _ = parse(real.encode()).holds([".config/constructs.json", ".config/escapes.json", ".config/rule-floor.json"])
-    assert held == ()

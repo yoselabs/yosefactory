@@ -9,7 +9,6 @@ from any_ticket_loop import Done, Failed, Gone, Running
 from yosefactory.feature.building.refs import submission_ref
 from yosefactory.feature.jsonx import number, obj, parse_object, text
 from yosefactory.feature.record import write_atomic
-from yosefactory.lowering import LoweringError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -92,10 +91,7 @@ class FeatureRunner:
         return self._landed(run)
 
     def _landed(self, run: Run) -> Outcome:
-        try:
-            self.integrator.submit(self.feature, run.task, run.head, run.started_from, submission_ref(self.feature, run.task, run.n))
-        except LoweringError as err:
-            return Failed(f"held for the owner: {err}", retry=False)
+        self.integrator.submit(self.feature, run.task, run.head, run.started_from, submission_ref(self.feature, run.task, run.n))
         self.integrator.step()
         seen: Sequence[Event] = [e for e in self.integrator.events(self.feature) if e.task == run.task and e.head == run.head]
         last = seen[-1].kind if seen else ""

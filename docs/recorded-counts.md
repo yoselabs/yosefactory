@@ -20,3 +20,12 @@ agent; refusals that no retry can fix (a stale count on an untouched file) stop 
 
 Not caught here (the gate or a reviewer must): a test body weakened to pass, offending code deleted from a non-test source file,
 projects that name tests other than `test*`, a tool whose binary the agent replaced.
+
+## Into a feature branch
+
+`.config/*` stays in the integrate policy's `ask` list, so any change under `.config/` is held for the owner. The one exemption is
+`lowering.trust.exemption`, which any-land (0.3.0, `Integrator(exempt=...)`) calls at merge time on the exact commits being merged:
+the three records are spared only when every commit in `merge_base..head`, merges included, that touches `.config/` is on the host's
+list of lowering commits and changes nothing but those records. The list (`<state>/yose/lowered-commits.jsonl`) is written by the
+host after a lowering commit; a missing, unreadable or damaged list trusts nothing. An amended, rebased or cherry-picked commit has a
+new id and is held. Until the pinned any-land has the hook, `Land` does not pass it and the lowering commit is held.
