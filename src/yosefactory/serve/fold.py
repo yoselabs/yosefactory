@@ -91,6 +91,7 @@ class RunFold:
     compactions: float | None = None
     questions: dict[str, Question] = field(default_factory=dict)
     said: tuple[str, float] | None = None
+    wait_plans: list[str] = field(default_factory=list)
     acks: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     _counted: set[str] = field(default_factory=set)
 
@@ -187,6 +188,8 @@ class RunFold:
         if state == "waiting":
             stage.attempts = max(0, stage.attempts - 1)
             self.wait = (name, num(line, "until"))
+            plans = line.get("plans")
+            self.wait_plans = [str(p) for p in plans] if isinstance(plans, list) else []
             self.waits.append({"node": name, "from": at})
         else:
             stage.last_ok = line.get("ok") is not False

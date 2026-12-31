@@ -55,7 +55,10 @@ def stages(fold: RunFold, state: str, now: float, *, asks: bool = False) -> list
 def wait(fold: RunFold, state: str, plan: str) -> Row | None:
     if fold.result != "waiting" or fold.wait is None or state != "hold":
         return None
-    return {"run": fold.run, "wakeAt": fold.wait[1], "plan": plan or "?", "node": fold.wait[0]}
+    out: Row = {"run": fold.run, "wakeAt": fold.wait[1], "plan": plan or "?", "node": fold.wait[0]}
+    if fold.wait_plans:
+        out["plans"] = list(fold.wait_plans)
+    return out
 
 
 def trial(fold: RunFold | None, run_id: str, number: int, state: str) -> Row:
@@ -149,6 +152,7 @@ def lanes(usage_rows: Sequence[Row], holders: Mapping[str, str], runs: Mapping[s
             "windowPct": 100 if whole else None,
             "weekPct": None,
             "windows": windows,
+            "meters": _meters(usage_rows, name, now),
             "slots": sorted(slot for slot, run in holders.items() if run in mine),
             "running": sorted(r for r in mine if runs[r]["state"] == "running"),
             "waiting": sorted(r for r in mine if runs[r]["state"] == "hold"),
@@ -180,3 +184,21 @@ def _windows(usage_rows: Sequence[Row], closed: Mapping[str, float], name: str) 
             window["model"] = model
         out.append(window)
     return out
+
+
+def _meters(usage_rows: Sequence[Row], name: str, now: float) -> list[Row]:
+    """List how much of each window the harness itself last reported, if it did: never a guess, absent when unknown."""
+    seen: dict[str, Row] = {}
+    for row in usage_rows:
+        if text(row, "license") != name or not isinstance(row.get("limits"), list):
+            continue
+        for item in row["limits"]:
+            used, resets = (num(item, "used"), num(item, "resets_at")) if isinstance(item, dict) else (None, None)
+            if used is not None and (resets is None or resets > now):
+                seen[text(item, "window") or "limit"] = {
+                    "window": text(item, "window").replace("_", " ") or "limit",
+                    "usedPct": round(used * 100, 1),
+                    "at": num(row, "at"),
+                    **({"resetsAt": resets} if resets is not None else {}),
+                }
+    return sorted(seen.values(), key=lambda m: str(m["window"]))

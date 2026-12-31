@@ -690,3 +690,36 @@ def test_a_closure_of_one_model_is_a_model_window_not_a_locked_plan_and_credits_
     assert lanes["claude"]["state"] == "ok"
     assert object_rows(lanes["claude"]["windows"]) == [{"scope": "model", "model": "opus", "label": "opus week", "resetsAt": T0 + 900}]
     assert lanes["codex"]["state"] == "locked", "the router counts running out of credits; the page now does too"
+
+
+def test_a_run_waiting_for_quota_says_which_plans_it_waits_on(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.node_start("fix")
+    run.usage("claude", "opus")
+    append_line(
+        tmp_path / ".yose" / "events" / "r.jsonl",
+        {"at": clock(), "type": "node", "node": "fix", "attempt": 1, "state": "waiting", "until": T0 + 900, "plans": ["claude", "codex"]},
+    )
+    append_line(tmp_path / ".yose" / "events" / "r.jsonl", {"at": clock(), "type": "run", "state": "end", "result": "waiting"})
+    run.release()
+    model = _model(tmp_path)
+    model.refresh()
+    wait = object_rows(model.snapshot_tree(clock.now)["waitingRuns"])[0]
+    assert (wait["plans"], wait["plan"]) == (["claude", "codex"], "claude")
+
+
+def test_a_plans_meters_show_only_what_the_harness_reported_and_not_after_the_reset(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("claude", "opus", limits=[{"window": "five_hour", "used": 0.42, "resets_at": T0 + 900, "status": "allowed_warning"}])
+    run.usage("codex", "gpt-5")
+    model = _model(tmp_path)
+    model.refresh()
+    lanes = _by(model.snapshot_tree(T0 + 60)["lanes"])
+    meter = object_rows(lanes["claude"]["meters"])
+    assert [(m["window"], m["usedPct"], m["resetsAt"]) for m in meter] == [("five hour", 42.0, T0 + 900)]
+    assert lanes["codex"]["meters"] == [], "nothing reported, nothing drawn"
+    assert _by(model.snapshot_tree(T0 + 901)["lanes"])["claude"]["meters"] == []
