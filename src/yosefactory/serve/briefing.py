@@ -172,6 +172,7 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
         "activeSec": _active(fold),
         "freshTokens": fold.tokens["input"],
         "workTokens": _work(fold),
+        "waitsOn": list(fold.wait_plans) if fold.wait is not None else [],
         "costUsd": fold.cost_usd,
         "stagesUsed": [dict(use) for use in fold.uses],
         "waits": [

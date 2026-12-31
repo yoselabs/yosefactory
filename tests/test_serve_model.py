@@ -710,6 +710,7 @@ def test_a_run_waiting_for_quota_says_which_plans_it_waits_on(tmp_path: Path) ->
     model.refresh()
     wait = object_rows(model.snapshot_tree(clock.now)["waitingRuns"])[0]
     assert (wait["plans"], wait["plan"]) == (["claude", "codex"], "claude")
+    assert _by(model.snapshot_tree(clock.now)["runLines"])["r"]["waitsOn"] == ["claude", "codex"]
 
 
 def test_a_plans_meters_show_only_what_the_harness_reported_and_not_after_the_reset(tmp_path: Path) -> None:
