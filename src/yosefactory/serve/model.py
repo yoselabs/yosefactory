@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from yosefactory.serve import briefing, landing, views
 from yosefactory.serve.fold import RunFold
+from yosefactory.serve.intents import GATE
 from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, read_from, text
 
 if TYPE_CHECKING:
@@ -65,6 +66,7 @@ class ReadModel:
     pulls: landing.Pulls | None = None
     warnings: Callable[[float], Row] | None = None
     ledger: Path | None = None
+    pool: str = ""
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)
@@ -230,6 +232,8 @@ class ReadModel:
                     snapshot.waits.append(waiting)
                 mine: list[object] = by_run.get(fold.run, []) if isinstance(by_run, dict) and not self._ended(fold.run) else []
                 view = {"state": state, "health": health, "title": title, "asks": asks, "plan": self._license(fold.run)}
+                view["live"] = not fold.result and state in {"running", "hold"}
+                view["pool"] = (self.pool or self.repo.name) if fold.slot else ""
                 view |= {
                     "slot": snapshot.cards[-1].get("slot", ""),
                     "warnings": [w.get("id") for w in mine if isinstance(w, dict)],
@@ -294,6 +298,11 @@ class ReadModel:
         out: list[Row] = []
         for q in fold.questions.values():
             row: Row = {"id": q.id, "run": fold.run, "prompt": q.prompt, "options": list(q.options), "kind": q.kind, "since": q.since}
+            row["freeText"] = q.kind != GATE
+            if q.context:
+                row["context"] = q.context
+            if q.effects:
+                row["effects"] = dict(q.effects)
             if (intent := applied.get(q.id)) is not None:
                 row["answer"] = text(intent, "value") or text(intent, "kind")
             out.append(row)
@@ -310,6 +319,7 @@ class ReadModel:
             elif slot.state == "leased" and run:
                 fold, view = self._runs[run], runs[run]
                 row["lane"] = self._license(run)
+                row["pool"] = self.pool or self.repo.name
                 row["ticket"] = {"id": run, "title": tickets[run]["title"]}
                 row["since"] = fold.node_since or fold.slot_at or now
                 if view["state"] == "hold":

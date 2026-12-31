@@ -333,3 +333,20 @@ def test_a_stop_that_arrives_as_a_node_finishes_keeps_its_work_and_stops_before_
     assert executors["shell"](node, ctx).output == "finished", "journaled by the runner: not paid for twice"
     with pytest.raises(StoppedError):
         executors["shell"](node, ctx)
+
+
+def test_an_asking_agent_may_give_background_and_what_each_option_leads_to(tmp_path: Path) -> None:
+    fake = FakeRun(tmp_path, "r")
+    fake.start("t", "slot-1")
+
+    def agent(_node: Node, _ctx: Context) -> Outcome:
+        reply = "ASK-OWNER: Which profile?\nCONTEXT: The tests need the network.\nOPTIONS: strict => slower, safe | loose => fast, can reach the net"
+        return Outcome(ok=True, output=reply)
+
+    asking({"prompt": agent}, fake.record)["prompt"](_node("plan"), _ctx(tmp_path))
+    snap = _model(tmp_path).snapshot_tree()
+    question = object_dict(object_rows(snap["questions"])[0])
+    assert question["options"] == ["strict", "loose"]
+    assert question["context"] == "The tests need the network."
+    assert question["effects"] == {"strict": "slower, safe", "loose": "fast, can reach the net"}
+    assert question["freeText"] is True

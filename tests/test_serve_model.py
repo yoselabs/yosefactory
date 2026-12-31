@@ -164,7 +164,7 @@ def test_a_question_stays_open_until_the_runner_confirms_the_answer(tmp_path: Pa
     model.refresh()
     snap = model.snapshot_tree(clock.now)
     assert snap["questions"] == [
-        {"id": "q1", "run": "r", "prompt": "Merge?", "options": ["Approve", "Reject"], "kind": "gate", "since": clock.now}
+        {"id": "q1", "run": "r", "prompt": "Merge?", "options": ["Approve", "Reject"], "kind": "gate", "since": clock.now, "freeText": False}
     ]
     assert (object_dict(object_rows(snap["cards"])[0])["lane"], object_dict(object_rows(snap["slots"])[0])["state"]) == ("hold", "held")
 
@@ -594,3 +594,28 @@ def test_a_finished_run_drops_its_warnings_and_a_run_waiting_on_a_question_is_bl
     assert object_dict(object_dict(snap["statuses"])["r"])["health"] == "done"
     with pytest.raises(IntentError):
         Inbox(tmp_path).submit({"kind": "dismiss_warning", "id": "r:slow"}, model)
+
+
+def test_a_run_line_says_what_can_be_done_what_it_is_doing_and_what_stopping_costs(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.node_start("implement")
+    append_line(tmp_path / ".yose" / "events" / "r.jsonl", {"at": clock(), "type": "assistant", "text": "I read\nthe   tests", "final": False})
+    model = _model(tmp_path)
+    model.refresh()
+    line = _by(model.snapshot_tree(clock.now)["runLines"])["r"]
+    assert line["can"] == ["stop"]
+    assert line["pool"] == tmp_path.name
+    assert object_dict(line["doing"])["now"] == "Implement"
+    assert object_dict(line["doing"])["said"] == "I read the tests"
+    cost = object_dict(line["stopCost"])
+    assert any("Implement" in str(x) for x in object_list(cost["loses"]))
+    assert any("slot" in str(x) for x in object_list(cost["keeps"]))
+
+    run.finish("failed", "implement")
+    model.refresh()
+    line = _by(model.snapshot_tree(clock.now)["runLines"])["r"]
+    assert line["can"] == ["retry"]
+    assert "doing" not in line
+    assert "stopCost" not in line

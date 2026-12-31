@@ -77,8 +77,23 @@ class RunRecord:
             if intent.kind == "stop":
                 self.inbox.confirm(intent, applied=False, note="the run ended first", at=self._clock())
 
-    def ask(self, question: str, prompt: str, options: Sequence[str] = (), *, kind: str = "question", node: str = "") -> None:
-        self._write("question", id=question, text=prompt, options=list(options), kind=kind, node=node)
+    def ask(
+        self,
+        question: str,
+        prompt: str,
+        options: Sequence[str] = (),
+        *,
+        kind: str = "question",
+        node: str = "",
+        context: str = "",
+        effects: Mapping[str, str] | None = None,
+    ) -> None:
+        extra: dict[str, object] = {}
+        if context:
+            extra["context"] = context
+        if effects:
+            extra["effects"] = dict(effects)
+        self._write("question", id=question, text=prompt, options=list(options), kind=kind, node=node, **extra)
 
     def answer(self, question: str) -> str | None:
         for intent in self.inbox.pending(self.run):
@@ -154,11 +169,12 @@ def stoppable(executors: Mapping[str, Executor], record: RunRecord, *, poll_s: f
     return {name: wrap(inner) for name, inner in executors.items()}
 
 
-_ASK, _OPTIONS = "ASK-OWNER:", "OPTIONS:"
+_ASK, _OPTIONS, _CONTEXT, _LEADS = "ASK-OWNER:", "OPTIONS:", "CONTEXT:", "=>"
 _RECHECK_S = 24 * 3600.0
 ASK_HINT = (
-    "If you cannot go on without a decision only the owner can make, end your reply with one line `ASK-OWNER: <the question>` "
-    "and, when the answer is a choice, one line `OPTIONS: first | second`. Ask only then: the run stops until they answer."
+    "If you cannot go on without a decision only the owner can make, end your reply with one line `ASK-OWNER: <the question>`, "
+    "one line `CONTEXT: <what the owner needs to know to decide, in a sentence or two>` and, when the answer is a choice, one line "
+    "`OPTIONS: first => what happens if chosen | second => what happens if chosen`. Ask only then: the run stops until they answer."
 )
 
 
@@ -174,10 +190,11 @@ def asking(executors: Mapping[str, Executor], record: RunRecord, *, clock: Calla
                 return Outcome(ok=False, output="waiting for the owner's answer", wait_until=clock() + _RECHECK_S)
             said = "".join(f"\nThe owner was asked: {prompt}\nThe owner answered: {answer}" for prompt, answer in asked.values())
             outcome = inner(node, replace(ctx, feedback=(ctx.feedback + said).strip()) if said else ctx)
-            question, choices = _parse(outcome.output) if outcome.ok and outcome.wait_until is None else ("", [])
-            if not question:
+            asked_now = _parse(outcome.output) if outcome.ok and outcome.wait_until is None else None
+            if asked_now is None:
                 return outcome
-            record.ask(f"{node.id}#{len(asked) + 1}", question, choices, node=node.id)
+            question, choices, context, effects = asked_now
+            record.ask(f"{node.id}#{len(asked) + 1}", question, choices, node=node.id, context=context, effects=effects)
             return Outcome(ok=False, output=outcome.output, wait_until=clock() + _RECHECK_S)
 
         return run
@@ -185,11 +202,21 @@ def asking(executors: Mapping[str, Executor], record: RunRecord, *, clock: Calla
     return {name: wrap(inner) for name, inner in executors.items()}
 
 
-def _parse(output: str) -> tuple[str, list[str]]:
-    lines = [line.strip() for line in output.strip().splitlines() if line.strip()][-2:]
+def _parse(output: str) -> tuple[str, list[str], str, dict[str, str]] | None:
+    lines = [line.strip() for line in output.strip().splitlines() if line.strip()][-3:]
     choices: list[str] = []
-    if lines and lines[-1].startswith(_OPTIONS):
-        choices = [o.strip() for o in lines.pop()[len(_OPTIONS) :].split("|") if o.strip()]
-    if lines and lines[-1].startswith(_ASK):
-        return lines[-1][len(_ASK) :].strip(), choices
-    return "", []
+    effects: dict[str, str] = {}
+    context = ""
+    while lines and lines[-1].startswith((_OPTIONS, _CONTEXT)):
+        line = lines.pop()
+        if line.startswith(_CONTEXT):
+            context = line[len(_CONTEXT) :].strip()
+            continue
+        for raw in line[len(_OPTIONS) :].split("|"):
+            label, _, effect = raw.partition(_LEADS)
+            if label.strip():
+                choices.append(label.strip())
+                if effect.strip():
+                    effects[label.strip()] = effect.strip()
+    question = lines[-1][len(_ASK) :].strip() if lines and lines[-1].startswith(_ASK) else ""
+    return (question, choices, context, effects) if question else None

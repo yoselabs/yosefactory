@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 __all__ = ["SLOT_NODE", "Question", "RunFold", "StageFold"]
 
 SLOT_NODE = "__slot__"
+_SAID_MAX = 300
 _FAILURES_KEPT = 50
 
 
@@ -32,6 +33,8 @@ class Question:
     options: list[str]
     kind: str
     since: float
+    context: str = ""
+    effects: dict[str, str] = field(default_factory=dict)
 
 
 def _add(total: float | None, more: float | None) -> float | None:
@@ -87,6 +90,7 @@ class RunFold:
     context: dict[str, float | None] = field(default_factory=lambda: _unknown("used", "max"))
     compactions: float | None = None
     questions: dict[str, Question] = field(default_factory=dict)
+    said: tuple[str, float] | None = None
     acks: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     _counted: set[str] = field(default_factory=set)
 
@@ -110,6 +114,7 @@ class RunFold:
             "tool": self._tool,
             "tokens": self._tokens,
             "question": self._question,
+            "assistant": self._said,
             "intent": self._intent,
         }.get(text(line, "type"))
         if handler is not None:
@@ -240,7 +245,7 @@ class RunFold:
     def _question(self, line: Row, at: float) -> None:
         if not (qid := text(line, "id")):
             return
-        options = line.get("options")
+        options, effects = line.get("options"), line.get("effects")
         choices: list[object] = options if isinstance(options, list) else []
         self.questions[qid] = Question(
             qid,
@@ -248,7 +253,14 @@ class RunFold:
             [str(o) for o in choices],
             text(line, "kind") or "question",
             at,
+            text(line, "context"),
+            {str(k): str(v) for k, v in effects.items()} if isinstance(effects, dict) else {},
         )
+
+    def _said(self, line: Row, at: float) -> None:
+        said = " ".join(text(line, "text").split())
+        if said:
+            self.said = (said[:_SAID_MAX], at)
 
     def _intent(self, line: Row, at: float) -> None:
         if (iid := text(line, "id")) and (state := text(line, "state")) in {"applied", "rejected"}:

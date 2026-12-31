@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["MIN_HISTORY", "baseline", "mark", "run_line"]
+__all__ = ["MIN_HISTORY", "baseline", "can", "doing", "mark", "run_line", "stop_cost"]
 
 MIN_HISTORY = 5
 
@@ -86,6 +86,51 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
     return out
 
 
+def can(fold: RunFold, state: str, live: bool) -> list[str]:  # noqa: FBT001
+    """Name the actions the server takes for this run now: exactly what ``Inbox`` would accept."""
+    if live:
+        return ["stop"]
+    return [] if state == "done" and fold.result == "done" else ["retry"]
+
+
+def doing(fold: RunFold, state: str, now: float) -> Row | None:
+    """Say what a live run is doing and the last thing the agent said."""
+    if fold.result or state not in {"running", "hold"}:
+        return None
+    if state == "hold":
+        out: Row = {"now": "waiting for your answer"}
+    elif fold.running:
+        out = {"now": f"running `{fold.running[0][:120]}`", "since": fold.running[1]}
+    elif fold.node:
+        out = {"now": f"{_label(fold.node)}, attempt {fold.attempt}" if fold.attempt > 1 else _label(fold.node), "since": fold.node_since or now}
+    else:
+        out = {"now": "starting"}
+    if fold.said is not None:
+        out |= {"said": fold.said[0], "saidAt": fold.said[1]}
+    return out
+
+
+def stop_cost(fold: RunFold, state: str) -> Row | None:
+    """Say what stopping keeps and what it loses, from what is on disk now."""
+    if fold.result or state not in {"running", "hold"}:
+        return None
+    done = [str(use["stage"]) for use in fold.uses if use["state"] == "ok"]
+    keeps = [
+        f"the {len(done)} finished step{'s' if len(done) != 1 else ''} ({', '.join(done)}), recorded in the journal" if done else "",
+        "the slot and the files in it, as they are now",
+        f"what was spent so far (${fold.cost_usd:.2f})" if fold.cost_usd is not None else "",
+        "the ability to retry: the run continues from the first unfinished step",
+    ]
+    loses = [
+        f"the step in progress ({_label(fold.node)}, attempt {fold.attempt or 1}): it is not recorded and starts over on a retry"
+        if fold.node
+        else "",
+        "any command still running: its process group is killed",
+        "your open question: it stays asked but nothing is waiting on it" if state == "hold" else "",
+    ]
+    return {"keeps": [k for k in keeps if k], "loses": [x for x in loses if x]}
+
+
 def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold], now: float) -> Row:
     state, asks = str(view["state"]), view["asks"] is True
     steps = fold.steps or list(fold.stages)
@@ -111,6 +156,12 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
         ],
         "warnings": view["warnings"],
     }
+    line["can"] = can(fold, state, view["live"] is True)
+    for key, value in (("doing", doing(fold, state, now)), ("stopCost", stop_cost(fold, state) if "stop" in line["can"] else None)):
+        if value is not None:
+            line[key] = value
+    if view.get("pool"):
+        line["pool"] = view["pool"]
     workflow = line["workflow"]
     if isinstance(workflow, dict):
         workflow |= {k: v for k, v in (("hash", fold.plan_digest), ("versionId", fold.plan_id)) if v}
