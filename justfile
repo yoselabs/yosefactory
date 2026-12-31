@@ -13,11 +13,14 @@ import '.config/blueprint/python.just'
 run *args:
     uv run python -m yosefactory.feature run --repo . {{ args }}
 
-# A slot's one-time setup, run by the factory before any agent step. Trusts only this repo's own mise config, only for this
-# process, and only as committed at the slot's base: mise's own trust list on the machine is never touched.
+# A slot's one-time setup, run by the factory inside its box before any agent step: the pinned tools and the locked dependencies.
+# Trusts only this repo's own mise config, only for this process, and only as committed at the slot's base: mise's own trust list
+# is never touched and its user shims are never rebuilt (the box keeps them read-only).
 bootstrap:
     git diff --quiet HEAD -- .config/mise.toml || { echo "bootstrap: .config/mise.toml differs from the committed base; not trusting it" >&2; exit 1; }
-    MISE_TRUSTED_CONFIG_PATHS="$PWD" sh .config/blueprint/workspace-init
+    shims=$(mktemp -d); export MISE_SHIMS_DIR="$shims"; \
+        export MISE_TRUSTED_CONFIG_PATHS="$PWD" MISE_IGNORED_CONFIG_PATHS="$HOME/.config/mise" MISE_SYSTEM_CONFIG_FILE=/nonexistent/mise/config.toml; \
+        mise install --locked && uv sync --locked
 
 # Shell scripts are formatted the way .editorconfig says (shfmt, exit 1 and a diff when not). `scripts` (shellcheck) is rendered above.
 [group('gate')]
