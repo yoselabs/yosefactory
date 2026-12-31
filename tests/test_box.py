@@ -365,17 +365,28 @@ def test_review_refuses_a_planted_output_folder(tmp_path: Path, monkeypatch: pyt
     assert "review folder must be a directory" in outcome.output
 
 
-def test_a_commands_limit_includes_building_its_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _slow_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
     real = shutil.which("git")
     folder = tmp_path / "slowbin"
     folder.mkdir()
     wrapper = folder / "git"
     wrapper.write_text(
-        f'#!/bin/sh\n[ -e "{folder}/slept" ] || {{ touch "{folder}/slept"; sleep 8; }}\nexec {real} "$@"\n', encoding="utf-8"
+        f'#!/bin/sh\n[ -e "{folder}/slept" ] || {{ touch "{folder}/slept"; sleep {seconds}; }}\nexec {real} "$@"\n', encoding="utf-8"
     )
     wrapper.chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_a_commands_limit_starts_when_it_launches_not_when_the_box_is_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _slow_git(tmp_path, monkeypatch, 3)
+    code, out = repo_box.run(("echo", "hi"), tmp_path, repo_box.LaunchOptions(timeout=1))
+    assert (code, out.strip()) == (0, "hi")
+
+
+def test_a_box_that_cannot_be_built_in_its_setup_limit_ends_with_a_setup_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _slow_git(tmp_path, monkeypatch, 5)
     began = time.monotonic()
-    code, _out = repo_box.run(("sleep", "30"), tmp_path, repo_box.LaunchOptions(timeout=3))
-    assert code is None
-    assert time.monotonic() - began < 12, "the limit covers the box build: without it the run would take the build plus the whole limit"
+    code, out = repo_box.run(("echo", "hi"), tmp_path, repo_box.LaunchOptions(setup_timeout=1))
+    assert code == 126
+    assert "setup limit" in out
+    assert time.monotonic() - began < 4

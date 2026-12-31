@@ -22,6 +22,7 @@ __all__ = ["MODEL", "PROMPT", "ask", "packet", "parse", "review", "summary"]
 PROMPT = Path(__file__).resolve().parents[2] / "workflows" / "prompts" / "advisory-review.md"
 MODEL = "sonnet"
 RUNS = Path(".yose") / "runs"
+GIT_LIMIT_S = 120
 _DEFAULT_BRANCHES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 _VERDICTS = frozenset({"approve", "request_changes"})
 _LOUD = frozenset({"blocker", "major"})
@@ -162,7 +163,9 @@ def _row(node: Node, ctx: Context, model: str, result: AgentReport, began: float
 def git_command(slot: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
     if args and args[0] == "diff":
         args = ("diff", "--no-ext-diff", "--no-textconv", *args[1:])
-    done = subprocess.run(("git", *args), cwd=slot, env=for_repo(), check=False, capture_output=True, text=True, errors="replace")
+    done = subprocess.run(
+        ("git", *args), cwd=slot, env=for_repo(), check=False, capture_output=True, text=True, errors="replace", timeout=GIT_LIMIT_S
+    )
     if done.returncode not in ok:
         raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
     return done.stdout

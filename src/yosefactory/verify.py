@@ -195,23 +195,19 @@ def protected_changes(repo: Path, base: str) -> tuple[str, ...]:
     return protected.touched(sorted({raw.decode("utf-8", errors="surrogateescape") for raw in paths.split(b"\0") if raw}))
 
 
-def _time_left(deadline: float | None, options: VerifyOptions) -> float | None:
-    if deadline is None:
-        return None
-    left = deadline - time.monotonic()
-    if left <= 0:
-        message = f"the gate ran past its {options.timeout}s limit before it could start and was not run"
-        raise VerifyError(message)
-    return left
-
-
-def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
-    deadline = None if options.timeout is None else time.monotonic() + options.timeout
+def _changed(repo: Path, base: str) -> tuple[str, ...]:
     try:
-        changed = protected_changes(repo, options.base)
+        return protected_changes(repo, base)
+    except subprocess.TimeoutExpired as err:
+        message = f"comparing protected paths against the trusted base ran out of its {err.timeout:g}s setup limit; the gate was not run"
+        raise VerifyError(message) from err
     except subprocess.CalledProcessError as err:
         message = "could not compare protected paths against the trusted base"
         raise VerifyError(message) from err
+
+
+def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
+    changed = _changed(repo, options.base)
     if changed:
         output = (
             "Protected paths changed: "
@@ -226,7 +222,6 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
         raise VerifyError(message)
     before = summary.stat().st_mtime_ns if summary.exists() else 0
     snapshot = snapshot_tree(repo)
-    remaining = _time_left(deadline, options)
     started = int(time.time() if options.clock is None else options.clock())
     code, output = (
         (options.spawn(GATE, repo), "")
@@ -235,7 +230,7 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
             GATE,
             repo,
             options=repo_box.LaunchOptions(
-                env=env_for("check", os.environ), timeout=remaining, slot=options.slot, place=options.place, home=options.home
+                env=env_for("check", os.environ), timeout=options.timeout, slot=options.slot, place=options.place, home=options.home
             ),
         )
     )

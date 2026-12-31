@@ -3,8 +3,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
-import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -221,13 +219,13 @@ def test_the_gate_writes_nothing_to_our_stdout(tmp_path: Path, monkeypatch: pyte
 def test_a_gate_node_honours_its_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     repo = _repo(tmp_path / "repo")
-    _gate_script(monkeypatch, "sleep 30")
+    _gate_script(monkeypatch, "sleep 4")
     began = time.monotonic()
     try:
-        outcome = shell(_node(["just", "check"], kind="gate", timeout_s=3), _ctx(repo))
+        outcome = shell(_node(["just", "check"], kind="gate", timeout_s=1), _ctx(repo))
     except VerifyError:
         outcome = None
-    assert time.monotonic() - began < 6, "the gate ran past the node's timeout_s"
+    assert time.monotonic() - began < 3, "the gate ran past the node's timeout_s"
     assert outcome is not None
     assert (outcome.ok, outcome.final) == (False, True), "a gate stopped at its limit ends the node for good"
     assert outcome.output.startswith("## gate timed out")
@@ -239,38 +237,6 @@ def test_a_gate_with_no_result_for_another_reason_is_still_retried(tmp_path: Pat
     outcome = shell(_node(["just", "check"], kind="gate", timeout_s=30), _ctx(repo))
     assert (outcome.ok, outcome.final) == (False, False)
     assert outcome.output.startswith("## gate:")
-
-
-def _slow_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
-    real = shutil.which("git")
-    folder = tmp_path / "slowbin"
-    folder.mkdir()
-    wrapper = folder / "git"
-    wrapper.write_text(
-        f'#!/bin/sh\n[ -e "{folder}/slept" ] || {{ touch "{folder}/slept"; sleep {seconds}; }}\nexec {real} "$@"\n', encoding="utf-8"
-    )
-    wrapper.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
-
-
-def test_the_gate_limit_covers_the_work_before_the_gate_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = _repo(tmp_path / "repo")
-    _gate_script(monkeypatch, "sleep 30")
-    _slow_git(tmp_path, monkeypatch, 3)
-    began = time.monotonic()
-    with pytest.raises(VerifyError, match="ran past its 4s limit"):
-        verify(repo, VerifyOptions(timeout=4))
-    assert time.monotonic() - began < 6.5, "the gate got its whole limit again after the setup used part of it"
-
-
-def test_a_gate_that_cannot_start_inside_its_limit_is_not_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = _repo(tmp_path / "repo")
-    marker = tmp_path / "started"
-    _gate_script(monkeypatch, f"touch '{marker}'")
-    _slow_git(tmp_path, monkeypatch, 4)
-    with pytest.raises(VerifyError, match="before it could start"):
-        verify(repo, VerifyOptions(timeout=3))
-    assert not marker.exists()
 
 
 def test_the_gate_gets_the_same_small_environment_as_a_shell_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -387,7 +353,7 @@ def test_output_that_is_not_utf8_does_not_crash_the_shell_executor(tmp_path: Pat
 def test_a_shell_node_over_its_timeout_is_a_failed_node(tmp_path: Path) -> None:
 
     try:
-        outcome = shell(_node(["bash", "-c", "echo started; sleep 20"], timeout_s=4), _ctx(tmp_path))
+        outcome = shell(_node(["bash", "-c", "echo started; sleep 5"], timeout_s=1), _ctx(tmp_path))
     except subprocess.TimeoutExpired as err:
         pytest.fail(f"the executor raised instead of returning a failed Outcome: {err}")
     assert not outcome.ok
