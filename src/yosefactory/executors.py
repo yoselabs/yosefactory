@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from yosefactory import proc, repo_box
-from yosefactory.gate_watch import queue_event
+from yosefactory.checks.watch import queue_event
 from yosefactory.place import env_for
 from yosefactory.prior import gate
 from yosefactory.runner import Context, Outcome

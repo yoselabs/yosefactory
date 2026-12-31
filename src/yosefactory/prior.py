@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from any_test_results import from_output
 
 from yosefactory import proc, repo_box
-from yosefactory.gate_watch import GateWatch
+from yosefactory.checks.watch import GateWatch
 from yosefactory.install import install_command
 from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome

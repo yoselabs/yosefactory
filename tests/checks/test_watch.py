@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 
 from gate_runner.runlog import open_run
 
+from yosefactory.checks.watch import GateWatch
 from yosefactory.events import EventLog
 from yosefactory.executors import one_check_at_a_time
-from yosefactory.gate_watch import GateWatch
 
 if TYPE_CHECKING:
     from pathlib import Path
