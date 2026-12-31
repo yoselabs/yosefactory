@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from yosefactory.serve import briefing, landing, views
 from yosefactory.serve.fold import RunFold
 from yosefactory.serve.intents import GATE
+from yosefactory.serve.visits import Visits
 from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, read_from, text
 
 if TYPE_CHECKING:
@@ -67,6 +68,7 @@ class ReadModel:
     warnings: Callable[[float], Row] | None = None
     ledger: Path | None = None
     pool: str = ""
+    visits: Visits | None = None
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)
@@ -253,6 +255,11 @@ class ReadModel:
                 "slots": self._floor(holders, snapshot.runs, snapshot.tickets, now),
                 "queue": [{"id": c["id"], "title": c["title"]} for c in snapshot.cards if c["lane"] == "ready"],
                 "lanes": views.lanes(self._usage, holders, snapshot.runs, now, self.thresholds.retry_unknown_s),
+                "waiting": [
+                    {"kind": "pull", "id": n["id"], "title": n["prompt"], "since": n["since"], "why": "merge", "url": n.get("url", "")}
+                    for n in landing.needs(self._landing)
+                ],
+                "visit": {"last": self.visits.before() if self.visits else None},
                 "questions": [*snapshot.questions, *landing.needs(self._landing)],
                 "needRuns": snapshot.needs,
                 "costs": snapshot.costs,

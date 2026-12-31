@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import secrets
+import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from yosefactory.feature import intents
@@ -19,7 +22,17 @@ if TYPE_CHECKING:
 
 SAFE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4", "text/plain"})
 
-__all__ = ["SAFE_TYPES", "FeatureSource"]
+MAX_UNSHAPED = 3
+_TITLE_MAX = 80
+
+__all__ = ["MAX_UNSHAPED", "SAFE_TYPES", "FeatureSource"]
+
+
+def _since(folder: Path) -> float:
+    try:
+        return max((p.stat().st_mtime for p in folder.iterdir() if p.is_file()), default=0.0)
+    except OSError:
+        return 0.0
 
 
 class FeatureSource:
@@ -59,6 +72,38 @@ class FeatureSource:
     def listing(self) -> list[Obj]:
         rows = [self.one(i) for i in self._ids()]
         return [r for r in rows if r is not None]
+
+    def create(self, words: str, title: str, /) -> Obj:
+        """Record the owner's words verbatim as a new feature; start no agent. Refused while too many ideas are unshaped."""
+        unshaped = sum(1 for i in self._ids() if Record(self.root, self.repo.name, i).spec() is None)
+        if unshaped >= MAX_UNSHAPED:
+            message = f"{unshaped} ideas are still waiting to be shaped; shape or drop one first"
+            raise intents.IntentError(message, 429)
+        stamp = time.strftime("%Y%m%d", time.gmtime())
+        record = Record(self.root, self.repo.name, f"F-{stamp}-{secrets.token_hex(2)}")
+        record.dir.mkdir(parents=True, exist_ok=True)
+        record.say(words, by="owner")
+        shown = title.strip() or " ".join(words.split())[:_TITLE_MAX]
+        record.write_feature(replace(record.feature_json(), title=shown))
+        return {"feature": record.feature, "state": "pending"}
+
+    def waiting(self) -> list[Obj]:
+        """List what each feature waits on the owner for: a review, a stuck state or an open question."""
+        out: list[Obj] = []
+        for feature in self.listing():
+            fid, title = text(feature, "id"), text(feature, "title") or text(feature, "id")
+            since = _since(self.root / "features" / self.repo.name / fid)
+            if feature.get("state") == "ready_for_review" and not feature.get("approved"):
+                out.append({"kind": "feature", "id": fid, "title": title, "since": since, "why": "review"})
+            elif feature.get("state") == "stuck":
+                out.append({"kind": "feature", "id": fid, "title": title, "since": since, "why": "stuck"})
+            questions = feature.get("questions")
+            out.extend(
+                {"kind": "feature", "id": f"{fid}/{text(q, 'id')}", "title": f"{title}: {text(q, 'text')}", "since": since, "why": "question"}
+                for q in (questions if isinstance(questions, list) else [])
+                if isinstance(q, dict)
+            )
+        return out
 
     def submit(self, body: Obj, /) -> Obj:
         feature = text(body, "feature")

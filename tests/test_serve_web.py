@@ -10,6 +10,7 @@ import pytest
 from yosefactory.serve.fake import FakeRun, ToolResult, lease_slots
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.model import ReadModel
+from yosefactory.serve.visits import GAP_S, Visits
 from yosefactory.serve.web import Config, Server, serve
 
 if TYPE_CHECKING:
@@ -231,3 +232,66 @@ def test_hold_and_park_are_not_things_the_server_does(server: Server) -> None:
     _running(server)
     for kind in ("hold", "park", "hold_queue"):
         assert _post(server, {"run": "r", "kind": kind})[0] == 400
+
+
+class _Features:
+    def __init__(self) -> None:
+        self.made: list[tuple[str, str]] = []
+
+    def listing(self) -> list[dict[str, object]]:
+        return []
+
+    def one(self, feature: str, /) -> dict[str, object] | None:
+        return None
+
+    def submit(self, body: dict[str, object], /) -> dict[str, object]:
+        return {}
+
+    def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None:
+        return None
+
+    def waiting(self) -> list[dict[str, object]]:
+        return [{"kind": "feature", "id": "F-1", "title": "badge", "since": 1.0, "why": "review"}]
+
+    def create(self, words: str, title: str, /) -> dict[str, object]:
+        self.made.append((words, title))
+        return {"feature": "F-20261231-abcd", "state": "pending"}
+
+
+def test_the_snapshot_lists_what_waits_for_the_owner_and_a_new_task_only_records_an_idea(tmp_path: Path) -> None:
+    features = _Features()
+    model = ReadModel(tmp_path, slots=lease_slots(tmp_path, ("slot-1",)))
+    srv = serve(Config(model, Inbox(tmp_path), port=0, interval=0.05, features=features))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        state = json.loads(_call(srv, "GET", "/api/state")[2])
+        assert state["waiting"] == features.waiting()
+        assert _post(srv, {"kind": "new_task", "text": "  "})[0] == 400
+        assert _post(srv, {"kind": "new_task", "text": "x" * 9000})[0] == 400
+        status, reply = _post(srv, {"kind": "new_task", "text": "make it louder", "title": "Louder"})
+        assert (status, reply["feature"], features.made) == (202, "F-20261231-abcd", [("make it louder", "Louder")])
+        assert _call(srv, "POST", "/api/intents", {"kind": "new_task", "text": "x"}, Content_Type="application/json")[0] == 403
+        assert not (tmp_path / ".yose" / "intents.jsonl").exists(), "an idea is not a run intent"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_without_feature_records_a_new_task_is_refused(server: Server) -> None:
+    assert _post(server, {"kind": "new_task", "text": "an idea"})[0] == 404
+
+
+def test_the_visit_before_this_one_is_told_and_a_long_gap_starts_a_new_visit(tmp_path: Path) -> None:
+    now = [1000.0]
+    visits = Visits(tmp_path, clock=lambda: now[0])
+    visits.touch()
+    assert visits.before() is None
+    now[0] += 600
+    visits.touch()
+    assert visits.before() is None, "ten minutes later is the same visit"
+    now[0] += GAP_S + 1
+    visits.touch()
+    assert visits.before() == 1600.0
+    now[0] += 60
+    visits.touch()
+    assert visits.before() == 1600.0
