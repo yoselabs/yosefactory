@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 from any_tracker import TrackerError
@@ -22,6 +22,7 @@ class Tracker(FakeTracker):
         super().__init__()
         self.comments: list[str] = []
 
+    @override
     def comment(self, held: Held, text: str, /) -> None:
         super().comment(held, text)
         self.comments.append(text)

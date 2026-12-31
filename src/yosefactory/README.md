@@ -1145,3 +1145,14 @@ repo_box.py:219: # while its child runs, even when the original file was absent.
 repo_box.py:295: # both die with the child
 
 repo_box.py:328: # The final tool binds must not undo any-sandbox's dotenv masks.
+
+## `findings`
+
+Only the loop files tickets, never an agent. Text comes from fixed templates and known facts (counts, step names, ticket ids
+reduced to plain tokens). An agent's note is cleaned, shortened, quoted and marked untrusted; it is withheld if it repeats the
+ticket's own words. Filed tickets carry `factory-found`, never the label the loop reads, so the factory cannot take its own
+filing until a person adds that label. Limits live in the loop's store, so a restart cannot lift them: three a run, ten new a day
+(three of them agent-reported), one note a day per ticket, a closed ticket regenerates at most once a week. A damaged stored
+value reads as "limit reached". Filing failures never reach the loop. `[findings] enabled = false` on the base branch turns it
+off; unreadable settings also turn it off. Agent notes are read from `.yose/loop/runs/<run>/agent-findings.json`; nothing writes
+that file yet.

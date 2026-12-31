@@ -1,10 +1,3 @@
-"""Tickets the factory files about problems it notices during a run.
-
-Only trusted loop code files them, built from fixed templates and known facts. Text an agent wrote is cleaned, kept short and
-shown as the agent's report. The filed tickets carry their own label, never the one the loop reads, so the factory cannot pick up
-its own filings until a person adds that label.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -83,7 +76,6 @@ _ALLOWED = re.compile(r"[^\w .,:;!?'\"%+=-]")
 
 
 def clean(text: str, limit: int = _TEXT) -> str:
-    """Short single-line plain text with locations, links, addresses and secret-like strings removed."""
     kept = "".join(
         " " if c in "\n\r\t" else c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c)[0] != "C" or c in "\n\r\t"
     )
@@ -144,8 +136,6 @@ class Finding:
 
 
 class Filer:
-    """Files findings with the limits: three a run, ten new a day, one note a day per ticket, none twice."""
-
     def __init__(self, tracker: Tracker, store: Store, enabled: Callable[[], bool], clock: Callable[[], float]) -> None:
         self._tracker, self._store, self._enabled, self._clock = tracker, store, enabled, clock
 
@@ -184,7 +174,7 @@ class Filer:
             raw = json.loads(self._store.meta(name, "[]"))
         except ValueError:
             return [now] * PER_DAY
-        rows = raw if isinstance(raw, list) else []
+        rows: list[object] = raw if isinstance(raw, list) else []
         return [float(t) for t in rows if isinstance(t, (int, float)) and math.isfinite(t) and now - t < _DAY_S]
 
     def _again(self, run_id: str, used: str, key: str, held: Held, now: float) -> str:
@@ -216,7 +206,6 @@ class Filer:
 
 
 def enabled_on(repo: Path, base: str) -> bool:
-    """On unless `[findings] enabled = false` on the base branch; unreadable settings turn it off."""
     shown = subprocess.run(
         ["git", "-C", str(repo), "show", f"{base or 'origin/main'}:yose.toml"], env=for_repo(), capture_output=True, text=True, check=False
     )
@@ -230,7 +219,6 @@ def enabled_on(repo: Path, base: str) -> bool:
 
 
 def parse_agent_notes(raw: str, ticket_text: str = "") -> str:
-    """Return the cleaned summary from an agent's note file, or nothing; echoing the ticket's own words is withheld."""
     try:
         data = json.loads(raw)
     except ValueError:
@@ -245,8 +233,6 @@ def parse_agent_notes(raw: str, ticket_text: str = "") -> str:
 
 
 class Observer:
-    """What the loop tells the filer; never raises into the loop."""
-
     def __init__(
         self,
         filer: Filer,
