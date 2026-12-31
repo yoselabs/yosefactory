@@ -20,6 +20,17 @@ retrying the survivors. Gate output is untrusted local text: it stays out of the
 landing log and GitHub messages. Messages contain factory-written states and paths.
 A failed audit mark or comment must not prevent a completed landing reaching its log.
 
+Run publications are handed off by the coordinator after nodes finish, never by a
+worker step. Its separate clone uses independent objects under `.yose/landing`;
+slot commands cannot write it. Off policy needs no clone or extra GitHub calls.
+The target policy is re-read before landing; holds and the strict sandboxed gate
+precede readiness. Runs deliver the exact verified head, holding a diverged target
+rather than generating another commit. Manual and batch landing retain merges.
+The run journal saves the handoff verdict; ancestry recovers a delivery interrupted
+before journaling without pushing again. Only receipts before publication select
+the head. The landing key is hidden even outside home, and an overlap with a required
+sandbox path fails closed. No step registry or agent tool exposes the handoff.
+
 ## `learn`, `lessons`
 
 Proposals are recomputed rather than queued, so history cannot accumulate a second
@@ -168,6 +179,9 @@ retry rules can distinguish failures. Usage reports include unknown counts/costs
 stopped or interrupted launches are partial, never silently complete.
 
 ## `runner`
+
+If the slot offers a `bootstrap` recipe, runs prepare it in the repository box before steps, once per slot and input fingerprint;
+the install step then skips its `just bootstrap` fallback. A failure reports its output and leaves the slot unready for a retry.
 
 Runs freeze prompt texts in the journal before any step and reuse them on resume;
 older slot-based runs without that record require a new run id.

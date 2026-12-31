@@ -4,9 +4,11 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 from typing import TYPE_CHECKING
 
 from yosefactory import box, repo_box
+from yosefactory.git_env import for_repo
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
@@ -17,7 +19,7 @@ if TYPE_CHECKING:
 
 _BOX_DENIED = 126
 
-__all__ = ["BOOTSTRAP", "INPUTS", "BootstrapError", "fingerprint", "prepare", "wanted_slots"]
+__all__ = ["BOOTSTRAP", "INPUTS", "BootstrapError", "fingerprint", "is_ready", "policy_ref", "prepare", "remote_branch", "wanted_slots"]
 
 BOOTSTRAP = ("just", "bootstrap")
 COUNT = ("just", "--evaluate", "yose_slots")
@@ -51,12 +53,17 @@ def wanted_slots(repo: Path, *, run: Run = run_bootstrap) -> int:
     return int(text) if code == 0 and text.isdigit() and int(text) > 0 else 1
 
 
+def is_ready(slot: Path, inputs: tuple[str, ...] = INPUTS) -> bool:
+    marker = slot.parent / f"{slot.name}.ready"
+    return marker.exists() and json.loads(marker.read_text(encoding="utf-8")).get("inputs") == _digest(slot, inputs)
+
+
 def prepare(lease: Lease, *, run: Run = run_bootstrap, inputs: tuple[str, ...] = INPUTS) -> bool:
 
+    if is_ready(lease.path, inputs):
+        return False
     marker = lease.path.parent / f"{lease.name}.ready"
     fingerprint = _digest(lease.path, inputs)
-    if marker.exists() and json.loads(marker.read_text(encoding="utf-8")).get("inputs") == fingerprint:
-        return False
     code, output = run(BOOTSTRAP, lease.path)
     if code != 0:
         raise BootstrapError(lease.name, output)
@@ -74,3 +81,14 @@ def fingerprint(files: Mapping[str, bytes]) -> str:
 
 def _digest(root: Path, inputs: tuple[str, ...]) -> str:
     return fingerprint({name: (root / name).read_bytes() if (root / name).is_file() else b"" for name in inputs})
+
+
+def remote_branch(base: str) -> str:
+    return base.removeprefix("origin/") if base.startswith("origin/") else "main"
+
+
+def policy_ref(root: Path, base: str, default: str) -> str:
+    if base.startswith("origin/"):
+        return base
+    known = subprocess.run(("git", "rev-parse", "--verify", "-q", default), cwd=root, env=for_repo(), capture_output=True, check=False)
+    return default if known.returncode == 0 else base

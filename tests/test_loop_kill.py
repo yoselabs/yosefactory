@@ -59,7 +59,15 @@ CLAUDE = """\
 #!{python}
 import fcntl, json, re, sys, time
 root = {root!r}
-name = re.search(r"## Task\\n(\\S+)", sys.stdin.read()).group(1)
+prompt = sys.stdin.read()
+argv = sys.argv
+sid = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("--session-id", "--resume", "-r")), "s1")
+found = re.search(r"## Task\\n(\\S+)", prompt)
+if found:
+    name = found.group(1)
+    open(root + "/session-" + sid, "w").write(name)
+else:
+    name = open(root + "/session-" + sid).read()
 def say(what):
     with open(root + "/effects.txt", "a") as out:
         out.write(f"{{time.time_ns()}} {{name}} {{what}}\\n")
@@ -80,7 +88,7 @@ if name.startswith("fail"):
     print("cannot do it", file=sys.stderr)
     sys.exit(3)
 say("implement-end")
-print(json.dumps({{"type": "result", "result": "did it", "session_id": "s1", "is_error": False, "num_turns": 1,
+print(json.dumps({{"type": "result", "result": "did it", "session_id": sid, "is_error": False, "num_turns": 1,
                   "usage": {{"input_tokens": 1, "output_tokens": 1}}}}))
 """
 SETTINGS = """\

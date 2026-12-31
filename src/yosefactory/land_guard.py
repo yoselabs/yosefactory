@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from typing import TYPE_CHECKING
 
+import git_porcelain
+from any_lease import Leases
+
+from yosefactory.git_env import for_repo
+
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from git_porcelain import Repo
@@ -27,3 +34,23 @@ def require_own_clone(repo: Repo, root: Path, checkouts: Path) -> None:
     if len(fetch) != 1 or len(push) != 1 or place(fetch[0]) != place(push[0]):
         message = f"origin fetches from {', '.join(fetch)} and pushes to {', '.join(push)}; they must be one place"
         raise ValueError(message)
+
+
+def run_clone(root: Path, ambient: Mapping[str, str]) -> Path:
+    clone = root / ".yose" / "landing"
+    env = for_repo({k: v for k, v in ambient.items() if k != "YOSE_LAND_SSH_KEY"})
+    env.update(git_porcelain.hardened_env(env))
+    repo = git_porcelain.RealRepo(root, ambient=env)
+    (remote,) = repo.remote_urls("origin")
+    with Leases(root / ".yose" / "leases").acquire("landing-clone", 1, timeout=60):
+        if clone.is_symlink():
+            message = "landing clone must not be a symlink"
+            raise ValueError(message)
+        if not clone.exists():
+            subprocess.run(("git", "clone", "--no-local", "--", remote, str(clone)), env=env, check=True, capture_output=True)
+        own = git_porcelain.RealRepo(clone, ambient=env)
+        require_own_clone(own, clone, clone / ".yose" / "land")
+        if own.remote_urls("origin") != (remote,):
+            message = "landing clone belongs to a different origin"
+            raise ValueError(message)
+    return clone

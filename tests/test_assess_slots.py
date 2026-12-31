@@ -13,12 +13,13 @@ from typing import TYPE_CHECKING
 
 import any_workflow
 import pytest
+from any_pipeline import Entry, fingerprint
 from sqlite_journal import SqliteJournal
 
 from yosefactory import app as app_module
 from yosefactory import writers
 from yosefactory.bootstrap import wanted_slots
-from yosefactory.runner import Context, Outcome, RunRequest, run_plan
+from yosefactory.runner import BASE_NODE, Context, Outcome, RunRequest, run_plan
 from yosefactory.slots import NoFreeSlotError, Pool
 
 if TYPE_CHECKING:
@@ -319,13 +320,12 @@ nodes:
 """
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_run_bootstraps_its_slot(tmp_path: Path) -> None:
 
     origin = tmp_path / "origin"
     origin.mkdir()
     _git(origin, "init", "-q", "-b", "main")
-    (origin / "justfile").write_text("bootstrap:\n    touch ../../../booted\n", encoding="utf-8")
+    (origin / "justfile").write_text('bootstrap:\n    touch "$(git rev-parse --git-path objects)/booted"\n', encoding="utf-8")
     _git(origin, "add", "justfile")
     _git(origin, "commit", "-qm", "justfile")
     _git(tmp_path, "clone", "-q", str(origin), "repo")
@@ -335,7 +335,7 @@ def test_a_run_bootstraps_its_slot(tmp_path: Path) -> None:
     done = _yose(clone, workflow, "run-1")
     _out, err = done.communicate(timeout=120)
     assert done.returncode == 0, err
-    assert (clone / "booted").exists()
+    assert (clone / ".git" / "objects" / "booted").exists()
 
 
 async def test_a_failed_run_does_not_leave_the_factory_without_a_slot(repo: Path, tmp_path: Path) -> None:
@@ -392,7 +392,6 @@ async def test_running_a_failed_run_id_again_runs_the_failed_node_again(repo: Pa
     assert await run() == "done"
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_setup_fetches_the_base_it_is_given_not_always_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     origin = tmp_path / "origin"
@@ -406,15 +405,21 @@ def test_setup_fetches_the_base_it_is_given_not_always_main(tmp_path: Path, monk
     app_module.setup_agent(str(workflow), str(tmp_path / "repo"), "origin/trunk")
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-def test_setup_does_not_need_the_network_to_resume(clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_resumed_run_sets_up_from_its_recorded_base_without_the_network(
+    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
 
     workflow = tmp_path / "w.yaml"
     workflow.write_text(BOOT, encoding="utf-8")
     monkeypatch.setattr(app_module, "wanted_slots", _one_slot)
-    app_module.setup_agent(str(workflow), str(clone), "origin/main")
+    first = app_module.setup_agent(str(workflow), str(clone), "origin/main")
+    commit = _git(clone, "rev-parse", "origin/main").strip()
+    await first.journal.append(Entry("r1", fingerprint(BASE_NODE, "", "r1"), commit, 0.0), guard=lambda: None)
     _git(clone, "remote", "set-url", "origin", str(tmp_path / "gone"))
-    app_module.setup_agent(str(workflow), str(clone), "origin/main")
+    again = await app_module.setup_for_run(str(workflow), str(clone), "origin/main", "r1")
+    assert again.place == first.place
+    with pytest.raises(subprocess.CalledProcessError):
+        await app_module.setup_for_run(str(workflow), str(clone), "origin/main", "fresh-run")
 
 
 def test_two_first_starts_at_once_both_get_their_slots(repo: Path) -> None:

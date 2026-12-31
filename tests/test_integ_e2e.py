@@ -20,6 +20,8 @@ from fastmcp.client.transports import StdioTransport
 from yosefactory.slots import Pool
 from yosefactory.usage import ledger_path
 
+from .test_land import ON, _git
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -428,3 +430,100 @@ def test_the_command_the_docs_name_exists() -> None:
     done = subprocess.run(("yose", "--help"), capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
     assert "run" in done.stdout
+
+
+def _landing_setup(world: World, *, held: bool = False) -> str:
+    (world.repo / "yose.toml").write_text(ON)
+    _git(world.repo, "add", "yose.toml")
+    _git(world.repo, "commit", "-qm", "policy")
+    _git(world.repo, "push", "-q", "origin", "main")
+    gh = world.root / "bin/gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import json, pathlib, subprocess, sys\n"
+        f"ctl = pathlib.Path({str(world.ctl)!r})\norigin = {str(world.root / 'origin.git')!r}\n"
+        "args = sys.argv[1:]\n"
+        "with (ctl / 'gh.calls').open('a') as out: out.write(' '.join(args) + '\\n')\n"
+        "state = ctl / 'pull.json'\n"
+        "def git(*args): return subprocess.check_output(['git', '-C', origin, *args], text=True).strip()\n"
+        "if args[:2] == ['pr', 'view']:\n"
+        "    if state.exists(): print('https://example.invalid/pr/1'); sys.exit(0)\n"
+        "    sys.exit(1)\n"
+        "if args[:2] == ['pr', 'create']:\n"
+        "    branch = args[args.index('--head') + 1]; head = git('rev-parse', branch)\n"
+        "    subprocess.check_call(['git', '-C', origin, 'update-ref', 'refs/pull/1/head', head])\n"
+        "    state.write_text(json.dumps(dict(number=1, state='open', draft=True, title='Run', "
+        "base=dict(ref='main', repo=dict(full_name='o/r')), "
+        "head=dict(ref=branch, sha=head, repo=dict(full_name='o/r')))))\n"
+        "    print('https://example.invalid/pr/1'); sys.exit(0)\n"
+        "if args[:2] == ['pr', 'ready']:\n"
+        "    pr = json.loads(state.read_text()); pr['draft'] = False; state.write_text(json.dumps(pr)); sys.exit(0)\n"
+        "if args[0] == 'api':\n"
+        "    print('[]' if '/reviews?' in args[1] else state.read_text() if '/pulls/' in args[1] else '{}'); sys.exit(0)\n"
+        "sys.exit(1)\n"
+    )
+    if held:
+        agent = world.root / "bin/claude"
+        agent.write_text(
+            agent.read_text().replace(
+                "mkdir -p .yose\n", "mkdir -p .yose src/yosefactory\nprintf 'changed\\n' >src/yosefactory/runner.py\n"
+            )
+        )
+    return _git(world.root / "origin.git", "rev-parse", "main")
+
+
+def test_a1_a_green_direct_run_lands_its_exact_gated_head_once(world: World) -> None:
+    before = _landing_setup(world)
+    done = world.run("land1")
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    head = _git(world.root / "origin.git", "rev-parse", "yose/land1")
+    assert result["landing"]["state"] == "landed", result
+    assert result["landing"]["sha"] == head
+    assert _git(world.root / "origin.git", "rev-parse", "main") == head != before
+    assert not json.loads((world.ctl / "pull.json").read_text())["draft"]
+    calls = (world.ctl / "gh.calls").read_text()
+    again = json.loads(world.run("land1").stdout)
+    assert again["landing"] == result["landing"]
+    assert (world.ctl / "gh.calls").read_text() == calls
+
+
+def test_a2_a_direct_run_without_policy_keeps_the_draft_and_existing_github_calls(world: World) -> None:
+    before = _git(world.root / "origin.git", "rev-parse", "main")
+    done = world.run("off1")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["landing"]["state"] == "off"
+    assert _git(world.root / "origin.git", "rev-parse", "main") == before
+    calls = (world.ctl / "gh.calls").read_text().splitlines()
+    assert len(calls) == 2
+    assert calls[0].startswith("pr view ")
+    assert calls[1].startswith("pr create --draft ")
+
+
+def test_a3_a_direct_run_touching_a_factory_safety_path_is_held_as_a_draft(world: World) -> None:
+    before = _landing_setup(world, held=True)
+    done = world.run("held1")
+    assert done.returncode == 0, done.stderr
+    landing = json.loads(done.stdout)["landing"]
+    assert landing["state"] == "held"
+    assert any("src/yosefactory/runner.py" in reason for reason in landing["reasons"])
+    assert _git(world.root / "origin.git", "rev-parse", "main") == before
+    assert json.loads((world.ctl / "pull.json").read_text())["draft"]
+    assert "pr ready" not in (world.ctl / "gh.calls").read_text()
+
+
+def test_failed_landing_is_reported_without_failing_or_losing_the_publication(world: World) -> None:
+    before = _landing_setup(world)
+    gh = world.root / "bin/gh"
+    gh.write_text(gh.read_text().replace("if args[:2] == ['pr', 'ready']:\n", "if args[:2] == ['pr', 'ready']:\n    sys.exit(1)\n"))
+    done = world.run("fail-land")
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    assert result["state"] == "done"
+    assert result["outputs"]["publish"] == "https://example.invalid/pr/1"
+    assert result["landing"]["state"] == "held"
+    assert "ready" in result["landing"]["detail"]
+    assert _git(world.root / "origin.git", "rev-parse", "main") == before
+    pr = json.loads((world.ctl / "pull.json").read_text())
+    assert pr["state"] == "open"
+    assert pr["draft"]

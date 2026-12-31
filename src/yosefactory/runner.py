@@ -4,21 +4,24 @@ import asyncio
 import hashlib
 import json
 import re
+import shutil
 import time
 from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import git_porcelain
 from any_pipeline import Entry, Journal, fingerprint
+from sqlite_journal import SqliteJournal
 
-from yosefactory import flow, writers
+from yosefactory import bootstrap, flow, writers
 from yosefactory.adapters import Usage
 from yosefactory.git_env import for_repo
+from yosefactory.install import recipes
 from yosefactory.place import Place
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
     from any_pipeline import Fingerprint
     from any_workflow import Node, Plan, Step
@@ -151,6 +154,8 @@ async def run_plan(plan: Plan, request: RunRequest) -> RunResult:
         trusted_base = await _starting_base(journal, guard, run_id, lease.path)
         writers.lift(lease.path)
         await _same_start(journal, guard, run_id, plan.digest, task)
+        if failed := await _prepare_slot(lease, journal, guard, run_id):
+            return failed
         shared = Context(
             task,
             lease.path,
@@ -182,6 +187,19 @@ def check_run_id(run_id: str) -> None:
 
 class RunChangedError(Exception):
     pass
+
+
+async def _prepare_slot(lease: Lease, journal: Journal, guard: Callable[[], None], run_id: str) -> RunResult | None:
+    if not shutil.which("just") or "bootstrap" not in recipes(lease.path):
+        return None
+    guard()
+    try:
+        await asyncio.to_thread(bootstrap.prepare, lease)
+    except bootstrap.BootstrapError as exc:
+        output = f"{exc}:\n{exc.output}"
+        await _record_outcome(journal, guard, run_id, fingerprint("__bootstrap__", "", run_id), Outcome(ok=False, output=output))
+        return RunResult("failed", (), failed_node="__bootstrap__", failure=output)
+    return None
 
 
 async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, digest: str, task: str) -> None:
@@ -237,6 +255,22 @@ async def _starting_base(journal: Journal, guard: Callable[[], None], run_id: st
     commit = str(git_porcelain.RealRepo(slot, ambient=ambient).commit("HEAD"))
     await journal.append(Entry(run_id, fp, commit, time.time()), guard=guard)
     return commit
+
+
+async def recorded_base(journal: Journal, run_id: str) -> str | None:
+
+    fp = fingerprint(BASE_NODE, "", run_id)
+    return next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
+
+
+def _journal_at(repo: str) -> SqliteJournal | None:
+    path = Path(repo).resolve() / ".yose" / "journal.sqlite"
+    return SqliteJournal(path) if path.is_file() else None
+
+
+async def recorded_base_at(repo: str, run_id: str) -> str | None:
+    journal = await asyncio.to_thread(_journal_at, repo)
+    return await recorded_base(journal, run_id) if journal else None
 
 
 async def recorded_slot(journal: Journal, run_id: str) -> str | None:

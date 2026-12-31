@@ -119,7 +119,6 @@ def test_a_node_with_a_pinned_model_waits_for_quota_instead_of_failing(tmp_path:
     assert outcome.wait_until == 4e9
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_pinned_node_is_not_launched_on_a_license_the_ledger_says_is_exhausted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     count = _fake(tmp_path, f"echo '{_limit(4e9)}'; echo '{REFUSED}'; exit 1", monkeypatch)
@@ -346,6 +345,6 @@ def test_a_budget_is_not_dropped_without_a_word_on_a_codex_license(tmp_path: Pat
     assert _launches(count) == 1
     assert outcome.ok
     assert "did it" in outcome.output
-    assert "budget" in outcome.output.lower()
+    assert "spending cap" in outcome.output.lower()
     assert "0.5" in outcome.output
-    assert "cannot enforce" in outcome.output.lower()
+    assert "uncapped" in outcome.output.lower()

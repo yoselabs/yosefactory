@@ -6,7 +6,7 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from yosefactory import proc, repo_box
+from yosefactory import bootstrap, proc, repo_box
 from yosefactory.install import install_command, recipes
 from yosefactory.place import env_for
 from yosefactory.prior import gate
@@ -37,6 +37,8 @@ def install(node: Node, ctx: Context) -> Outcome:
         return Outcome(ok=False, output=str(exc))
     if not argv:
         return Outcome(ok=True, output="nothing to install: no [run] install in yose.toml, no install or bootstrap recipe, no uv.lock")
+    if argv == bootstrap.BOOTSTRAP and not ctx.place.install and bootstrap.is_ready(ctx.slot):
+        return Outcome(ok=True, output="just bootstrap: already prepared for this slot (the run ran it before its steps)")
     code, output = repo_box.run(
         argv,
         ctx.slot,

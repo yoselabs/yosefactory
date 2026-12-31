@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 _BOX_DENIED = 126
 
-__all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "proc", "read_summary", "verify"]
+__all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "proc", "protected_changes", "read_summary", "verify"]
 
 GATE = ("uv", "run", "just", "check")
 _TAIL = 40
@@ -45,9 +45,10 @@ class VerifyOptions:
 
 
 class VerifyError(Exception):
-    def __init__(self, message: str, output: str = "") -> None:
+    def __init__(self, message: str, output: str = "", *, timed_out: bool = False) -> None:
         super().__init__(message)
         self.output = output
+        self.timed_out = timed_out
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,7 +174,7 @@ def snapshot_tree(repo: Path) -> dict[str, str]:
     return state
 
 
-def _protected_changes(repo: Path, base: str) -> tuple[str, ...]:
+def protected_changes(repo: Path, base: str) -> tuple[str, ...]:
     paths = b""
     for refs in ((base, "HEAD"), ("--cached",), ()):
         paths += git_command(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", *refs, "--", check=True)
@@ -194,12 +195,19 @@ def _protected_changes(repo: Path, base: str) -> tuple[str, ...]:
     return protected.touched(sorted({raw.decode("utf-8", errors="surrogateescape") for raw in paths.split(b"\0") if raw}))
 
 
-def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
+def _changed(repo: Path, base: str) -> tuple[str, ...]:
     try:
-        changed = _protected_changes(repo, options.base)
+        return protected_changes(repo, base)
+    except subprocess.TimeoutExpired as err:
+        message = f"comparing protected paths against the trusted base ran out of its {err.timeout:g}s setup limit; the gate was not run"
+        raise VerifyError(message) from err
     except subprocess.CalledProcessError as err:
         message = "could not compare protected paths against the trusted base"
         raise VerifyError(message) from err
+
+
+def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
+    changed = _changed(repo, options.base)
     if changed:
         output = (
             "Protected paths changed: "
@@ -230,8 +238,8 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
     if code == _BOX_DENIED:
         raise VerifyError(output or "the gate could not start", output)
     if code is None:
-        message = f"the gate ran past its {options.timeout}s limit and was stopped"
-        raise VerifyError(message, output)
+        message = f"the gate ran past its {options.timeout}s limit and was stopped; its logs so far are in {gate_dir}"
+        raise VerifyError(message, output, timed_out=True)
     after = snapshot_tree(repo)
     if after != snapshot:
         moved = sorted(name for name in snapshot.keys() | after.keys() if snapshot.get(name) != after.get(name))

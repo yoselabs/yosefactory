@@ -49,6 +49,10 @@ FACTORY = (
     "*/yosefactory/slots.py",
     "*/yosefactory/steps.py",
     "*/yosefactory/serve/landing.py",
+    "*/yosefactory/case.py",
+    "*/yosefactory/install.py",
+    "*/yosefactory/resume.py",
+    "*/yosefactory/loop/*",
 )
 
 

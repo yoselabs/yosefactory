@@ -5,7 +5,8 @@ import os
 import subprocess
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from yosefactory.app import ALIASES, Verbs, app, landing_environment
+from yosefactory.app import ALIASES, Verbs, app
+from yosefactory.publish import landing_environment
 from yosefactory.slots import Pool
 
 if TYPE_CHECKING:

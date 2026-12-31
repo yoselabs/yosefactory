@@ -20,7 +20,7 @@ from sqlite_journal import SqliteJournal
 
 from yosefactory import flow, learn, mlflow_export, usage
 from yosefactory.agent import routed
-from yosefactory.bootstrap import wanted_slots
+from yosefactory.bootstrap import policy_ref, remote_branch, wanted_slots
 from yosefactory.case import CaptureOptions, Case, CasePool, capture, next_number, reserve_number, save_result
 from yosefactory.case import load as load_case
 from yosefactory.case import run_id as case_run_id
@@ -28,25 +28,24 @@ from yosefactory.events import EventLog
 from yosefactory.executors import shell
 from yosefactory.git_env import for_repo
 from yosefactory.github import GhCli
-from yosefactory.land import GateRun, Lander, Landing, LandingOptions
+from yosefactory.land import Lander, Landing, LandingOptions
 from yosefactory.onboard import ALIASES as ONBOARD_ALIASES
 from yosefactory.onboard import OnboardVerbs
 from yosefactory.owner_verbs import OwnerVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
-from yosefactory.routing import DEFAULT, load_routes, routes_path
-from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_slot, run_plan
+from yosefactory.publish import RunLanding, landing_environment, landing_gate
+from yosefactory.routing import DEFAULT, check_tiers, load_routes, routes_path
+from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_base_at, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StartOptions, StoppedError, asking, stoppable
 from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
 from yosefactory.shape import load as load_record
 from yosefactory.shape.gate import JudgeOptions
 from yosefactory.slots import Blocked, NoFreeSlotError, Pool
 from yosefactory.steps import ask_owner, named, preflight
-from yosefactory.verify import VerifyError, VerifyOptions, failure_report, verify
+from yosefactory.verify import VerifyOptions, failure_report, verify
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from any_fence import Fence
     from any_lease import Held
     from any_workflow import Node, Plan
@@ -162,7 +161,8 @@ class Verbs:
     ) -> Plain:
         """Run ``workflow`` for ``task`` in ``repo``; run it again with the same ``run_id`` to resume a run that died.
 
-        ``budget_usd`` caps what one attempt of an agent node may spend; leave it out for no cap. Agents run where the repo's
+        ``budget_usd`` is a ceiling on what the whole run may spend, retries included; leave it out and the workflow file's own
+        ``defaults.budget_usd`` applies, if it sets one; otherwise the run has no cap. Agents run where the repo's
         ``yose.toml`` on ``origin/main`` says: ``direct`` (the default) or ``sandbox``. Licenses, models and waits come from
         the owner's ``~/.config/yose/routes.toml`` when it exists. State ``waiting`` means no license had quota: run again at ``wake_at``.
         What the run did is appended to ``<repo>/.yose/events/<run_id>.jsonl`` as it happens.
@@ -173,7 +173,7 @@ class Verbs:
             mine, where = await asyncio.to_thread(_claim, repo, run_id)
             if mine is None:
                 raise RunLiveError(run_id, where)
-            setup = await _setup_for_run(workflow, repo, base, run_id)
+            setup = await setup_for_run(workflow, repo, base, run_id)
         except (*_NOT_STARTED, *_BAD_START) as exc:
             if mine is not None:
                 mine.release()
@@ -274,26 +274,11 @@ def _answers(file: Path) -> dict[str, str]:
     return {str(key): str(value) for key, value in answers.items()}
 
 
-def _gate(checkout: Path) -> GateRun:
-    try:
-        result = verify(checkout, VerifyOptions())
-    except VerifyError as exc:
-        return GateRun(ok=False, report=str(exc))
-    return GateRun(ok=result.ok, report="" if result.ok else failure_report(result))
-
-
-def landing_environment(ambient: Mapping[str, str]) -> dict[str, str]:
-    env = dict(ambient)
-    key = env.get("YOSE_LAND_SSH_KEY", "")
-    if key:
-        env["GIT_SSH_COMMAND"] = f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o IdentityAgent=none"
-        env |= git_porcelain.appended_config(env, [("url.git@github.com:.pushInsteadOf", "https://github.com/")])
-    return env
-
-
 def make_lander(repo: str) -> Lander:
     root = Path(repo).resolve()
-    return Lander(root, LandingOptions(github=GhCli(root), gate=_gate, ambient=os.environ, configure_git=landing_environment))
+    github = GhCli(root)
+    options = LandingOptions(github=github, gate=landing_gate, ambient=os.environ, configure_git=landing_environment, ready=github.ready)
+    return Lander(root, options)
 
 
 def _plain(done: Landing) -> Plain:
@@ -356,6 +341,7 @@ class _Setup:
     place: Place
     home: Path
     workflow: str = ""
+    default_budget_usd: float | None = None
 
 
 def _claim(repo: str, run_id: str) -> tuple[Held | None, str]:
@@ -371,28 +357,38 @@ def _validate_run_start(run_id: str, base: str) -> None:
         raise ValueError(message)
 
 
-async def _setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Setup:
-    setup = await asyncio.to_thread(setup_agent, workflow, repo, base)
+async def setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Setup:
+    recorded = await recorded_base_at(repo, run_id)
+    if recorded is None:
+        setup = await asyncio.to_thread(setup_agent, workflow, repo, base)
+    else:
+        setup = await asyncio.to_thread(setup_agent, workflow, repo, recorded, resume=True)
     slot = await recorded_slot(setup.journal, run_id)
     if slot is not None and setup.pool.held(slot):
         raise RunLiveError(run_id, slot)
     return setup
 
 
-def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _Setup:
+def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resume: bool = False) -> _Setup:
     root = Path(repo).resolve()
     state = root / ".yose"
     home = Path(workflow).resolve().parent
-    plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(Path(workflow).read_text(encoding="utf-8"))), home)
+    text = Path(workflow).read_text(encoding="utf-8")
+    plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(text)), home)
     pool = Pool(root, dict(os.environ))
-    if fetch:
+    if fetch or resume:
         with pool.setting_up():
-            subprocess.run(("git", "fetch", "origin", "main"), cwd=root, env=for_repo(), check=True)
+            if not resume:
+                subprocess.run(("git", "fetch", "origin", remote_branch(base)), cwd=root, env=for_repo(), check=True)
             pool.ensure(wanted_slots(root), base)
-    place = load_place(root, PLACE_REF)
+    place = load_place(root, base if resume else policy_ref(root, base, PLACE_REF))
     preflight(plan, place, root)
     routes_file = routes_path(os.environ)
     routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
+    wrong = check_tiers([s.node for s in plan.steps if s.node.kind == "agent" and s.node.exec == "prompt"], routes)
+    if wrong:
+        message = "refused before any paid step: " + "; ".join(wrong)
+        raise ValueError(message)
     ledger = usage.ledger_path(root, os.environ)
     return _Setup(
         root=root,
@@ -406,6 +402,7 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True) -> _
         place=place,
         home=home,
         workflow=str(Path(workflow).resolve()),
+        default_budget_usd=flow.declared_budget(text),
     )
 
 
@@ -428,7 +425,8 @@ class _RunInputs:
 
 
 async def _run(setup: _Setup, pool: Slots, inputs: _RunInputs) -> Plain:
-    task, run_id, base, budget_usd = inputs.task, inputs.run_id, inputs.base, inputs.budget_usd
+    task, run_id, base = inputs.task, inputs.run_id, inputs.base
+    budget_usd = inputs.budget_usd if inputs.budget_usd is not None else setup.default_budget_usd
     claim = setup.fence.take(run_id, "yose")
     record = RunRecord(setup.root, run_id)
     steps = [step.node.id for step in setup.plan.steps]
@@ -481,7 +479,11 @@ async def _run(setup: _Setup, pool: Slots, inputs: _RunInputs) -> Plain:
     if result.state == "waiting":
         asked = await asyncio.to_thread(record.asked, result.failed_node)
         waiting_on = "owner" if any(answer is None for _, answer in asked.values()) else "quota"
+    landing = await RunLanding(
+        root=setup.root, plan=setup.plan, run=run_id, journal=setup.journal, guard=lambda: setup.fence.check(claim), make=make_lander
+    ).finish(result)
     return {
+        **({"landing": landing} if landing else {}),
         "state": result.state,
         "ran": [list(r) for r in result.ran],
         "failed_node": result.failed_node,

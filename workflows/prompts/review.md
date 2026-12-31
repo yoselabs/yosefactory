@@ -18,6 +18,9 @@ a. Does each criterion have a test that would fail without the change, for the c
 b. Did behaviour change outside what the task asked? Look for an existing function, default, output or error that now acts differently,
    and for an added thing the task has no line for.
 
+Also part of question a, always `minor`, never a blocker: a new test that really installs packages, builds a real repository, full run
+or render where something smaller proves the same, or that drops or weakens an assertion of an existing test.
+
 Nothing else is yours: no style, naming or formatting, nothing a linter or type checker enforces, no "consider", no praise, no
 alternative design. If neither question turns something up, the list is empty: an empty list is a good answer.
 

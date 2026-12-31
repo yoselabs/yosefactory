@@ -4,6 +4,7 @@ import datetime as dt
 import os
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,17 +16,17 @@ from any_sandbox import UnenforceableError
 from yosefactory import box, proc, usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.place import claude_settings, env_for
-from yosefactory.routing import DEFAULT, Choice, Pick, Routes, Wait, pick, spare, tier_of
+from yosefactory.routing import DEFAULT, Choice, License, Pick, Routes, Wait, pick, spare, tier_of
 from yosefactory.runner import Context, Executor, Outcome, read_prompt
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from any_agent.procs import Worker
     from any_workflow import Node
 
 
-__all__ = ["agent", "compose", "routed"]
+__all__ = ["agent", "compose", "own_key", "routed"]
 
 _QUOTA_DAYS = 2
 _TAIL = 4000
@@ -41,7 +42,7 @@ class Timing:
     seconds: float
 
 
-def compose(node: Node, ctx: Context) -> str:
+def compose(node: Node, ctx: Context, *, resumed: bool = False) -> str:
 
     if ctx.prompts is not None:
         if node.id not in ctx.prompts:
@@ -53,6 +54,8 @@ def compose(node: Node, ctx: Context) -> str:
     else:
         message = "no fixed prompts or workflow home; refusing to read slot prompts"
         raise ValueError(message)
+    if resumed:
+        return _continuation(ctx)
     parts = [prompt.strip(), f"## Task\n{ctx.task}"]
     for name, text in ctx.outputs.items():
         if name in node.depends_on and text.strip():
@@ -63,6 +66,17 @@ def compose(node: Node, ctx: Context) -> str:
     elif ctx.feedback:
         parts.append(f"## Failure context\n{ctx.feedback}")
     return "\n\n".join(parts)
+
+
+def _continuation(ctx: Context) -> str:
+
+    if ctx.attempt > 1 and ctx.feedback:
+        return f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}"
+    return "Continue where you stopped. Nothing else has changed; finish the task."
+
+
+def session_id(run: str, node: str, attempt: int) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"yosefactory/{run}/{node}/{attempt}"))
 
 
 def routed(
@@ -82,30 +96,109 @@ def routed(
             tier, pinned = tier_of(node, routes, ctx.attempt)
         except (OSError, ValueError) as exc:
             return Outcome(ok=False, output=f"no launch: {exc}")
-        crashed = False
+        state = _State(Setup(routes, ledger, memory, clock, launch), prompt, tier, pinned, env)
         for _ in range(1 + sum(len(choices) for lic in routes.licenses for choices in lic.models.values())):
-            now = clock()
-            rows = usage.read(ledger) if ledger is not None else memory
-            try:
-                choice = _choose(routes, pinned, tier, (rows, now), env)
-                if isinstance(choice, Wait):
-                    return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
-                report = (launch_agent if launch is None else launch)(node, ctx, choice, prompt, env)
-            except (ValueError, UnenforceableError) as refusal:
-                return Outcome(ok=False, output=f"no launch: {refusal}")
-            row = _row(node, ctx, choice, report, Timing(at=now, seconds=clock() - now))
-            _record(memory, ledger, row)
-            early = _early(report, row, ctx, now, routes.retry_unknown_s)
-            if early is not None:
-                return _measured(early, report)
-            if report.verdict == "failed" and not crashed:
-                crashed = True
-                continue
-            if row["exhaustion"] == "none" or pinned is not None or report.state == "done":
-                return _measured(_final(node, ctx, report, row, env), report)
+            done = _attempt(node, ctx, usage.read(ledger) if ledger is not None else memory, state)
+            if done is not None:
+                return done
         return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
     return _advisory(execute)
+
+
+@dataclass(frozen=True, slots=True)
+class Setup:
+    routes: Routes
+    ledger: Path | None
+    memory: list[usage.Row]
+    clock: Callable[[], float]
+    launch: Callable[[Node, Context, Pick, str, dict[str, str]], AgentReport] | None
+
+
+@dataclass(slots=True)
+class _State:
+    setup: Setup
+    prompt: str
+    tier: str
+    pinned: Choice | None
+    env: dict[str, str]
+    crashed: bool = False
+    fresh: bool = False
+
+
+def _attempt(node: Node, ctx: Context, rows: Sequence[usage.Row], state: _State) -> Outcome | None:
+
+    setup = state.setup
+    now = setup.clock()
+    spend = usage.spent(rows, ctx.run)
+    if ctx.budget_usd is not None and spend.usd >= ctx.budget_usd:
+        return Outcome(ok=False, final=True, output=_over_budget(ctx.budget_usd, spend))
+    run_ctx = ctx if ctx.budget_usd is None else replace(ctx, budget_usd=ctx.budget_usd - spend.usd)
+    try:
+        choice = _choose(setup.routes, state.pinned, state.tier, (rows, now), state.env)
+        if isinstance(choice, Wait):
+            return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
+        before = None if state.fresh else _resumable(rows, node, ctx, choice)
+        report = _start(setup.launch, (node, run_ctx, choice, state.prompt, state.env), before)
+    except (ValueError, UnenforceableError) as refusal:
+        return Outcome(ok=False, output=f"no launch: {refusal}")
+    if report is None:
+        state.fresh = True
+        return None
+    row = _row(node, ctx, choice, report, Timing(at=now, seconds=setup.clock() - now))
+    _record(setup.memory, setup.ledger, row)
+    return _after(node, ctx, (report, row), state)
+
+
+def _after(node: Node, ctx: Context, launched: tuple[AgentReport, usage.Row], state: _State) -> Outcome | None:
+
+    report, row = launched
+    stamp = row["at"]
+    at = float(stamp) if isinstance(stamp, (int, float)) else time.time()
+    early = _early(report, row, ctx, at, state.setup.routes.retry_unknown_s)
+    if early is not None:
+        return _measured(early, report)
+    if report.verdict == "failed" and not state.crashed:
+        state.crashed = True
+        return None
+    if row["exhaustion"] == "none" or state.pinned is not None or report.state == "done":
+        return _measured(_final(node, ctx, report, row, state.env), report)
+    return None
+
+
+def _start(
+    launch: Callable[[Node, Context, Pick, str, dict[str, str]], AgentReport] | None,
+    args: tuple[Node, Context, Pick, str, dict[str, str]],
+    before: Mapping[str, object] | None,
+) -> AgentReport | None:
+    node, ctx, choice, prompt, env = args
+    fire = launch or launch_agent
+    if before is None:
+        return fire(node, ctx, choice, prompt, env)
+    report = fire(node, ctx, replace(choice, resume=str(before["session"])), compose(node, ctx, resumed=True), env)
+    return None if _no_such_session(report) else report
+
+
+def _over_budget(budget: float, spend: usage.Spend) -> str:
+
+    text = f"budget: this run has already spent ${spend.usd:.4f} of its ${budget:.4f} ceiling across {spend.launches} launch(es)."
+    if spend.unknown:
+        text += f" {spend.unknown} launch(es) reported no cost and are not counted, so the real spend may be higher."
+    return text
+
+
+def _resumable(rows: Sequence[usage.Row], node: Node, ctx: Context, choice: Pick) -> Mapping[str, object] | None:
+    if choice.license.harness != "claude":
+        return None
+    last = usage.last_session(rows, ctx.run, node.id)
+    if last is None or last.get("harness") != "claude" or last.get("license") != choice.license.name:
+        return None
+    return last
+
+
+def _no_such_session(report: AgentReport) -> bool:
+
+    return report.verdict == "failed" and "no conversation found" in f"{report.detail} {report.text}".lower()
 
 
 def _measured(outcome: Outcome, report: AgentReport) -> Outcome:
@@ -227,16 +320,30 @@ def launch_agent(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[
         live=live,
         hooks=RunHooks(started=note),
         credits=lic.credits,
+        resume=choice.resume,
+        session=session_id(ctx.run, node.id, ctx.attempt) if lic.harness == "claude" and choice.resume is None else "",
+        auth=lic.auth,
+        api_key_env=lic.api_key_env,
         codex_sandbox="" if place == "direct" else codex_sandbox,
         read_only=read_only,
         box=box.policy(ctx.slot, ctx.place, lic.harness, lic.exe or chosen.exe, os.environ),
     )
     try:
-        return chosen.start(launch, os.environ, exe=lic.exe, base=env)
+        return chosen.start(launch, os.environ, exe=lic.exe, base=env, key=own_key(lic))
     finally:
         for pgid in started:
             if not _group_alive(pgid):
                 writers.forget(ctx.slot, pgid)
+
+
+def own_key(lic: License) -> dict[str, str]:
+    if lic.auth != "api_key":
+        return {}
+    key = os.environ.get(lic.api_key_env, "")
+    if not key:
+        message = f"license {lic.name!r} signs in with an API key but {lic.api_key_env} is not set in the factory's environment"
+        raise ValueError(message)
+    return {lic.api_key_env: key}
 
 
 def _group_alive(pgid: int) -> bool:
@@ -330,5 +437,10 @@ def _choose(
 ) -> Pick | Wait:
     rows, now = history
     if pinned is not None:
-        return Pick(routes.licenses[0], pinned, "", "the node pins its model")
+        lic = next((x for x in routes.licenses if any(c.model == pinned.model for cs in x.models.values() for c in cs)), routes.licenses[0])
+        closed = usage.blocked(rows, now, routes.retry_unknown_s)
+        until = max(closed.get(lic.name, 0.0), closed.get(f"{lic.name}/{pinned.model}", 0.0))
+        if until > now:
+            return Wait(until, f"{lic.name} is exhausted and the node pins {pinned.model}")
+        return Pick(lic, pinned, "", "the node pins its model")
     return pick(routes, tier, usage.blocked(rows, now, routes.retry_unknown_s), now, _spare(routes, env, now))

@@ -134,7 +134,8 @@ def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float
     try:
         result = verify(ctx.slot, VerifyOptions(base=ctx.base, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home))
     except VerifyError as err:
-        return Outcome(ok=False, output=f"## gate: {err}\n{err.output}".rstrip())
+        head = "## gate timed out" if err.timed_out else "## gate"
+        return Outcome(ok=False, output=f"{head}: {err}\n{err.output}".rstrip(), final=err.timed_out)
     if result.ok:
         return Outcome(ok=True, output=result.state)
     try:

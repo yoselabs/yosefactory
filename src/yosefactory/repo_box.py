@@ -3,11 +3,13 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +29,7 @@ if sys.platform == "linux":
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
+    from contextlib import AbstractContextManager
 
 _PRIVATE_TEMP = "/tmp/yose-tmp"
 _TEMP = "/tmp"
@@ -40,6 +43,7 @@ _CONTROLS = ("config", "config.worktree", "hooks", "info", "commondir", "gitdir"
 class LaunchOptions:
     env: Mapping[str, str] | None = None
     timeout: float | None = None
+    setup_timeout: float = 120.0
     slot: Path | None = None
     place: Place | None = None
     home: Path | None = None
@@ -339,19 +343,57 @@ def command(
         yield tuple(args), agent_box.environment(boundary, "step", clean)
 
 
-def run(argv: tuple[str, ...], cwd: Path, options: LaunchOptions = LaunchOptions()) -> tuple[int | None, str]:
+_Launch = tuple[tuple[str, ...], dict[str, str]]
 
+
+class SetupTimeoutError(Exception):
+    pass
+
+
+def _entered(stack: ExitStack, manager: AbstractContextManager[_Launch], limit: float) -> _Launch:
+    done: queue.Queue[tuple[_Launch | None, Exception | None]] = queue.Queue()
+    abandoned = threading.Event()
+
+    def enter() -> None:
+        try:
+            value = stack.enter_context(manager)
+        except (UnenforceableError, OSError, subprocess.CalledProcessError) as exc:
+            done.put((None, exc))
+            return
+        done.put((value, None))
+        if abandoned.is_set():
+            stack.close()
+
+    threading.Thread(target=enter, daemon=True).start()
     try:
-        with command(
-            argv,
-            cwd,
-            options=LaunchOptions(
-                env=options.env, place=options.place, home=options.home, writable=options.writable, readable=options.readable
-            ),
-        ) as (args, clean):
-            code, output = proc.run(args, cwd, env=clean, timeout=options.timeout, slot=options.slot)
-            if code not in _SUCCESS_CODES and output.startswith("bwrap:"):
-                return 126, f"sandbox launch failed: {output}"
-            return code, output
+        value, error = done.get(timeout=limit)
+    except queue.Empty:
+        abandoned.set()
+        message = f"setting up the box ran out of its {limit:g}s setup limit; the command was not started"
+        raise SetupTimeoutError(message) from None
+    if error is not None:
+        raise error
+    if value is None:
+        message = "setting up the box returned nothing"
+        raise SetupTimeoutError(message)
+    return value
+
+
+def _launched(argv: tuple[str, ...], cwd: Path, options: LaunchOptions, setup: LaunchOptions) -> tuple[int | None, str]:
+    with ExitStack() as stack:
+        manager = command(argv, cwd, options=setup)
+        args, clean = _entered(stack, manager, options.setup_timeout)
+        code, output = proc.run(args, cwd, env=clean, timeout=options.timeout, slot=options.slot)
+    if code not in _SUCCESS_CODES and output.startswith("bwrap:"):
+        return 126, f"sandbox launch failed: {output}"
+    return code, output
+
+
+def run(argv: tuple[str, ...], cwd: Path, options: LaunchOptions = LaunchOptions()) -> tuple[int | None, str]:
+    setup = LaunchOptions(env=options.env, place=options.place, home=options.home, writable=options.writable, readable=options.readable)
+    try:
+        return _launched(argv, cwd, options, setup)
+    except SetupTimeoutError as exc:
+        return 126, str(exc)
     except (UnenforceableError, OSError, subprocess.CalledProcessError) as exc:
         return 126, f"no repository command: {exc}"
