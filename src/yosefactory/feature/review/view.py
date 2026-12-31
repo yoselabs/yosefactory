@@ -118,6 +118,7 @@ class Extra:
     artifacts: Sequence[Artifact] = ()
     outcomes: Sequence[Obj] = ()
     published: Obj | None = None
+    publishing: bool = False
 
 
 def _published(row: Obj | None, tip: str) -> Obj:
@@ -206,6 +207,7 @@ def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = No
         "findings": [],
         "intents": list(extra.outcomes),
         "published": _published(extra.published, view.tip),
+        "publish": "on" if extra.publishing else "off",
         "can": _can(inputs, view),
         "review": review or {"comments": [], "waivers": []},
         "approved": bool(view.tip) and inputs.feature.approved_tip == view.tip,
