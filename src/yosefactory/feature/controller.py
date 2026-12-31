@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
+
+from process_lock import LockHeldError, ProcessLock
 
 from yosefactory.feature import steps
 from yosefactory.feature.derive import Inputs, View, derive
@@ -15,13 +18,13 @@ from yosefactory.feature.steps import size_of
 from yosefactory.feature.words import leaks
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
 
     from yosefactory.feature.model import Spec
     from yosefactory.feature.ports import Ask, Builder, Event, Integrator, Pager, Prover, Tracker
     from yosefactory.feature.record import Feature, Record
 
-__all__ = ["Report", "World", "advance", "observe", "settle"]
+__all__ = ["BusyError", "Report", "World", "advance", "observe", "settle"]
 
 BUDGET_WARN = 1.5
 
@@ -207,6 +210,23 @@ def _prove(world: World, view: View, inputs: Inputs, feature: Feature) -> list[s
     return did
 
 
+class BusyError(Exception):
+    pass
+
+
+@contextmanager
+def _one_pass(world: World) -> Generator[None]:
+    try:
+        lock = ProcessLock.acquire_exclusive(world.record.dir / "advance.lock", label="feature advance")
+    except LockHeldError as exc:
+        message = f"another pass is already advancing {world.record.feature}"
+        raise BusyError(message) from exc
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 def _budget(feature: Feature, view: View) -> tuple[str, ...]:
     if feature.estimate_usd > 0 and view.cost_usd > BUDGET_WARN * feature.estimate_usd:
         return (f"budget: {view.cost_usd:.2f} USD spent against an estimate of {feature.estimate_usd:.2f}",)
@@ -214,6 +234,11 @@ def _budget(feature: Feature, view: View) -> tuple[str, ...]:
 
 
 def advance(world: World) -> Report:
+    with _one_pass(world):
+        return _advance(world)
+
+
+def _advance(world: World) -> Report:
     record = world.record
     feature = record.feature_json()
     spec = record.spec()
@@ -243,9 +268,10 @@ def advance(world: World) -> Report:
 
 
 def settle(world: World, passes: int = 20) -> Report:
-    report = advance(world)
-    for _ in range(passes):
-        if not report.did:
-            break
-        report = advance(world)
-    return report
+    with _one_pass(world):
+        report = _advance(world)
+        for _ in range(passes):
+            if not report.did:
+                break
+            report = _advance(world)
+        return report

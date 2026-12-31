@@ -13,6 +13,7 @@ dependencies = [
     "any-repo-detect",
     "any-sandbox",
     "any-slot",
+    "process-lock",
     "any-test-results",
     "any-workflow",
     "any-yaml",
@@ -58,6 +59,7 @@ dev = [
 any-sandbox = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-sandbox", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
 any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-agent", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
 any-slot = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-slot", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
+process-lock = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/process-lock", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
 content-digest = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/content-digest", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
 child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/child-env", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
 any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-lease", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }

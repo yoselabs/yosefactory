@@ -12,7 +12,7 @@ from any_slot import SlotError
 from yosefactory.feature import spec as specs
 from yosefactory.feature import steps
 from yosefactory.feature.agent_ask import ClaudeAsk
-from yosefactory.feature.controller import settle
+from yosefactory.feature.controller import BusyError, settle
 from yosefactory.feature.jsonx import parse_object
 from yosefactory.feature.real import build_world
 from yosefactory.feature.record import Record, records_dir
@@ -88,6 +88,8 @@ class FeatureVerbs:
         record = _record(repo, feature)
         try:
             report = settle(build_world(root, record))
+        except BusyError as exc:
+            return {"state": "busy", "did": [], "needs_you": [], "cost_usd": 0.0, "warnings": [str(exc)]}
         except SlotError as exc:
             return {"state": "stopped", "did": [], "needs_you": [f"slots: {exc}"], "cost_usd": 0.0, "warnings": []}
         view = report.view

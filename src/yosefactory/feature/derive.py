@@ -93,7 +93,7 @@ def _task(item: Item, inputs: Inputs, settled: set[str]) -> TaskView:
     state: TaskState
     if "deferred" in item.labels:
         state = "deferred"
-    elif item.closed or verdict == "merged":
+    elif (item.closed and verdict != "reverted") or verdict == "merged":
         state = "merged"
     elif run is not None and (run.state == "running" or submit):
         state = "running"
@@ -109,6 +109,11 @@ def _task(item: Item, inputs: Inputs, settled: set[str]) -> TaskView:
 def _tasks(inputs: Inputs) -> tuple[TaskView, ...]:
     settled = {i.key for i in inputs.items if i.closed or "deferred" in i.labels}
     settled |= {e.task for e in inputs.events if e.kind == "merged"}
+    for event in inputs.events:
+        if event.kind == "reverted":
+            settled.discard(event.task)
+        elif event.kind == "merged":
+            settled.add(event.task)
     return tuple(_task(item, inputs, settled) for item in sorted(inputs.items, key=lambda i: i.key))
 
 
@@ -120,6 +125,14 @@ def _complete(events: Sequence[Event]) -> tuple[bool, str]:
         elif event.kind in {"merged", "reverted", "synced", "full_red", "tip_red", "culprit"}:
             done = False
     return done, tree
+
+
+_TIP_EVENTS = {"tip_red", "merged", "reverted", "synced", "complete", "culprit", "full_red"}
+
+
+def _tip_red(events: Sequence[Event]) -> bool:
+    last = [e.kind for e in events if e.kind in _TIP_EVENTS][-1:]
+    return last == ["tip_red"]
 
 
 def _unproven(inputs: Inputs, tree: str) -> tuple[str, ...]:
@@ -150,7 +163,7 @@ def derive(inputs: Inputs) -> View:
     unproven = _unproven(inputs, tree)
     state = _state(inputs, tasks, complete=complete, unproven=unproven)
     stuck = tuple(t.key for t in tasks if t.state == "parked")
-    tip_red = any(e.kind == "tip_red" for e in inputs.events[-1:])
+    tip_red = _tip_red(inputs.events)
     open_questions = tuple(f"question:{q.id}" for q in inputs.questions if not q.answer)
     bad = tuple(f"evidence:{e.point}" for e in inputs.evidence if e.status in {"failed", "needs_look"})
     return View(

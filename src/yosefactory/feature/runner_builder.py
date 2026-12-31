@@ -29,7 +29,7 @@ __all__ = ["RunnerBuilder", "Spawner", "Wiring", "run_argv", "submission_ref", "
 
 MAX_LAUNCHES = 3
 _TAIL = 1500
-_ACTIVE = ("running", "waiting")
+_ACTIVE = ("starting", "running", "waiting")
 
 
 class Spawner(Protocol):
@@ -97,20 +97,18 @@ class RunnerBuilder:
         return [_run(r) for r in rows.get(task, [])]
 
     def running(self) -> int:
-        return sum(1 for rows in self._tick().values() for r in rows if text(r, "state") == "running")
+        return sum(1 for rows in self._tick().values() for r in rows if text(r, "state") in {"starting", "running"})
 
     def start(self, task: Item, base: str, notes: Sequence[str], /) -> Run:
         rows = self._rows()
         n = len(rows.get(task.key, [])) + 1
         short = task.key.rsplit("/", 1)[-1]
         run_id = f"{self.wiring.feature}-{short}-{n}"
-        slot = self.pool.acquire(run_id, base, ticket=short)
-        self.held[run_id] = slot
         row: Obj = {
             "task": task.key,
             "n": n,
             "run_id": run_id,
-            "state": "running",
+            "state": "starting",
             "head": "",
             "started_from": base,
             "cost_usd": 0.0,
@@ -120,8 +118,14 @@ class RunnerBuilder:
         }
         rows.setdefault(task.key, []).append(row)
         self._save(rows)
-        self._launch(row, slot)
+        self._begin(row)
+        self._save(rows)
         return _run(row)
+
+    def _begin(self, row: Obj) -> bool:
+        self._launch(row, self._slot(row))
+        row["state"] = "running"
+        return True
 
     def _launch(self, row: Obj, slot: Slot) -> None:
         run_id, launch = text(row, "run_id"), int(number(row, "launch"))
@@ -149,19 +153,20 @@ class RunnerBuilder:
 
     def _settle(self, row: Obj) -> bool:
         run_id, launch = text(row, "run_id"), int(number(row, "launch"))
-        if text(row, "state") == "waiting":
-            return self._wake(row)
+        state = text(row, "state")
+        if state != "running":
+            return self._begin(row) if state == "starting" else self._wake(row)
         seen = self.procs.seen(run_id, launch)
         if seen.alive:
             return False
         if seen.result is None:
             return self._died(row)
-        state = seen.result.state
-        if state == "done":
-            return self._built(row)
-        if state == "waiting":
+        end = seen.result.state
+        if end == "waiting":
             return self._pause(row, seen.result.wake_at, seen.result.waiting_on)
-        return self._failed(row, f"run {state}: {seen.result.failed_node} {seen.result.detail}"[-_TAIL:])
+        if end == "done":
+            return self._built(row)
+        return self._failed(row, f"run {end}: {seen.result.failed_node} {seen.result.detail}"[-_TAIL:])
 
     def _died(self, row: Obj) -> bool:
         launch = int(number(row, "launch"))
