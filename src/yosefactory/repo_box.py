@@ -271,20 +271,18 @@ def _copy_present(source: str, target: str) -> None:
 
 
 @contextmanager
-def _tracker(cwd: Path, common: Path | None, home: Path | None = None) -> Generator[list[str]]:
+def _tracker(cwd: Path, common: Path | None, home: Path | None = None, env: Mapping[str, str] | None = None) -> Generator[list[str]]:
 
-    root = home or (common.parent if common is not None and common.name == ".git" else cwd)
+    owner = agent_box.git_common(home, env or {}) if home is not None else common
+    root = owner.parent if owner is not None and owner.name == ".git" else (home or cwd)
     beads = root / ".beads"
     if beads.is_symlink() or not beads.is_dir() or (home is not None and not (cwd / ".beads").is_dir()):
         yield []
         return
-    if home is not None:
-        yield ["--ro-bind", str(beads), str(cwd / ".beads")]
-        return
     with tempfile.TemporaryDirectory(prefix="yose-tracker-") as scratch:
         copy = Path(scratch) / ".beads"
         shutil.copytree(beads, copy, symlinks=True, copy_function=_copy_present)
-        yield ["--bind", str(copy), str(beads)]
+        yield ["--bind", str(copy), str(cwd / ".beads" if home is not None else beads)]
 
 
 @contextmanager
@@ -311,7 +309,7 @@ def command(
             readable=options.readable,
         ),
     )
-    with control_pins(pins) as control, normal_git(cwd, common) as view, _tracker(cwd, common, options.tracker) as tracker:
+    with control_pins(pins) as control, normal_git(cwd, common) as view, _tracker(cwd, common, options.tracker, clean) as tracker:
         tail: list[str] = [*view, *tracker, *_coverage(common, Path(clean["XDG_CACHE_HOME"]))]
         args = wrap(boundary, argv)
         at = args.index("--ro-bind") + 3

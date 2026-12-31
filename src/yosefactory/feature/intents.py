@@ -20,7 +20,12 @@ _MAX_TEXT = 4000
 
 
 class IntentError(ValueError):
-    pass
+    status = 400
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        if status is not None:
+            self.status = status
 
 
 class StaleTipError(IntentError):

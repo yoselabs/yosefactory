@@ -84,6 +84,7 @@ class Outcome:
     cost_usd: float | None = None
     turns: int | None = None
     session: str | None = None
+    waits_on: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -474,7 +475,7 @@ async def _execute(executor: Executor, node: Node, ctx: Context) -> Outcome:
             events.write("node", node=node.id, attempt=ctx.attempt, state="end", ok=False, cancelled=True)
         raise
     if events and outcome.wait_until is not None:
-        events.write("node", node=node.id, attempt=ctx.attempt, state="waiting", until=outcome.wait_until)
+        events.write("node", node=node.id, attempt=ctx.attempt, state="waiting", until=outcome.wait_until, plans=list(outcome.waits_on))
     elif events:
         events.write("node", node=node.id, attempt=ctx.attempt, state="end", ok=outcome.ok)
     return outcome

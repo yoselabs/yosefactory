@@ -14,7 +14,7 @@ from sqlite_journal import SqliteJournal
 from yosefactory import writers
 from yosefactory.runner import Context, Outcome, RunRequest, run_plan
 from yosefactory.serve import __main__ as cli
-from yosefactory.serve.adapters import file_tracker, pool_slots, relaunch
+from yosefactory.serve.adapters import codex_meters, file_tracker, pool_slots, relaunch
 from yosefactory.serve.fake import FakeRun, lease_slots
 from yosefactory.serve.hooks import RunRecord, StartOptions, StoppedError, asking, stoppable
 from yosefactory.serve.intents import Inbox, Intent
@@ -333,3 +333,34 @@ def test_a_stop_that_arrives_as_a_node_finishes_keeps_its_work_and_stops_before_
     assert executors["shell"](node, ctx).output == "finished", "journaled by the runner: not paid for twice"
     with pytest.raises(StoppedError):
         executors["shell"](node, ctx)
+
+
+def test_an_asking_agent_may_give_background_and_what_each_option_leads_to(tmp_path: Path) -> None:
+    fake = FakeRun(tmp_path, "r")
+    fake.start("t", "slot-1")
+
+    def agent(_node: Node, _ctx: Context) -> Outcome:
+        reply = (
+            "ASK-OWNER: Which profile?\nCONTEXT: The tests need the network.\n"
+            "OPTIONS: strict => slower, safe | loose => fast, can reach the net"
+        )
+        return Outcome(ok=True, output=reply)
+
+    asking({"prompt": agent}, fake.record)["prompt"](_node("plan"), _ctx(tmp_path))
+    snap = _model(tmp_path).snapshot_tree()
+    question = object_dict(object_rows(snap["questions"])[0])
+    assert question["options"] == ["strict", "loose"]
+    assert question["context"] == "The tests need the network."
+    assert question["effects"] == {"strict": "slower, safe", "loose": "fast, can reach the net"}
+    assert question["freeText"] is True
+
+
+def test_a_missing_or_slow_codex_never_blocks_or_breaks_the_reader(tmp_path: Path) -> None:
+    read = codex_meters({"HOME": str(tmp_path), "PATH": ""})
+    began = time.monotonic()
+    assert read() == [], "the first call answers at once with nothing"
+    assert time.monotonic() - began < 1.0
+    for _ in range(50):
+        if not read():
+            time.sleep(0.05)
+    assert read() == [], "no sessions and no codex program: still nothing, still no error"

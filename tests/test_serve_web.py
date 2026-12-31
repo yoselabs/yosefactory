@@ -10,6 +10,7 @@ import pytest
 from yosefactory.serve.fake import FakeRun, ToolResult, lease_slots
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.model import ReadModel
+from yosefactory.serve.visits import GAP_S, Visits
 from yosefactory.serve.web import Config, Server, serve
 
 if TYPE_CHECKING:
@@ -145,9 +146,9 @@ def test_an_intent_is_recorded_once_checked_against_the_run_and_never_applied_by
     )
 
     fake.record.ask("q1", "Which?", ["a", "b"])
-    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "c"})[0] == 400
-    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "a"})[0] == 202
-    assert _post(server, {"run": "r", "kind": "approve", "question": "q1"})[0] == 202
+    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "c"})[0] == 202, "typed words are an answer too"
+    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "a"})[0] == 409, "one answer at a time"
+    assert _post(server, {"run": "r", "kind": "approve", "question": "q1"})[0] == 409, "only a gate is approved"
 
     fake.finish("failed", "implement")
     assert _post(server, {"run": "r", "kind": "stop"})[0] == 409, "it has ended: there is nothing to stop"
@@ -199,3 +200,98 @@ def test_an_answer_to_a_run_that_stopped_to_wait_starts_it_again_once(server: Se
     assert (status, answer["launched"], started) == (202, True, ["r"])
     assert _post(server, {"run": "r", "kind": "retry"})[1]["launched"] is False, "one start, not two runners for one run"
     assert started == ["r"]
+
+
+def test_a_typed_answer_is_taken_when_a_question_has_options_but_a_gate_takes_only_its_options(server: Server) -> None:
+    fake = _running(server)
+    fake.record.ask("q1", "Which?", ["a", "b"])
+    fake.record.ask("g1", "Merge?", ["Approve", "Reject"], kind="gate")
+    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": "something else"})[0] == 202
+    assert _post(server, {"run": "r", "kind": "answer", "question": "g1", "value": "maybe"})[0] == 400
+    assert _post(server, {"run": "r", "kind": "answer", "question": "q1", "value": ""})[0] == 400
+
+
+def test_only_an_explicit_approval_of_a_gate_is_an_approval(server: Server) -> None:
+    fake = _running(server)
+    fake.record.ask("q1", "Which?", ["a", "b"])
+    fake.record.ask("g1", "Merge?", ["Approve", "Reject"], kind="gate")
+    assert _post(server, {"run": "r", "kind": "approve", "question": "q1"})[0] == 409, "a plain question is answered, not approved"
+    assert _post(server, {"run": "r", "kind": "answer", "question": "g1", "value": "Approve"})[0] == 400, "approval has its own kind"
+    assert _post(server, {"run": "r", "kind": "answer", "question": "g1", "value": "Reject"})[0] == 202
+    record = fake.record
+    assert record.approved("g1") is None
+    assert record.answer("g1") == "Reject"
+    assert record.approved("g1") is False
+    fake.record.ask("g2", "Merge again?", ["Approve", "Reject"], kind="gate")
+    assert _post(server, {"run": "r", "kind": "approve", "question": "g2"})[0] == 202
+    assert record.answer("g2") == "approve"
+    assert record.approved("g2") is True
+
+
+def test_hold_and_park_are_not_things_the_server_does(server: Server) -> None:
+    _running(server)
+    for kind in ("hold", "park", "hold_queue"):
+        assert _post(server, {"run": "r", "kind": kind})[0] == 400
+
+
+class _Features:
+    def __init__(self) -> None:
+        self.made: list[tuple[str, str]] = []
+
+    def listing(self) -> list[dict[str, object]]:
+        return []
+
+    def one(self, feature: str, /) -> dict[str, object] | None:
+        return None
+
+    def submit(self, body: dict[str, object], /) -> dict[str, object]:
+        return {}
+
+    def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None:
+        return None
+
+    def waiting(self) -> list[dict[str, object]]:
+        return [{"kind": "feature", "id": "F-1", "title": "badge", "since": 1.0, "why": "review"}]
+
+    def create(self, words: str, title: str, /) -> dict[str, object]:
+        self.made.append((words, title))
+        return {"feature": "F-20261231-abcd", "state": "pending"}
+
+
+def test_the_snapshot_lists_what_waits_for_the_owner_and_a_new_task_only_records_an_idea(tmp_path: Path) -> None:
+    features = _Features()
+    model = ReadModel(tmp_path, slots=lease_slots(tmp_path, ("slot-1",)))
+    srv = serve(Config(model, Inbox(tmp_path), port=0, interval=0.05, features=features))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        state = json.loads(_call(srv, "GET", "/api/state")[2])
+        assert state["waiting"] == features.waiting()
+        assert _post(srv, {"kind": "new_task", "text": "  "})[0] == 400
+        assert _post(srv, {"kind": "new_task", "text": "x" * 9000})[0] == 400
+        status, reply = _post(srv, {"kind": "new_task", "text": "make it louder", "title": "Louder"})
+        assert (status, reply["feature"], features.made) == (202, "F-20261231-abcd", [("make it louder", "Louder")])
+        assert _call(srv, "POST", "/api/intents", {"kind": "new_task", "text": "x"}, Content_Type="application/json")[0] == 403
+        assert not (tmp_path / ".yose" / "intents.jsonl").exists(), "an idea is not a run intent"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_without_feature_records_a_new_task_is_refused(server: Server) -> None:
+    assert _post(server, {"kind": "new_task", "text": "an idea"})[0] == 404
+
+
+def test_the_visit_before_this_one_is_told_and_a_long_gap_starts_a_new_visit(tmp_path: Path) -> None:
+    now = [1000.0]
+    visits = Visits(tmp_path, clock=lambda: now[0])
+    visits.touch()
+    assert visits.before() is None
+    now[0] += 600
+    visits.touch()
+    assert visits.before() is None, "ten minutes later is the same visit"
+    now[0] += GAP_S + 1
+    visits.touch()
+    assert visits.before() == pytest.approx(1600.0)
+    now[0] += 60
+    visits.touch()
+    assert visits.before() == pytest.approx(1600.0)

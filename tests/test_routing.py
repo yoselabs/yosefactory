@@ -56,7 +56,7 @@ def test_an_exhausted_license_is_skipped_for_the_next_one() -> None:
 
 def test_a_first_license_that_resets_soon_is_waited_for() -> None:
     got = pick(ROUTES, "mid", {"claude": NOW + 300}, NOW)
-    assert got == Wait(NOW + 300, got.why)
+    assert got == Wait(NOW + 300, got.why, ("claude",))
 
 
 def test_with_every_license_exhausted_the_run_waits_for_the_earliest_reset() -> None:
@@ -134,3 +134,10 @@ def test_routes_are_the_owners_file_and_name_no_path_and_no_unknown_sandbox(tmp_
     file.write_text('[[license]]\nname = "x"\nharness = "shell"\n[license.models]\nmid = { model = "m" }\n', encoding="utf-8")
     with pytest.raises(ValueError, match="harness one of"):
         load_routes(file)
+
+
+def test_a_wait_names_the_plans_it_is_waiting_on_and_only_those() -> None:
+    both = pick(ROUTES, "mid", {"claude": NOW + 7200, "codex": NOW + 9000}, NOW)
+    assert isinstance(both, Wait)
+    assert set(both.plans) == {"claude", "codex"}
+    assert both.until == NOW + 7200

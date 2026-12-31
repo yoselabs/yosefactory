@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 __all__ = ["SLOT_NODE", "Question", "RunFold", "StageFold"]
 
 SLOT_NODE = "__slot__"
+_SAID_MAX = 300
 _FAILURES_KEPT = 50
 
 
@@ -32,6 +33,8 @@ class Question:
     options: list[str]
     kind: str
     since: float
+    context: str = ""
+    effects: dict[str, str] = field(default_factory=dict)
 
 
 def _add(total: float | None, more: float | None) -> float | None:
@@ -88,6 +91,8 @@ class RunFold:
     context: dict[str, float | None] = field(default_factory=lambda: _unknown("used", "max"))
     compactions: float | None = None
     questions: dict[str, Question] = field(default_factory=dict)
+    said: tuple[str, float] | None = None
+    wait_plans: list[str] = field(default_factory=list)
     acks: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     _counted: set[str] = field(default_factory=set)
 
@@ -111,6 +116,7 @@ class RunFold:
             "tool": self._tool,
             "tokens": self._tokens,
             "question": self._question,
+            "assistant": self._said,
             "intent": self._intent,
         }.get(text(line, "type"))
         if handler is not None:
@@ -183,6 +189,9 @@ class RunFold:
         if state == "waiting":
             stage.attempts = max(0, stage.attempts - 1)
             self.wait = (name, num(line, "until"))
+            plans = line.get("plans")
+            listed: list[object] = plans if isinstance(plans, list) else []
+            self.wait_plans = [str(p) for p in listed]
             self.waits.append({"node": name, "from": at})
         else:
             stage.last_ok = line.get("ok") is not False
@@ -242,15 +251,23 @@ class RunFold:
     def _question(self, line: Row, at: float) -> None:
         if not (qid := text(line, "id")):
             return
-        options = line.get("options")
+        options, effects = line.get("options"), line.get("effects")
         choices: list[object] = options if isinstance(options, list) else []
+        leads: dict[object, object] = effects if isinstance(effects, dict) else {}
         self.questions[qid] = Question(
             qid,
             text(line, "text"),
             [str(o) for o in choices],
             text(line, "kind") or "question",
             at,
+            text(line, "context"),
+            {str(k): str(v) for k, v in leads.items()},
         )
+
+    def _said(self, line: Row, at: float) -> None:
+        said = " ".join(text(line, "text").split())
+        if said:
+            self.said = (said[:_SAID_MAX], at)
 
     def _intent(self, line: Row, at: float) -> None:
         if (iid := text(line, "id")) and (state := text(line, "state")) in {"applied", "rejected"}:
