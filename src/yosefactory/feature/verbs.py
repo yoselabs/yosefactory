@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import os
+import secrets
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import verbs
+
+from yosefactory.feature import spec as specs
+from yosefactory.feature import steps
+from yosefactory.feature.jsonx import parse_object
+from yosefactory.feature.record import Record, records_dir
+
+__all__ = ["ALIASES", "FeatureVerbs"]
+
+type Plain = dict[str, object]
+
+ALIASES = {
+    "feature_new": ("feature", "new"),
+    "feature_say": ("feature", "say"),
+    "feature_spec": ("feature", "spec"),
+    "feature_next": ("feature", "next"),
+    "feature_answer": ("feature", "answer"),
+    "feature_go": ("feature", "go"),
+    "feature_show": ("feature", "show"),
+}
+
+
+def _record(repo: str, feature: str) -> Record:
+    return Record(records_dir(os.environ), Path(repo).resolve().name, feature)
+
+
+def _questions(record: Record) -> list[Plain]:
+    return [{"id": q.id, "text": q.text, "options": list(q.options), "cost": q.cost} for q in steps.next_questions(record)]
+
+
+class FeatureVerbs:
+    @verbs.write(destructive=False, idempotent=False, open_world=False, title="Start a feature record for an idea")
+    def feature_new(self, repo: str = ".") -> Plain:
+        """Make an empty feature record for ``repo`` in the private records folder; returns its id."""
+        identifier = f"F-{time.strftime('%Y%m%d', time.gmtime())}-{secrets.token_hex(2)}"
+        record = _record(repo, identifier)
+        record.dir.mkdir(parents=True, exist_ok=True)
+        return {"feature": identifier, "dir": str(record.dir)}
+
+    @verbs.write(destructive=False, idempotent=False, open_world=False, title="Store the owner's words verbatim")
+    def feature_say(self, feature: str, words: str, repo: str = ".") -> Plain:
+        """Append ``words`` unchanged to the feature's source; the agent never retypes them. Returns their digest."""
+        return {"digest": _record(repo, feature).say(words)}
+
+    @verbs.write(destructive=False, idempotent=True, open_world=False, title="Submit a proposed spec to the gate")
+    def feature_spec(self, feature: str, spec_json: str, repo: str = ".") -> Plain:
+        """Check the spec an agent proposes against the stored words; it is kept only when the gate finds nothing."""
+        record = _record(repo, feature)
+        before = record.spec()
+        try:
+            spec = specs.parse(parse_object(spec_json), (before.revision if before else 0) + 1)
+        except (specs.SpecError, ValueError) as exc:
+            return {"kept": False, "problems": [str(exc)]}
+        problems = specs.gate(spec, record.sources())
+        if not problems:
+            record.write_spec(spec)
+        return {"kept": not problems, "problems": problems, "revision": spec.revision}
+
+    @verbs.read(open_world=False, title="The questions still open, at most three")
+    def feature_next(self, feature: str, repo: str = ".") -> Plain:
+        """Return the costliest open questions with their options; ask exactly these and nothing else."""
+        return {"questions": _questions(_record(repo, feature))}
+
+    @verbs.write(destructive=False, idempotent=True, open_world=False, title="Record the owner's answer to a question")
+    def feature_answer(self, feature: str, question: str, value: str, repo: str = ".") -> Plain:
+        """Write the answer to a spec decision or an owner question; ``value`` is the owner's choice."""
+        record = _record(repo, feature)
+        spec = record.spec()
+        if spec is not None and any(d.id == question for d in spec.decisions):
+            record.write_spec(replace(spec, decisions=tuple(replace(d, value=value) if d.id == question else d for d in spec.decisions)))
+        else:
+            record.answer(question, value)
+        return {"questions": _questions(record)}
+
+    @verbs.write(destructive=False, idempotent=True, open_world=False, title="Say go: freeze the spec revision and budget")
+    def feature_go(self, feature: str, base: str = "main", estimate_usd: float = 0.0, repo: str = ".") -> Plain:
+        """Refused with the reasons while the gate or an open question objects; otherwise stamps the revision and the estimate."""
+        problems = steps.go(_record(repo, feature), base, estimate_usd)
+        return {"gone": not problems, "problems": problems}
+
+    @verbs.read(open_world=False, title="A feature's spec, questions and stamps")
+    def feature_show(self, feature: str, repo: str = ".") -> Plain:
+        """Return the record's own view: title, points, open questions and whether the owner said go; tasks live in the tracker."""
+        record = _record(repo, feature)
+        spec = record.spec()
+        stamp = record.feature_json()
+        return {
+            "feature": feature,
+            "title": spec.title if spec else "",
+            "revision": spec.revision if spec else 0,
+            "points": [{"id": p.id, "text": p.text, "proof": p.proof} for p in (spec.points if spec else ())],
+            "questions": _questions(record),
+            "go": stamp.spec_revision > 0,
+            "planned": bool(stamp.planned),
+        }

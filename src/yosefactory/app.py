@@ -26,6 +26,8 @@ from yosefactory.case import load as load_case
 from yosefactory.case import run_id as case_run_id
 from yosefactory.events import EventLog
 from yosefactory.executors import shell
+from yosefactory.feature.verbs import ALIASES as FEATURE_ALIASES
+from yosefactory.feature.verbs import FeatureVerbs
 from yosefactory.git_env import for_repo
 from yosefactory.github import GhCli
 from yosefactory.land import Lander, Landing, LandingOptions
@@ -70,6 +72,7 @@ ALIASES = {
     "lesson_fixed": ("lesson", "fixed"),
     "lesson_prune": ("lesson", "prune"),
     **ONBOARD_ALIASES,
+    **FEATURE_ALIASES,
 }
 
 PLACE_REF = "origin/main"
@@ -496,4 +499,5 @@ async def _run(setup: _Setup, pool: Slots, inputs: _RunInputs) -> Plain:
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")
 app.include(Verbs(), group=None)
 app.include(OwnerVerbs(), group=None)
+app.include(FeatureVerbs(), group=None)
 app.include(OnboardVerbs(), group=None)
