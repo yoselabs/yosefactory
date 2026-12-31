@@ -19,7 +19,9 @@ from yosefactory.feature.land import BoxedLandChecks, Land
 from yosefactory.feature.ports import Tasks
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
 from yosefactory.feature.publish import Publisher, enabled_on
+from yosefactory.feature.reviewer import REVIEW_BUDGET_USD, Reviewer
 from yosefactory.feature.shaping.agent_ask import ClaudeAsk
+from yosefactory.feature.trusted import setting_on
 from yosefactory.loop.procs import Procs
 from yosefactory.serve.intents import Inbox
 
@@ -111,7 +113,16 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         slots,
         cfg.amount("feature_cap_usd", DEFAULT_FEATURE_CAP_USD),
         publisher=Publisher(repo, _gh(env)) if enabled_on(repo, record.feature_json().base) else None,
+        reviewer=_reviewer(repo, env, record, cfg),
     )
+
+
+def _reviewer(repo: Path, env: Mapping[str, str], record: Record, cfg: Settings) -> Reviewer | None:
+    if not setting_on(repo, record.feature_json().base, "feature", "review"):
+        return None
+    meter = ClaudeAsk(repo, environ=env)
+    meter.budget_usd = REVIEW_BUDGET_USD
+    return Reviewer(repo, meter, cfg.amount("feature_cap_usd", DEFAULT_FEATURE_CAP_USD))
 
 
 def _gh(env: Mapping[str, str]) -> Gh:

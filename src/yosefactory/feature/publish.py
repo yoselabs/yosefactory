@@ -4,7 +4,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -13,6 +12,7 @@ from yosefactory.feature.gitrun import git
 from yosefactory.feature.intents import comments_of
 from yosefactory.feature.jsonx import JsonError, text
 from yosefactory.feature.shaping.words import leaks, tokens
+from yosefactory.feature.trusted import setting_on
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -91,14 +91,7 @@ def slug_of(url: str) -> str:
 
 
 def enabled_on(repo: Path, base: str) -> bool:
-    shown = git(repo, "show", f"{base or 'origin/main'}:yose.toml", check=False)
-    if shown.returncode != 0:
-        return False
-    try:
-        table = tomllib.loads(shown.stdout).get("publish", {})
-    except ValueError:
-        return False
-    return isinstance(table, dict) and table.get("on_accept") is True
+    return setting_on(repo, base, "publish", "on_accept")
 
 
 class Publishes(Protocol):
