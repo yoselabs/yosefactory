@@ -138,7 +138,7 @@ def _attempt(node: Node, ctx: Context, rows: Sequence[usage.Row], state: _State)
     try:
         choice = _choose(setup.routes, state.pinned, state.tier, (rows, now), state.env)
         if isinstance(choice, Wait):
-            return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until)
+            return Outcome(ok=False, output=f"waiting for quota: {choice.why}", wait_until=choice.until, waits_on=choice.plans)
         before = None if state.fresh else _resumable(rows, node, ctx, choice)
         report = _start(setup.launch, (node, run_ctx, choice, state.prompt, state.env), before)
     except (ValueError, UnenforceableError) as refusal:
@@ -397,6 +397,9 @@ def _row(node: Node, ctx: Context, choice: Pick, report: AgentReport, options: T
         "reason": report.reason,
         "exhaustion": exhaustion,
         "on_credits": report.on_credits,
+        "limits": [
+            {"window": r.window, "used": r.used, "resets_at": r.resets_at, "status": r.status} for r in limits if r.used is not None
+        ],
         "window": limit.window if limit else None,
         "resets_at": limit.resets_at if limit else report.resets_at,
         "input": report.usage.input,
@@ -456,6 +459,6 @@ def _choose(
         closed = usage.blocked(rows, now, routes.retry_unknown_s)
         until = max(closed.get(lic.name, 0.0), closed.get(f"{lic.name}/{pinned.model}", 0.0))
         if until > now:
-            return Wait(until, f"{lic.name} is exhausted and the node pins {pinned.model}")
+            return Wait(until, f"{lic.name} is exhausted and the node pins {pinned.model}", (lic.name,))
         return Pick(lic, pinned, "", "the node pins its model")
     return pick(routes, tier, usage.blocked(rows, now, routes.retry_unknown_s), now, _spare(routes, env, now))

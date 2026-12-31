@@ -19,6 +19,7 @@ __all__ = [
     "Pick",
     "Routes",
     "Wait",
+    "any_open",
     "check_tiers",
     "load_routes",
     "pick",
@@ -85,6 +86,7 @@ class Pick:
 class Wait:
     until: float
     why: str
+    plans: tuple[str, ...] = ()
 
 
 DEFAULT = Routes(
@@ -128,13 +130,14 @@ def spare(used_percent: float, window_minutes: int, resets_at: float | None, now
 def pick(routes: Routes, tier: str, blocked: Mapping[str, float], now: float, spare_on: Collection[str] = ()) -> Pick | Wait:
 
     earliest = 0.0
+    shut: dict[str, None] = {}
     for want in TIERS[TIERS.index(tier) :]:
         found = _offers(routes, want, blocked, now, spare_on)
         if not found:
             continue
         first, _, _, until = found[0]
         if want == tier and 0 < until - now <= routes.wait_under_s:
-            return Wait(until, f"{first.name} resets soon; waiting keeps its prompt cache")
+            return Wait(until, f"{first.name} resets soon; waiting keeps its prompt cache", (first.name,))
         for lic, choice, got, closed in found:
             if not closed:
                 why = "first open license" if lic is first else f"{first.name} is exhausted"
@@ -142,6 +145,7 @@ def pick(routes: Routes, tier: str, blocked: Mapping[str, float], now: float, sp
                     "" if got == tier else f"; tier {tier} ran as {got}" + (" (spare weekly quota)" if want == tier else " (wait too long)")
                 )
                 return Pick(lic, choice, got, why)
+        shut.update(dict.fromkeys(lic.name for lic, _, _, closed in found if closed))
         soonest = min(f[3] for f in found)
         earliest = min(earliest or soonest, soonest)
         if soonest - now <= routes.max_wait_s:
@@ -149,7 +153,16 @@ def pick(routes: Routes, tier: str, blocked: Mapping[str, float], now: float, sp
     if not earliest:
         message = f"no license offers tier {tier!r}"
         raise ValueError(message)
-    return Wait(earliest, f"every license for tier {tier} is exhausted")
+    return Wait(earliest, f"every license for tier {tier} is exhausted", tuple(shut))
+
+
+def any_open(routes: Routes, blocked: Mapping[str, float], now: float) -> bool:
+    return any(
+        max(blocked.get(lic.name, 0.0), blocked.get(f"{lic.name}/{choice.model}", 0.0)) <= now
+        for lic in routes.licenses
+        for choices in lic.models.values()
+        for choice in choices
+    )
 
 
 def _offers(

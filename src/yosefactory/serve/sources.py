@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["RUN_ID", "JournalRow", "JournalTail", "JsonlTail", "Row", "num", "read_from", "text"]
+__all__ = ["GATE", "RUN_ID", "JournalRow", "JournalTail", "JsonlTail", "Row", "num", "read_from", "text"]
+
+GATE = "gate"
 
 type Row = dict[str, object]
 

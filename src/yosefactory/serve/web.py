@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, ClassVar, Protocol, override
 from urllib.parse import parse_qs, unquote, urlparse
 
 from yosefactory.serve.intents import Inbox, IntentError
-from yosefactory.serve.sources import RUN_ID, Row
+from yosefactory.serve.sources import RUN_ID, Row, text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,12 +27,19 @@ _RUN_ROUTE_PARTS = 4
 _BODY_MAX = 16 * 1024
 _HEARTBEAT_S = 15.0
 _RELAUNCH_AFTER_S = 30.0
+_WAITING_EVERY_S = 5.0
+_IDEA_MAX = 8000
+_TITLE_MAX = 120
 
 
 class Features(Protocol):
     def listing(self) -> list[Row]: ...
 
     def one(self, feature: str, /) -> Row | None: ...
+
+    def waiting(self) -> list[Row]: ...
+
+    def create(self, words: str, title: str, /) -> Row: ...
 
     def submit(self, body: Row, /) -> Row: ...
 
@@ -52,8 +59,10 @@ class Config:
 
 
 class Hub:
-    def __init__(self, model: ReadModel, interval: float) -> None:
-        self._model, self._interval = model, interval
+    def __init__(self, model: ReadModel, interval: float, features: Features | None = None) -> None:
+        self._model, self._interval, self._features = model, interval, features
+        self._waiting: list[Row] = []
+        self._waiting_at = -_WAITING_EVERY_S
         self._changed = threading.Condition()
         self._stop = threading.Event()
         self.version = 0
@@ -64,6 +73,8 @@ class Hub:
     def refresh(self) -> None:
         self._model.refresh()
         snapshot = self._model.snapshot_tree()
+        held = snapshot.get("waiting")
+        snapshot["waiting"] = [*(held if isinstance(held, list) else []), *self._feature_waiting()]
         digest = self._model.digest(snapshot)
         with self._changed:
             self.snapshot = snapshot
@@ -71,6 +82,16 @@ class Hub:
                 self._digest = digest
                 self.version += 1
                 self._changed.notify_all()
+
+    def _feature_waiting(self) -> list[Row]:
+        now = time.monotonic()
+        if self._features is not None and now - self._waiting_at >= _WAITING_EVERY_S:
+            self._waiting_at = now
+            try:
+                self._waiting = self._features.waiting()
+            except (OSError, ValueError):
+                self._waiting = []
+        return self._waiting
 
     def run(self) -> None:
         while not self._stop.wait(self._interval):
@@ -100,7 +121,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, config: Config) -> None:
         self.config = config
-        self.hub = Hub(config.model, config.interval)
+        self.hub = Hub(config.model, config.interval, config.features)
         self.launched: dict[str, float] = {}
         super().__init__(("127.0.0.1", config.port), Handler)
         port = self.server_address[1]
@@ -187,6 +208,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in url.path.split("/") if p]
         model = self._server.config.model
         if parts == ["api", "session"]:
+            if model.visits is not None:
+                model.visits.touch()
             self._json(200, {"token": self._server.config.token})
         elif parts == ["api", "state"]:
             self._json(200, self._server.hub.snapshot)
@@ -242,6 +265,8 @@ class Handler(BaseHTTPRequestHandler):
     def _stream_updates(self, hub: Hub, seen: int) -> None:
         while not hub.closed:
             got = hub.wait(seen, _HEARTBEAT_S)
+            if (visits := self._server.config.model.visits) is not None:
+                visits.touch()
             if got is None:
                 self.wfile.write(b": ping\n\n")
             else:
@@ -284,6 +309,21 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as refused:
             self._refuse(int(getattr(refused, "status", 400)), str(refused))
 
+    def _new_task(self, features: Features | None, body: Row) -> None:
+        words, title = text(body, "text"), text(body, "title")
+        if features is None:
+            self._refuse(404, "this server keeps no feature records")
+        elif not words.strip() or len(words) > _IDEA_MAX or len(title) > _TITLE_MAX:
+            self._refuse(400, f"text is required and at most {_IDEA_MAX} characters; the title at most {_TITLE_MAX}")
+        else:
+            try:
+                made = features.create(words, title)
+            except ValueError as refused:
+                self._refuse(int(getattr(refused, "status", 400)), str(refused))
+                return
+            self._server.hub.refresh()
+            self._json(202, {"id": made["feature"], "state": "pending", "feature": made["feature"]})
+
     def _intent(self, config: Config) -> None:
         length = self.headers.get("Content-Length", "")
         if not (length.isascii() and length.isdigit()) or int(length) > _BODY_MAX:
@@ -295,6 +335,9 @@ class Handler(BaseHTTPRequestHandler):
             body = None
         if not isinstance(body, dict):
             self._refuse(400, "the body must be a JSON object")
+            return
+        if text(body, "kind") == "new_task":
+            self._new_task(config.features, body)
             return
         if body.get("feature") and config.features is not None:
             self._feature_intent(config.features, body)

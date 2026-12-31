@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["MIN_HISTORY", "baseline", "mark", "run_line"]
+__all__ = ["MIN_HISTORY", "baseline", "can", "contract_warning", "doing", "mark", "run_line", "stop_cost"]
 
 MIN_HISTORY = 5
 
@@ -86,6 +86,51 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
     return out
 
 
+def can(fold: RunFold, state: str, *, live: bool) -> list[str]:
+    if live:
+        return ["stop"]
+    return [] if state == "done" and fold.result == "done" else ["retry"]
+
+
+def doing(fold: RunFold, state: str, now: float) -> Row | None:
+    if fold.result or state not in {"running", "hold"}:
+        return None
+    if state == "hold":
+        out: Row = {"now": "waiting for your answer"}
+    elif fold.running:
+        out = {"now": f"running `{fold.running[0][:120]}`", "since": fold.running[1]}
+    elif fold.node:
+        out = {
+            "now": f"{_label(fold.node)}, attempt {fold.attempt}" if fold.attempt > 1 else _label(fold.node),
+            "since": fold.node_since or now,
+        }
+    else:
+        out = {"now": "starting"}
+    if fold.said is not None:
+        out |= {"said": fold.said[0], "saidAt": fold.said[1]}
+    return out
+
+
+def stop_cost(fold: RunFold, state: str) -> Row | None:
+    if fold.result or state not in {"running", "hold"}:
+        return None
+    done = [str(use["stage"]) for use in fold.uses if use["state"] == "ok"]
+    keeps = [
+        f"the {len(done)} finished step{'s' if len(done) != 1 else ''} ({', '.join(done)}), recorded in the journal" if done else "",
+        "the slot and the files in it, as they are now",
+        f"what was spent so far (${fold.cost_usd:.2f})" if fold.cost_usd is not None else "",
+        "the ability to retry: the run continues from the first unfinished step",
+    ]
+    loses = [
+        f"the step in progress ({_label(fold.node)}, attempt {fold.attempt or 1}): it is not recorded and starts over on a retry"
+        if fold.node
+        else "",
+        "any command still running: its process group is killed",
+        "your open question: it stays asked but nothing is waiting on it" if state == "hold" else "",
+    ]
+    return {"keeps": [k for k in keeps if k], "loses": [x for x in loses if x]}
+
+
 def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold], now: float) -> Row:
     state, asks = str(view["state"]), view["asks"] is True
     steps = fold.steps or list(fold.stages)
@@ -111,6 +156,12 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
         ],
         "warnings": view["warnings"],
     }
+    line["can"] = can(fold, state, live=view["live"] is True)
+    for key, value in (("doing", doing(fold, state, now)), ("stopCost", stop_cost(fold, state) if "stop" in line["can"] else None)):
+        if value is not None:
+            line[key] = value
+    if view.get("pool"):
+        line["pool"] = view["pool"]
     workflow = line["workflow"]
     if isinstance(workflow, dict):
         workflow |= {k: v for k, v in (("hash", fold.plan_digest), ("versionId", fold.plan_id)) if v}
@@ -129,11 +180,69 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
     return line
 
 
+_KINDS = {
+    "repeat": "retry_loop",
+    "tries": "retry_loop",
+    "fail_streak": "same_failure",
+    "tool_hung": "stuck",
+    "node_time": "slow",
+    "budget_low": "burn",
+    "quota": "quota",
+}
+_BAD = frozenset({"tool_hung", "tries", "fail_streak"})
+_UNITS = {"usd": "usd", "launches": "count", "licenses": "count", "tokens": "tokens", "sec": "sec", "s": "sec"}
+RE_WARN_FACTOR = 1.5
+
+
+def _number(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def contract_warning(w: Row) -> Row:
+    code, wid = text(w, "code"), text(w, "id")
+    preflight = wid.startswith("pre")
+    bad = code in _BAD
+    out: Row = {
+        **w,
+        "kind": "preflight" if preflight else _KINDS.get(code, code),
+        "severity": "bad" if bad else "warn",
+        "scope": "run" if text(w, "run") else "workflow" if preflight else "factory",
+        "since": _number(w.get("at")) or 0.0,
+        "text": text(w, "title"),
+        "score": 2.0 if bad else 1.0,
+        "evidence": [{"label": text(w, "detail")}] if text(w, "detail") else [],
+        "actions": ["stop", "retry"] if text(w, "run") else [],
+    }
+    for key, source in (("value", "observed"), ("usual", "expected")):
+        if (number := _number(w.get(source))) is not None:
+            out[key] = number
+    if (unit := _UNITS.get(text(w, "unit"))) and "value" in out:
+        out["unit"] = unit
+    if text(w, "node"):
+        out["stage"] = text(w, "node")
+    return out
+
+
+def _reopened(warning: Row, said: Row) -> bool:
+    if said.get("severity") == "warn" and warning.get("severity") == "bad":
+        return True
+    was, now = _number(said.get("value")), _number(warning.get("value"))
+    return was is not None and now is not None and now >= was * RE_WARN_FACTOR
+
+
 def mark(warnings: Sequence[Row], intents: Sequence[Row]) -> list[Row]:
     said: dict[str, Row] = {}
     for intent in intents:
         kind = text(intent, "kind")
         if kind in {"dismiss_warning", "confirm_warning"}:
             verdict = "expected" if kind == "dismiss_warning" else "real"
-            said[text(intent, "question")] = {"at": intent.get("at"), "verdict": verdict, "action": text(intent, "value")}
-    return [{**w, "dismissed": said[text(w, "id")]} if text(w, "id") in said else dict(w) for w in warnings]
+            row: Row = {"at": intent.get("at"), "verdict": verdict, "action": text(intent, "value")}
+            shown = intent.get("shown")
+            if isinstance(shown, dict):
+                seen: Row = shown
+                row |= {k: seen[k] for k in ("value", "severity") if k in seen}
+            said[text(intent, "question")] = row
+    return [
+        {**w, "dismissed": said[text(w, "id")]} if text(w, "id") in said and not _reopened(w, said[text(w, "id")]) else dict(w)
+        for w in warnings
+    ]

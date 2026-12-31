@@ -53,6 +53,7 @@ class Services:
     command: Callable[[Work, str], Sequence[str]] | None = None
     intents: Callable[[str], Sequence[tuple[str, str]]] | None = None
     features: Callable[[], None] | None = None
+    quota_open: Callable[[float], bool] | None = None
 
 
 class Loop:
@@ -73,6 +74,7 @@ class Loop:
         self._command = services.command or self._yose_run
         self._intents = services.intents
         self._features = services.features
+        self._quota_open = services.quota_open
         self._next_intents = float("-inf")
         self._stop_file = repo / ".yose" / "loop" / "stop"
         self._signal = ""
@@ -172,6 +174,8 @@ class Loop:
         active = [w for w in self._store.active() if w.wait != "owner"]
         free = self._config.max_parallel - len(active)
         waiting_for_quota = any(w.wait == "quota" and w.wake_at is not None and w.wake_at > now for w in active)
+        if waiting_for_quota and self._quota_open is not None and self._quota_open(now):
+            waiting_for_quota = False
         if now < self._next_poll or free <= 0 or waiting_for_quota:
             return
         try:

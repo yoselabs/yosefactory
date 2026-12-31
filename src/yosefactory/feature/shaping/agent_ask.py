@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from yosefactory import box
@@ -11,12 +13,17 @@ from yosefactory.routing import DEFAULT, TIERS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
 __all__ = ["ClaudeAsk", "model_for"]
 
 _MID = "mid"
 _TIMEOUT_S = 900.0
+_NO_TOOLS = ("Bash", "WebFetch", "WebSearch")
+
+
+def _logins(home: Path) -> tuple[Path, ...]:
+    return tuple(home / d for d in (".ssh", ".aws", ".gnupg", ".config/gh", ".codex", ".config/opencode", ".local/share/opencode", ".pi"))
+
 
 type Start = Callable[[Launch, Mapping[str, str]], AgentReport]
 type Guard = Callable[[Path, Place, Mapping[str, str]], box.Box | None]
@@ -35,6 +42,16 @@ def _claude_start(launch: Launch, environ: Mapping[str, str]) -> AgentReport:
 
 def _guard(cwd: Path, place: Place, environ: Mapping[str, str]) -> box.Box | None:
     return box.policy(cwd, place, "claude", "claude", environ)
+
+
+def hardened_settings(place: Place, environ: Mapping[str, str]) -> str:
+    settings = json.loads(claude_settings(place) or "{}")
+    home = Path(environ.get("HOME", str(Path.home())))
+    config = Path(environ.get("CLAUDE_CONFIG_DIR", str(home / ".claude")))
+    deny = [*_NO_TOOLS, *(f"Read({p})" for p in (f"{config}/**", str(home / ".claude.json"), *(f"{d}/**" for d in _logins(home))))]
+    permissions = settings.setdefault("permissions", {})
+    permissions["deny"] = [*permissions.get("deny", []), *deny]
+    return json.dumps(settings)
 
 
 class ClaudeAsk:
@@ -61,7 +78,7 @@ class ClaudeAsk:
             budget_usd=self.budget_usd,
             credits=False,
             place="sandbox" if self.place.where == "sandbox" or self.place.protect else "direct",
-            settings=claude_settings(self.place),
+            settings=hardened_settings(self.place, self.environ),
             read_only=self.read_only,
             box=self.guard(self.cwd, self.place, self.environ),
         )

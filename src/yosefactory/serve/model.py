@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING
 
 from yosefactory.serve import briefing, landing, views
 from yosefactory.serve.fold import RunFold
-from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, read_from, text
+from yosefactory.serve.sources import GATE, RUN_ID, JournalTail, JsonlTail, Row, read_from, text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
+
+    from yosefactory.serve.visits import Visits
 
 __all__ = ["ReadModel", "SlotRow", "Thresholds"]
 
@@ -65,6 +67,9 @@ class ReadModel:
     pulls: landing.Pulls | None = None
     warnings: Callable[[float], Row] | None = None
     ledger: Path | None = None
+    pool: str = ""
+    visits: Visits | None = None
+    codex: Callable[[], Sequence[Row]] | None = None
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)
@@ -230,6 +235,8 @@ class ReadModel:
                     snapshot.waits.append(waiting)
                 mine: list[object] = by_run.get(fold.run, []) if isinstance(by_run, dict) and not self._ended(fold.run) else []
                 view = {"state": state, "health": health, "title": title, "asks": asks, "plan": self._license(fold.run)}
+                view["live"] = not fold.result and state in {"running", "hold"}
+                view["pool"] = (self.pool or self.repo.name) if fold.slot else ""
                 view |= {
                     "slot": snapshot.cards[-1].get("slot", ""),
                     "warnings": [w.get("id") for w in mine if isinstance(w, dict)],
@@ -248,7 +255,16 @@ class ReadModel:
                 "cards": snapshot.cards,
                 "slots": self._floor(holders, snapshot.runs, snapshot.tickets, now),
                 "queue": [{"id": c["id"], "title": c["title"]} for c in snapshot.cards if c["lane"] == "ready"],
-                "lanes": views.lanes(self._usage, holders, snapshot.runs, now, self.thresholds.retry_unknown_s),
+                "lanes": views.with_codex(
+                    views.lanes(self._usage, holders, snapshot.runs, now, self.thresholds.retry_unknown_s),
+                    self.codex() if self.codex else (),
+                    now,
+                ),
+                "waiting": [
+                    {"kind": "pull", "id": n["id"], "title": n["prompt"], "since": n["since"], "why": "merge", "url": n.get("url", "")}
+                    for n in landing.needs(self._landing)
+                ],
+                "visit": {"last": self.visits.before() if self.visits else None},
                 "questions": [*snapshot.questions, *landing.needs(self._landing)],
                 "needRuns": snapshot.needs,
                 "costs": snapshot.costs,
@@ -294,6 +310,11 @@ class ReadModel:
         out: list[Row] = []
         for q in fold.questions.values():
             row: Row = {"id": q.id, "run": fold.run, "prompt": q.prompt, "options": list(q.options), "kind": q.kind, "since": q.since}
+            row["freeText"] = q.kind != GATE
+            if q.context:
+                row["context"] = q.context
+            if q.effects:
+                row["effects"] = dict(q.effects)
             if (intent := applied.get(q.id)) is not None:
                 row["answer"] = text(intent, "value") or text(intent, "kind")
             out.append(row)
@@ -310,6 +331,7 @@ class ReadModel:
             elif slot.state == "leased" and run:
                 fold, view = self._runs[run], runs[run]
                 row["lane"] = self._license(run)
+                row["pool"] = self.pool or self.repo.name
                 row["ticket"] = {"id": run, "title": tickets[run]["title"]}
                 row["since"] = fold.node_since or fold.slot_at or now
                 if view["state"] == "hold":
@@ -345,7 +367,7 @@ class ReadModel:
     def _warning_rows(self) -> list[Row]:
         found = self._warned.get("warnings")
         warnings: list[object] = found if isinstance(found, list) else []
-        return [w for w in warnings if isinstance(w, dict) and not self._ended(text(w, "run"))]
+        return [briefing.contract_warning(w) for w in warnings if isinstance(w, dict) and not self._ended(text(w, "run"))]
 
     def _ended(self, run: str) -> bool:
         fold = self._runs.get(run)
@@ -363,6 +385,11 @@ class ReadModel:
         with self._lock:
             fold = self._runs.get(run)
             return {q: list(fold.questions[q].options) for q in self._open(fold)} if fold else {}
+
+    def question_kind(self, run: str, question: str) -> str:
+        with self._lock:
+            fold = self._runs.get(run)
+            return fold.questions[question].kind if fold and question in fold.questions else ""
 
     def digest(self, snapshot: Row) -> str:
         return json.dumps({k: v for k, v in snapshot.items() if k != "at"}, sort_keys=True, default=str)
