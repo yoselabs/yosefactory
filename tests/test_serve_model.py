@@ -756,7 +756,7 @@ def test_a_subtask_title_is_clean_whole_and_its_ids_are_separate(tmp_path: Path)
     assert title.endswith("…")
     assert len(title) <= 101
     assert " …" not in title
-    assert object_dict(object_dict(model.snapshot_tree(clock.now)["statuses"])["r"])["harness"] == "claude"
+    assert object_dict(object_dict(model.snapshot_tree(clock.now)["statuses"])["r"])["harness"] == "?", "unknown, never guessed"
 
 
 def test_the_attempt_shown_is_the_one_the_step_is_on_even_after_a_wait_and_work_done_counts_cache_writes(tmp_path: Path) -> None:

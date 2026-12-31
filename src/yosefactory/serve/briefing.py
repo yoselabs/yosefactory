@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["MIN_HISTORY", "baseline", "can", "contract_warning", "doing", "harness_of", "mark", "run_line", "split_task", "stop_cost"]
+__all__ = ["MIN_HISTORY", "baseline", "can", "contract_warning", "doing", "mark", "run_line", "split_task", "stop_cost"]
 
 MIN_HISTORY = 5
 
@@ -29,15 +29,6 @@ def split_task(task: str) -> tuple[str, Row]:
     if len(first) > _TITLE_MAX:
         first = first[:_TITLE_MAX].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
     return first, ids
-
-
-_HARNESS_WORDS = (("claude", ("claude", "opus", "sonnet", "haiku")), ("codex", ("gpt", "codex", "o3", "o4")))
-
-
-def harness_of(model: str) -> str:
-    """Name the harness a model name belongs to when the ledger has not said; a question mark when it cannot tell."""
-    low = model.lower()
-    return next((name for name, words in _HARNESS_WORDS if any(low.startswith(w) or f"-{w}" in low for w in words)), "?")
 
 
 def _label(node: str) -> str:

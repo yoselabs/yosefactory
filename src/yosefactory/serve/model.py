@@ -353,7 +353,7 @@ class ReadModel:
 
     def _harness(self, fold: RunFold) -> str:
         said = next((text(r, "harness") for r in reversed(self._usage) if r.get("run") == fold.run and text(r, "harness")), "")
-        return said or briefing.harness_of(fold.model)
+        return said or "?"
 
     def _license(self, run: str) -> str:
         return views.license_of(self._usage, run)
