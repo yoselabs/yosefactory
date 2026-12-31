@@ -17,15 +17,30 @@ class _Observation:
     live: bool
 
 
+@dataclass(frozen=True, slots=True)
+class CostExcess:
+    spent: float
+    usual: float
+    at_least: bool
+
+
+def cost_excess(events: Sequence[Row], usual: Baseline | None, limits: Limits) -> CostExcess | None:
+    ends = [e for e in events if e.get("type") == "end"]
+    costs = [c for e in ends if (c := _num(e.get("cost_usd"))) is not None]
+    if not costs or usual is None or usual.n < limits.history_min or not usual.cost_usd:
+        return None
+    spent = sum(costs)
+    if spent < limits.usual_cost * usual.cost_usd:
+        return None
+    return CostExcess(spent, usual.cost_usd, len(costs) < len(ends))
+
+
 def spend(
     current: _Observation, ev: Sequence[Row], segs: Sequence[Sequence[Row]], budget: float | None, usual: Baseline | None
 ) -> list[RunWarning]:
     run, _until, limits = current.run, current.now, current.limits
     ends = [e for e in ev if e.get("type") == "end"]
     costs = [(e, c) for e in ends if (c := _num(e.get("cost_usd"))) is not None]
-    spent = sum(c for _, c in costs) if costs else None
-    partial = len(costs) < len(ends)
-    floor = "at least " if partial else ""
     stamp = _at(ends[-1]) if ends else 0.0
     out: list[RunWarning] = []
     if budget is not None and ends and not costs:
@@ -82,7 +97,7 @@ def spend(
                 )
             )
     if usual is not None:
-        out.extend(_usual_spend(current, ev, segs, usual, (spent, floor, stamp)))
+        out.extend(_usual_spend(current, ev, segs, usual, stamp))
     return out
 
 
@@ -91,26 +106,26 @@ def _usual_spend(
     ev: Sequence[Row],
     segs: Sequence[Sequence[Row]],
     usual: Baseline,
-    summary: tuple[float | None, str, float],
+    stamp: float,
 ) -> list[RunWarning]:
     run, until, limits = current.run, current.now, current.limits
-    spent, floor, stamp = summary
     out: list[RunWarning] = []
     if usual.n >= limits.history_min:
-        if spent is not None and usual.cost_usd and spent >= limits.usual_cost * usual.cost_usd:
+        if (excess := cost_excess(ev, usual, limits)) is not None:
+            floor = "at least " if excess.at_least else ""
             out.append(
                 RunWarning(
                     f"{run}:cost_vs_usual",
                     "cost_vs_usual",
                     "warn",
                     "Costs more than usual",
-                    f"{floor}{_usd(spent)} so far; the usual for this workflow is {_usd(usual.cost_usd)} (median of finished runs), "
+                    f"{floor}{_usd(excess.spent)} so far; the usual for this workflow is {_usd(excess.usual)} (median of finished runs), "
                     f"and the warning starts at {limits.usual_cost:g} times that.",
                     run,
                     "",
                     stamp,
-                    round(spent, 4),
-                    round(usual.cost_usd, 4),
+                    round(excess.spent, 4),
+                    round(excess.usual, 4),
                     "usd",
                 )
             )
