@@ -18,10 +18,14 @@ if TYPE_CHECKING:
     from yosefactory.feature.ports import Builder, Integrator, Tasks
     from yosefactory.feature.record import Record
 
-__all__ = ["MAX_ATTEMPTS", "Subtasks", "Where", "make_loop"]
+__all__ = ["MAX_ATTEMPTS", "Subtasks", "Where", "holder", "make_loop"]
 
 MAX_ATTEMPTS = 3
 STOP_AFTER_PARKED = 3
+
+
+def holder(feature: str) -> str:
+    return f"yose-{feature}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +63,7 @@ def make_loop(record: Record, tasks: Tasks, builder: Builder, integrator: Integr
     runner = FeatureRunner(where.state / "runner.json", feature, builder, integrator, lambda: wanted_items(record))
     config = Config(
         f"subtask:{feature}",
-        f"yose-{feature}",
+        holder(feature),
         where.slots,
         max_attempts=MAX_ATTEMPTS,
         stop_after_parked=STOP_AFTER_PARKED,
