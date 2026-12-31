@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from yosefactory.serve.sources import Row, text
@@ -9,9 +10,34 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["MIN_HISTORY", "baseline", "can", "contract_warning", "doing", "mark", "run_line", "stop_cost"]
+__all__ = ["MIN_HISTORY", "harness_of", "split_task", "baseline", "can", "contract_warning", "doing", "mark", "run_line", "stop_cost"]
 
 MIN_HISTORY = 5
+
+
+_TASK_PREFIX = re.compile(r"^(F-\d{8}-[0-9a-f]{4})/(T\d+):\s*")
+_TITLE_MAX = 100
+
+
+def split_task(task: str) -> tuple[str, Row]:
+    """Return the task's first line as a clean title, cut at a word, and the feature and subtask ids when it begins with them."""
+    first = " ".join(task.strip().splitlines()[0].split()) if task.strip() else ""
+    ids: Row = {}
+    if found := _TASK_PREFIX.match(first):
+        ids = {"feature": found.group(1), "subtask": found.group(2)}
+        first = first[found.end() :]
+    if len(first) > _TITLE_MAX:
+        first = first[:_TITLE_MAX].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+    return first, ids
+
+
+_HARNESS_WORDS = (("claude", ("claude", "opus", "sonnet", "haiku")), ("codex", ("gpt", "codex", "o3", "o4")))
+
+
+def harness_of(model: str) -> str:
+    """Name the harness a model name belongs to when the ledger has not said; \"?\" when it cannot tell."""
+    low = model.lower()
+    return next((name for name, words in _HARNESS_WORDS if any(low.startswith(w) or f"-{w}" in low for w in words)), "?")
 
 
 def _label(node: str) -> str:
@@ -51,6 +77,13 @@ def baseline(fold: RunFold, others: Iterable[RunFold]) -> Row | None:
     return out
 
 
+def _work(fold: RunFold) -> float | None:
+    """Add what the run actually processed new: uncached input, cache writes and output."""
+    parts = [fold.tokens["input"], fold.tokens["cacheCreate"], fold.tokens["output"]]
+    known = [p for p in parts if p is not None]
+    return sum(known) if known else None
+
+
 def _stop(fold: RunFold, state: str, *, asks: bool) -> str:
     found = [
         (state == "done", "landed"),
@@ -70,7 +103,8 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
     since = fold.ended_at if fold.result else fold.node_since or fold.slot_at or fold.started_at
     out: Row = {
         "stop": stop,
-        "attempt": fold.stages[stage].attempts if stage in fold.stages else 0,
+        "attempt": next((int(u["attempt"]) for u in reversed(fold.uses) if u["stage"] == stage and isinstance(u["attempt"], int)), 0)
+        or (fold.stages[stage].attempts if stage in fold.stages else 0),
         "since": since or now,
         "wentBack": fold.went_back,
         "done": [str(use["stage"]) for use in fold.uses if use["state"] == "ok"],
@@ -148,6 +182,7 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
         "position": _position(fold, state, str(view["health"]), now, asks=asks),
         "activeSec": _active(fold),
         "freshTokens": fold.tokens["input"],
+        "workTokens": _work(fold),
         "costUsd": fold.cost_usd,
         "stagesUsed": [dict(use) for use in fold.uses],
         "waits": [

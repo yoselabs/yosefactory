@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 __all__ = ["ReadModel", "SlotRow", "Thresholds"]
 
 _GATE_WORDS = ("gate", "verify", "check")
-_TITLE = 80
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,8 +198,7 @@ class ReadModel:
         return "quiet" if silent >= self.thresholds.quiet_after * patience else "working"
 
     def _title(self, fold: RunFold, ticket: Row | None) -> str:
-        first = fold.task.strip().splitlines()[0] if fold.task.strip() else ""
-        return (text(ticket, "title") if ticket else "") or first[:_TITLE] or fold.run
+        return (text(ticket, "title") if ticket else "") or briefing.split_task(fold.task)[0] or fold.run
 
     def snapshot_tree(self, now: float | None = None) -> Row:
         now = time.time() if now is None else now
@@ -227,8 +225,10 @@ class ReadModel:
                     "status": state,
                     "description": fold.task or "No description in the tracker yet.",
                     "acceptance": [],
+                    **briefing.split_task(fold.task)[1],
                 }
                 snapshot.statuses[fold.run] = fold.status() | {"state": state, "health": health}
+                snapshot.statuses[fold.run]["harness"] = self._harness(fold)
                 asks = bool(self._open(fold))
                 snapshot.stages[fold.run], snapshot.states[fold.run] = views.stages(fold, state, now, asks=asks), state
                 if not asks and (waiting := views.wait(fold, state, self._license(fold.run))) is not None:
@@ -350,6 +350,10 @@ class ReadModel:
                 row["idleWhy"] = "no ready work"
             out.append(row)
         return out
+
+    def _harness(self, fold: RunFold) -> str:
+        said = next((text(r, "harness") for r in reversed(self._usage) if r.get("run") == fold.run and text(r, "harness")), "")
+        return said or briefing.harness_of(fold.model)
 
     def _license(self, run: str) -> str:
         return views.license_of(self._usage, run)

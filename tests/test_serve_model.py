@@ -739,3 +739,35 @@ def test_a_codex_plan_shows_the_figures_codex_gave_and_a_reset_window_drops_off(
     lane = _by(model.snapshot_tree(T0 + 60)["lanes"])["codex"]
     assert [(m["window"], m["usedPct"], m["at"]) for m in object_rows(lane["meters"])] == [("5 h", 61.0, T0 - 30)]
     assert _by(model.snapshot_tree(T0 + 901)["lanes"])["codex"]["meters"] == []
+
+
+def test_a_subtask_title_is_clean_whole_and_its_ids_are_separate(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    long = "F-20261231-c21c/T1: " + "make the server tell the page how costly a run was, word by word, so that nothing is cut mid-word ever"
+    run.start(long, "slot-1")
+    run.node_start("implement", model="claude-opus-4")
+    model = _model(tmp_path)
+    model.refresh()
+    ticket = object_dict(object_dict(model.snapshot_tree(clock.now)["tickets"])["r"])
+    assert (ticket["feature"], ticket["subtask"]) == ("F-20261231-c21c", "T1")
+    title = str(ticket["title"])
+    assert not title.startswith("F-") and title.endswith("…") and len(title) <= 101 and " …" not in title
+    assert object_dict(object_dict(model.snapshot_tree(clock.now)["statuses"])["r"])["harness"] == "claude"
+
+
+def test_the_attempt_shown_is_the_one_the_step_is_on_even_after_a_wait_and_work_done_counts_cache_writes(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    path = tmp_path / ".yose" / "events" / "r.jsonl"
+    run.node_start("implement", 1)
+    run.node_end("implement", ok=False)
+    run.node_start("implement", 2)
+    append_line(path, {"at": clock(), "type": "tokens", "input": 100, "cached": 0, "cache_write": 90, "output": 7})
+    append_line(path, {"at": clock(), "type": "node", "node": "implement", "attempt": 2, "state": "waiting", "until": T0 + 99})
+    model = _model(tmp_path)
+    model.refresh()
+    line = _by(model.snapshot_tree(clock.now)["runLines"])["r"]
+    assert object_dict(line["position"])["attempt"] == 2
+    assert (line["freshTokens"], line["workTokens"]) == (10.0, 107.0)
