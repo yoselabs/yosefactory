@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "any-agent",
+    "beads-client",
     "any-fence",
     "any-json-doc",
     "any-land",
@@ -15,6 +16,8 @@ dependencies = [
     "any-repo-detect",
     "any-sandbox",
     "any-slot",
+    "any-ticket-loop",
+    "any-tracker",
     "process-lock",
     "any-test-results",
     "any-workflow",
@@ -58,30 +61,33 @@ dev = [
 ]
 
 [tool.uv.sources]
-any-sandbox = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-sandbox", tag = "any-land-v0.1.0" }
-any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-agent", tag = "any-land-v0.1.0" }
-any-slot = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-slot", tag = "any-land-v0.1.0" }
-any-land = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-land", tag = "any-land-v0.1.0" }
-any-proof = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-proof", tag = "any-land-v0.1.0" }
-process-lock = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/process-lock", tag = "any-land-v0.1.0" }
-content-digest = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/content-digest", tag = "any-land-v0.1.0" }
-child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/child-env", tag = "any-land-v0.1.0" }
-any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-lease", tag = "any-land-v0.1.0" }
-any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-workflow", tag = "any-land-v0.1.0" }
-any-yaml = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-yaml", tag = "any-land-v0.1.0" }
-verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/verbs", tag = "any-land-v0.1.0" }
-any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-pipeline", tag = "any-land-v0.1.0" }
-any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-json-doc", tag = "any-land-v0.1.0" }
-any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-fence", tag = "any-land-v0.1.0" }
-factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/factory-ui", tag = "any-land-v0.1.0" }
-any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-repo-detect", tag = "any-land-v0.1.0" }
-any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-test-results", tag = "any-land-v0.1.0" }
-git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/git-porcelain", tag = "any-land-v0.1.0" }
-stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/stream-proc", tag = "any-land-v0.1.0" }
-sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/sqlite-journal", tag = "any-land-v0.1.0" }
-blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/blueprint", tag = "any-land-v0.1.0" }
-gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner-python", tag = "any-land-v0.1.0" }
-gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner", tag = "any-land-v0.1.0" }
+any-sandbox = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-sandbox", tag = "any-land-v0.2.0" }
+any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-agent", tag = "any-land-v0.2.0" }
+any-slot = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-slot", tag = "any-land-v0.2.0" }
+any-land = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-land", tag = "any-land-v0.2.0" }
+any-tracker = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-tracker", tag = "any-land-v0.2.0" }
+any-ticket-loop = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-ticket-loop", tag = "any-land-v0.2.0" }
+beads-client = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/beads-client", tag = "any-land-v0.2.0" }
+any-proof = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-proof", tag = "any-land-v0.2.0" }
+process-lock = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/process-lock", tag = "any-land-v0.2.0" }
+content-digest = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/content-digest", tag = "any-land-v0.2.0" }
+child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/child-env", tag = "any-land-v0.2.0" }
+any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-lease", tag = "any-land-v0.2.0" }
+any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-workflow", tag = "any-land-v0.2.0" }
+any-yaml = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-yaml", tag = "any-land-v0.2.0" }
+verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/verbs", tag = "any-land-v0.2.0" }
+any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-pipeline", tag = "any-land-v0.2.0" }
+any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-json-doc", tag = "any-land-v0.2.0" }
+any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-fence", tag = "any-land-v0.2.0" }
+factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/factory-ui", tag = "any-land-v0.2.0" }
+any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-repo-detect", tag = "any-land-v0.2.0" }
+any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-test-results", tag = "any-land-v0.2.0" }
+git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/git-porcelain", tag = "any-land-v0.2.0" }
+stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/stream-proc", tag = "any-land-v0.2.0" }
+sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/sqlite-journal", tag = "any-land-v0.2.0" }
+blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/blueprint", tag = "any-land-v0.2.0" }
+gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner-python", tag = "any-land-v0.2.0" }
+gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner", tag = "any-land-v0.2.0" }
 
 [build-system]
 requires = ["hatchling"]
