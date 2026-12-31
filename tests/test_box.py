@@ -325,7 +325,7 @@ git diff --exit-code
 {probe}
 mkdir -p "$CLAUDE_CONFIG_DIR/projects/{session}"
 echo transcript > "$CLAUDE_CONFIG_DIR/projects/{session}/saved"
-echo private > /tmp/review-probe
+echo private > "${{TMPDIR:-/tmp}}/review-probe"
 echo '{json.dumps(answer)}'
 """,
         encoding="utf-8",
