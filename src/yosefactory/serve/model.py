@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from yosefactory.serve import briefing, landing, views
 from yosefactory.serve.fold import RunFold
-from yosefactory.serve.sources import GATE, RUN_ID, JournalTail, JsonlTail, Row, read_from, text
+from yosefactory.serve.sources import GATE, RUN_ID, JournalTail, JsonlTail, Row, num, read_from, text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 __all__ = ["ReadModel", "SlotRow", "Thresholds"]
 
 _GATE_WORDS = ("gate", "verify", "check")
-_TITLE = 80
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +56,7 @@ class _Snapshot:
     waits: list[Row] = field(default_factory=list)
     states: dict[str, str] = field(default_factory=dict)
     lines: list[Row] = field(default_factory=list)
+    gates: dict[str, Row] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -102,6 +102,7 @@ class ReadModel:
             if self._usage_tail is not None:
                 grown = _grown(self._usage, self._usage_tail)
                 self._usage = [row for row in grown if row.get("kind", "launch") == "launch"]
+            self._spend()
             if self._intent_tail is not None:
                 self._intents = _grown(self._intents, self._intent_tail)
             if self._land_tail is not None:
@@ -199,57 +200,15 @@ class ReadModel:
         return "quiet" if silent >= self.thresholds.quiet_after * patience else "working"
 
     def _title(self, fold: RunFold, ticket: Row | None) -> str:
-        first = fold.task.strip().splitlines()[0] if fold.task.strip() else ""
-        return (text(ticket, "title") if ticket else "") or first[:_TITLE] or fold.run
+        return (text(ticket, "title") if ticket else "") or briefing.split_task(fold.task)[0] or fold.run
 
     def snapshot_tree(self, now: float | None = None) -> Row:
         now = time.time() if now is None else now
         with self._lock:
             holders = self._holders()
             snapshot = _Snapshot()
-            by_run = self._warned.get("by_run")
             for fold in sorted(self._runs.values(), key=lambda f: f.started_at or 0.0):
-                state = self._state(fold, holders)
-                health = self._health(fold, state, now)
-                ticket = self.tracker(fold.run) if self.tracker else None
-                title = self._title(fold, ticket)
-                snapshot.cards.append(self._card(fold, state, title, holders))
-                cost: Row = {"run": fold.run, "spent": fold.cost_usd}
-                if fold.budget_usd is not None:
-                    cost["budgetUsd"] = fold.budget_usd
-                snapshot.costs.append(cost)
-                if (need := self._need(fold, state, health, title)) is not None:
-                    snapshot.needs.append(need)
-                snapshot.questions.extend(self._questions(fold))
-                snapshot.tickets[fold.run] = ticket or {
-                    "id": fold.run,
-                    "title": title,
-                    "status": state,
-                    "description": fold.task or "No description in the tracker yet.",
-                    "acceptance": [],
-                }
-                snapshot.statuses[fold.run] = fold.status() | {"state": state, "health": health}
-                asks = bool(self._open(fold))
-                snapshot.stages[fold.run], snapshot.states[fold.run] = views.stages(fold, state, now, asks=asks), state
-                if not asks and (waiting := views.wait(fold, state, self._license(fold.run))) is not None:
-                    snapshot.waits.append(waiting)
-                mine: list[object] = by_run.get(fold.run, []) if isinstance(by_run, dict) and not self._ended(fold.run) else []
-                view = {"state": state, "health": health, "title": title, "asks": asks, "plan": self._license(fold.run)}
-                view["live"] = not fold.result and state in {"running", "hold"}
-                view["pool"] = (self.pool or self.repo.name) if fold.slot else ""
-                view |= {
-                    "slot": snapshot.cards[-1].get("slot", ""),
-                    "warnings": [w.get("id") for w in mine if isinstance(w, dict)],
-                }
-                snapshot.lines.append(briefing.run_line(fold, view, self._runs.values(), now))
-                snapshot.runs[fold.run] = {
-                    "state": state,
-                    "health": health,
-                    "node": fold.node,
-                    "attempt": fold.attempt,
-                    "workflow": fold.workflow,
-                    "interrupted": state == "failed" and not fold.result,
-                }
+                self._fold_into(snapshot, fold, holders, now)
             return {
                 "at": now,
                 "cards": snapshot.cards,
@@ -274,6 +233,7 @@ class ReadModel:
                 "intents": self._intent_rows(),
                 "stages": snapshot.stages,
                 "waitingRuns": snapshot.waits,
+                "gates": snapshot.gates,
                 "landing": self._landing or {"enabled": False, "target": "main", "items": []},
                 "cases": views.cases(self._dir / "cases", self._runs, snapshot.states),
                 "runLines": snapshot.lines,
@@ -281,10 +241,66 @@ class ReadModel:
                 "loop": views.loop(self._dir / "loop" / "status.json"),
             }
 
+    def _fold_into(self, snapshot: _Snapshot, fold: RunFold, holders: dict[str, str], now: float) -> None:
+        by_run = self._warned.get("by_run")
+        state = self._state(fold, holders)
+        health = self._health(fold, state, now)
+        ticket = self.tracker(fold.run) if self.tracker else None
+        title = self._title(fold, ticket)
+        snapshot.cards.append(self._card(fold, state, title, holders))
+        cost: Row = {"run": fold.run, "spent": fold.total_usd}
+        if fold.budget_usd is not None:
+            cost["budgetUsd"] = fold.budget_usd
+        snapshot.costs.append(cost)
+        if (need := self._need(fold, state, health, title)) is not None:
+            snapshot.needs.append(need)
+        snapshot.questions.extend(self._questions(fold))
+        snapshot.tickets[fold.run] = ticket or {
+            "id": fold.run,
+            "title": title,
+            "status": state,
+            "description": fold.task or "No description in the tracker yet.",
+            "acceptance": [],
+            **briefing.split_task(fold.task)[1],
+        }
+        if fold.gate is not None:
+            snapshot.gates[fold.run] = fold.gate
+        snapshot.statuses[fold.run] = fold.status() | {"state": state, "health": health}
+        snapshot.statuses[fold.run]["harness"] = self._harness(fold)
+        asks = bool(self._open(fold))
+        snapshot.stages[fold.run], snapshot.states[fold.run] = views.stages(fold, state, now, asks=asks), state
+        if not asks and (waiting := views.wait(fold, state, self._license(fold.run))) is not None:
+            snapshot.waits.append(waiting)
+        mine: list[object] = by_run.get(fold.run, []) if isinstance(by_run, dict) and not self._ended(fold.run) else []
+        view = {"state": state, "health": health, "title": title, "asks": asks, "plan": self._license(fold.run)}
+        view["live"] = not fold.result and state in {"running", "hold"}
+        view["pool"] = (self.pool or self.repo.name) if fold.slot else ""
+        view |= {
+            "slot": snapshot.cards[-1].get("slot", ""),
+            "warnings": [w.get("id") for w in mine if isinstance(w, dict)],
+        }
+        snapshot.lines.append(briefing.run_line(fold, view, self._runs.values(), now))
+        snapshot.runs[fold.run] = {
+            "state": state,
+            "health": health,
+            "node": fold.node,
+            "attempt": fold.attempt,
+            "workflow": fold.workflow,
+            "interrupted": state == "failed" and not fold.result,
+        }
+
+    def _spend(self) -> None:
+        spent: dict[str, float] = {}
+        for row in self._usage:
+            if (run := text(row, "run")) and (cost := num(row, "cost_usd")) is not None:
+                spent[run] = spent.get(run, 0.0) + cost
+        for fold in self._runs.values():
+            fold.ledger_usd = spent.get(fold.run, 0.0)
+
     def _card(self, fold: RunFold, state: str, title: str, holders: dict[str, str]) -> Row:
         at_gate = any(word in fold.node.lower() for word in _GATE_WORDS)
         lane = {"done": "done", "ready": "ready", "running": "gate" if at_gate else "run"}.get(state, "hold")
-        card: Row = {"id": fold.run, "title": title, "lane": lane, "cost": fold.cost_usd}
+        card: Row = {"id": fold.run, "title": title, "lane": lane, "cost": fold.total_usd}
         if fold.slot and (holders.get(fold.slot) == fold.run or state != "done"):
             card["slot"], card["swim"] = fold.slot, fold.slot
         if fold.budget_usd is not None:
@@ -350,6 +366,10 @@ class ReadModel:
                 row["idleWhy"] = "no ready work"
             out.append(row)
         return out
+
+    def _harness(self, fold: RunFold) -> str:
+        said = next((text(r, "harness") for r in reversed(self._usage) if r.get("run") == fold.run and text(r, "harness")), "")
+        return fold.harness or said or "?"
 
     def _license(self, run: str) -> str:
         return views.license_of(self._usage, run)

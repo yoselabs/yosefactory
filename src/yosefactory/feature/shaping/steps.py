@@ -69,7 +69,9 @@ def _spec_prompt(sources: Sequence[str], previous: str, problems: Sequence[str],
     return (
         "Turn the owner's words into a spec. Answer with one JSON object: title, intents [{id, quote}] (quote = exact words "
         "from below), decisions [{id, text, cost cheap|costly, mode asked|defaulted, value, default}], points [{id, text, proof "
-        "test|command|screenshot|look, command []}] (one proof each; a test or command names its argv), non_goals [].\n"
+        "test|command|screenshot|look, command [], before false|true}] (one proof each; a test or command names its argv; "
+        "set before true on a screenshot point that shows a change to something that already exists, so a picture before the "
+        "change is taken beside the one after), non_goals [].\n"
         "A costly decision is never defaulted. Write point text and title in plain cleaned wording, never copying the owner's sentences.\n"
         f"Use the fewest points that prove the idea, at most {limit}; put edge cases inside the point they belong to. "
         "A rare edge case with an easy default is a cheap decision with a default, not a question. "

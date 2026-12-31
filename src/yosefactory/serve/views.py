@@ -86,7 +86,7 @@ def trial(fold: RunFold | None, run_id: str, number: int, state: str) -> Row:
     out |= {
         "workflow": workflow,
         "sec": round((fold.last_at or 0.0) - (fold.started_at or 0.0)),
-        "costUsd": fold.cost_usd,
+        "costUsd": fold.total_usd,
         "freshTokens": fold.tokens["input"],
         "failedCommands": fold.failed,
         "attempts": max((seen.attempts for seen in fold.stages.values()), default=0),

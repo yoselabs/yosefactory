@@ -115,6 +115,23 @@ class Extra:
     merges: Sequence[Obj] = ()
     review: Obj | None = None
     artifacts: Sequence[Artifact] = ()
+    outcomes: Sequence[Obj] = ()
+
+
+_OPEN_PROOF = frozenset({"failed", "unproven", "stale", "needs_look"})
+
+
+def _can(inputs: Inputs, view: View) -> list[str]:
+    can = ["comment"]
+    if view.tip:
+        can.append("send_back")
+    if view.state == "ready_for_review" and inputs.feature.approved_tip != view.tip:
+        can.append("approve")
+    if view.tip and (view.unproven or any(e.status in _OPEN_PROOF for e in inputs.evidence)):
+        can += ["waive", "look"]
+    if any(not q.answer for q in inputs.questions):
+        can.append("answer")
+    return can
 
 
 def _artifact(a: Artifact) -> Obj:
@@ -178,6 +195,8 @@ def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = No
             ],
         },
         "findings": [],
+        "intents": list(extra.outcomes),
+        "can": _can(inputs, view),
         "review": review or {"comments": [], "waivers": []},
         "approved": bool(view.tip) and inputs.feature.approved_tip == view.tip,
         "merge_help": merge_help(inputs.feature.id) if view.tip and inputs.feature.approved_tip == view.tip else [],

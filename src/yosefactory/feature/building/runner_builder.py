@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from any_slot import Save, SlotError, SlotReusedError
@@ -19,7 +20,6 @@ from yosefactory.feature.record import write_atomic
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from pathlib import Path
 
     from any_slot import Pool, Slot
 
@@ -230,20 +230,26 @@ class RunnerBuilder:
             return False
         slot = self._reopen(row)
         run_id = text(row, "run_id")
-        if self._elsewhere(run_id, slot):
-            return self._blocked(row, slot)
+        holder = self._holder(run_id, slot)
+        if holder is not None:
+            return self._blocked(row, slot, holder)
         self.held[run_id] = slot
         row.update({"state": "running", "launch": int(number(row, "launch")) + 1})
         self._launch(row, slot)
         return True
 
-    def _elsewhere(self, run_id: str, slot: Slot) -> bool:
+    def _holder(self, run_id: str, slot: Slot) -> Path | None:
         listing = git(self.wiring.repo, "worktree", "list", "--porcelain").stdout.split("\n\n")
-        mine = f"branch refs/heads/yose/{run_id}"
-        return any(mine in block.splitlines() and f"worktree {slot.path}" not in block.splitlines() for block in listing)
+        for block in listing:
+            lines = block.splitlines()
+            if f"branch refs/heads/yose/{run_id}" in lines and f"worktree {slot.path}" not in lines:
+                return Path(lines[0].removeprefix("worktree "))
+        return None
 
-    def _blocked(self, row: Obj, slot: Slot) -> bool:
+    def _blocked(self, row: Obj, slot: Slot, holder: Path) -> bool:
         slot.finish(Save.PAUSE)
+        if not git(holder, "status", "--porcelain").stdout.strip():
+            git(holder, "checkout", "-q", "--detach")
         tries = int(number(row, "blocked")) + 1
         if tries >= _BLOCKED_TRIES:
             row.update({"state": "failed", "report_ref": "the run's branch stays checked out in another slot; nothing was started"})

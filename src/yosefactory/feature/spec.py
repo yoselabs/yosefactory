@@ -4,7 +4,7 @@ import json
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
-from yosefactory.feature.jsonx import JsonError, items, parse_object, strs, text
+from yosefactory.feature.jsonx import JsonError, flag, items, parse_object, strs, text
 from yosefactory.feature.model import PROOF_KINDS, Decision, Intent, Point, Spec
 
 if TYPE_CHECKING:
@@ -46,7 +46,7 @@ def parse(raw: Obj, revision: int = 1) -> Spec:
             for d in items(raw.get("decisions", []), "decisions")
         )
         points = tuple(
-            Point(text(p, "id"), text(p, "text"), _enum(p, "proof", PROOF_KINDS), strs(p, "command"))
+            Point(text(p, "id"), text(p, "text"), _enum(p, "proof", PROOF_KINDS), strs(p, "command"), flag(p, "before"))
             for p in items(raw.get("points", []), "points")
         )
         return Spec(revision, text(raw, "title"), intents, decisions, points, strs(raw, "non_goals"))

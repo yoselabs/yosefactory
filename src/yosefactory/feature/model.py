@@ -41,6 +41,7 @@ class Point:
     text: str
     proof: ProofKind
     command: tuple[str, ...] = ()
+    before: bool = False
 
 
 @dataclass(frozen=True, slots=True)
