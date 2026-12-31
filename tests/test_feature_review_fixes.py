@@ -14,10 +14,10 @@ from tests.test_feature_runner_builder import FEATURE, ITEM, FakeProcs
 from yosefactory import given_slot
 from yosefactory.feature.controller import BusyError, advance, split_only
 from yosefactory.feature.derive import Inputs, derive
+from yosefactory.feature.gitrun import git
 from yosefactory.feature.ports import Event, Item, Run, Status
 from yosefactory.feature.record import Feature
 from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
-from yosefactory.feature.stand_ins import git
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

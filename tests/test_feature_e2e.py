@@ -12,9 +12,11 @@ from any_proof import StreamRunner
 from any_tracker.graph_testing import FakeGraph
 from any_tracker.testing import FakeDispatch, FakeTracker
 
+from tests.feature_fakes import JsonBuilder
 from yosefactory import git_env
 from yosefactory.feature import steps
 from yosefactory.feature.controller import World, advance, observe, settle
+from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.land import Land
 from yosefactory.feature.looping import Where, make_loop
@@ -22,7 +24,6 @@ from yosefactory.feature.ports import Tasks
 from yosefactory.feature.proof import AnyProver
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
-from yosefactory.feature.stand_ins import JsonBuilder, git
 from yosefactory.feature.view import feature_view, merges_from_git
 
 if TYPE_CHECKING:

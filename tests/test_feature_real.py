@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from yosefactory.feature.gitrun import git
 from yosefactory.feature.real import build_world, settings_for
 from yosefactory.feature.record import Record
-from yosefactory.feature.stand_ins import git
 
 if TYPE_CHECKING:
     from pathlib import Path

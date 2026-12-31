@@ -7,8 +7,8 @@ from any_land import CheckJob, CheckResult, Integrator, RoundBusyError
 from git_porcelain import Identity
 
 from yosefactory.feature.boxed import refused
+from yosefactory.feature.gitrun import git
 from yosefactory.feature.ports import Event, Status
-from yosefactory.feature.stand_ins import git
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

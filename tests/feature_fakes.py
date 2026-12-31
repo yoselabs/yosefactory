@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from yosefactory import git_env
+from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import items, number, parse_object, text
 from yosefactory.feature.ports import Item, Run
 from yosefactory.feature.record import write_atomic
@@ -17,14 +17,10 @@ if TYPE_CHECKING:
 
     from yosefactory.feature.jsonx import Obj
 
-__all__ = ["Agent", "JsonBuilder", "git"]
+__all__ = ["Agent", "JsonBuilder"]
 
 type Check = Callable[[Path], tuple[bool, str]]
 type Agent = Callable[[Item, Path, Sequence[str]], float]
-
-
-def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(("git", *args), cwd=cwd, env=git_env.for_repo(), capture_output=True, text=True, check=check)
 
 
 def _state(value: str) -> Literal["running", "built", "failed"]:

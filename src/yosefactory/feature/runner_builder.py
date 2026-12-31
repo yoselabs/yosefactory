@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING, Protocol
 from any_slot import Save, SlotError, SlotReusedError
 
 from yosefactory import given_slot, usage
+from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import items, number, parse_object, text
 from yosefactory.feature.ports import Run
 from yosefactory.feature.record import write_atomic
 from yosefactory.feature.refs import submission_ref
-from yosefactory.feature.stand_ins import git
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

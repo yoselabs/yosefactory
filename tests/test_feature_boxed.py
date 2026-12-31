@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from yosefactory.feature.boxed import BoxedChecks, BoxedPreparer
+from yosefactory.feature.gitrun import git
 from yosefactory.feature.model import Point
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
 from yosefactory.feature.record import Record
-from yosefactory.feature.stand_ins import git
 
 if TYPE_CHECKING:
     from pathlib import Path

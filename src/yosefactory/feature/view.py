@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from yosefactory.feature.stand_ins import git
+from yosefactory.feature.gitrun import git
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

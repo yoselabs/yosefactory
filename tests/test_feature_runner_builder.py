@@ -9,9 +9,9 @@ from any_slot import Config, Pool
 from any_slot.fakes import Script
 
 from yosefactory import given_slot
+from yosefactory.feature.gitrun import git
 from yosefactory.feature.ports import Item
 from yosefactory.feature.runner_builder import MAX_LAUNCHES, RunnerBuilder, Wiring, run_argv, task_text
-from yosefactory.feature.stand_ins import git
 from yosefactory.loop.procs import Result, Seen
 
 if TYPE_CHECKING:
