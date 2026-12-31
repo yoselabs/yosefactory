@@ -36,7 +36,7 @@ class Subtasks:
         self._inner, self._feature = inner, feature
 
     def ready(self, label: str, /) -> Sequence[Held]:
-        return [h for h in self._inner.ready(label) if h.key != self._feature and h.parent]
+        return [h for h in self._inner.ready(label) if h.key != self._feature]
 
     def claim(self, task: Held, holder: str, /) -> Claim:
         return self._inner.claim(task, holder)
