@@ -378,8 +378,8 @@ def _slow_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float) -
 
 
 def test_a_commands_limit_starts_when_it_launches_not_when_the_box_is_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _slow_git(tmp_path, monkeypatch, 3)
-    code, out = repo_box.run(("echo", "hi"), tmp_path, repo_box.LaunchOptions(timeout=1))
+    _slow_git(tmp_path, monkeypatch, 5)
+    code, out = repo_box.run(("echo", "hi"), tmp_path, repo_box.LaunchOptions(timeout=4))
     assert (code, out.strip()) == (0, "hi")
 
 
