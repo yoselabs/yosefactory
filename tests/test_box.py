@@ -392,7 +392,7 @@ def test_a_box_that_cannot_be_built_in_its_setup_limit_ends_with_a_setup_failure
     assert time.monotonic() - began < 4
 
 
-def test_a_clone_reads_the_tracker_of_the_given_checkouts_repo_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_clone_gets_a_throwaway_copy_of_the_given_checkouts_tracker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
     repo, clone = home / "repo", home / "clone"
     for folder, text in ((repo, "factory"), (clone, "empty")):
@@ -406,7 +406,7 @@ def test_a_clone_reads_the_tracker_of_the_given_checkouts_repo_read_only(tmp_pat
     worktree = home / "wt"
     subprocess.run(["git", "worktree", "add", "-q", "--detach", str(worktree)], cwd=repo, check=True)
     (worktree / ".beads").mkdir(exist_ok=True)
-    probe = 'test "$(cat .beads/issues)" = factory && ! { echo planted > .beads/issues; } 2>/dev/null'
+    probe = 'test "$(cat .beads/issues)" = factory && echo planted > .beads/issues'
     code, output = repo_box.run(("sh", "-c", probe), clone, repo_box.LaunchOptions(tracker=worktree))
     assert code == 0, output
     assert (repo / ".beads/issues").read_text() == "factory"
