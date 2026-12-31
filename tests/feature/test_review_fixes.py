@@ -10,14 +10,15 @@ from any_slot import Config, Pool
 from any_slot.fakes import Script
 from any_tracker import Held
 
-from tests.test_feature_runner_builder import FEATURE, ITEM, FakeProcs
-from yosefactory import given_slot
+from tests.feature.test_e2e import PLAN, SPEC, Scene, _model
+from tests.feature.test_runner_builder import FEATURE, ITEM, TOOLS, FakeProcs
+from yosefactory.feature.building import given_slot
+from yosefactory.feature.building.runner_builder import RunnerBuilder, Wiring
 from yosefactory.feature.controller import BusyError, advance, split_only
 from yosefactory.feature.derive import Inputs, derive
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.ports import Event, Item, Run, Status
 from yosefactory.feature.record import Feature
-from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -36,8 +37,6 @@ def _inputs(events: list[Event], items: list[Item], runs: dict[str, list[Run]]) 
 
 
 def test_a_second_pass_while_one_is_running_is_refused_not_run_beside_it(tmp_path: Path) -> None:
-    from tests.test_feature_e2e import Scene  # noqa: PLC0415
-
     scene = Scene(tmp_path, {})
     scene.start()
     record = scene.record
@@ -89,7 +88,7 @@ def test_a_kill_after_the_row_is_saved_but_before_the_slot_is_taken_finds_the_sa
     pool = Pool(
         repo,
         Script(),
-        {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        {"PATH": TOOLS, "HOME": str(tmp_path)},
         Config(root=tmp_path / "slots", state=tmp_path / "st", min_free_gb=0.0),
     )
     wiring = Wiring(tmp_path / "runs.json", repo, repo / "w.yaml", FEATURE)
@@ -109,8 +108,6 @@ def test_a_kill_after_the_row_is_saved_but_before_the_slot_is_taken_finds_the_sa
 
 
 def test_splitting_alone_keeps_the_plan_and_files_and_starts_nothing(tmp_path: Path) -> None:
-    from tests.test_feature_e2e import PLAN, SPEC, Scene, _model  # noqa: PLC0415
-
     scene = Scene(tmp_path, {})
     scene.start()
     tasks, problems, _ = split_only(scene.record, _model(SPEC, PLAN))

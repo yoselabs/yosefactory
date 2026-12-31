@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 from any_land import CheckJob, CheckResult, SourceUnreadableError
 
-from tests.test_feature_e2e import FEATURE, SPEC, FnChecks, Scene
+from tests.feature.test_e2e import FEATURE, SPEC, FnChecks, Scene
 from yosefactory.feature import reviewing
 from yosefactory.feature.controller import World, observe, settle
 from yosefactory.feature.derive import derive
@@ -22,7 +22,7 @@ from yosefactory.feature.intents import IntentError
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.land import Land
 from yosefactory.feature.record import Record
-from yosefactory.feature.serve import FeatureSource
+from yosefactory.feature.review.serve import FeatureSource
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.model import ReadModel
 from yosefactory.serve.web import Config, serve

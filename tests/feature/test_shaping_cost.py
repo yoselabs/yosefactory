@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.test_feature_e2e import SPEC, WORDS
-from yosefactory.feature import steps
+from tests.feature.test_e2e import SPEC, WORDS
 from yosefactory.feature.cap import Capped, CapReachedError
 from yosefactory.feature.record import Record
+from yosefactory.feature.shaping import steps
 
 if TYPE_CHECKING:
     from pathlib import Path

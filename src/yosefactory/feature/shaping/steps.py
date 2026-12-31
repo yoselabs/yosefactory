@@ -5,11 +5,11 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
-from yosefactory.feature import plan as plans
 from yosefactory.feature import spec as specs
 from yosefactory.feature.jsonx import JsonError, flag, items, parse_object, strs, text
 from yosefactory.feature.model import Spec, TaskPlan
 from yosefactory.feature.record import Question
+from yosefactory.feature.shaping import plan as plans
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

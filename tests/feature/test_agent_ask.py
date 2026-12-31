@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from yosefactory.adapters import AgentReport
-from yosefactory.feature.agent_ask import ClaudeAsk, model_for
+from yosefactory.feature.shaping.agent_ask import ClaudeAsk, model_for
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

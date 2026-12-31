@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from tests.feature.test_runner_builder import TOOLS
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.real import build_world, settings_for
 from yosefactory.feature.record import Record
@@ -25,7 +26,7 @@ def test_the_real_world_is_assembled_from_the_libraries(tmp_path: Path) -> None:
     stub.parent.mkdir()
     stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     stub.chmod(0o755)
-    world = build_world(tmp_path, record, {"PATH": f"{stub.parent}:/usr/bin", "HOME": str(tmp_path)})
+    world = build_world(tmp_path, record, {"PATH": f"{stub.parent}:{TOOLS}", "HOME": str(tmp_path)})
     assert world.slots == 2
     assert world.ask is not None
     assert type(world.builder).__name__ == "RunnerBuilder"

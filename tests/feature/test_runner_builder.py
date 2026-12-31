@@ -1,17 +1,17 @@
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pytest
 from any_slot import Config, Pool
 from any_slot.fakes import Script
 
-from yosefactory import given_slot
+from yosefactory.feature.building import given_slot
+from yosefactory.feature.building.runner_builder import MAX_LAUNCHES, RunnerBuilder, Wiring, run_argv, task_text
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.ports import Item
-from yosefactory.feature.runner_builder import MAX_LAUNCHES, RunnerBuilder, Wiring, run_argv, task_text
 from yosefactory.loop.procs import Result, Seen
 
 if TYPE_CHECKING:
@@ -19,6 +19,9 @@ if TYPE_CHECKING:
 
 FEATURE = "F-20261231-0001"
 ITEM = Item(f"{FEATURE}/T1", "badge", "A1: a badge", "write the badge", (), ())
+
+
+TOOLS = str(Path(shutil.which("git") or "/usr/bin/git").parent)
 
 
 @dataclass
@@ -56,7 +59,7 @@ def _scene(tmp_path: Path) -> tuple[Path, Pool, FakeProcs, RunnerBuilder, list[f
     pool = Pool(
         repo,
         Script(),
-        {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        {"PATH": TOOLS, "HOME": str(tmp_path)},
         Config(root=tmp_path / "slots", state=tmp_path / "state", min_free_gb=0.0),
     )
     procs = FakeProcs(repo)

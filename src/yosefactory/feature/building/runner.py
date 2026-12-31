@@ -6,9 +6,9 @@ from typing import TYPE_CHECKING
 
 from any_ticket_loop import Done, Failed, Gone, Running
 
+from yosefactory.feature.building.refs import submission_ref
 from yosefactory.feature.jsonx import number, obj, parse_object, text
 from yosefactory.feature.record import write_atomic
-from yosefactory.feature.refs import submission_ref
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -60,7 +60,9 @@ class FeatureRunner:
         n = len(runs) + 1
         if mine is not None and int(number(mine, "n")) <= len(runs) and not self._reverted(task.key, runs[int(number(mine, "n")) - 1]):
             return
-        item = next(i for i in self.items() if i.key == task.key)
+        item = next((i for i in self.items() if i.key == task.key), None)
+        if item is None:
+            return
         self._remember(run_id, task.key, n)
         self.integrator.expose(self.feature)
         self.builder.start(item, self.integrator.status(self.feature).tip, self._notes(task.key))

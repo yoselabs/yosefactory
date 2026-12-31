@@ -4,10 +4,10 @@ import json
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from yosefactory.feature import steps
 from yosefactory.feature.intents import comments_of
 from yosefactory.feature.jsonx import items, text
 from yosefactory.feature.record import Question
+from yosefactory.feature.shaping import steps
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

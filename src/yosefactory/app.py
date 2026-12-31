@@ -18,7 +18,7 @@ import git_porcelain
 import verbs
 from sqlite_journal import SqliteJournal
 
-from yosefactory import flow, given_slot, learn, mlflow_export, usage
+from yosefactory import flow, learn, mlflow_export, usage
 from yosefactory.agent import routed
 from yosefactory.bootstrap import policy_ref, remote_branch, wanted_slots
 from yosefactory.case import CaptureOptions, Case, CasePool, capture, next_number, reserve_number, save_result
@@ -26,6 +26,7 @@ from yosefactory.case import load as load_case
 from yosefactory.case import run_id as case_run_id
 from yosefactory.events import EventLog
 from yosefactory.executors import shell
+from yosefactory.feature.building import given_slot
 from yosefactory.feature.verbs import ALIASES as FEATURE_ALIASES
 from yosefactory.feature.verbs import FeatureVerbs
 from yosefactory.git_env import for_repo
@@ -363,25 +364,29 @@ def _validate_run_start(run_id: str, base: str) -> None:
 
 async def setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Setup:
     recorded = await recorded_base_at(repo, run_id)
-    given = given_slot.lookup(Path(repo).resolve(), run_id)
+    given = await asyncio.to_thread(given_slot.lookup, Path(repo), run_id)
     if recorded is None:
-        setup = await asyncio.to_thread(setup_agent, workflow, repo, base, own_slots=given is None)
+        setup = await asyncio.to_thread(assemble, workflow, repo, base, resume=False, own_slots=given is None)
     else:
-        setup = await asyncio.to_thread(setup_agent, workflow, repo, recorded, resume=True, own_slots=given is None)
+        setup = await asyncio.to_thread(assemble, workflow, repo, recorded, resume=True, own_slots=given is None)
     slot = await recorded_slot(setup.journal, run_id)
     if given is None and slot is not None and setup.pool.held(slot):
         raise RunLiveError(run_id, slot)
     return replace(setup, given=given)
 
 
-def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resume: bool = False, own_slots: bool = True) -> _Setup:
+def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resume: bool = False) -> _Setup:
+    return assemble(workflow, repo, base, resume=resume, own_slots=fetch or resume)
+
+
+def assemble(workflow: str, repo: str, base: str, *, resume: bool, own_slots: bool) -> _Setup:
     root = Path(repo).resolve()
     state = root / ".yose"
     home = Path(workflow).resolve().parent
     text = Path(workflow).read_text(encoding="utf-8")
     plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(text)), home)
     pool = Pool(root, dict(os.environ))
-    if own_slots and (fetch or resume):
+    if own_slots:
         with pool.setting_up():
             if not resume:
                 subprocess.run(("git", "fetch", "origin", remote_branch(base)), cwd=root, env=for_repo(), check=True)

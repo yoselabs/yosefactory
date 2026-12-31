@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from any_land import CheckJob, CheckResult, Integrator, RoundBusyError, SourceUnreadableError
 from git_porcelain import Identity
 
-from yosefactory.feature.boxed import refused
+from yosefactory.feature.building.boxed import refused
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.ports import Event, Status
 from yosefactory.feature.record import write_atomic
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from any_land import Checks
     from any_land import Event as LandEvent
 
-    from yosefactory.feature.boxed import Run
+    from yosefactory.feature.building.boxed import Run
 
 __all__ = ["EXPOSED", "BoxedLandChecks", "Land", "short"]
 

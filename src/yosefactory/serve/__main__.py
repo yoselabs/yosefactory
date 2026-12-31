@@ -16,14 +16,24 @@ from pathlib import Path
 from factory_ui import page_dir
 
 from yosefactory import usage
-from yosefactory.feature.real import build_world
-from yosefactory.feature.record import records_dir
-from yosefactory.feature.serve import FeatureSource
 from yosefactory.serve.adapters import file_tracker, pool_slots, relaunch, watch_warnings
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.landing import gh_pulls
 from yosefactory.serve.model import ReadModel, Thresholds
-from yosefactory.serve.web import Config, serve
+from yosefactory.serve.web import Config, Features, serve
+
+
+def config_for(repo: Path, port: int, ui: Path, thresholds: Thresholds, features: Features | None = None) -> Config:
+    model = ReadModel(
+        repo,
+        slots=pool_slots(repo),
+        tracker=file_tracker(repo),
+        pulls=gh_pulls(repo),
+        ledger=usage.ledger_path(repo, os.environ),
+        warnings=watch_warnings(repo),
+        thresholds=thresholds,
+    )
+    return Config(model, Inbox(repo), ui=ui, port=port, features=features)
 
 
 def main(argv: list[str]) -> int:
@@ -36,19 +46,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--allow-launch", action="store_true")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
-    model = ReadModel(
-        repo,
-        slots=pool_slots(repo),
-        tracker=file_tracker(repo),
-        pulls=gh_pulls(repo),
-        ledger=usage.ledger_path(repo, os.environ),
-        warnings=watch_warnings(repo),
-        thresholds=Thresholds(args.quiet, args.stuck),
-    )
-    features = FeatureSource(records_dir(os.environ), repo, lambda record: build_world(repo, record, os.environ))
-    config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else page_dir(), port=args.port, features=features)
+    config = config_for(repo, args.port, Path(args.ui) if args.ui else page_dir(), Thresholds(args.quiet, args.stuck))
     if args.allow_launch:
-        config.launch = relaunch(repo, model)
+        config.launch = relaunch(repo, config.model)
     server = serve(config)
     sys.stderr.write(f"serving {repo}\n{server.url}\n")
     try:

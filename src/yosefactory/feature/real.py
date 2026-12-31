@@ -9,15 +9,15 @@ from any_slot import Config, Pool
 from any_tracker.beads import BeadsTracker
 from beads_client import Bd
 
-from yosefactory.feature.agent_ask import ClaudeAsk
-from yosefactory.feature.boxed import BoxedPreparer, boxed_run
+from yosefactory.feature.building.boxed import BoxedPreparer, boxed_run
+from yosefactory.feature.building.looping import Where, make_loop
+from yosefactory.feature.building.runner_builder import DEFAULT_RUN_BUDGET_USD, RunnerBuilder, Wiring
 from yosefactory.feature.cap import Capped
 from yosefactory.feature.controller import DEFAULT_FEATURE_CAP_USD, World
 from yosefactory.feature.land import BoxedLandChecks, Land
-from yosefactory.feature.looping import Where, make_loop
 from yosefactory.feature.ports import Tasks
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
-from yosefactory.feature.runner_builder import DEFAULT_RUN_BUDGET_USD, RunnerBuilder, Wiring
+from yosefactory.feature.shaping.agent_ask import ClaudeAsk
 from yosefactory.loop.procs import Procs
 
 if TYPE_CHECKING:

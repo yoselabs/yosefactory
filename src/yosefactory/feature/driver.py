@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from contextlib import suppress
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from any_slot import SlotError
@@ -41,9 +41,7 @@ def ids_with_a_go(root: Path, repo: Path) -> list[str]:
 
 
 class Driver:
-    def __init__(
-        self, root: Path, repo: Path, world_for: Callable[[Record], World], clock: Callable[[], float] = time.monotonic
-    ) -> None:
+    def __init__(self, root: Path, repo: Path, world_for: Callable[[Record], World], clock: Callable[[], float] = time.monotonic) -> None:
         self.root = root
         self.repo = repo
         self.world_for = world_for
@@ -62,13 +60,11 @@ class Driver:
         return out
 
     def _work(self, feature: str) -> list[str]:
-        lines: list[str] = []
-        with suppress(Exception):
-            try:
-                lines = self._settle(feature)
-            finally:
-                self._after(feature, sys.exception())
-        return lines
+        with ThreadPoolExecutor(max_workers=1) as one:
+            attempt = one.submit(self._settle, feature)
+        failure = attempt.exception()
+        self._after(feature, failure)
+        return [] if failure is not None else attempt.result()
 
     def _settle(self, feature: str) -> list[str]:
         record = Record(self.root, self.repo.name, feature)

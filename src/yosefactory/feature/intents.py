@@ -24,7 +24,7 @@ class IntentError(ValueError):
 
 
 class StaleTipError(IntentError):
-    pass
+    status = 409
 
 
 def _need(body: Obj, key: str) -> str:

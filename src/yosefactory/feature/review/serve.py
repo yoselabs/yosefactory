@@ -7,8 +7,8 @@ from yosefactory.feature.controller import observe
 from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import text
 from yosefactory.feature.record import Record
+from yosefactory.feature.review.view import Extra, feature_view, merges_from_git
 from yosefactory.feature.reviewing import review_of
-from yosefactory.feature.view import Extra, feature_view, merges_from_git
 
 if TYPE_CHECKING:
     from collections.abc import Callable

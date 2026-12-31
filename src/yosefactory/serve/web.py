@@ -10,7 +10,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, ClassVar, Protocol, override
 from urllib.parse import parse_qs, unquote, urlparse
 
-from yosefactory.feature.intents import StaleTipError
 from yosefactory.serve.intents import Inbox, IntentError
 from yosefactory.serve.sources import RUN_ID, Row
 
@@ -18,7 +17,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from yosefactory.feature.jsonx import Obj
     from yosefactory.serve.intents import Intent
     from yosefactory.serve.model import ReadModel
 
@@ -32,11 +30,11 @@ _RELAUNCH_AFTER_S = 30.0
 
 
 class Features(Protocol):
-    def listing(self) -> list[Obj]: ...
+    def listing(self) -> list[Row]: ...
 
-    def one(self, feature: str, /) -> Obj | None: ...
+    def one(self, feature: str, /) -> Row | None: ...
 
-    def submit(self, body: Obj, /) -> Obj: ...
+    def submit(self, body: Row, /) -> Row: ...
 
     def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None: ...
 
@@ -280,13 +278,11 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._intent(config)
 
-    def _feature_intent(self, features: Features, body: Obj) -> None:
+    def _feature_intent(self, features: Features, body: Row) -> None:
         try:
             self._json(202, features.submit(body))
-        except StaleTipError as stale:
-            self._refuse(409, str(stale))
         except ValueError as refused:
-            self._refuse(400, str(refused))
+            self._refuse(int(getattr(refused, "status", 400)), str(refused))
 
     def _intent(self, config: Config) -> None:
         length = self.headers.get("Content-Length", "")

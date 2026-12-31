@@ -10,13 +10,13 @@ import verbs
 from any_slot import SlotError
 
 from yosefactory.feature import spec as specs
-from yosefactory.feature import steps
-from yosefactory.feature.agent_ask import ClaudeAsk
 from yosefactory.feature.cap import Capped, CapReachedError, spent
 from yosefactory.feature.controller import BusyError, settle, split_only
 from yosefactory.feature.jsonx import parse_object
 from yosefactory.feature.real import DEFAULT_CAP_USD, build_world, settings_for
 from yosefactory.feature.record import Feature, Record, records_dir
+from yosefactory.feature.shaping import steps
+from yosefactory.feature.shaping.agent_ask import ClaudeAsk
 
 if TYPE_CHECKING:
     from yosefactory.feature.model import Spec

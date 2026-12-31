@@ -9,7 +9,7 @@ from any_proof import GitRepo, Kind, RunResult, Setup, State, capture, latest, s
 from any_proof import Point as ProofPoint
 
 from yosefactory import repo_box
-from yosefactory.feature.boxed import refused
+from yosefactory.feature.building.boxed import refused
 from yosefactory.feature.ports import Artifact, Evidence
 from yosefactory.place import env_for
 

@@ -12,7 +12,6 @@ from any_tracker import Item as TrackedItem
 from any_tracker import plan as any_plan
 from process_lock import LockHeldError, ProcessLock
 
-from yosefactory.feature import steps
 from yosefactory.feature.cap import spent
 from yosefactory.feature.derive import Inputs, View, derive, revert_failed
 from yosefactory.feature.jsonx import items, strs, text
@@ -20,8 +19,9 @@ from yosefactory.feature.model import TaskPlan
 from yosefactory.feature.ports import Item
 from yosefactory.feature.record import Question
 from yosefactory.feature.reviewing import apply_intents, is_review, owner_overrides, placeholder
-from yosefactory.feature.steps import size_of
-from yosefactory.feature.words import leaks
+from yosefactory.feature.shaping import steps
+from yosefactory.feature.shaping.steps import size_of
+from yosefactory.feature.shaping.words import leaks
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence

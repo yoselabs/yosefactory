@@ -9,9 +9,9 @@ set allow-duplicate-recipes
 import '.config/blueprint/base.just'
 import '.config/blueprint/python.just'
 
-# The factory, in the foreground: the loop and the UI server. Ctrl-C stops it cleanly; its runs resume at the next start.
+# The factory, in the foreground: the loop, the features that have a go, and the UI server. Ctrl-C stops it cleanly; its runs resume at the next start.
 run *args:
-    uv run python -m yosefactory.loop run --repo . {{ args }}
+    uv run python -m yosefactory.feature run --repo . {{ args }}
 
 # Shell scripts are formatted the way .editorconfig says (shfmt, exit 1 and a diff when not). `scripts` (shellcheck) is rendered above.
 [group('gate')]

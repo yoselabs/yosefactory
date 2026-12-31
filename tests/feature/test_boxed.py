@@ -4,7 +4,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from yosefactory.feature.boxed import BoxedChecks, BoxedPreparer
+from tests.feature.test_runner_builder import TOOLS
+from yosefactory.feature.building.boxed import BoxedChecks, BoxedPreparer
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.model import Point
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
@@ -62,7 +63,7 @@ def test_a_proof_command_is_not_run_outside_the_box(tmp_path: Path) -> None:
     def no_box(argv: tuple[str, ...], cwd: Path, options: LaunchOptions) -> tuple[int | None, str]:
         return 126, "no repository command: bwrap is not installed"
 
-    prover = AnyProver(repo, tmp_path / "evidence", tmp_path / "scratch", BoxedProofRunner({"PATH": "/usr/bin"}, no_box))
+    prover = AnyProver(repo, tmp_path / "evidence", tmp_path / "scratch", BoxedProofRunner({"PATH": TOOLS}, no_box))
     point = Point("P1", "it works", "command", ("true",))
     made = prover.capture("F-1", tip, [point])
     assert [(e.point, e.status) for e in made] == [("P1", "failed")]

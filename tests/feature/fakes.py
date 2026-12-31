@@ -6,11 +6,11 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from yosefactory.feature.building.refs import submission_ref
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import items, number, parse_object, text
 from yosefactory.feature.ports import Item, Run
 from yosefactory.feature.record import write_atomic
-from yosefactory.feature.refs import submission_ref
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

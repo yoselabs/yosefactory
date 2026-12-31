@@ -12,19 +12,19 @@ from any_proof import StreamRunner
 from any_tracker.graph_testing import FakeGraph
 from any_tracker.testing import FakeDispatch, FakeTracker
 
-from tests.feature_fakes import JsonBuilder
+from tests.feature.fakes import JsonBuilder
 from yosefactory import git_env
-from yosefactory.feature import steps
+from yosefactory.feature.building.looping import Where, make_loop
 from yosefactory.feature.controller import World, advance, observe, settle
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.land import Land
-from yosefactory.feature.looping import Where, make_loop
 from yosefactory.feature.ports import Tasks
 from yosefactory.feature.proof import AnyProver
 from yosefactory.feature.record import Record
-from yosefactory.feature.serve import FeatureSource
-from yosefactory.feature.view import Extra, feature_view, merges_from_git
+from yosefactory.feature.review.serve import FeatureSource
+from yosefactory.feature.review.view import Extra, feature_view, merges_from_git
+from yosefactory.feature.shaping import steps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -424,3 +424,23 @@ def test_a_hand_resolved_merge_shows_its_fix_under_integration(tmp_path: Path) -
     fix = items(merges[1]["files"])[0]
     assert fix["path"] == "f.txt"
     assert fix["adds"] == 1 or fix["adds"] == 2
+
+
+class ParentInReady(FakeDispatch):
+    @override
+    def ready(self, label: str, /) -> Sequence[Held]:
+        parent = [h for h in self.tracker.list(f"feature:{FEATURE}") if h.key == FEATURE and not h.closed]
+        return [*parent, *super().ready(label)]
+
+
+def test_the_feature_parent_is_never_taken_as_work_even_when_the_tracker_lists_it_ready(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.tasks = Tasks(scene.tracker, FakeGraph(scene.tracker), ParentInReady(scene.tracker))
+    scene.start()
+    report = settle(scene.world())
+    assert report.view is not None
+    assert report.view.state == "ready_for_review", report
+    assert [t.state for t in report.view.tasks] == ["merged", "merged"]
+    parent = next(h for h in scene.tracker.list(f"feature:{FEATURE}") if h.key == FEATURE)
+    assert not parent.holder
+    assert not parent.closed or report.view.state == "ready_for_review"

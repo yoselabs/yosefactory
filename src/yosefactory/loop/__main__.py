@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 from dataclasses import asdict, replace
@@ -13,7 +12,6 @@ from typing import TYPE_CHECKING
 
 from any_lease import Leases
 
-from yosefactory.feature.driver import driver_for
 from yosefactory.loop import AlreadyRunningError, LocalTracker, Store, build, load, request_stop
 
 if TYPE_CHECKING:
@@ -21,7 +19,7 @@ if TYPE_CHECKING:
 
 _RETRYABLE_STATES = ("parked", "done", "lost")
 
-__all__ = ["main", "status"]
+__all__ = ["main", "parser", "run_loop", "status"]
 
 
 def status(repo: Path) -> dict[str, object]:
@@ -52,7 +50,7 @@ def _retry(repo: Path, ticket: str) -> str:
         store.close()
 
 
-def _parser() -> argparse.ArgumentParser:
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m yosefactory.loop", description=__doc__)
     sub = parser.add_subparsers(dest="verb", required=True)
 
@@ -86,7 +84,7 @@ def _parser() -> argparse.ArgumentParser:
 _DIRECT = Path(__file__).resolve().parents[3] / "workflows" / "direct.yaml"
 
 
-def _run(repo: Path, args: argparse.Namespace) -> object:
+def run_loop(repo: Path, args: argparse.Namespace, features: Callable[[], None] | None = None) -> object:
     config = load(
         repo, workflow=args.workflow, label=args.label, base=args.base, max_parallel=args.max_parallel, budget_usd=args.budget_usd
     )
@@ -97,7 +95,7 @@ def _run(repo: Path, args: argparse.Namespace) -> object:
         config = replace(config, workflow=str(_DIRECT))
     ui = None
     try:
-        loop = build(repo, config, None if args.once else driver_for(repo, os.environ).tick)
+        loop = build(repo, config, None if args.once else features)
         if not args.no_ui and not args.once:
             ui = subprocess.Popen((sys.executable, "-I", "-m", "yosefactory.serve", str(repo), "--port", str(args.ui_port)))
         return {"ended": loop.run(once=args.once)}
@@ -130,7 +128,7 @@ def _add(repo: Path, args: argparse.Namespace) -> object:
 
 
 _VERBS: dict[str, Callable[[Path, argparse.Namespace], object]] = {
-    "run": _run,
+    "run": run_loop,
     "status": lambda repo, _: status(repo),
     "stop": _stop,
     "retry": lambda repo, args: {"retry": _retry(repo, args.ticket)},
@@ -140,7 +138,7 @@ _VERBS: dict[str, Callable[[Path, argparse.Namespace], object]] = {
 
 
 def main(argv: list[str]) -> int:
-    args = _parser().parse_args(argv)
+    args = parser().parse_args(argv)
     out = _VERBS[args.verb](Path(args.repo).resolve(), args)
     sys.stdout.write(json.dumps(out, indent=1) + "\n")
     return 0
