@@ -34,13 +34,13 @@ class CostFlags:
             self._usual[key] = baseline(self._lines, workflow, skip=run, limits=limits, until=until)
         return self._usual[key]
 
-    def flag(self, run: str, limits: Limits) -> Row | None:
+    def flag(self, run: str, limits: Limits, *, until: float | None = None) -> Row | None:
         lines = self._lines.get(run, [])
         began = next((e for e in reversed(lines) if e.get("type") == "run" and e.get("state") == "start"), None)
         workflow = str(began.get("workflow", "")) if began else ""
         if not workflow:
             return None
-        found = cost_excess(lines, self.usual(run, workflow, limits), limits)
+        found = cost_excess(lines, self.usual(run, workflow, limits, until=until), limits)
         if found is None:
             return None
         return {"spent": round(found.spent, 4), "usual": round(found.usual, 4), "isMinimum": found.at_least}
