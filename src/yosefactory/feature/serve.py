@@ -8,7 +8,7 @@ from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import text
 from yosefactory.feature.record import Record
 from yosefactory.feature.reviewing import review_of
-from yosefactory.feature.view import feature_view, merges_from_git
+from yosefactory.feature.view import Extra, feature_view, merges_from_git
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -17,7 +17,9 @@ if TYPE_CHECKING:
     from yosefactory.feature.controller import World
     from yosefactory.feature.jsonx import Obj
 
-__all__ = ["FeatureSource"]
+SAFE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4", "text/plain"})
+
+__all__ = ["SAFE_TYPES", "FeatureSource"]
 
 
 class FeatureSource:
@@ -34,11 +36,25 @@ class FeatureSource:
         if feature not in self._ids():
             return None
         record = Record(self.root, self.repo.name, feature)
-        inputs = observe(self.world_for(record))
+        world = self.world_for(record)
+        inputs = observe(world)
         view = derive(inputs)
         base = inputs.feature.base
         merges = merges_from_git(self.repo, base, view.tip) if view.tip and base else []
-        return feature_view(inputs, view, base, merges, dict(review_of(record)))
+        return feature_view(inputs, view, base, Extra(merges, dict(review_of(record)), world.prover.artifacts(feature)))
+
+    def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None:
+        if feature not in self._ids():
+            return None
+        record = Record(self.root, self.repo.name, feature)
+        world = self.world_for(record)
+        status = world.integrator.status(feature, ())
+        if status is None or status.tip != tip:
+            return None
+        for ref in world.prover.artifacts(feature):
+            if ref.path == path:
+                return ref.file.read_bytes(), ref.mime if ref.mime in SAFE_TYPES else "application/octet-stream"
+        return None
 
     def listing(self) -> list[Obj]:
         rows = [self.one(i) for i in self._ids()]

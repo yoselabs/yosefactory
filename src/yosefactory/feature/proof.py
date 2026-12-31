@@ -10,7 +10,7 @@ from any_proof import Point as ProofPoint
 
 from yosefactory import repo_box
 from yosefactory.feature.boxed import refused
-from yosefactory.feature.ports import Evidence
+from yosefactory.feature.ports import Artifact, Evidence
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
@@ -87,6 +87,20 @@ class AnyProver:
         setup = Setup(self.git, self.root, self.main, self.runner, dict(os.environ))
         capture(feature, tip, [_point(p) for p in points], setup)
         return self.current(feature, tip, points)
+
+    def artifacts(self, feature: str, /) -> Sequence[Artifact]:
+        found = latest(self.root, feature)
+        if found is None:
+            return []
+        base = found.directory.resolve()
+        out: list[Artifact] = []
+        for item in found.evidence.items:
+            for a in item.artifacts:
+                file = (base / a.path).resolve()
+                if file.is_relative_to(base) and file.is_file():
+                    shown = (a.case or "", a.viewport or "", a.label, a.text or "")
+                    out.append(Artifact(item.acceptance, a.path, file, a.mime, a.role, *shown))
+        return out
 
     def current(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]:
         found = latest(self.root, feature)

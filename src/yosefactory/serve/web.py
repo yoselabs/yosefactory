@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, ClassVar, Protocol, override
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from yosefactory.serve.intents import Inbox, IntentError
 from yosefactory.serve.sources import RUN_ID, Row
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 __all__ = ["Config", "Hub", "Server", "serve"]
 
+_EVIDENCE_PARTS = 4
 _RUN_ROUTE_PARTS = 4
 _BODY_MAX = 16 * 1024
 _HEARTBEAT_S = 15.0
@@ -35,6 +36,8 @@ class Features(Protocol):
     def one(self, feature: str, /) -> Obj | None: ...
 
     def submit(self, body: Obj, /) -> Obj: ...
+
+    def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None: ...
 
 
 @dataclass(slots=True)
@@ -148,6 +151,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _file(self, body: bytes, kind: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        if kind == "application/octet-stream":
+            self.send_header("Content-Disposition", "attachment")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self'")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _common(self) -> None:
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -188,6 +205,13 @@ class Handler(BaseHTTPRequestHandler):
             self._static(url.path)
 
     def _features(self, features: Features, rest: list[str]) -> None:
+        if len(rest) >= _EVIDENCE_PARTS and rest[1] == "evidence":
+            found = features.evidence_file(unquote(rest[0]), unquote(rest[2]), "/".join(unquote(p) for p in rest[3:]))
+            if found is None:
+                self._refuse(404, "no such evidence file")
+            else:
+                self._file(*found)
+            return
         found = features.listing() if not rest else features.one(rest[0]) if len(rest) == 1 else None
         if found is None:
             self._refuse(404, "no such feature")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from yosefactory.feature.gitrun import git
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
 
     from yosefactory.feature.derive import Inputs, View
     from yosefactory.feature.jsonx import Obj
+    from yosefactory.feature.ports import Artifact
 
 __all__ = ["INTEGRATION", "feature_view", "hunks_of", "merge_fix_files", "merges_from_git"]
 
@@ -108,7 +110,24 @@ def _point_status(inputs: Inputs, point: str) -> tuple[str, list[str]]:
     return status, [f"E-{point}"]
 
 
-def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = (), review: Obj | None = None) -> Obj:
+@dataclass(frozen=True, slots=True)
+class Extra:
+    merges: Sequence[Obj] = ()
+    review: Obj | None = None
+    artifacts: Sequence[Artifact] = ()
+
+
+def _artifact(a: Artifact) -> Obj:
+    out: Obj = {"path": a.path, "mime": a.mime, "role": a.role}
+    for key, value in (("case", a.case), ("viewport", a.viewport), ("label", a.label), ("text", a.text)):
+        if value:
+            out[key] = value
+    return out
+
+
+def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = None) -> Obj:
+    extra = extra or Extra()
+    merges, review, artifacts = extra.merges, extra.review, extra.artifacts
     spec = inputs.spec
     merged = {t.key: t for t in view.tasks if t.state == "merged"}
     shas = {e.task: e.tip for e in inputs.events if e.kind == "merged"}
@@ -153,7 +172,7 @@ def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = 
                     "summary": e.summary,
                     "tree": e.tree,
                     "commit": view.tip,
-                    "artifacts": [],
+                    "artifacts": [_artifact(a) for a in artifacts if a.point == e.point],
                 }
                 for e in inputs.evidence
             ],

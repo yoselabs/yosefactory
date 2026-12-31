@@ -122,6 +122,7 @@ def review_of(record: Record) -> dict[str, list[Obj]]:
             waivers.append({"point": text(row, "point"), "text": text(row, "text"), "at": at, "kind": shown})
         elif kind == "send_back":
             for n, c in enumerate(comments_of(row), start=1):
-                anchor = {"layer": c.get("layer", 1), "ref": text(c, "ref")}
+                layer = str(c.get("layer", "1"))
+                anchor = {"layer": int(layer) if layer.isdigit() else 1, "ref": text(c, "ref")}
                 comments.append({"id": f"c{at}-{n}", "anchor": anchor, "type": text(c, "type"), "text": text(c, "text"), "at": at})
     return {"comments": comments, "waivers": waivers}

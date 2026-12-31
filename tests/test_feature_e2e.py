@@ -24,7 +24,7 @@ from yosefactory.feature.ports import Tasks
 from yosefactory.feature.proof import AnyProver
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
-from yosefactory.feature.view import feature_view, merges_from_git
+from yosefactory.feature.view import Extra, feature_view, merges_from_git
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -112,6 +112,7 @@ class Scene:
         self.slots = slots
         self.red: set[str] = set()
         self.override: FnChecks | None = None
+        self.spec = SPEC
         self.tracker = FakeTracker()
         self.tasks = Tasks(self.tracker, FakeGraph(self.tracker), FakeDispatch(self.tracker))
         self.custom: Callable[[Item, Path, Sequence[str]], float] | None = None
@@ -148,15 +149,15 @@ class Scene:
             land,
             AnyProver(self.repo, state / "evidence", state / "scratch", StreamRunner()),
             None,
-            _model(SPEC, PLAN),
+            _model(self.spec, PLAN),
             self.slots,
         )
 
     def start(self) -> None:
         self.record.say(WORDS, by="coordinator")
-        spec, problems = steps.propose_spec(_model(SPEC, PLAN), self.record)
+        spec, problems = steps.propose_spec(_model(self.spec, PLAN), self.record)
         assert problems == [], problems
-        assert steps.grill(_model(SPEC, PLAN), self.record, enough=True).ready
+        assert steps.grill(_model(self.spec, PLAN), self.record, enough=True).ready
         assert steps.go(self.record, "main", 2.0, by="coordinator") == []
         assert spec.points
 
@@ -364,7 +365,7 @@ def test_the_review_view_carries_points_tasks_merges_and_hunks(tmp_path: Path) -
     inputs = observe(world)
     base = git(scene.repo, "rev-parse", "main").stdout.strip()
     merges = merges_from_git(scene.repo, base, report.view.tip)
-    page = feature_view(inputs, report.view, base, merges)
+    page = feature_view(inputs, report.view, base, Extra(merges))
     assert page["state"] == "ready_for_review"
     assert page["counts"] == {"tasks": 2, "merged": 2, "stuck": 0}
     assert [m["task"] for m in items(page["merges"])] == [f"{FEATURE}/T1", f"{FEATURE}/T2"]

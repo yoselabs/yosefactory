@@ -1,15 +1,23 @@
 from __future__ import annotations
 
+import json
+import threading
+import urllib.error
+import urllib.request
 from typing import TYPE_CHECKING, override
 
+import pytest
 from any_land import CheckJob, CheckResult
 
-from tests.test_feature_e2e import FEATURE, FnChecks, Scene
+from tests.test_feature_e2e import FEATURE, SPEC, FnChecks, Scene
 from yosefactory.feature.driver import Driver, ids_with_a_go
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
+from yosefactory.serve.intents import Inbox
+from yosefactory.serve.model import ReadModel
+from yosefactory.serve.web import Config, serve
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -145,3 +153,72 @@ def test_a_break_only_the_full_check_sees_is_bisected_reverted_reopened_and_rebu
     assert {str(t["key"]).split("/")[-1]: t["state"] for t in obj_list(page["tasks"])} == {"T1": "merged", "T2": "merged"}
     tip = str(page["tip"])
     assert git(scene.repo, "show", f"{tip}:setting.txt").stdout == "good\n"
+
+
+OPENER = urllib.request.build_opener(urllib.request.HTTPHandler)
+PNG_HEX = (
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
+)
+WRITE = "import os;open(os.environ['EVIDENCE_OUT']+'/shot.png','wb').write(bytes.fromhex("
+SHOT = f"{WRITE}'{PNG_HEX}'));print('shot.png\\trole=after')"
+
+
+def _screenshot_scene(tmp_path: Path) -> Scene:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    spec = json.loads(json.dumps(SPEC))
+    spec["points"][0] = {"id": "A1", "text": "a costly run shows a badge", "proof": "screenshot", "command": ["python3", "-c", SHOT]}
+    scene.spec = spec
+    return scene
+
+
+def _get(source: FeatureSource, tip: str, path: str) -> tuple[bytes, str] | None:
+    return source.evidence_file(FEATURE, tip, path)
+
+
+def test_a_real_screenshot_is_served_through_the_server_and_nothing_else_is(tmp_path: Path) -> None:
+    scene = _screenshot_scene(tmp_path)
+    scene.start()
+    _driver(scene).pass_once()
+    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
+    page = source.one(FEATURE)
+    assert page is not None
+    shots = [a for e in obj_list(obj(page["evidence"])["items"]) for a in obj_list(e["artifacts"])]
+    assert shots, page["evidence"]
+    path = str(shots[0]["path"])
+    tip = str(page["tip"])
+    found = _get(source, tip, path)
+    assert found is not None
+    assert found[1] == "image/png"
+    assert found[0].startswith(b"\x89PNG")
+    assert _get(source, tip, "../../../../etc/passwd") is None
+    assert _get(source, tip, "evidence.json") is None
+    assert _get(source, "0" * 40, path) is None
+    assert source.evidence_file("F-20000101-0000", tip, path) is None
+
+
+def test_the_http_server_serves_a_screenshot_with_safe_headers_and_refuses_other_paths(tmp_path: Path) -> None:
+    scene = _screenshot_scene(tmp_path)
+    scene.start()
+    _driver(scene).pass_once()
+    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
+    page = source.one(FEATURE)
+    assert page is not None
+    path = str(next(a["path"] for e in obj_list(obj(page["evidence"])["items"]) for a in obj_list(e["artifacts"])))
+    model = ReadModel(scene.repo)
+    server = serve(Config(model, Inbox(scene.repo), port=0, features=source))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"{server.url}api/features/{FEATURE}/evidence/{page['tip']}/"
+        with OPENER.open(base + path) as response:
+            assert response.headers["Content-Type"] == "image/png"
+            assert "sandbox" in response.headers["Content-Security-Policy"]
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+            assert response.read().startswith(b"\x89PNG")
+        for bad in ("evidence.json", "..%2F..%2Fevidence.json", "nothing.png"):
+            with pytest.raises(urllib.error.HTTPError) as caught:
+                OPENER.open(base + bad)
+            assert caught.value.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     from any_tracker import Dispatch, Graph
     from any_tracker import Tracker as TrackerPort
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.model import Point
 
 __all__ = [
+    "Artifact",
     "Ask",
     "Builder",
     "Event",
@@ -118,7 +120,22 @@ class Evidence:
     ref: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class Artifact:
+    point: str
+    path: str
+    file: Path
+    mime: str
+    role: str
+    case: str = ""
+    viewport: str = ""
+    label: str = ""
+    text: str = ""
+
+
 class Prover(Protocol):
+    def artifacts(self, feature: str, /) -> Sequence[Artifact]: ...
+
     def capture(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]: ...
 
     def current(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]: ...
