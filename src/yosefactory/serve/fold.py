@@ -24,6 +24,15 @@ def _clamp(value: str, limit: int) -> str:
     return _CONTROL.sub("", value)[:limit]
 
 
+def _dicts(values: list[object]) -> list[Row]:
+    out: list[Row] = []
+    for value in values:
+        if isinstance(value, dict):
+            entry: Row = value
+            out.append(entry)
+    return out
+
+
 def _gate_step(step: Row) -> Row:
     out: Row = {
         "step": _clamp(text(step, "step"), _GATE_SHORT),
@@ -298,13 +307,13 @@ class RunFold:
 
     def _gate(self, line: Row, at: float) -> None:
         steps = line.get("steps")
-        rows = steps if isinstance(steps, list) else []
+        rows: list[object] = steps if isinstance(steps, list) else []
         self.gate = {
             "node": _clamp(text(line, "node"), _GATE_SHORT),
             "attempt": int(num(line, "attempt") or 0),
             "done": line.get("done") is True,
             "at": at,
-            "steps": [_gate_step(r) for r in rows[:_GATE_STEPS] if isinstance(r, dict)],
+            "steps": [_gate_step(step) for step in _dicts(rows[:_GATE_STEPS])],
         }
         queue = line.get("queue")
         if isinstance(queue, dict):

@@ -19,7 +19,7 @@ from yosefactory.feature.derive import derive
 from yosefactory.feature.driver import Driver, ids_with_a_go
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.intents import IntentError, StaleTipError
-from yosefactory.feature.jsonx import items, obj
+from yosefactory.feature.jsonx import items, obj, strs
 from yosefactory.feature.land import Land
 from yosefactory.feature.record import Record
 from yosefactory.feature.review.serve import FeatureSource
@@ -104,7 +104,7 @@ def test_an_approval_of_a_feature_that_is_not_ready_is_refused(tmp_path: Path) -
     driver.pass_once()
     page = source.one(FEATURE)
     assert page is not None
-    assert "approve" not in page["can"]
+    assert "approve" not in strs(page, "can")
     with pytest.raises(StaleTipError, match="not ready for review"):
         source.submit({"kind": "approve", "feature": FEATURE, "tip": page["tip"]})
     driver.pass_once()
@@ -125,7 +125,7 @@ def test_an_approval_that_goes_stale_after_it_was_sent_says_so_and_a_send_back_m
     driver.pass_once()
     first = source.one(FEATURE)
     assert first is not None
-    assert {"approve", "send_back", "comment"} <= set(first["can"])
+    assert {"approve", "send_back", "comment"} <= set(strs(first, "can"))
     source.submit(
         {"kind": "send_back", "feature": FEATURE, "comments": [{"type": "change", "text": COMMENT, "layer": "task", "ref": "T1"}]}
     )

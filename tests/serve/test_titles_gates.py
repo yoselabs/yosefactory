@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from tests.test_serve_model import T0, Clock, _by, _model, object_dict, object_rows
+from yosefactory.serve.fake import FakeRun
+from yosefactory.serve.intents import append_line
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def test_a_subtask_title_is_clean_whole_and_its_ids_are_separate(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    long = "F-20261231-c21c/T1: " + "make the server tell the page how costly a run was, word by word, so that nothing is cut mid-word ever"
+    run.start(long, "slot-1")
+    run.node_start("implement", model="claude-opus-4")
+    model = _model(tmp_path)
+    model.refresh()
+    ticket = object_dict(object_dict(model.snapshot_tree(clock.now)["tickets"])["r"])
+    assert (ticket["feature"], ticket["subtask"]) == ("F-20261231-c21c", "T1")
+    title = str(ticket["title"])
+    assert not title.startswith("F-")
+    assert title.endswith("…")
+    assert len(title) <= 101
+    assert " …" not in title
+    assert object_dict(object_dict(model.snapshot_tree(clock.now)["statuses"])["r"])["harness"] == "?", "unknown, never guessed"
+
+
+def test_the_attempt_shown_is_the_one_the_step_is_on_even_after_a_wait_and_work_done_counts_cache_writes(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    path = tmp_path / ".yose" / "events" / "r.jsonl"
+    run.node_start("implement", 1)
+    run.node_end("implement", ok=False)
+    run.node_start("implement", 2)
+    append_line(path, {"at": clock(), "type": "tokens", "input": 100, "cached": 0, "cache_write": 90, "output": 7})
+    append_line(path, {"at": clock(), "type": "node", "node": "implement", "attempt": 2, "state": "waiting", "until": T0 + 99})
+    model = _model(tmp_path)
+    model.refresh()
+    line = _by(model.snapshot_tree(clock.now)["runLines"])["r"]
+    assert object_dict(line["position"])["attempt"] == 2
+    assert (line["freshTokens"], line["workTokens"]) == (10.0, 107.0)
+
+
+def test_the_newest_gate_of_a_run_is_folded_with_its_strings_clamped_and_older_ones_replaced(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    path = tmp_path / ".yose" / "events" / "r.jsonl"
+    first = {"type": "gate", "node": "gate", "attempt": 1, "done": False, "steps": [{"step": "lint", "state": "running", "lane": "light"}]}
+    append_line(path, {"at": clock(), **first})
+    final = {
+        "type": "gate",
+        "node": "gate",
+        "attempt": 1,
+        "done": True,
+        "queue": {"state": "waiting", "for": "a heavy slot", "since": 5.0, "holder": {"who": "run-x\x00"}},
+        "steps": [
+            {"step": "test\x07", "state": "fail", "lane": "heavy", "seconds": 12.5, "slow": True, "tail": "x" * 9000, "why": "boom"},
+            {"step": "lint", "state": "pass", "lane": "light", "seconds": 1.0, "usualSec": 1.2},
+        ],
+    }
+    append_line(path, {"at": clock(), **final})
+    model = _model(tmp_path)
+    model.refresh()
+    gate = object_dict(object_dict(model.snapshot_tree(clock.now)["gates"])["r"])
+    assert gate["done"] is True
+    steps = object_rows(gate["steps"])
+    assert [s["step"] for s in steps] == ["test", "lint"], "control characters are dropped"
+    assert len(str(steps[0]["tail"])) == 4096
+    assert (steps[0]["slow"], steps[1]["usualSec"]) == (True, 1.2)
+    assert object_dict(gate["queue"])["holder"] == {"who": "run-x"}

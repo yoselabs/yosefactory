@@ -20,7 +20,6 @@ _TITLE_MAX = 100
 
 
 def split_task(task: str) -> tuple[str, Row]:
-    """Return the task's first line as a clean title, cut at a word, and the feature and subtask ids when it begins with them."""
     first = " ".join(task.strip().splitlines()[0].split()) if task.strip() else ""
     ids: Row = {}
     if found := _TASK_PREFIX.match(first):
@@ -69,7 +68,6 @@ def baseline(fold: RunFold, others: Iterable[RunFold]) -> Row | None:
 
 
 def _work(fold: RunFold) -> float | None:
-    """Add what the run actually processed new: uncached input, cache writes and output."""
     parts = [fold.tokens["input"], fold.tokens["cacheCreate"], fold.tokens["output"]]
     known = [p for p in parts if p is not None]
     return sum(known) if known else None
@@ -94,7 +92,7 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
     since = fold.ended_at if fold.result else fold.node_since or fold.slot_at or fold.started_at
     out: Row = {
         "stop": stop,
-        "attempt": next((int(u["attempt"]) for u in reversed(fold.uses) if u["stage"] == stage and isinstance(u["attempt"], int)), 0)
+        "attempt": next((u["attempt"] for u in reversed(fold.uses) if u["stage"] == stage and isinstance(u["attempt"], int)), 0)
         or (fold.stages[stage].attempts if stage in fold.stages else 0),
         "since": since or now,
         "wentBack": fold.went_back,

@@ -136,7 +136,6 @@ def owner_overrides(evidence: Sequence[Evidence], record: Record, tip: str = "")
 
 
 def review_of(record: Record, done: Collection[str] = (), tip: str = "") -> dict[str, list[Obj]]:
-    """Return the owner's comments and waivers; a comment is done when the task made for it has merged, a waiver counts for its commit."""
     comments: list[Obj] = []
     waivers: list[Obj] = []
     for index, row in enumerate(record.intents()):
@@ -174,7 +173,6 @@ def review_of(record: Record, done: Collection[str] = (), tip: str = "") -> dict
 
 
 def outcomes_of(record: Record) -> list[Obj]:
-    """Say what became of each intent the owner sent: waiting for the factory, applied, or refused with the reason."""
     done = record.outcomes()
     applied = record.applied()
     out: list[Obj] = []

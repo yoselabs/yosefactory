@@ -122,7 +122,6 @@ _OPEN_PROOF = frozenset({"failed", "unproven", "stale", "needs_look"})
 
 
 def _can(inputs: Inputs, view: View) -> list[str]:
-    """Name what the owner may do now, exactly what the server will take."""
     can = ["comment"]
     if view.tip:
         can.append("send_back")
