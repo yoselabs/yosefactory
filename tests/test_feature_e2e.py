@@ -364,3 +364,30 @@ def test_tasks_run_in_slots_from_the_slot_library(tmp_path: Path) -> None:
     assert report.view.state == "ready_for_review", report
     refs = git(scene.repo, "for-each-ref", "refs/yose/submit", "--format=%(refname)").stdout.split()
     assert refs == [f"refs/yose/submit/{FEATURE}/T1/1", f"refs/yose/submit/{FEATURE}/T2/1"]
+
+
+def test_a_hand_resolved_merge_shows_its_fix_under_integration(tmp_path: Path) -> None:
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "user.name", "t")
+    (repo / "f.txt").write_text("base\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / "f.txt").write_text("side\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "side")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.txt").write_text("main\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "main")
+    git(repo, "merge", "--no-commit", "--no-ff", "side", check=False)
+    (repo / "f.txt").write_text("both\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "Merge side\n\nTask: F-1/T1")
+    merges = merges_from_git(repo, base, "HEAD")
+    assert [m["task"] for m in merges] == ["F-1/T1", "integration"]
+    fix = items(merges[1]["files"])[0]
+    assert fix["path"] == "f.txt"
+    assert fix["adds"] == 1 or fix["adds"] == 2

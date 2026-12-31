@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.derive import Inputs, View
     from yosefactory.feature.jsonx import Obj
 
-__all__ = ["INTEGRATION", "feature_view", "hunks_of", "merges_from_git"]
+__all__ = ["INTEGRATION", "feature_view", "hunks_of", "merge_fix_files", "merges_from_git"]
 
 INTEGRATION = "integration"
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
@@ -50,6 +50,33 @@ def _files(repo: Path, parent: str, merge: str) -> list[Obj]:
     return files
 
 
+_COMBINED = re.compile(r"^@@@+ .*$")
+_CC_WIDTH = 2
+
+
+def merge_fix_files(repo: Path, sha: str) -> list[Obj]:
+    shown = git(repo, "diff-tree", "--cc", "-r", "--no-commit-id", "-p", sha).stdout
+    files: list[Obj] = []
+    for chunk in re.split(r"^diff --cc ", shown, flags=re.MULTILINE)[1:]:
+        path, _, body = chunk.partition("\n")
+        hunks: list[Obj] = []
+        adds = dels = 0
+        for line in body.splitlines():
+            if _COMBINED.match(line):
+                lines: list[Obj] = []
+                hunks.append({"header": line, "lines": lines})
+            elif hunks and len(line) >= _CC_WIDTH and not line.startswith(("index ", "--- ", "+++ ")):
+                prefix, text = line[:_CC_WIDTH], line[_CC_WIDTH:]
+                current = hunks[-1]["lines"]
+                if not isinstance(current, list):
+                    continue
+                kind = "add" if "+" in prefix else "del" if "-" in prefix else "ctx"
+                adds, dels = adds + (kind == "add"), dels + (kind == "del")
+                current.append({"t": kind, "text": text, "n": 0})
+        files.append({"path": path.strip(), "adds": adds, "dels": dels, "hunks": hunks})
+    return files
+
+
 def merges_from_git(repo: Path, base: str, tip: str) -> list[Obj]:
     shas = git(repo, "rev-list", "--first-parent", "--merges", "--reverse", f"{base}..{tip}").stdout.split()
     merges: list[Obj] = []
@@ -66,6 +93,9 @@ def merges_from_git(repo: Path, base: str, tip: str) -> list[Obj]:
                 "files": _files(repo, parent, sha),
             }
         )
+        fixes = merge_fix_files(repo, sha)
+        if fixes:
+            merges.append({"task": INTEGRATION, "merge_sha": sha, "commits": 0, "files": fixes})
     return merges
 
 
