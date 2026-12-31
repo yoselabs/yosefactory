@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.model import Spec
     from yosefactory.feature.record import Record
 
-__all__ = ["KINDS", "TIPPED", "IntentError", "comments_of", "submit"]
+__all__ = ["KINDS", "TIPPED", "IntentError", "StaleTipError", "comments_of", "submit", "unshown_of"]
 
 KINDS = ("approve", "send_back", "waive", "look", "comment", "answer")
 _COMMENT_TYPES = ("fix", "change")
@@ -46,6 +46,26 @@ def _point(spec: Spec | None, body: Obj) -> str:
         message = f"unknown point {point}"
         raise IntentError(message)
     return point
+
+
+_MAX_UNSHOWN = 50
+_MAX_PART = 300
+
+
+def unshown_of(body: Obj) -> list[str]:
+    raw = body.get("unshown", [])
+    if not isinstance(raw, list) or len(raw) > _MAX_UNSHOWN:
+        message = f"unshown is a list of at most {_MAX_UNSHOWN} parts"
+        raise IntentError(message)
+    parts: list[object] = raw
+    out: list[str] = []
+    for part in parts:
+        clean = " ".join("".join(c for c in str(part) if c.isprintable() or c.isspace()).split())
+        if not isinstance(part, str) or not clean or len(clean) > _MAX_PART:
+            message = f"each unshown part is text of at most {_MAX_PART} characters"
+            raise IntentError(message)
+        out.append(clean)
+    return out
 
 
 def comments_of(body: Obj) -> list[Obj]:
@@ -89,6 +109,8 @@ def submit(record: Record, body: Obj, now: float | None = None) -> Obj:
         raise IntentError(message)
     try:
         _check(record, body, kind)
+        if kind == "approve":
+            unshown_of(body)
     except JsonError as exc:
         raise IntentError(str(exc)) from exc
     row: Obj = {**body, "feature": record.feature, "at": time.time() if now is None else now}

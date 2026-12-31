@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,6 +18,7 @@ from yosefactory.feature.controller import DEFAULT_FEATURE_CAP_USD, World
 from yosefactory.feature.land import BoxedLandChecks, Land
 from yosefactory.feature.ports import Tasks
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
+from yosefactory.feature.publish import Publisher, enabled_on
 from yosefactory.feature.shaping.agent_ask import ClaudeAsk
 from yosefactory.loop.procs import Procs
 from yosefactory.serve.intents import Inbox
@@ -24,12 +26,14 @@ from yosefactory.serve.intents import Inbox
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from yosefactory.feature.publish import Gh
     from yosefactory.feature.record import Record
 
 __all__ = ["DEFAULT_CAP_USD", "Settings", "build_world", "settings_for"]
 
 DEFAULT_CAP_USD = 8
 _CHECK_TIMEOUT_S = 3600.0
+_GH_TIMEOUT_S = 120.0
 _PREPARE_TIMEOUT_S = 1800.0
 _WORKFLOW = "subtask"
 
@@ -106,7 +110,21 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         Capped(meter, meter, record, float(cfg.number("cap_usd", DEFAULT_CAP_USD))),
         slots,
         cfg.amount("feature_cap_usd", DEFAULT_FEATURE_CAP_USD),
+        publisher=Publisher(repo, _gh(env)) if enabled_on(repo, record.feature_json().base) else None,
     )
+
+
+def _gh(env: Mapping[str, str]) -> Gh:
+    def run(argv: Sequence[str], body: str) -> tuple[int, str]:
+        try:
+            done = subprocess.run(
+                ("gh", *argv), input=body, capture_output=True, text=True, env=dict(env), timeout=_GH_TIMEOUT_S, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return 1, ""
+        return done.returncode, done.stdout
+
+    return run
 
 
 def _packaged() -> Path:

@@ -8,7 +8,7 @@ import time
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from yosefactory.feature import intents
+from yosefactory.feature import intents, receipts
 from yosefactory.feature.controller import observe
 from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import JsonError, items, text
@@ -71,7 +71,13 @@ class FeatureSource:
         base = inputs.feature.base
         merges = merges_from_git(self.repo, base, view.tip) if view.tip and base else []
         merged = {t.key.rsplit("/", 1)[-1] for t in view.tasks if t.state == "merged"}
-        extra = Extra(merges, dict(review_of(record, merged, view.tip)), world.prover.artifacts(feature), outcomes_of(record))
+        extra = Extra(
+            merges,
+            dict(review_of(record, merged, view.tip)),
+            world.prover.artifacts(feature),
+            outcomes_of(record),
+            receipts.published(record),
+        )
         return feature_view(inputs, view, base, extra)
 
     def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None:

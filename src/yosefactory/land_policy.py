@@ -44,6 +44,7 @@ FACTORY = (
     "*/yosefactory/prior.py",
     "*/yosefactory/proc.py",
     "*/yosefactory/publish.py",
+    "*/yosefactory/feature/publish.py",
     "*/yosefactory/repo_box.py",
     "*/yosefactory/runner.py",
     "*/yosefactory/slots.py",
