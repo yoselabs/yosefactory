@@ -119,14 +119,20 @@ class ReadModel:
             tail = self._tails.setdefault(run, JsonlTail(path))
             replaced, lines = tail.poll()
             if replaced:
-                self._runs.pop(run, None)
-                self._costs.forget(run)
-                for row in self._journal.rows if self._journal else ():
-                    if row.run == run:
-                        self._fold(run).journal(row)
+                self._refold(run)
             for line in lines:
                 self._fold(run).event(line)
                 self._costs.keep(run, line)
+        for run in [run for run, tail in self._tails.items() if not tail.path.exists()]:
+            del self._tails[run]
+            self._refold(run)
+
+    def _refold(self, run: str) -> None:
+        self._runs.pop(run, None)
+        self._costs.forget(run)
+        for row in self._journal.rows if self._journal else ():
+            if row.run == run:
+                self._fold(run).journal(row)
 
     def _fold(self, run: str) -> RunFold:
         return self._runs.setdefault(run, RunFold(run))
