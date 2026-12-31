@@ -60,6 +60,7 @@ def test_go_to_ready_send_back_with_a_comment_comes_back_and_is_accepted_without
     back = source.one(FEATURE)
     assert back is not None
     assert back["state"] == "ready_for_review"
+    assert obj(back["review"])["comments"] != []
     assert back["tip"] != first["tip"]
     keys = {str(t["key"]).split("/")[-1]: t["state"] for t in obj_list(back["tasks"])}
     assert keys == {"T1": "merged", "T2": "merged", "T101": "merged"}

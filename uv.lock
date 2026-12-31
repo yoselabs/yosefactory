@@ -15,7 +15,7 @@ resolution-markers = [
 [[package]]
 name = "a2effect"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fa2effect&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fa2effect&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "pydantic" },
 ]
@@ -231,7 +231,7 @@ wheels = [
 [[package]]
 name = "any-agent"
 version = "0.44.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-agent&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-agent&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-printable" },
     { name = "app-dirs" },
@@ -244,7 +244,7 @@ dependencies = [
 [[package]]
 name = "any-agent-session"
 version = "0.2.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-agent-session&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-agent-session&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-printable" },
 ]
@@ -252,15 +252,23 @@ dependencies = [
 [[package]]
 name = "any-fence"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-fence&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-fence&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "sqlite-sidecar" },
 ]
 
 [[package]]
+name = "any-file"
+version = "0.4.2"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-file&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
+dependencies = [
+    { name = "anyascii" },
+]
+
+[[package]]
 name = "any-json-doc"
 version = "0.4.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-json-doc&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-json-doc&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "atomic-io" },
     { name = "content-digest" },
@@ -270,12 +278,23 @@ dependencies = [
 [[package]]
 name = "any-knowledge"
 version = "0.12.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-knowledge&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-knowledge&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
+
+[[package]]
+name = "any-land"
+version = "0.1.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-land&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
+dependencies = [
+    { name = "any-proc" },
+    { name = "git-porcelain" },
+    { name = "jsonl-log" },
+    { name = "process-lock" },
+]
 
 [[package]]
 name = "any-lease"
 version = "0.7.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-lease&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-lease&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "content-digest" },
     { name = "process-lock" },
@@ -284,7 +303,7 @@ dependencies = [
 [[package]]
 name = "any-pipeline"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-pipeline&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-pipeline&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "atomic-io" },
     { name = "content-digest" },
@@ -293,22 +312,42 @@ dependencies = [
 [[package]]
 name = "any-printable"
 version = "0.3.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-printable&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-printable&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
+
+[[package]]
+name = "any-proc"
+version = "0.9.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-proc&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
+dependencies = [
+    { name = "stream-proc" },
+]
+
+[[package]]
+name = "any-proof"
+version = "0.1.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-proof&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
+dependencies = [
+    { name = "any-test-results" },
+    { name = "atomic-io" },
+    { name = "content-digest" },
+    { name = "stream-proc" },
+    { name = "verb-cli" },
+]
 
 [[package]]
 name = "any-repo-detect"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-repo-detect&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-repo-detect&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "any-sandbox"
 version = "0.3.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-sandbox&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-sandbox&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "any-slot"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-slot&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-slot&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-lease" },
     { name = "content-digest" },
@@ -320,12 +359,12 @@ dependencies = [
 [[package]]
 name = "any-test-results"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-test-results&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-test-results&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "any-workflow"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-workflow&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-workflow&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-yaml" },
     { name = "content-digest" },
@@ -334,11 +373,20 @@ dependencies = [
 [[package]]
 name = "any-yaml"
 version = "0.2.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-yaml&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-yaml&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "atomic-io" },
     { name = "ruamel-yaml" },
     { name = "yaml-merge" },
+]
+
+[[package]]
+name = "anyascii"
+version = "0.3.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/db/ba/edebda727008390936da4a9bf677c19cd63b32d51e864656d2cbd1028e25/anyascii-0.3.3.tar.gz", hash = "sha256:c94e9dd9d47b3d9494eca305fef9447d00b4bf1a32aff85aa746fa3ec7fb95c3", size = 264680, upload-time = "2025-06-29T03:33:30.427Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c2/76/783b75a21ce3563b8709050de030ae253853b147bd52e141edc1025aa268/anyascii-0.3.3-py3-none-any.whl", hash = "sha256:f5ab5e53c8781a36b5a40e1296a0eeda2f48c649ef10c3921c1381b1d00dee7a", size = 345090, upload-time = "2025-06-29T03:33:28.356Z" },
 ]
 
 [[package]]
@@ -357,7 +405,7 @@ wheels = [
 [[package]]
 name = "app-dirs"
 version = "0.3.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fapp-dirs&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fapp-dirs&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "ast-grep-cli"
@@ -377,12 +425,12 @@ wheels = [
 [[package]]
 name = "async-scope"
 version = "0.7.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fasync-scope&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fasync-scope&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "atomic-io"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fatomic-io&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fatomic-io&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "attrs"
@@ -427,7 +475,7 @@ wheels = [
 [[package]]
 name = "blueprint"
 version = "0.56.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-knowledge" },
     { name = "ast-grep-cli" },
@@ -747,7 +795,7 @@ wheels = [
 [[package]]
 name = "child-env"
 version = "0.6.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fchild-env&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fchild-env&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "click"
@@ -788,7 +836,7 @@ wheels = [
 [[package]]
 name = "content-digest"
 version = "0.5.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fcontent-digest&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fcontent-digest&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "contourpy"
@@ -1210,7 +1258,7 @@ wheels = [
 [[package]]
 name = "factory-ui"
 version = "0.1.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Ffactory-ui&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Ffactory-ui&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "fastapi"
@@ -1489,7 +1537,7 @@ wheels = [
 [[package]]
 name = "gate-runner"
 version = "0.23.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-agent-session" },
     { name = "any-lease" },
@@ -1503,7 +1551,7 @@ dependencies = [
 [[package]]
 name = "gate-runner-python"
 version = "0.12.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-printable" },
     { name = "child-env" },
@@ -1515,7 +1563,7 @@ dependencies = [
 [[package]]
 name = "git-porcelain"
 version = "0.38.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgit-porcelain&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgit-porcelain&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-printable" },
     { name = "child-env" },
@@ -1869,6 +1917,16 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/74/31/5c3f27e82c92a7bbe1f028033ff19e0251540395c9be244c01a50de42bdb/joserfc-1.8.0.tar.gz", hash = "sha256:cbf03cb2c6db8cc5289f1ef8718842e53dba244b4c0de5fefa0c0eaee4bde8db", size = 241023, upload-time = "2026-11-03T10:45:57.948Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5e/7e/7ffaae13415e8f51c8e8d5d1845f2de7a27ebf2717e97a38d7e7446d6030/joserfc-1.8.0-py3-none-any.whl", hash = "sha256:176b836ac7ed9a46a88629e24076314b475f33a75d0bad7f26146e572eed7c79", size = 73147, upload-time = "2026-11-03T10:45:56.531Z" },
+]
+
+[[package]]
+name = "jsonl-log"
+version = "0.9.0"
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fjsonl-log&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
+dependencies = [
+    { name = "any-file" },
+    { name = "atomic-io" },
+    { name = "process-lock" },
 ]
 
 [[package]]
@@ -2997,7 +3055,7 @@ wheels = [
 [[package]]
 name = "process-lock"
 version = "0.9.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fprocess-lock&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fprocess-lock&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "stream-proc" },
 ]
@@ -4126,7 +4184,7 @@ wheels = [
 [[package]]
 name = "sqlite-journal"
 version = "0.2.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fsqlite-journal&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fsqlite-journal&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "any-pipeline" },
     { name = "sqlite-sidecar" },
@@ -4135,7 +4193,7 @@ dependencies = [
 [[package]]
 name = "sqlite-sidecar"
 version = "0.4.1"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fsqlite-sidecar&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fsqlite-sidecar&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "sqlparse"
@@ -4175,7 +4233,7 @@ wheels = [
 [[package]]
 name = "stream-proc"
 version = "0.25.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fstream-proc&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fstream-proc&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "async-scope" },
 ]
@@ -4337,12 +4395,12 @@ wheels = [
 [[package]]
 name = "verb-cli"
 version = "0.11.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fverb-cli&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fverb-cli&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 
 [[package]]
 name = "verbs"
 version = "0.7.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fverbs&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fverbs&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "a2effect" },
     { name = "content-digest" },
@@ -4588,7 +4646,7 @@ wheels = [
 [[package]]
 name = "yaml-merge"
 version = "0.3.0"
-source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fyaml-merge&tag=any-slot-v0.1.0#601ee2aba474b217f22f797a65d4b83661ea10b6" }
+source = { git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fyaml-merge&tag=any-land-v0.1.0#2829f57c708cd1881eced1a7ac816c19c4edfd33" }
 dependencies = [
     { name = "ruamel-yaml" },
 ]
@@ -4717,8 +4775,10 @@ dependencies = [
     { name = "any-agent" },
     { name = "any-fence" },
     { name = "any-json-doc" },
+    { name = "any-land" },
     { name = "any-lease" },
     { name = "any-pipeline" },
+    { name = "any-proof" },
     { name = "any-repo-detect" },
     { name = "any-sandbox" },
     { name = "any-slot" },
@@ -4765,36 +4825,38 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "any-agent", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-agent&tag=any-slot-v0.1.0" },
-    { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-fence&tag=any-slot-v0.1.0" },
-    { name = "any-json-doc", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-json-doc&tag=any-slot-v0.1.0" },
-    { name = "any-lease", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-lease&tag=any-slot-v0.1.0" },
-    { name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-pipeline&tag=any-slot-v0.1.0" },
-    { name = "any-repo-detect", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-repo-detect&tag=any-slot-v0.1.0" },
-    { name = "any-sandbox", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-sandbox&tag=any-slot-v0.1.0" },
-    { name = "any-slot", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-slot&tag=any-slot-v0.1.0" },
-    { name = "any-test-results", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-test-results&tag=any-slot-v0.1.0" },
-    { name = "any-workflow", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-workflow&tag=any-slot-v0.1.0" },
-    { name = "any-yaml", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-yaml&tag=any-slot-v0.1.0" },
-    { name = "child-env", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fchild-env&tag=any-slot-v0.1.0" },
-    { name = "factory-ui", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Ffactory-ui&tag=any-slot-v0.1.0" },
-    { name = "git-porcelain", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgit-porcelain&tag=any-slot-v0.1.0" },
+    { name = "any-agent", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-agent&tag=any-land-v0.1.0" },
+    { name = "any-fence", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-fence&tag=any-land-v0.1.0" },
+    { name = "any-json-doc", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-json-doc&tag=any-land-v0.1.0" },
+    { name = "any-land", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-land&tag=any-land-v0.1.0" },
+    { name = "any-lease", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-lease&tag=any-land-v0.1.0" },
+    { name = "any-pipeline", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-pipeline&tag=any-land-v0.1.0" },
+    { name = "any-proof", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-proof&tag=any-land-v0.1.0" },
+    { name = "any-repo-detect", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-repo-detect&tag=any-land-v0.1.0" },
+    { name = "any-sandbox", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-sandbox&tag=any-land-v0.1.0" },
+    { name = "any-slot", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-slot&tag=any-land-v0.1.0" },
+    { name = "any-test-results", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-test-results&tag=any-land-v0.1.0" },
+    { name = "any-workflow", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-workflow&tag=any-land-v0.1.0" },
+    { name = "any-yaml", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fany-yaml&tag=any-land-v0.1.0" },
+    { name = "child-env", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fchild-env&tag=any-land-v0.1.0" },
+    { name = "factory-ui", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Ffactory-ui&tag=any-land-v0.1.0" },
+    { name = "git-porcelain", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgit-porcelain&tag=any-land-v0.1.0" },
     { name = "mlflow", marker = "extra == 'mlflow'", specifier = ">=3.4,<4" },
-    { name = "process-lock", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fprocess-lock&tag=any-slot-v0.1.0" },
-    { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fsqlite-journal&tag=any-slot-v0.1.0" },
-    { name = "stream-proc", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fstream-proc&tag=any-slot-v0.1.0" },
-    { name = "verbs", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fverbs&tag=any-slot-v0.1.0" },
+    { name = "process-lock", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fprocess-lock&tag=any-land-v0.1.0" },
+    { name = "sqlite-journal", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fsqlite-journal&tag=any-land-v0.1.0" },
+    { name = "stream-proc", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fstream-proc&tag=any-land-v0.1.0" },
+    { name = "verbs", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fverbs&tag=any-land-v0.1.0" },
 ]
 provides-extras = ["mlflow"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "alembic", specifier = ">=1.9,<2" },
-    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=any-slot-v0.1.0" },
+    { name = "blueprint", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fblueprint&tag=any-land-v0.1.0" },
     { name = "codespell", specifier = ">=2.4.3" },
     { name = "deptry", specifier = ">=0.25.1" },
-    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner&tag=any-slot-v0.1.0" },
-    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=any-slot-v0.1.0" },
+    { name = "gate-runner", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner&tag=any-land-v0.1.0" },
+    { name = "gate-runner-python", git = "https://github.com/yoselabs/shelf?subdirectory=python%2Fgate-runner-python&tag=any-land-v0.1.0" },
     { name = "import-linter", specifier = ">=2.15,<3" },
     { name = "jsonschema", specifier = ">=4,<5" },
     { name = "mlflow-skinny", specifier = ">=3.4,<4" },

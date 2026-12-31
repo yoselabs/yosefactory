@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.model import Spec
     from yosefactory.feature.record import Record
 
-__all__ = ["KINDS", "IntentError", "submit"]
+__all__ = ["KINDS", "IntentError", "comments_of", "submit"]
 
 KINDS = ("approve", "send_back", "waive", "look", "comment", "answer")
 _COMMENT_TYPES = ("fix", "change")
@@ -38,6 +38,12 @@ def _point(spec: Spec | None, body: Obj) -> str:
     return point
 
 
+def comments_of(body: Obj) -> list[Obj]:
+    if "comments" in body:
+        return items(body.get("comments"), "comments")
+    return [{"type": text(body, "type"), "text": text(body, "text"), "layer": text(body, "layer"), "ref": text(body, "group")}]
+
+
 def _check(record: Record, body: Obj, kind: str) -> None:
     spec = record.spec()
     if kind == "waive":
@@ -51,11 +57,11 @@ def _check(record: Record, body: Obj, kind: str) -> None:
         _need(body, "text")
     elif kind == "send_back":
         try:
-            comments = items(body.get("comments"), "comments")
+            comments = comments_of(body)
         except JsonError as exc:
             raise IntentError(str(exc)) from exc
         if not comments or any(text(c, "type") not in _COMMENT_TYPES or not text(c, "text").strip() for c in comments):
-            message = "send_back needs comments, each typed fix or change, with text"
+            message = "send_back needs a comment typed fix or change, with text"
             raise IntentError(message)
     elif kind == "comment":
         _need(body, "text")

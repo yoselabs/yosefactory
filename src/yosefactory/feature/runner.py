@@ -94,7 +94,7 @@ class FeatureRunner:
         seen: Sequence[Event] = [e for e in self.integrator.events(self.feature) if e.task == run.task and e.head == run.head]
         last = seen[-1].kind if seen else ""
         if last in {"merged", "synced"}:
-            return Done(f"merged {run.head[:12]}")
+            return Done(f"merged into the feature branch at {run.head[:12]}")
         if last == "held":
             return Failed("held for the owner: the change touches a protected path", retry=False)
         if last == "reverted":

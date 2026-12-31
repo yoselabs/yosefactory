@@ -108,7 +108,7 @@ def _point_status(inputs: Inputs, point: str) -> tuple[str, list[str]]:
     return status, [f"E-{point}"]
 
 
-def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = ()) -> Obj:
+def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = (), review: Obj | None = None) -> Obj:
     spec = inputs.spec
     merged = {t.key: t for t in view.tasks if t.state == "merged"}
     shas = {e.task: e.tip for e in inputs.events if e.kind == "merged"}
@@ -145,10 +145,21 @@ def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = 
             "tip": view.tip,
             "tree": view.tree,
             "items": [
-                {"acceptance": e.point, "kind": e.kind, "status": e.status, "summary": e.summary, "tree": e.tree} for e in inputs.evidence
+                {
+                    "id": f"E-{e.point}",
+                    "acceptance": e.point,
+                    "kind": e.kind,
+                    "status": e.status,
+                    "summary": e.summary,
+                    "tree": e.tree,
+                    "commit": view.tip,
+                    "artifacts": [],
+                }
+                for e in inputs.evidence
             ],
         },
         "findings": [],
+        "review": review or {"comments": [], "waivers": []},
         "approved": bool(view.tip) and inputs.feature.approved_tip == view.tip,
         "merge_help": merge_help(inputs.feature.id) if view.tip and inputs.feature.approved_tip == view.tip else [],
         "questions": [{"id": q.id, "text": q.text, "options": list(q.options), "cost": q.cost} for q in inputs.questions if not q.answer],

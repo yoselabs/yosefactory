@@ -7,6 +7,7 @@ from yosefactory.feature.controller import observe
 from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import text
 from yosefactory.feature.record import Record
+from yosefactory.feature.reviewing import review_of
 from yosefactory.feature.view import feature_view, merges_from_git
 
 if TYPE_CHECKING:
@@ -37,11 +38,11 @@ class FeatureSource:
         view = derive(inputs)
         base = inputs.feature.base
         merges = merges_from_git(self.repo, base, view.tip) if view.tip and base else []
-        return feature_view(inputs, view, base, merges)
+        return feature_view(inputs, view, base, merges, dict(review_of(record)))
 
     def listing(self) -> list[Obj]:
         rows = [self.one(i) for i in self._ids()]
-        return [{"id": r["id"], "title": r["title"], "state": r["state"], "counts": r["counts"]} for r in rows if r is not None]
+        return [r for r in rows if r is not None]
 
     def submit(self, body: Obj, /) -> Obj:
         feature = text(body, "feature")

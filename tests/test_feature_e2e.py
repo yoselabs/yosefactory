@@ -380,6 +380,7 @@ def test_the_server_serves_the_feature_view_and_takes_intents(tmp_path: Path) ->
     settle(scene.world())
     source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
     assert [row["id"] for row in source.listing()] == [FEATURE]
+    assert {"spec", "tasks", "merges", "evidence", "review"} <= set(source.listing()[0])
     page = source.one(FEATURE)
     assert page is not None
     assert page["state"] == "ready_for_review"

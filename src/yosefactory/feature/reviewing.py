@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from yosefactory.feature import steps
+from yosefactory.feature.intents import comments_of
 from yosefactory.feature.jsonx import items, text
 
 if TYPE_CHECKING:
@@ -14,7 +15,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.ports import Evidence
     from yosefactory.feature.record import Record
 
-__all__ = ["REVIEW_BASE", "apply_intents", "is_review", "merge_help", "owner_overrides", "placeholder"]
+__all__ = ["REVIEW_BASE", "apply_intents", "is_review", "merge_help", "owner_overrides", "placeholder", "review_of"]
 
 REVIEW_BASE = 100
 _ONE_COMMENT = 100
@@ -41,7 +42,7 @@ def merge_help(feature: str) -> list[str]:
 
 
 def _comment_task(feature: str, number: int, comment: Obj) -> Obj:
-    where = " ".join(p for p in (text(comment, "layer"), text(comment, "ref")) if p)
+    where = " ".join(p for p in (str(comment.get("layer", "")), text(comment, "ref")) if p)
     words = text(comment, "text").strip()
     return {
         "key": f"T{number}",
@@ -59,7 +60,7 @@ def _comment_task(feature: str, number: int, comment: Obj) -> Obj:
 def _send_back(record: Record, index: int, row: Obj) -> bool:
     rows: list[Obj] = items(json.loads(record.plan_text()), "plan") if record.plan_text() else []
     have = {text(r, "key") for r in rows}
-    comments = items(row.get("comments"), "comments")
+    comments = comments_of(row)
     fresh = [_comment_task(record.feature, REVIEW_BASE * (index + 1) + n, c) for n, c in enumerate(comments, start=1)]
     added = [r for r in fresh if text(r, "key") not in have]
     if added:
@@ -109,3 +110,18 @@ def owner_overrides(evidence: Sequence[Evidence], record: Record) -> list[Eviden
         else:
             out.append(e)
     return out
+
+
+def review_of(record: Record) -> dict[str, list[Obj]]:
+    comments: list[Obj] = []
+    waivers: list[Obj] = []
+    for row in record.intents():
+        kind, at = text(row, "kind"), float(str(row.get("at", 0)) or 0)
+        if kind in {"waive", "look"}:
+            shown = "looked" if kind == "look" else "waived"
+            waivers.append({"point": text(row, "point"), "text": text(row, "text"), "at": at, "kind": shown})
+        elif kind == "send_back":
+            for n, c in enumerate(comments_of(row), start=1):
+                anchor = {"layer": c.get("layer", 1), "ref": text(c, "ref")}
+                comments.append({"id": f"c{at}-{n}", "anchor": anchor, "type": text(c, "type"), "text": text(c, "text"), "at": at})
+    return {"comments": comments, "waivers": waivers}
