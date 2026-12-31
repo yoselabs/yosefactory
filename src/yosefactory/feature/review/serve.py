@@ -132,9 +132,17 @@ class FeatureSource:
         message = "could not find a free id; try again"
         raise intents.IntentError(message, 503)
 
+    def digest(self) -> tuple[list[Obj], dict[str, str]]:
+        rows = self.listing()
+        tasks = {text(t, "key"): text(t, "state") for row in rows for t in _objects(row.get("tasks"))}
+        return self._waiting(rows), tasks
+
     def waiting(self) -> list[Obj]:
+        return self._waiting(self.listing())
+
+    def _waiting(self, rows: list[Obj]) -> list[Obj]:
         out: list[Obj] = []
-        for feature in self.listing():
+        for feature in rows:
             fid = text(feature, "id")
             title = text(feature, "title") or Record(self.root, self.repo.name, fid).feature_json().title or fid
             since = _since(self.root / "features" / self.repo.name / fid)
