@@ -56,6 +56,11 @@ nodes:
     exec: python
     call: yosefactory.steps:publish small-feature main
     depends_on: [review_check]
+  - id: note
+    kind: tool
+    exec: python
+    call: yosefactory.steps:agent_note
+    final: true
   - id: findings
     kind: tool
     exec: shell

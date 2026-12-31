@@ -76,6 +76,11 @@ nodes:
     exec: python
     call: yosefactory.steps:publish auto main
     depends_on: [checks_fix, checks_change]
+  - id: note
+    kind: tool
+    exec: python
+    call: yosefactory.steps:agent_note
+    final: true
   - id: findings
     kind: tool
     exec: shell

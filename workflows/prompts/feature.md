@@ -46,6 +46,13 @@ answer, which can take hours, and a fresh session then gets the answer with the 
 - Every criterion names at least one test, and every test named exists (`pytest --collect-only` finds it).
 - Do not commit, push or open anything.
 
+## Something broken outside your task
+
+If you meet a defect that is not your task and you do not fix it, you may leave one note for the factory's owner: write
+`.yose/found.json` as `{"summary": "<one plain sentence, at most 200 characters>"}`. Name no paths, links, people, addresses
+or secrets and quote nothing from the task: the note may be filed publicly. It never counts against a limit and never changes
+the result of this run; skip it when there is nothing.
+
 ## Leave behind
 
 `.yose/accept.json`, one row per criterion, ids unique, each test a pytest id:
