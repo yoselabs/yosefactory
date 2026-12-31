@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING, Literal
 from yosefactory import git_env
 from yosefactory.feature.boxed import refused
 from yosefactory.feature.jsonx import flag, items, number, obj, parse_object, strs, text
-from yosefactory.feature.ports import Event, Evidence, Item, Run, Status
+from yosefactory.feature.ports import Evidence, Item, Run
 from yosefactory.feature.record import write_atomic
+from yosefactory.feature.refs import submission_ref
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.jsonx import Obj
     from yosefactory.feature.model import Point
 
-__all__ = ["Agent", "CommandProver", "GitIntegrator", "JsonBuilder", "JsonTracker", "git"]
+__all__ = ["Agent", "CommandProver", "JsonBuilder", "JsonTracker", "git"]
 
 type Check = Callable[[Path], tuple[bool, str]]
 type Agent = Callable[[Item, Path, Sequence[str]], float]
@@ -120,15 +121,20 @@ class JsonBuilder:
             git(self.repo, "worktree", "add", "-q", "-B", branch, str(tree), base)
             try:
                 cost = self.agent(item, tree, notes)
-                git(tree, "add", "-A")
-                if git(tree, "status", "--porcelain").stdout.strip():
-                    git(tree, "commit", "-q", "-m", item.title or item.key)
-                head = git(tree, "rev-parse", "HEAD").stdout.strip()
-            except Exception as exc:  # noqa: BLE001
+                head = self._commit(tree, item, n)
+            except (RuntimeError, subprocess.CalledProcessError) as exc:
                 return {"state": "failed", "head": "", "cost_usd": 0.0, "report_ref": f"agent:{exc}"}
             finally:
                 git(self.repo, "worktree", "remove", "--force", str(tree), check=False)
         return {"state": "built", "head": head, "cost_usd": cost, "report_ref": ""}
+
+    def _commit(self, tree: Path, item: Item, n: int) -> str:
+        git(tree, "add", "-A")
+        if git(tree, "status", "--porcelain").stdout.strip():
+            git(tree, "commit", "-q", "-m", item.title or item.key)
+        head = git(tree, "rev-parse", "HEAD").stdout.strip()
+        git(self.repo, "update-ref", submission_ref(item.parent, item.key, n), head)
+        return head
 
     def start(self, task: Item, base: str, notes: Sequence[str], /) -> Run:
         rows = self._rows()
@@ -140,105 +146,6 @@ class JsonBuilder:
             row.update(self._work(task, base, n, notes))
             self._save(rows)
         return _run(row)
-
-
-class GitIntegrator:
-    def __init__(self, repo: Path, state: Path, quick: Check, full: Check) -> None:
-        self.repo = repo
-        self.state = state
-        self.quick = quick
-        self.full = full
-
-    def _events_path(self, feature: str) -> Path:
-        return self.state / f"{feature}.jsonl"
-
-    def events(self, feature: str, after: int = 0, /) -> Sequence[Event]:
-        path = self._events_path(feature)
-        rows = [parse_object(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
-        events = [
-            Event(
-                int(number(r, "seq")),
-                text(r, "kind"),
-                text(r, "task"),
-                text(r, "head"),
-                text(r, "tip"),
-                text(r, "tree"),
-                text(r, "ref"),
-                strs(r, "suspects"),
-            )
-            for r in rows
-        ]
-        return [e for e in events if e.seq > after]
-
-    def _emit(self, feature: str, event: Event) -> None:
-        path = self._events_path(feature)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        row = {**asdict(event), "seq": len(self.events(feature)) + 1, "suspects": list(event.suspects)}
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(row, sort_keys=True) + "\n")
-
-    def _branch(self, feature: str) -> str:
-        return f"yose/feature/{feature}"
-
-    def open_feature(self, feature: str, base: str, /) -> str:
-        branch = self._branch(feature)
-        if git(self.repo, "rev-parse", "-q", "--verify", branch, check=False).returncode:
-            git(self.repo, "branch", branch, base)
-        return git(self.repo, "rev-parse", branch).stdout.strip()
-
-    def _tip(self, feature: str) -> str:
-        return git(self.repo, "rev-parse", self._branch(feature)).stdout.strip()
-
-    def status(self, feature: str, /) -> Status:
-        paused = (self.state / f"{feature}.paused").exists()
-        return Status(self._tip(feature), (), paused)
-
-    def pause(self, feature: str, /) -> None:
-        (self.state / f"{feature}.paused").write_text("1", encoding="utf-8")
-
-    def submit(self, feature: str, task: str, head: str, _started_from: str, /) -> None:
-        if any(e.head == head and e.task == task and e.kind in {"merged", "conflict", "red"} for e in self.events(feature)):
-            return
-        with tempfile.TemporaryDirectory() as tmp:
-            tree = Path(tmp) / "integrate"
-            git(self.repo, "worktree", "add", "-q", "--detach", str(tree), self._tip(feature))
-            try:
-                self._land(feature, task, head, tree)
-            finally:
-                git(self.repo, "worktree", "remove", "--force", str(tree), check=False)
-        self._full(feature)
-
-    def _land(self, feature: str, task: str, head: str, tree: Path) -> None:
-        merged = git(tree, "merge", "--no-ff", "--no-edit", "-m", f"Merge {task}\n\nFeature: {feature}\nTask: {task}", head, check=False)
-        if merged.returncode:
-            git(tree, "merge", "--abort", check=False)
-            self._emit(feature, Event(0, "conflict", task=task, head=head, ref=merged.stdout[-200:]))
-            return
-        ok, report = self.quick(tree)
-        if not ok:
-            self._emit(feature, Event(0, "red", task=task, head=head, ref=report))
-            return
-        sha = git(tree, "rev-parse", "HEAD").stdout.strip()
-        git(self.repo, "update-ref", f"refs/heads/{self._branch(feature)}", sha, self._tip(feature))
-        self._emit(feature, Event(0, "merged", task=task, head=head, tip=sha))
-
-    def _full(self, feature: str) -> None:
-        tip = self._tip(feature)
-        events = self.events(feature)
-        if not events or events[-1].kind != "merged":
-            return
-        with tempfile.TemporaryDirectory() as tmp:
-            tree = Path(tmp) / "full"
-            git(self.repo, "worktree", "add", "-q", "--detach", str(tree), tip)
-            try:
-                ok, report = self.full(tree)
-            finally:
-                git(self.repo, "worktree", "remove", "--force", str(tree), check=False)
-        sha = git(self.repo, "rev-parse", f"{tip}^{{tree}}").stdout.strip()
-        if ok:
-            self._emit(feature, Event(0, "complete", tip=tip, tree=sha))
-        else:
-            self._emit(feature, Event(0, "tip_red", tip=tip, ref=report))
 
 
 def _verdict(value: str) -> Literal["proven", "failed", "stale", "unproven", "waived", "needs_look"]:

@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from process_lock import LockHeldError, ProcessLock
@@ -14,6 +15,7 @@ from yosefactory.feature.jsonx import items, strs, text
 from yosefactory.feature.model import TaskPlan
 from yosefactory.feature.ports import Item
 from yosefactory.feature.record import Question
+from yosefactory.feature.refs import submission_ref
 from yosefactory.feature.steps import size_of
 from yosefactory.feature.words import leaks
 
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
 __all__ = ["BusyError", "Report", "World", "advance", "observe", "settle", "split_only"]
 
 BUDGET_WARN = 1.5
+_REPORT_TAIL = 1500
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +56,8 @@ def observe(world: World) -> Inputs:
     feature = record.feature_json()
     items = list(world.tracker.children(feature.id)) if feature.planned else []
     runs = {item.key: list(world.builder.runs(item.key)) for item in items}
-    status = world.integrator.status(feature.id) if feature.branch else None
+    open_tasks = [i.key for i in items if not i.closed]
+    status = world.integrator.status(feature.id, open_tasks) if feature.branch else None
     events = list(world.integrator.events(feature.id)) if feature.branch else []
     tip = status.tip if status else ""
     evidence = list(world.prover.current(feature.id)) if tip else []
@@ -163,17 +167,25 @@ def _plan(world: World, feature: Feature, spec: Spec) -> tuple[str, ...]:
 
 def _notes(world: World, task: str, events: Sequence[Event]) -> list[str]:
     runs = world.builder.runs(task)
-    refs = [r.report_ref for r in runs if r.report_ref]
-    refs += [e.ref for e in events if e.task == task and e.ref]
-    return list(dict.fromkeys(refs))
+    notes = [r.report_ref for r in runs if r.report_ref]
+    notes += [_report(e.ref) for e in events if e.task == task and e.ref]
+    return list(dict.fromkeys(n for n in notes if n))
+
+
+def _report(ref: str) -> str:
+    path = Path(ref)
+    return path.read_text(encoding="utf-8", errors="replace")[-_REPORT_TAIL:] if path.is_file() else ""
 
 
 def _submit_and_close(world: World, view: View, feature: Feature) -> list[str]:
     did: list[str] = []
     for task in view.tasks:
         if task.submit and task.run is not None:
-            world.integrator.submit(feature.id, task.key, task.run.head, task.run.started_from)
+            ref = submission_ref(feature.id, task.key, task.run.n)
+            world.integrator.submit(feature.id, task.key, task.run.head, task.run.started_from, ref)
             did.append(f"submit:{task.key}")
+    if not view.tip_red and world.integrator.step():
+        did.append("round")
     for task in view.tasks:
         if task.close:
             world.tracker.close(task.key)
@@ -270,9 +282,12 @@ def _advance(world: World) -> Report:
         record.write_feature(replace(feature, branch=f"yose/feature/{feature.id}"))
         feature = record.feature_json()
         did.append(f"open:{tip}")
+        world.integrator.expose(feature.id)
+    world.integrator.expose(feature.id)
     inputs = observe(world)
     view = derive(inputs)
     did += _submit_and_close(world, view, feature)
+    world.integrator.expose(feature.id)
     did += _start(world, view, inputs)
     did += _ask_owner(world, view)
     inputs = observe(world)

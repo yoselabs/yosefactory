@@ -116,6 +116,8 @@ def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = 
         status, evidence = _point_status(inputs, point.id, view.tree)
         points.append({"id": point.id, "text": point.text, "proof_kind": point.proof, "status": status, "evidence": evidence})
     items = {i.key: i for i in inputs.items}
+    names = {key.rsplit("/", 1)[-1]: key for key in items}
+    merges = [{**m, "task": names.get(str(m.get("task", "")), m.get("task", ""))} for m in merges]
     tasks: list[Obj] = [
         {
             "key": t.key,

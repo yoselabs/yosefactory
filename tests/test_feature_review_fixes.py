@@ -10,12 +10,12 @@ from any_slot.fakes import Script
 
 from tests.test_feature_runner_builder import FEATURE, ITEM, FakeProcs
 from yosefactory import given_slot
-from yosefactory.feature.controller import BusyError, World, advance, split_only
+from yosefactory.feature.controller import BusyError, advance, split_only
 from yosefactory.feature.derive import Inputs, derive
 from yosefactory.feature.ports import Event, Item, Run, Status
-from yosefactory.feature.record import Feature, Record
+from yosefactory.feature.record import Feature
 from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
-from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonBuilder, JsonTracker, git
+from yosefactory.feature.stand_ins import git
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,30 +34,21 @@ def _inputs(events: list[Event], items: list[Item], runs: dict[str, list[Run]]) 
 
 
 def test_a_second_pass_while_one_is_running_is_refused_not_run_beside_it(tmp_path: Path) -> None:
-    record = Record(tmp_path, "r", FEATURE_ID)
-    record.dir.mkdir(parents=True)
+    from tests.test_feature_e2e import Scene  # noqa: PLC0415
+
+    scene = Scene(tmp_path, {})
+    scene.start()
+    record = scene.record
     holder = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            HOLD,
-            str(record.dir / "advance.lock"),
-        ],
+        [sys.executable, "-c", HOLD, str(record.dir / "advance.lock")],
         stdout=subprocess.PIPE,
         text=True,
     )
     try:
         assert holder.stdout is not None
         assert holder.stdout.readline().strip() == "1"
-        world = World(
-            record,
-            JsonTracker(tmp_path / "t.json"),
-            JsonBuilder(tmp_path / "b.json", tmp_path, lambda *_a: 0.0),
-            GitIntegrator(tmp_path, tmp_path / "i", lambda _t: (True, ""), lambda _t: (True, "")),
-            CommandProver(tmp_path, tmp_path / "e", lambda _a, _c: (0, "")),
-        )
         with pytest.raises(BusyError):
-            advance(world)
+            advance(scene.world())
     finally:
         holder.kill()
         holder.wait()

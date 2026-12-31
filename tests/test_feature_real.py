@@ -11,9 +11,9 @@ if TYPE_CHECKING:
 
 
 def test_the_feature_table_in_yose_toml_sets_commands_and_slots(tmp_path: Path) -> None:
-    (tmp_path / "yose.toml").write_text('[feature]\nquick = ["just", "lint"]\nslots = 3\nfull = "nope"\n', encoding="utf-8")
+    (tmp_path / "yose.toml").write_text('[feature]\nprepare = ["just", "setup"]\nslots = 3\nfull = "nope"\n', encoding="utf-8")
     cfg = settings_for(tmp_path)
-    assert cfg.argv("quick", ("x",)) == ("just", "lint")
+    assert cfg.argv("prepare", ("x",)) == ("just", "setup")
     assert cfg.argv("full", ("just", "check")) == ("just", "check")
     assert cfg.number("slots", 2) == 3
 

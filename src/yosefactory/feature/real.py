@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING
 from any_slot import Config, Pool
 
 from yosefactory.feature.agent_ask import ClaudeAsk
-from yosefactory.feature.boxed import BoxedChecks, BoxedPreparer, boxed_run
+from yosefactory.feature.boxed import BoxedPreparer, boxed_run
 from yosefactory.feature.cap import Capped
 from yosefactory.feature.controller import World
+from yosefactory.feature.land import BoxedLandChecks, Land
 from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
-from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonTracker
+from yosefactory.feature.stand_ins import CommandProver, JsonTracker
 from yosefactory.loop.procs import Procs
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     env = dict(os.environ if environ is None else environ)
     cfg = settings_for(repo)
     state = repo / ".yose" / "feature"
-    checks = BoxedChecks(boxed_run("check", _CHECK_TIMEOUT_S, env))
+    land = Land(state / "integrate", repo, BoxedLandChecks(boxed_run("check", _CHECK_TIMEOUT_S, env)), env)
     preparer = BoxedPreparer(
         run=boxed_run("tool", _PREPARE_TIMEOUT_S, env),
         prepare_argv=cfg.argv("prepare", ("just", "bootstrap")),
@@ -74,7 +75,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         record,
         JsonTracker(state / "tracker.json"),
         RunnerBuilder(wiring, pool, procs),
-        GitIntegrator(repo, state / "integrate", checks(cfg.argv("quick", ("just", "lint"))), checks(cfg.argv("full", ("just", "check")))),
+        land,
         CommandProver(repo, state / "evidence", boxed_run("check", _CHECK_TIMEOUT_S, env)),
         None,
         Capped(meter, meter, record, float(cfg.number("cap_usd", DEFAULT_CAP_USD))),

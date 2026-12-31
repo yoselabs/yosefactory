@@ -117,16 +117,6 @@ def _tasks(inputs: Inputs) -> tuple[TaskView, ...]:
     return tuple(_task(item, inputs, settled) for item in sorted(inputs.items, key=lambda i: i.key))
 
 
-def _complete(events: Sequence[Event]) -> tuple[bool, str]:
-    done, tree = False, ""
-    for event in events:
-        if event.kind == "complete":
-            done, tree = True, event.tree
-        elif event.kind in {"merged", "reverted", "synced", "full_red", "tip_red", "culprit"}:
-            done = False
-    return done, tree
-
-
 _TIP_EVENTS = {"tip_red", "merged", "reverted", "synced", "complete", "culprit", "full_red"}
 
 
@@ -159,7 +149,8 @@ def _state(inputs: Inputs, tasks: Sequence[TaskView], *, complete: bool, unprove
 
 def derive(inputs: Inputs) -> View:
     tasks = _tasks(inputs)
-    complete, tree = _complete(inputs.events)
+    complete = inputs.status.complete if inputs.status else False
+    tree = inputs.status.tree if inputs.status else ""
     unproven = _unproven(inputs, tree)
     state = _state(inputs, tasks, complete=complete, unproven=unproven)
     stuck = tuple(t.key for t in tasks if t.state == "parked")

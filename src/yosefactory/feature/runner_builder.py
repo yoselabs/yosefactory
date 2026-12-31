@@ -13,6 +13,7 @@ from yosefactory import given_slot, usage
 from yosefactory.feature.jsonx import items, number, parse_object, text
 from yosefactory.feature.ports import Run
 from yosefactory.feature.record import write_atomic
+from yosefactory.feature.refs import submission_ref
 from yosefactory.feature.stand_ins import git
 
 if TYPE_CHECKING:
@@ -47,10 +48,6 @@ class Wiring:
     workflow: Path
     feature: str
     clock: Callable[[], float] = time.time
-
-
-def submission_ref(feature: str, task: str, n: int) -> str:
-    return f"refs/yose/submit/{feature}/{task.rsplit('/', 1)[-1]}/{n}"
 
 
 def task_text(item: Item, notes: Sequence[str]) -> str:

@@ -1,19 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import replace
 from typing import TYPE_CHECKING, override
 
 import pytest
+from any_land import CheckJob, CheckResult
 
 from yosefactory import git_env
 from yosefactory.feature import steps
 from yosefactory.feature.controller import World, advance, observe, settle
 from yosefactory.feature.jsonx import items, obj
+from yosefactory.feature.land import Land
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
-from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonBuilder, JsonTracker, git
+from yosefactory.feature.stand_ins import CommandProver, JsonBuilder, JsonTracker, git
 from yosefactory.feature.view import feature_view, merges_from_git
 
 if TYPE_CHECKING:
@@ -23,6 +26,19 @@ if TYPE_CHECKING:
     from yosefactory.feature.ports import Item
 
 FEATURE = "F-20261231-0001"
+
+POLICY = 'enabled = true\nquick = ["quick"]\nfull = ["full"]\nfull_interval_s = 0\ntests = ["tests/*"]\n'
+
+
+class FnChecks:
+    def __init__(self, red_files: Callable[[], set[str]]) -> None:
+        self.red_files = red_files
+
+    def run(self, job: CheckJob, /) -> CheckResult:
+        bad = sorted(name for name in self.red_files() if (job.path / name).exists())
+        return CheckResult(ok=not bad, report=f"{job.tier} red: {bad}" if bad else "")
+
+
 WORDS = "when a run burns way more tokens than usual I want the board to show a badge and let me see which step"
 
 SPEC: dict[str, object] = {
@@ -80,6 +96,8 @@ class Scene:
         git(self.repo, "config", "user.name", "t")
         (self.repo / "README").write_text("hello\n", encoding="utf-8")
         (self.repo / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+        (self.repo / ".config").mkdir()
+        (self.repo / ".config" / "yose-integrate.toml").write_text(POLICY, encoding="utf-8")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "base")
         self.root = root
@@ -88,7 +106,7 @@ class Scene:
         self.record = Record(root / "records", "repo", FEATURE)
         self.hold = hold if hold is not None else set()
         self.slots = slots
-        self.red = False
+        self.red: set[str] = set()
         self.custom: Callable[[Item, Path, Sequence[str]], float] | None = None
 
     def agent(self, item: Item, tree: Path, notes: Sequence[str]) -> float:
@@ -102,11 +120,11 @@ class Scene:
             (tree / name).write_text(text, encoding="utf-8")
         return 0.25
 
-    def quick(self, tree: Path) -> tuple[bool, str]:
-        return (not self.red, "quick red" if self.red else "")
+    def checks(self) -> FnChecks:
+        return FnChecks(lambda: self.red)
 
-    def full(self, tree: Path) -> tuple[bool, str]:
-        return (True, "")
+    def land(self) -> Land:
+        return Land(self.root / "state" / "integrate", self.repo, self.checks(), dict(os.environ))
 
     def world(self) -> World:
         state = self.root / "state"
@@ -114,7 +132,7 @@ class Scene:
             self.record,
             JsonTracker(state / "tracker.json"),
             JsonBuilder(state / "runs.json", self.repo, self.agent, self.hold),
-            GitIntegrator(self.repo, state / "integrate", self.quick, self.full),
+            self.land(),
             CommandProver(self.repo, state / "evidence", _plain),
             None,
             _model(SPEC, PLAN),
@@ -138,7 +156,7 @@ def test_a_normal_feature_goes_from_words_to_ready(tmp_path: Path) -> None:
     assert report.view.state == "ready_for_review", report
     assert [t.state for t in report.view.tasks] == ["merged", "merged"]
     assert report.view.cost_usd == pytest.approx(0.5)
-    tip = git(scene.repo, "rev-parse", f"yose/feature/{FEATURE}").stdout.strip()
+    tip = git(scene.repo, "rev-parse", f"refs/yose/feature/{FEATURE}").stdout.strip()
     tree = subprocess.run(
         ("git", "ls-tree", "--name-only", tip), cwd=scene.repo, env=git_env.for_repo(), capture_output=True, text=True, check=True
     )
@@ -155,10 +173,10 @@ class DyingTracker(JsonTracker):
         raise KilledError
 
 
-class DyingIntegrator(GitIntegrator):
+class DyingIntegrator(Land):
     @override
-    def submit(self, feature: str, task: str, head: str, started_from: str, /) -> None:
-        super().submit(feature, task, head, started_from)
+    def submit(self, feature: str, task: str, head: str, started_from: str, ref: str, /) -> None:
+        super().submit(feature, task, head, started_from, ref)
         raise KilledError
 
 
@@ -213,7 +231,7 @@ def test_a_merge_conflict_sends_the_task_back_to_run_from_the_new_tip(tmp_path: 
     assert report.view.state == "ready_for_review", report
     runs = scene.world().builder.runs(f"{FEATURE}/T2")
     assert len(runs) == 2
-    assert git(scene.repo, "show", f"yose/feature/{FEATURE}:shared.txt").stdout.split() == ["T1", "T2"]
+    assert git(scene.repo, "show", f"refs/yose/feature/{FEATURE}:shared.txt").stdout.split() == ["T1", "T2"]
 
 
 @pytest.mark.parametrize("dying", ["tracker", "integrator"])
@@ -226,7 +244,7 @@ def test_a_kill_at_any_point_is_repaired_by_the_next_pass(tmp_path: Path, dying:
         world.record,
         DyingTracker(state / "tracker.json") if dying == "tracker" else world.tracker,
         world.builder,
-        DyingIntegrator(scene.repo, state / "integrate", scene.quick, scene.full) if dying == "integrator" else world.integrator,
+        DyingIntegrator(state / "integrate", scene.repo, scene.checks(), dict(os.environ)) if dying == "integrator" else world.integrator,
         world.prover,
         None,
         world.ask,
@@ -274,12 +292,14 @@ def test_a_plan_that_repeats_the_owners_words_is_refused_and_filed_nowhere(tmp_p
 
 def test_a_red_quick_check_keeps_the_task_off_the_branch(tmp_path: Path) -> None:
     scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
-    scene.red = True
+    scene.red = {"badge.txt"}
     scene.start()
     report = settle(scene.world())
     assert report.view is not None
-    assert {t.state for t in report.view.tasks} == {"parked"}
-    assert git(scene.repo, "rev-parse", f"yose/feature/{FEATURE}").stdout == git(scene.repo, "rev-parse", "main").stdout
+    assert {t.key.split("/")[-1]: t.state for t in report.view.tasks} == {"T1": "parked", "T2": "merged"}
+    tree = git(scene.repo, "ls-tree", "-r", "--name-only", f"refs/yose/feature/{FEATURE}").stdout.split()
+    assert "setting.txt" in tree
+    assert "badge.txt" not in tree
 
 
 def test_the_spec_gate_refuses_a_quote_the_owner_never_said_and_a_defaulted_costly_decision(tmp_path: Path) -> None:
@@ -327,7 +347,7 @@ def test_the_review_view_carries_points_tasks_merges_and_hunks(tmp_path: Path) -
     page = feature_view(inputs, report.view, base, merges)
     assert page["state"] == "ready_for_review"
     assert page["counts"] == {"tasks": 2, "merged": 2, "stuck": 0}
-    assert [m["task"] for m in merges] == [f"{FEATURE}/T1", f"{FEATURE}/T2"]
+    assert [m["task"] for m in items(page["merges"])] == [f"{FEATURE}/T1", f"{FEATURE}/T2"]
     first_file = items(merges[0]["files"])[0]
     assert (first_file["path"], first_file["adds"]) == ("badge.txt", 1)
     assert items(first_file["hunks"])[0]["lines"] == [{"t": "add", "text": "b", "n": 1}]
