@@ -108,15 +108,15 @@ def test_a_refusal_whose_reset_is_already_past_is_not_launched_again_at_once(tmp
     assert _launches(count) <= 2
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_node_with_a_pinned_model_waits_for_quota_instead_of_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
-    _fake(tmp_path, f"echo '{_limit(4e9)}'; echo '{REFUSED}'; exit 1", monkeypatch)
+    reset = int(time.time()) + 7200
+    _fake(tmp_path, f"echo '{_limit(reset)}'; echo '{REFUSED}'; exit 1", monkeypatch)
     pinned = _node(ONE.replace("    timeout_s: 60\n", "    model: sonnet\n    timeout_s: 60\n"))
     outcome = routed(DEFAULT, tmp_path / ".yose" / usage.LEDGER)(
         pinned, Context("t", _slot(tmp_path), {}, "", 1, "run-1", home=tmp_path / "slot")
     )
-    assert outcome.wait_until == 4e9
+    assert outcome.wait_until == reset
 
 
 def test_a_pinned_node_is_not_launched_on_a_license_the_ledger_says_is_exhausted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,10 +130,16 @@ def test_a_pinned_node_is_not_launched_on_a_license_the_ledger_says_is_exhausted
     assert _launches(count) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 def test_a_launch_that_began_before_a_refusal_does_not_reopen_the_license_when_it_ends() -> None:
 
-    refused = {"at": NOW - 10, "license": "claude", "model": "sonnet", "exhaustion": "window_exhausted", "resets_at": NOW + 900}
+    refused = {
+        "at": NOW - 10,
+        "license": "claude",
+        "model": "sonnet",
+        "exhaustion": "window_exhausted",
+        "window": "five_hour",
+        "resets_at": NOW + 900,
+    }
     long_one = {"at": NOW - 1200, "license": "claude", "model": "sonnet", "state": "done", "exhaustion": "none"}
     assert usage.blocked([refused, long_one], NOW, 1800) == {"claude": NOW + 900}
 
@@ -245,7 +251,6 @@ async def test_a_runner_that_lost_its_fence_does_not_launch_the_next_node(tmp_pa
     assert called == ["implement"]
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
 async def test_a_tier_no_license_offers_is_refused_before_the_first_paid_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     count = _fake(tmp_path, f"echo '{OK}'", monkeypatch)
@@ -293,7 +298,7 @@ def _spend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[s
     return [json.loads(x) for x in log.path.read_text(encoding="utf-8").splitlines()], row
 
 
-@pytest.mark.xfail(strict=True, reason="open finding on the combined branch, see the assessment")
+@pytest.mark.xfail(strict=True, reason="fixed in shelf PR 748 (any-agent 0.44.1); passes once the pin moves to it")
 def test_the_event_files_token_lines_add_up_to_the_output_the_result_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     lines, row = _spend(tmp_path, monkeypatch)

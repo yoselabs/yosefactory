@@ -33,6 +33,7 @@ __all__ = [
     "Context",
     "Executor",
     "Outcome",
+    "RefusedError",
     "RunChangedError",
     "RunResult",
     "Slots",
@@ -66,6 +67,10 @@ class Slots(Protocol):
 
 
 class UnsupportedError(Exception):
+    pass
+
+
+class RefusedError(UnsupportedError, ValueError):
     pass
 
 
@@ -149,6 +154,14 @@ async def run_plan(plan: Plan, request: RunRequest) -> RunResult:
         flow.check(plan)
     except ValueError as err:
         raise UnsupportedError(str(err)) from err
+    nodes = [step.node for step in plan.steps]
+    for executor in executors.values():
+        preflight = getattr(executor, "preflight", None)
+        if callable(preflight):
+            try:
+                preflight(nodes)
+            except ValueError as err:
+                raise RefusedError(str(err)) from err
     with await _lease(pool, base, run_id, journal, guard) as lease:
         prompts = await _starting_prompts(plan, request, lease.path)
         trusted_base = await _starting_base(journal, guard, run_id, lease.path)

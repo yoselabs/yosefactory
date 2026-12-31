@@ -35,7 +35,7 @@ from yosefactory.owner_verbs import OwnerVerbs
 from yosefactory.place import Place
 from yosefactory.place import load as load_place
 from yosefactory.publish import RunLanding, landing_environment, landing_gate
-from yosefactory.routing import DEFAULT, check_tiers, load_routes, routes_path
+from yosefactory.routing import DEFAULT, load_routes, routes_path
 from yosefactory.runner import RunChangedError, RunRequest, UnsupportedError, check_run_id, recorded_base_at, recorded_slot, run_plan
 from yosefactory.serve.hooks import RunRecord, StartOptions, StoppedError, asking, stoppable
 from yosefactory.shape import Finding, RecordError, digest, full_digest, judge, load_review
@@ -385,10 +385,6 @@ def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resu
     preflight(plan, place, root)
     routes_file = routes_path(os.environ)
     routes = load_routes(routes_file) if routes_file.is_file() else DEFAULT
-    wrong = check_tiers([s.node for s in plan.steps if s.node.kind == "agent" and s.node.exec == "prompt"], routes)
-    if wrong:
-        message = "refused before any paid step: " + "; ".join(wrong)
-        raise ValueError(message)
     ledger = usage.ledger_path(root, os.environ)
     return _Setup(
         root=root,
