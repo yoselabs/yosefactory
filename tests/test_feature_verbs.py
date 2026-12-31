@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from yosefactory.feature.record import ENV
+import pytest
+
+from yosefactory.feature.intents import IntentError, submit
+from yosefactory.feature.record import ENV, Record
 from yosefactory.feature.verbs import FeatureVerbs
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
 
 WORDS = "when a run burns way more tokens than usual I want the board to show a badge"
 
@@ -52,3 +55,40 @@ def test_the_words_are_stored_unchanged(tmp_path: Path, monkeypatch: pytest.Monk
     verbs.feature_say(feature, "  odd   spacing\nand a second line ", str(tmp_path / "demo"))
     stored = next((tmp_path / "records").rglob("001.txt"))
     assert stored.read_text(encoding="utf-8") == "  odd   spacing\nand a second line "
+
+
+def _record_with_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[FeatureVerbs, str, str, Record]:
+    monkeypatch.setenv(ENV, str(tmp_path / "records"))
+    repo = str(tmp_path / "demo")
+    verbs = FeatureVerbs()
+    feature = str(verbs.feature_new(repo)["feature"])
+    verbs.feature_say(feature, WORDS, repo)
+    verbs.feature_spec(feature, _spec("I want the board to show a badge"), repo)
+    return verbs, repo, feature, Record(tmp_path / "records", "demo", feature)
+
+
+def test_owner_intents_are_checked_and_kept_only_in_the_private_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, _, feature, record = _record_with_spec(tmp_path, monkeypatch)
+    assert submit(record, {"kind": "look", "point": "A1", "text": "looks right"})["state"] == "pending"
+    assert submit(record, {"kind": "waive", "point": "A1", "text": "not worth proving"})["kind"] == "waive"
+    bads: tuple[dict[str, object], ...] = (
+        {"kind": "waive", "point": "A1", "text": ""},
+        {"kind": "waive", "point": "A9", "text": "x"},
+        {"kind": "send_back", "comments": [{"type": "nit", "text": "x"}]},
+        {"kind": "merge"},
+    )
+    for bad in bads:
+        with pytest.raises(IntentError):
+            submit(record, bad)
+    rows = [json.loads(line) for line in (record.dir / "intents.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [r["kind"] for r in rows] == ["look", "waive"]
+    assert all(r["feature"] == feature for r in rows)
+
+
+def test_a_look_is_refused_for_a_point_that_has_a_test(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, _, _, record = _record_with_spec(tmp_path, monkeypatch)
+    spec = record.spec()
+    assert spec is not None
+    record.write_spec(replace(spec, points=(replace(spec.points[0], proof="test", command=("true",)),)))
+    with pytest.raises(IntentError, match="only a point whose proof is a look"):
+        submit(record, {"kind": "look", "point": "A1", "text": "fine"})

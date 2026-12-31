@@ -7,7 +7,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, ClassVar, override
+from typing import TYPE_CHECKING, ClassVar, Protocol, override
 from urllib.parse import parse_qs, urlparse
 
 from yosefactory.serve.intents import Inbox, IntentError
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from yosefactory.feature.jsonx import Obj
     from yosefactory.serve.intents import Intent
     from yosefactory.serve.model import ReadModel
 
@@ -28,6 +29,14 @@ _HEARTBEAT_S = 15.0
 _RELAUNCH_AFTER_S = 30.0
 
 
+class Features(Protocol):
+    def listing(self) -> list[Obj]: ...
+
+    def one(self, feature: str, /) -> Obj | None: ...
+
+    def submit(self, body: Obj, /) -> Obj: ...
+
+
 @dataclass(slots=True)
 class Config:
     model: ReadModel
@@ -37,6 +46,7 @@ class Config:
     interval: float = 0.5
     token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     launch: Callable[[Intent], bool] | None = None
+    features: Features | None = None
 
 
 class Hub:
@@ -170,10 +180,19 @@ class Handler(BaseHTTPRequestHandler):
             self._run(parts[2], parts[3], query)
         elif parts == ["events"]:
             self._run(query.get("run", [model.newest()])[0], "events", query)
+        elif parts[:2] == ["api", "features"] and self._server.config.features is not None:
+            self._features(self._server.config.features, parts[2:])
         elif parts[:1] == ["api"]:
             self._refuse(404, "not found")
         else:
             self._static(url.path)
+
+    def _features(self, features: Features, rest: list[str]) -> None:
+        found = features.listing() if not rest else features.one(rest[0]) if len(rest) == 1 else None
+        if found is None:
+            self._refuse(404, "no such feature")
+        else:
+            self._json(200, found)
 
     def _run(self, run: str, what: str, query: dict[str, list[str]]) -> None:
         model = self._server.config.model
@@ -236,6 +255,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._intent(config)
 
+    def _feature_intent(self, features: Features, body: Obj) -> None:
+        try:
+            self._json(202, features.submit(body))
+        except ValueError as refused:
+            self._refuse(400, str(refused))
+
     def _intent(self, config: Config) -> None:
         length = self.headers.get("Content-Length", "")
         if not (length.isascii() and length.isdigit()) or int(length) > _BODY_MAX:
@@ -247,6 +272,9 @@ class Handler(BaseHTTPRequestHandler):
             body = None
         if not isinstance(body, dict):
             self._refuse(400, "the body must be a JSON object")
+            return
+        if body.get("feature") and config.features is not None:
+            self._feature_intent(config.features, body)
             return
         try:
             intent, new = config.inbox.submit(body, config.model)

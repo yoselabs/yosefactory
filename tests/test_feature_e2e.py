@@ -9,9 +9,12 @@ import pytest
 
 from yosefactory import git_env
 from yosefactory.feature import steps
-from yosefactory.feature.controller import World, advance, settle
+from yosefactory.feature.controller import World, advance, observe, settle
+from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.record import Record
+from yosefactory.feature.serve import FeatureSource
 from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonBuilder, JsonTracker, git
+from yosefactory.feature.view import feature_view, merges_from_git
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -76,7 +79,7 @@ class Scene:
         self.root = root
         self.files = files
         self.fail: set[str] = set()
-        self.record = Record(root / "records", "demo", FEATURE)
+        self.record = Record(root / "records", "repo", FEATURE)
         self.hold = hold if hold is not None else set()
         self.slots = slots
         self.red = False
@@ -304,3 +307,37 @@ def test_grilling_revises_until_no_sure_objection_is_left(tmp_path: Path) -> Non
     assert result.spec.decisions[0].mode == "defaulted"
     assert steps.go(scene.record, "main", 1.0) == []
     assert scene.record.feature_json().spec_revision == result.spec.revision
+
+
+def test_the_review_view_carries_points_tasks_merges_and_hunks(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.start()
+    world = scene.world()
+    report = settle(world)
+    assert report.view is not None
+    inputs = observe(world)
+    base = git(scene.repo, "rev-parse", "main").stdout.strip()
+    merges = merges_from_git(scene.repo, base, report.view.tip)
+    page = feature_view(inputs, report.view, base, merges)
+    assert page["state"] == "ready_for_review"
+    assert page["counts"] == {"tasks": 2, "merged": 2, "stuck": 0}
+    assert [m["task"] for m in merges] == [f"{FEATURE}/T1", f"{FEATURE}/T2"]
+    first_file = items(merges[0]["files"])[0]
+    assert (first_file["path"], first_file["adds"]) == ("badge.txt", 1)
+    assert items(first_file["hunks"])[0]["lines"] == [{"t": "add", "text": "b", "n": 1}]
+    assert {p["status"] for p in items(obj(page["spec"])["points"])} == {"proven"}
+
+
+def test_the_server_serves_the_feature_view_and_takes_intents(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.start()
+    settle(scene.world())
+    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
+    assert [row["id"] for row in source.listing()] == [FEATURE]
+    page = source.one(FEATURE)
+    assert page is not None
+    assert page["state"] == "ready_for_review"
+    assert source.one("F-20000101-0000") is None
+    assert source.submit({"kind": "approve", "feature": FEATURE}) == {"state": "pending", "kind": "approve"}
+    with pytest.raises(ValueError, match="no such feature"):
+        source.submit({"kind": "approve", "feature": "F-20000101-0000"})

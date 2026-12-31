@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from yosefactory.feature.stand_ins import git
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from yosefactory.feature.derive import Inputs, View
+    from yosefactory.feature.jsonx import Obj
+
+__all__ = ["INTEGRATION", "feature_view", "hunks_of", "merges_from_git"]
+
+INTEGRATION = "integration"
+_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
+_TRAILER = re.compile(r"^Task: (\S+)$", re.MULTILINE)
+
+
+def hunks_of(diff: str) -> list[Obj]:
+    hunks: list[Obj] = []
+    old = new = 0
+    for line in diff.splitlines():
+        found = _HUNK.match(line)
+        if found:
+            old, new = int(found.group(1)), int(found.group(2))
+            lines: list[Obj] = []
+            hunks.append({"header": line, "lines": lines})
+        elif hunks and line[:1] in {" ", "+", "-"} and not line.startswith(("+++", "---")):
+            current = hunks[-1]["lines"]
+            if not isinstance(current, list):
+                continue
+            kind = {" ": "ctx", "+": "add", "-": "del"}[line[0]]
+            current.append({"t": kind, "text": line[1:], "n": old if kind == "del" else new})
+            old, new = old + (kind != "add"), new + (kind != "del")
+    return hunks
+
+
+def _files(repo: Path, parent: str, merge: str) -> list[Obj]:
+    stats = git(repo, "diff", "--numstat", parent, merge).stdout.splitlines()
+    files: list[Obj] = []
+    for row in stats:
+        adds, dels, path = row.split("\t", 2)
+        diff = git(repo, "diff", "-U3", parent, merge, "--", path).stdout
+        files.append(
+            {"path": path, "adds": int(adds) if adds.isdigit() else 0, "dels": int(dels) if dels.isdigit() else 0, "hunks": hunks_of(diff)}
+        )
+    return files
+
+
+def merges_from_git(repo: Path, base: str, tip: str) -> list[Obj]:
+    shas = git(repo, "rev-list", "--first-parent", "--merges", "--reverse", f"{base}..{tip}").stdout.split()
+    merges: list[Obj] = []
+    for sha in shas:
+        body = git(repo, "log", "-1", "--format=%B", sha).stdout
+        task = _TRAILER.search(body)
+        parent = git(repo, "rev-parse", f"{sha}^1").stdout.strip()
+        commits = git(repo, "rev-list", "--count", f"{parent}..{sha}^2").stdout.strip()
+        merges.append(
+            {
+                "task": task.group(1) if task else INTEGRATION,
+                "merge_sha": sha,
+                "commits": int(commits or 0),
+                "files": _files(repo, parent, sha),
+            }
+        )
+    return merges
+
+
+def _point_status(inputs: Inputs, point: str, tree: str) -> tuple[str, list[str]]:
+    mine = [e for e in inputs.evidence if e.point == point]
+    if not mine:
+        return "unproven", []
+    status = mine[-1].status
+    return ("stale" if tree and mine[-1].tree != tree and status == "proven" else status), [f"E-{point}"]
+
+
+def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = ()) -> Obj:
+    spec = inputs.spec
+    merged = {t.key: t for t in view.tasks if t.state == "merged"}
+    shas = {e.task: e.tip for e in inputs.events if e.kind == "merged"}
+    points: list[Obj] = []
+    for point in spec.points if spec else ():
+        status, evidence = _point_status(inputs, point.id, view.tree)
+        points.append({"id": point.id, "text": point.text, "proof_kind": point.proof, "status": status, "evidence": evidence})
+    items = {i.key: i for i in inputs.items}
+    tasks: list[Obj] = [
+        {
+            "key": t.key,
+            "title": items[t.key].title,
+            "state": t.state,
+            "serves": [label.removeprefix("serves:") for label in items[t.key].labels if label.startswith("serves:")],
+            "run": t.run.n if t.run else 0,
+            "merge_sha": shas.get(t.key, ""),
+            "cost": t.cost_usd,
+        }
+        for t in view.tasks
+    ]
+    return {
+        "id": inputs.feature.id,
+        "title": spec.title if spec else "",
+        "state": view.state,
+        "tip": view.tip,
+        "base": base,
+        "counts": {"tasks": len(view.tasks), "merged": len(merged), "stuck": len(view.stuck)},
+        "spec": {"revision": spec.revision if spec else 0, "points": points},
+        "tasks": tasks,
+        "merges": list(merges),
+        "evidence": {
+            "tip": view.tip,
+            "tree": view.tree,
+            "items": [
+                {"acceptance": e.point, "kind": e.kind, "status": e.status, "summary": e.summary, "tree": e.tree} for e in inputs.evidence
+            ],
+        },
+        "findings": [],
+        "questions": [{"id": q.id, "text": q.text, "options": list(q.options), "cost": q.cost} for q in inputs.questions if not q.answer],
+    }
