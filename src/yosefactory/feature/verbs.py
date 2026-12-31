@@ -10,6 +10,7 @@ import verbs
 
 from yosefactory.feature import spec as specs
 from yosefactory.feature import steps
+from yosefactory.feature.agent_ask import ClaudeAsk
 from yosefactory.feature.jsonx import parse_object
 from yosefactory.feature.record import Record, records_dir
 
@@ -21,6 +22,7 @@ ALIASES = {
     "feature_new": ("feature", "new"),
     "feature_say": ("feature", "say"),
     "feature_spec": ("feature", "spec"),
+    "feature_draft": ("feature", "draft"),
     "feature_next": ("feature", "next"),
     "feature_answer": ("feature", "answer"),
     "feature_go": ("feature", "go"),
@@ -63,6 +65,17 @@ class FeatureVerbs:
         if not problems:
             record.write_spec(spec)
         return {"kept": not problems, "problems": problems, "revision": spec.revision}
+
+    @verbs.write(destructive=False, idempotent=False, open_world=True, title="Let an agent draft and grill the spec")
+    def feature_draft(self, feature: str, enough: bool = False, repo: str = ".") -> Plain:
+        """Draft the spec from the stored words with an agent, then grill it with a fresh one; ``enough`` defaults cheap open items."""
+        record = _record(repo, feature)
+        ask = ClaudeAsk(Path(repo).resolve())
+        spec, problems = steps.propose_spec(ask, record)
+        if problems:
+            return {"ready": False, "open": problems, "spent_usd": ask.spent_usd}
+        result = steps.grill(ask, record, enough=enough)
+        return {"ready": result.ready, "open": list(result.open), "revision": result.spec.revision, "spent_usd": ask.spent_usd}
 
     @verbs.read(open_world=False, title="The questions still open, at most three")
     def feature_next(self, feature: str, repo: str = ".") -> Plain:
