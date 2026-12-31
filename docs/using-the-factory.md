@@ -39,3 +39,7 @@ Open the page and pick the feature. You see the points and their proof, the task
 - The cost cap (default 8 USD per feature, `yose.toml` `[feature]`) stops spending; raise it in the file and the loop continues.
 - A repository box that is not available makes the loop refuse to run agent commands; it never runs them outside the box.
 - `python -m yosefactory.loop status` shows what the loop holds; `stop` stops it.
+
+## Where a feature starts from
+
+A feature branch is cut from a mirror of `main` that the factory clones once into its own state folder (`.yose/feature/integrate/base.git`), not from the working tree, so a run cannot start from a `main` that something moved. To start from your real origin instead, set `base_from = "<url or path>"` under `[feature]` in `yose.toml`. If that base cannot be read, the feature stops and asks you, and nothing merges.
