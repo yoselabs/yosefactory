@@ -21,7 +21,11 @@ def test_the_feature_table_in_yose_toml_sets_commands_and_slots(tmp_path: Path) 
 def test_the_real_world_is_assembled_from_the_libraries(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q", "-b", "main")
     record = Record(tmp_path / "records", "repo", "F-20261231-0001")
-    world = build_world(tmp_path, record, {"PATH": "/usr/bin", "HOME": str(tmp_path)})
+    stub = tmp_path / "bin" / "bd"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    stub.chmod(0o755)
+    world = build_world(tmp_path, record, {"PATH": f"{stub.parent}:/usr/bin", "HOME": str(tmp_path)})
     assert world.slots == 2
     assert world.ask is not None
     assert type(world.builder).__name__ == "RunnerBuilder"

@@ -6,14 +6,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from any_slot import Config, Pool
+from any_tracker.beads import BeadsTracker
+from beads_client import Bd
 
 from yosefactory.feature.agent_ask import ClaudeAsk
 from yosefactory.feature.boxed import BoxedPreparer, boxed_run
 from yosefactory.feature.cap import Capped
 from yosefactory.feature.controller import World
 from yosefactory.feature.land import BoxedLandChecks, Land
+from yosefactory.feature.ports import Tasks
 from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
-from yosefactory.feature.stand_ins import CommandProver, JsonTracker
+from yosefactory.feature.stand_ins import CommandProver
 from yosefactory.loop.procs import Procs
 
 if TYPE_CHECKING:
@@ -58,6 +61,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     env = dict(os.environ if environ is None else environ)
     cfg = settings_for(repo)
     state = repo / ".yose" / "feature"
+    beads = BeadsTracker(Bd("feature", cwd=str(repo), env=env))
     land = Land(state / "integrate", repo, BoxedLandChecks(boxed_run("check", _CHECK_TIMEOUT_S, env)), env)
     preparer = BoxedPreparer(
         run=boxed_run("tool", _PREPARE_TIMEOUT_S, env),
@@ -73,7 +77,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     wiring = Wiring(state / "builds.json", repo, workflow if workflow.is_file() else _packaged(), record.feature)
     return World(
         record,
-        JsonTracker(state / "tracker.json"),
+        Tasks(beads, beads, beads),
         RunnerBuilder(wiring, pool, procs),
         land,
         CommandProver(repo, state / "evidence", boxed_run("check", _CHECK_TIMEOUT_S, env)),

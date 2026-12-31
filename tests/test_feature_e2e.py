@@ -8,20 +8,25 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 from any_land import CheckJob, CheckResult
+from any_tracker.graph_testing import FakeGraph
+from any_tracker.testing import FakeDispatch, FakeTracker
 
 from yosefactory import git_env
 from yosefactory.feature import steps
 from yosefactory.feature.controller import World, advance, observe, settle
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.land import Land
+from yosefactory.feature.ports import Tasks
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
-from yosefactory.feature.stand_ins import CommandProver, JsonBuilder, JsonTracker, git
+from yosefactory.feature.stand_ins import CommandProver, JsonBuilder, git
 from yosefactory.feature.view import feature_view, merges_from_git
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
     from pathlib import Path
+
+    from any_tracker import Held
 
     from yosefactory.feature.ports import Item
 
@@ -107,6 +112,8 @@ class Scene:
         self.hold = hold if hold is not None else set()
         self.slots = slots
         self.red: set[str] = set()
+        self.tracker = FakeTracker()
+        self.tasks = Tasks(self.tracker, FakeGraph(self.tracker), FakeDispatch(self.tracker))
         self.custom: Callable[[Item, Path, Sequence[str]], float] | None = None
 
     def agent(self, item: Item, tree: Path, notes: Sequence[str]) -> float:
@@ -130,7 +137,7 @@ class Scene:
         state = self.root / "state"
         return World(
             self.record,
-            JsonTracker(state / "tracker.json"),
+            self.tasks,
             JsonBuilder(state / "runs.json", self.repo, self.agent, self.hold),
             self.land(),
             CommandProver(self.repo, state / "evidence", _plain),
@@ -167,9 +174,9 @@ class KilledError(Exception):
     pass
 
 
-class DyingTracker(JsonTracker):
+class DyingTracker(FakeTracker):
     @override
-    def close(self, key: str, /) -> None:
+    def close(self, held: Held, reason: str, /) -> Held:
         raise KilledError
 
 
@@ -178,6 +185,12 @@ class DyingIntegrator(Land):
     def submit(self, feature: str, task: str, head: str, started_from: str, ref: str, /) -> None:
         super().submit(feature, task, head, started_from, ref)
         raise KilledError
+
+
+def _dying_tasks(scene: Scene) -> Tasks:
+    dying = DyingTracker()
+    dying.__dict__ = scene.tracker.__dict__
+    return Tasks(dying, FakeGraph(dying), FakeDispatch(dying))
 
 
 def _states(scene: Scene) -> dict[str, str]:
@@ -193,7 +206,7 @@ def test_overlapping_files_become_a_dependency_not_a_conflict(tmp_path: Path) ->
     world = scene.world()
     world = replace(world, ask=_model(SPEC, plan))
     advance(world)
-    items = {i.key.split("/")[-1]: i for i in world.tracker.children(FEATURE)}
+    items = {i.key.split("/")[-1]: i for i in observe(world).items}
     assert items["T2"].needs == (f"{FEATURE}/T1",)
     assert items["T1"].needs == ()
 
@@ -242,7 +255,7 @@ def test_a_kill_at_any_point_is_repaired_by_the_next_pass(tmp_path: Path, dying:
     world = scene.world()
     killed = World(
         world.record,
-        DyingTracker(state / "tracker.json") if dying == "tracker" else world.tracker,
+        _dying_tasks(scene) if dying == "tracker" else world.tasks,
         world.builder,
         DyingIntegrator(state / "integrate", scene.repo, scene.checks(), dict(os.environ)) if dying == "integrator" else world.integrator,
         world.prover,
@@ -269,8 +282,7 @@ def test_no_more_tasks_start_than_there_are_slots(tmp_path: Path) -> None:
     advance(world)
     assert world.builder.running() == 1
     first = next(k for k in sorted(held) if any(r.state == "running" for r in world.builder.runs(k)))
-    item = world.tracker.get(first)
-    assert item is not None
+    item = next(i for i in observe(world).items if i.key == first)
     assert isinstance(world.builder, JsonBuilder)
     scene.hold.discard(first)
     world.builder.finish(item)
@@ -286,7 +298,8 @@ def test_a_plan_that_repeats_the_owners_words_is_refused_and_filed_nowhere(tmp_p
     world = replace(world, ask=_model(SPEC, leaky))
     report = advance(world)
     assert report.did == ("plan:leak",)
-    assert world.tracker.children(FEATURE) == []
+    assert observe(world).items == []
+    assert not scene.tracker.tasks
     assert [q.id for q in scene.record.questions()] == ["plan-leak"]
 
 

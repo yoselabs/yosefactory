@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Literal
 
 from yosefactory import git_env
 from yosefactory.feature.boxed import refused
-from yosefactory.feature.jsonx import flag, items, number, obj, parse_object, strs, text
+from yosefactory.feature.jsonx import items, number, parse_object, text
 from yosefactory.feature.ports import Evidence, Item, Run
 from yosefactory.feature.record import write_atomic
 from yosefactory.feature.refs import submission_ref
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.jsonx import Obj
     from yosefactory.feature.model import Point
 
-__all__ = ["Agent", "CommandProver", "JsonBuilder", "JsonTracker", "git"]
+__all__ = ["Agent", "CommandProver", "JsonBuilder", "git"]
 
 type Check = Callable[[Path], tuple[bool, str]]
 type Agent = Callable[[Item, Path, Sequence[str]], float]
@@ -29,46 +29,6 @@ type Agent = Callable[[Item, Path, Sequence[str]], float]
 
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(("git", *args), cwd=cwd, env=git_env.for_repo(), capture_output=True, text=True, check=check)
-
-
-def _item(row: Obj) -> Item:
-    return Item(
-        text(row, "key"),
-        text(row, "title"),
-        text(row, "acceptance"),
-        text(row, "body"),
-        strs(row, "labels"),
-        strs(row, "needs"),
-        text(row, "parent"),
-        flag(row, "closed"),
-    )
-
-
-def _read(path: Path) -> dict[str, Obj]:
-    return {k: obj(v) for k, v in parse_object(path.read_text(encoding="utf-8")).items()} if path.is_file() else {}
-
-
-class JsonTracker:
-    def __init__(self, path: Path) -> None:
-        self.path = path
-
-    def put(self, item: Item, /) -> None:
-        rows = _read(self.path)
-        if item.key not in rows:
-            rows[item.key] = {**asdict(item), "labels": list(item.labels), "needs": list(item.needs)}
-            write_atomic(self.path, json.dumps(rows, indent=1, sort_keys=True))
-
-    def get(self, key: str, /) -> Item | None:
-        row = _read(self.path).get(key)
-        return _item(row) if row else None
-
-    def children(self, parent: str, /) -> Sequence[Item]:
-        return [_item(r) for r in _read(self.path).values() if r["parent"] == parent]
-
-    def close(self, key: str, /) -> None:
-        rows = _read(self.path)
-        rows[key]["closed"] = True
-        write_atomic(self.path, json.dumps(rows, indent=1, sort_keys=True))
 
 
 def _state(value: str) -> Literal["running", "built", "failed"]:

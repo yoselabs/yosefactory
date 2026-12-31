@@ -113,4 +113,4 @@ def test_splitting_alone_keeps_the_plan_and_files_and_starts_nothing(tmp_path: P
     assert [t.key for t in tasks]
     assert scene.record.plan_text()
     assert scene.record.feature_json().planned == ""
-    assert not (scene.root / "state" / "tracker.json").exists()
+    assert not scene.tracker.tasks

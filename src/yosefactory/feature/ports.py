@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING, Literal, Protocol
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from any_tracker import Dispatch, Graph
+    from any_tracker import Tracker as TrackerPort
+
     from yosefactory.feature.model import Point
 
 __all__ = [
@@ -19,7 +22,7 @@ __all__ = [
     "Prover",
     "Run",
     "Status",
-    "Tracker",
+    "Tasks",
 ]
 
 type Ask = Callable[[str, str], str]
@@ -37,14 +40,11 @@ class Item:
     closed: bool = False
 
 
-class Tracker(Protocol):
-    def put(self, item: Item, /) -> None: ...
-
-    def get(self, key: str, /) -> Item | None: ...
-
-    def children(self, parent: str, /) -> Sequence[Item]: ...
-
-    def close(self, key: str, /) -> None: ...
+@dataclass(frozen=True, slots=True)
+class Tasks:
+    tracker: TrackerPort
+    graph: Graph
+    dispatch: Dispatch
 
 
 @dataclass(frozen=True, slots=True)

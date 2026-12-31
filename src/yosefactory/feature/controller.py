@@ -7,6 +7,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from any_tracker import Item as TrackedItem
+from any_tracker import Policy, apply
+from any_tracker import plan as any_plan
 from process_lock import LockHeldError, ProcessLock
 
 from yosefactory.feature import steps
@@ -23,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
 
     from yosefactory.feature.model import Spec
-    from yosefactory.feature.ports import Ask, Builder, Event, Integrator, Pager, Prover, Tracker
+    from yosefactory.feature.ports import Ask, Builder, Event, Integrator, Pager, Prover, Tasks
     from yosefactory.feature.record import Feature, Record
 
 __all__ = ["BusyError", "Report", "World", "advance", "observe", "settle", "split_only"]
@@ -35,7 +38,7 @@ _REPORT_TAIL = 1500
 @dataclass(frozen=True, slots=True)
 class World:
     record: Record
-    tracker: Tracker
+    tasks: Tasks
     builder: Builder
     integrator: Integrator
     prover: Prover
@@ -54,7 +57,7 @@ class Report:
 def observe(world: World) -> Inputs:
     record = world.record
     feature = record.feature_json()
-    items = list(world.tracker.children(feature.id)) if feature.planned else []
+    items = _items(world, feature) if feature.planned else []
     runs = {item.key: list(world.builder.runs(item.key)) for item in items}
     open_tasks = [i.key for i in items if not i.closed]
     status = world.integrator.status(feature.id, open_tasks) if feature.branch else None
@@ -107,11 +110,10 @@ def _scoped(feature: str, key: str) -> str:
     return f"{feature}/{key}"
 
 
-def _file_plan(world: World, feature: Feature, spec: Spec, tasks: Sequence[TaskPlan]) -> list[str]:
-    sources = world.record.sources()
+def _wanted(record: Record, feature: Feature, spec: Spec) -> list[Item]:
+    tasks = _load_plan(record.plan_text())
     scoped = {t.key: _scoped(feature.id, t.key) for t in tasks}
-    parent = Item(feature.id, spec.title, "", "", (f"feature:{feature.id}", "type:feature"), ())
-    items = [
+    return [
         replace(
             _published(spec, t),
             key=scoped[t.key],
@@ -121,13 +123,44 @@ def _file_plan(world: World, feature: Feature, spec: Spec, tasks: Sequence[TaskP
         )
         for t in tasks
     ]
-    for item in (parent, *items):
+
+
+def _items(world: World, feature: Feature) -> list[Item]:
+    spec = world.record.spec()
+    if spec is None or not world.record.plan_text():
+        return []
+    closed = {h.key for h in world.tasks.graph.children(feature.id) if h.closed}
+    return [replace(i, closed=i.key in closed) for i in _wanted(world.record, feature, spec)]
+
+
+def _tracked(item: Item, parent: str) -> TrackedItem:
+    return TrackedItem(
+        item.key,
+        item.title,
+        item.body,
+        item.labels,
+        acceptance=item.acceptance or parent,
+        parent=item.parent,
+        needs=item.needs,
+    )
+
+
+def _file_plan(world: World, feature: Feature, spec: Spec, tasks: Sequence[TaskPlan]) -> list[str]:
+    del tasks
+    sources = world.record.sources()
+    parent = Item(feature.id, spec.title, "", "", (f"feature:{feature.id}", "type:feature"), ())
+    wanted = _wanted(world.record, feature, spec)
+    for item in (parent, *wanted):
         if leaks(f"{item.title} {item.acceptance} {item.body}", sources):
             return [f"{item.key}: its text repeats the owner's words"]
-    world.tracker.put(parent)
-    for item in items:
-        world.tracker.put(item)
-    digest = hashlib.sha256("\n".join(f"{i.key}:{','.join(i.needs)}" for i in items).encode()).hexdigest()[:16]
+    label = f"feature:{feature.id}"
+    steps_ = any_plan(
+        [_tracked(parent, "the feature's points are proven"), *(_tracked(i, i.title) for i in wanted)],
+        world.tasks.tracker.list(label),
+        Policy(absent="leave"),
+    )
+    apply(world.tasks.tracker, steps_)
+    digest = hashlib.sha256("\n".join(f"{i.key}:{','.join(i.needs)}" for i in wanted).encode()).hexdigest()[:16]
     world.record.write_feature(replace(world.record.feature_json(), planned=digest))
     return []
 
@@ -188,9 +221,15 @@ def _submit_and_close(world: World, view: View, feature: Feature) -> list[str]:
         did.append("round")
     for task in view.tasks:
         if task.close:
-            world.tracker.close(task.key)
+            _close(world, feature.id, task.key)
             did.append(f"close:{task.key}")
     return did
+
+
+def _close(world: World, feature: str, key: str) -> None:
+    for held in world.tasks.graph.children(feature):
+        if held.key == key and not held.closed:
+            world.tasks.tracker.close(held, "merged into the feature branch")
 
 
 def _start(world: World, view: View, inputs: Inputs) -> list[str]:
