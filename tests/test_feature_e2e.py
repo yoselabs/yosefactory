@@ -113,6 +113,7 @@ class Scene:
         self.red: set[str] = set()
         self.override: FnChecks | None = None
         self.spec = SPEC
+        self.land_class: type[Land] = Land
         self.tracker = FakeTracker()
         self.tasks = Tasks(self.tracker, FakeGraph(self.tracker), FakeDispatch(self.tracker))
         self.custom: Callable[[Item, Path, Sequence[str]], float] | None = None
@@ -135,7 +136,7 @@ class Scene:
         self.override = checks
 
     def land(self) -> Land:
-        return Land(self.root / "state" / "integrate", self.repo, self.checks(), dict(os.environ))
+        return self.land_class(self.root / "state" / "integrate", self.repo, self.checks(), dict(os.environ))
 
     def world(self) -> World:
         state = self.root / "state"

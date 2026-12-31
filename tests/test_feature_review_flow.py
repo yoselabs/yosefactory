@@ -4,6 +4,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from typing import TYPE_CHECKING, override
 
 import pytest
@@ -13,6 +14,7 @@ from tests.test_feature_e2e import FEATURE, SPEC, FnChecks, Scene
 from yosefactory.feature.driver import Driver, ids_with_a_go
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import items, obj
+from yosefactory.feature.land import Land
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
 from yosefactory.serve.intents import Inbox
@@ -23,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from yosefactory.feature.ports import Item
+    from yosefactory.feature.ports import Event, Item
 
 
 def obj_list(value: object) -> list[dict[str, object]]:
@@ -219,6 +221,39 @@ def test_the_http_server_serves_a_screenshot_with_safe_headers_and_refuses_other
             with pytest.raises(urllib.error.HTTPError) as caught:
                 OPENER.open(base + bad)
             assert caught.value.code == 404
+            caught.value.close()
     finally:
         server.shutdown()
         server.server_close()
+
+
+class RevertRefused(Land):
+    @override
+    def events(self, feature: str, after: int = 0, /) -> Sequence[Event]:
+        return [replace(e, kind="revert_failed") if e.kind == "reverted" else e for e in super().events(feature, after)]
+
+
+def test_a_revert_the_library_refuses_marks_the_feature_stuck_and_is_not_retried_or_reopened(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}})
+    scene.use(FullOnlyChecks(set))
+    attempts: list[str] = []
+
+    def agent(item: Item, tree: Path, notes: Sequence[str]) -> float:
+        key = item.key.split("/")[-1]
+        attempts.append(key)
+        name = "badge.txt" if key == "T1" else "setting.txt"
+        (tree / name).write_text("b\n" if key == "T1" else "bad\n", encoding="utf-8")
+        return 0.25
+
+    scene.custom = agent
+    scene.land_class = RevertRefused
+    scene.start()
+    driver = _driver(scene)
+    for _ in range(4):
+        driver.pass_once()
+    page = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world()).one(FEATURE)
+    assert page is not None
+    assert page["state"] == "stuck"
+    assert attempts.count("T2") == 1
+    questions = [str(q["id"]) for q in obj_list(page["questions"])]
+    assert any(q.startswith("revert-failed-") for q in questions), questions

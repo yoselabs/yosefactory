@@ -16,7 +16,7 @@ __all__ = ["FeatureState", "Inputs", "TaskView", "View", "derive", "serves"]
 
 _SETTLED = ("merged", "deferred")
 
-type FeatureState = Literal["abandoned", "shaping", "planning", "merged", "ready_for_review", "proving", "checking", "building"]
+type FeatureState = Literal["abandoned", "shaping", "planning", "merged", "stuck", "ready_for_review", "proving", "checking", "building"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +87,11 @@ def _tasks(inputs: Inputs) -> tuple[TaskView, ...]:
 _TIP_EVENTS = {"tip_red", "merged", "reverted", "synced", "complete", "culprit", "full_red"}
 
 
+def revert_failed(events: Sequence[Event]) -> tuple[str, ...]:
+    last = {e.task: e.kind for e in events if e.task}
+    return tuple(task for task, kind in last.items() if kind == "revert_failed")
+
+
 def _tip_red(events: Sequence[Event]) -> bool:
     last = [e.kind for e in events if e.kind in _TIP_EVENTS][-1:]
     return last == ["tip_red"]
@@ -107,6 +112,7 @@ def _state(inputs: Inputs, tasks: Sequence[TaskView], *, complete: bool, unprove
         (feature.spec_revision == 0, "shaping"),
         (not feature.planned, "planning"),
         (feature.merged, "merged"),
+        (bool(revert_failed(inputs.events)), "stuck"),
         (all_done and complete and not unproven and inputs.paged, "ready_for_review"),
         (all_done and complete, "proving"),
         (all_done, "checking"),
@@ -120,7 +126,8 @@ def derive(inputs: Inputs) -> View:
     tree = inputs.status.tree if inputs.status else ""
     unproven = _unproven(inputs)
     state = _state(inputs, tasks, complete=complete, unproven=unproven)
-    stuck = tuple(t.key for t in tasks if t.state == "parked")
+    unrevertable = revert_failed(inputs.events)
+    stuck = (*(t.key for t in tasks if t.state == "parked"), *unrevertable)
     tip_red = _tip_red(inputs.events)
     open_questions = tuple(f"question:{q.id}" for q in inputs.questions if not q.answer)
     bad = tuple(f"evidence:{e.point}" for e in inputs.evidence if e.status in {"failed", "needs_look"})
@@ -131,7 +138,7 @@ def derive(inputs: Inputs) -> View:
         tree,
         complete,
         stuck,
-        (*(f"parked:{k}" for k in stuck), *open_questions, *bad),
+        (*(f"parked:{k}" for k in stuck if k not in unrevertable), *(f"revert_failed:{k}" for k in unrevertable), *open_questions, *bad),
         sum(t.cost_usd for t in tasks),
         tip_red,
         unproven,

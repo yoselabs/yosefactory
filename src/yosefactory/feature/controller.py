@@ -12,7 +12,7 @@ from any_tracker import plan as any_plan
 from process_lock import LockHeldError, ProcessLock
 
 from yosefactory.feature import steps
-from yosefactory.feature.derive import Inputs, View, derive
+from yosefactory.feature.derive import Inputs, View, derive, revert_failed
 from yosefactory.feature.jsonx import items, strs, text
 from yosefactory.feature.model import TaskPlan
 from yosefactory.feature.ports import Item
@@ -224,7 +224,10 @@ def _reopen(world: World, held: Held) -> None:
 def _repair(world: World, inputs: Inputs, feature: Feature) -> list[str]:
     did: list[str] = []
     suspects = inputs.status.suspects if inputs.status else ()
+    unrevertable = revert_failed(inputs.events)
     for key in suspects:
+        if key in unrevertable:
+            continue
         world.integrator.revert(feature.id, key, _dependents(inputs.items, key))
         held = inputs.held.get(key)
         if held is not None and held.closed:
@@ -258,10 +261,22 @@ def _ask_owner(world: World, view: View) -> list[str]:
     did: list[str] = [
         f"ask:parked-{key}"
         for key in view.stuck
-        if world.record.ask(
+        if f"parked:{key}" in view.needs_you
+        and world.record.ask(
             Question(f"parked-{key}", f"{key} failed repeatedly; retry, rewrite or defer it", ("retry", "rewrite", "defer"), "costly")
         )
     ]
+    for line in view.needs_you:
+        key = line.removeprefix("revert_failed:")
+        if key != line and world.record.ask(
+            Question(
+                f"revert-failed-{key}",
+                f"{key} broke the full check but later merges touch the same lines, so it cannot be reverted; fix by hand or send back",
+                (),
+                "costly",
+            )
+        ):
+            did.append(f"ask:revert-failed-{key}")
     if view.tip_red and world.record.ask(Question("tip-red", "the feature branch fails with no suspect", (), "costly")):
         did.append("ask:tip-red")
     return did
