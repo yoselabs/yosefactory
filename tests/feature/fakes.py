@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+from yosefactory.feature.building.refs import submission_ref
+from yosefactory.feature.gitrun import git
+from yosefactory.feature.jsonx import items, number, parse_object, text
+from yosefactory.feature.ports import Item, Run
+from yosefactory.feature.record import write_atomic
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from yosefactory.feature.jsonx import Obj
+
+__all__ = ["Agent", "JsonBuilder"]
+
+type Check = Callable[[Path], tuple[bool, str]]
+type Agent = Callable[[Item, Path, Sequence[str]], float]
+
+
+def _state(value: str) -> Literal["running", "built", "failed"]:
+    return "built" if value == "built" else "failed" if value == "failed" else "running"
+
+
+def _run(row: Obj) -> Run:
+    return Run(
+        text(row, "task"),
+        int(number(row, "n")),
+        _state(text(row, "state")),
+        text(row, "head"),
+        text(row, "started_from"),
+        number(row, "cost_usd"),
+        text(row, "report_ref"),
+    )
+
+
+class JsonBuilder:
+    def __init__(self, path: Path, repo: Path, agent: Agent, hold: set[str] | None = None) -> None:
+        self.path = path
+        self.repo = repo
+        self.agent = agent
+        self.hold = hold if hold is not None else set()
+
+    def _rows(self) -> dict[str, list[Obj]]:
+        raw = parse_object(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
+        return {k: items(v, k) for k, v in raw.items()}
+
+    def _save(self, rows: dict[str, list[Obj]]) -> None:
+        write_atomic(self.path, json.dumps(rows, indent=1, sort_keys=True))
+
+    def runs(self, task: str, /) -> Sequence[Run]:
+        return [_run(r) for r in self._rows().get(task, [])]
+
+    def running(self) -> int:
+        return sum(1 for rows in self._rows().values() for r in rows if r["state"] == "running")
+
+    def finish(self, item: Item) -> Run:
+        rows = self._rows()
+        last = rows[item.key][-1]
+        last.update(self._work(item, text(last, "started_from"), int(number(last, "n")), []))
+        self._save(rows)
+        return _run(last)
+
+    def _work(self, item: Item, base: str, n: int, notes: Sequence[str]) -> Obj:
+        branch = f"task/{item.key.replace('/', '-')}-{n}"
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "slot"
+            git(self.repo, "worktree", "add", "-q", "-B", branch, str(tree), base)
+            try:
+                cost = self.agent(item, tree, notes)
+                head = self._commit(tree, item, n)
+            except (RuntimeError, subprocess.CalledProcessError) as exc:
+                return {"state": "failed", "head": "", "cost_usd": 0.0, "report_ref": f"agent:{exc}"}
+            finally:
+                git(self.repo, "worktree", "remove", "--force", str(tree), check=False)
+        return {"state": "built", "head": head, "cost_usd": cost, "report_ref": ""}
+
+    def _commit(self, tree: Path, item: Item, n: int) -> str:
+        git(tree, "add", "-A")
+        if git(tree, "status", "--porcelain").stdout.strip():
+            git(tree, "commit", "-q", "-m", item.title or item.key)
+        head = git(tree, "rev-parse", "HEAD").stdout.strip()
+        git(self.repo, "update-ref", submission_ref(item.parent, item.key, n), head)
+        return head
+
+    def start(self, task: Item, base: str, notes: Sequence[str], /) -> Run:
+        rows = self._rows()
+        n = len(rows.get(task.key, [])) + 1
+        row: Obj = {"task": task.key, "n": n, "state": "running", "head": "", "started_from": base, "cost_usd": 0.0, "report_ref": ""}
+        rows.setdefault(task.key, []).append(row)
+        self._save(rows)
+        if task.key not in self.hold:
+            row.update(self._work(task, base, n, notes))
+            self._save(rows)
+        return _run(row)

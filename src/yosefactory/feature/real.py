@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import os
+import tomllib
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from any_slot import Config, Pool
+from any_tracker.beads import BeadsTracker
+from beads_client import Bd
+
+from yosefactory.feature.building.boxed import BoxedPreparer, boxed_run
+from yosefactory.feature.building.looping import Where, make_loop
+from yosefactory.feature.building.runner_builder import DEFAULT_RUN_BUDGET_USD, RunnerBuilder, Wiring
+from yosefactory.feature.cap import Capped
+from yosefactory.feature.controller import DEFAULT_FEATURE_CAP_USD, World
+from yosefactory.feature.land import BoxedLandChecks, Land
+from yosefactory.feature.ports import Tasks
+from yosefactory.feature.proof import AnyProver, BoxedProofRunner
+from yosefactory.feature.shaping.agent_ask import ClaudeAsk
+from yosefactory.loop.procs import Procs
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from yosefactory.feature.record import Record
+
+__all__ = ["DEFAULT_CAP_USD", "Settings", "build_world", "settings_for"]
+
+DEFAULT_CAP_USD = 8
+_CHECK_TIMEOUT_S = 3600.0
+_PREPARE_TIMEOUT_S = 1800.0
+_WORKFLOW = "subtask"
+
+
+class Settings:
+    def __init__(self, table: Mapping[str, object]) -> None:
+        self.table = table
+
+    def argv(self, key: str, default: Sequence[str]) -> tuple[str, ...]:
+        value = self.table.get(key, default)
+        if isinstance(value, list):
+            members: list[object] = value
+            words = [v for v in members if isinstance(v, str) and v]
+            if words and len(words) == len(members):
+                return tuple(words)
+        return tuple(default)
+
+    def text(self, key: str, default: str = "") -> str:
+        value = self.table.get(key, default)
+        return value if isinstance(value, str) else default
+
+    def amount(self, key: str, default: float) -> float:
+        value = self.table.get(key, default)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+    def number(self, key: str, default: int) -> int:
+        value = self.table.get(key, default)
+        return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+def settings_for(repo: Path) -> Settings:
+    path = repo / "yose.toml"
+    raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    table = raw.get("feature", {})
+    return Settings(table if isinstance(table, dict) else {})
+
+
+def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = None) -> World:
+    env = dict(os.environ if environ is None else environ)
+    cfg = settings_for(repo)
+    state = repo / ".yose" / "feature"
+    beads = BeadsTracker(Bd("feature", cwd=str(repo), env=env))
+    land = Land(state / "integrate", repo, BoxedLandChecks(boxed_run("check", _CHECK_TIMEOUT_S, env)), env)
+    land.base_from = cfg.text("base_from")
+    preparer = BoxedPreparer(
+        run=boxed_run("tool", _PREPARE_TIMEOUT_S, env),
+        prepare_argv=cfg.argv("prepare", ("just", "bootstrap")),
+        ready_argv=cfg.argv("ready", ("true",)),
+        inputs=cfg.argv("inputs", ("uv.lock",)),
+    )
+    slots = cfg.number("slots", 2)
+    meter = ClaudeAsk(repo)
+    pool = Pool(repo, preparer, env, Config(root=state / "slots", state=state / "slot-state", max_slots=slots))
+    procs = Procs(state / "runs", state / "leases", state / "events")
+    workflow = repo / "workflows" / f"{_WORKFLOW}.yaml"
+    wiring = Wiring(
+        state / "builds.json",
+        repo,
+        workflow if workflow.is_file() else _packaged(),
+        record.feature,
+        run_budget_usd=cfg.amount("run_budget_usd", DEFAULT_RUN_BUDGET_USD),
+    )
+    tasks = Tasks(beads, beads, beads)
+    builder = RunnerBuilder(wiring, pool, procs)
+    return World(
+        record,
+        tasks,
+        make_loop(record, tasks, builder, land, Where(state / "loop" / record.feature, slots)),
+        builder,
+        land,
+        AnyProver(repo, state / "evidence", state / "proof-scratch", BoxedProofRunner(env)),
+        None,
+        Capped(meter, meter, record, float(cfg.number("cap_usd", DEFAULT_CAP_USD))),
+        slots,
+        cfg.amount("feature_cap_usd", DEFAULT_FEATURE_CAP_USD),
+    )
+
+
+def _packaged() -> Path:
+    return Path(__file__).resolve().parents[3] / "workflows" / f"{_WORKFLOW}.yaml"

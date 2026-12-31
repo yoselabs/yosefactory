@@ -21,3 +21,6 @@ dist/
 .worktrees/
 
 # UI tooling output
+
+# factory working state: task text, run reports
+.yose/

@@ -26,6 +26,9 @@ from yosefactory.case import load as load_case
 from yosefactory.case import run_id as case_run_id
 from yosefactory.events import EventLog
 from yosefactory.executors import shell
+from yosefactory.feature.building import given_slot
+from yosefactory.feature.verbs import ALIASES as FEATURE_ALIASES
+from yosefactory.feature.verbs import FeatureVerbs
 from yosefactory.git_env import for_repo
 from yosefactory.github import GhCli
 from yosefactory.land import Lander, Landing, LandingOptions
@@ -70,6 +73,7 @@ ALIASES = {
     "lesson_fixed": ("lesson", "fixed"),
     "lesson_prune": ("lesson", "prune"),
     **ONBOARD_ALIASES,
+    **FEATURE_ALIASES,
 }
 
 PLACE_REF = "origin/main"
@@ -179,7 +183,7 @@ class Verbs:
                 mine.release()
             return _refused(exc)
         try:
-            return await _run(setup, setup.pool, _RunInputs(task, run_id, base, budget_usd))
+            return await _run(setup, setup.given or setup.pool, _RunInputs(task, run_id, base, budget_usd))
         except _NOT_STARTED as exc:
             return _refused(exc)
         finally:
@@ -342,6 +346,7 @@ class _Setup:
     home: Path
     workflow: str = ""
     default_budget_usd: float | None = None
+    given: Slots | None = None
 
 
 def _claim(repo: str, run_id: str) -> tuple[Held | None, str]:
@@ -359,24 +364,27 @@ def _validate_run_start(run_id: str, base: str) -> None:
 
 async def setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Setup:
     recorded = await recorded_base_at(repo, run_id)
-    if recorded is None:
-        setup = await asyncio.to_thread(setup_agent, workflow, repo, base)
-    else:
-        setup = await asyncio.to_thread(setup_agent, workflow, repo, recorded, resume=True)
+    given = await asyncio.to_thread(given_slot.lookup, Path(repo), run_id)
+    base_ref = base if recorded is None else recorded
+    setup = await asyncio.to_thread(assemble, workflow, repo, base_ref, resume=recorded is not None, own_slots=given is None)
     slot = await recorded_slot(setup.journal, run_id)
-    if slot is not None and setup.pool.held(slot):
+    if given is None and slot is not None and setup.pool.held(slot):
         raise RunLiveError(run_id, slot)
-    return setup
+    return replace(setup, given=given)
 
 
 def setup_agent(workflow: str, repo: str, base: str, *, fetch: bool = True, resume: bool = False) -> _Setup:
+    return assemble(workflow, repo, base, resume=resume, own_slots=fetch or resume)
+
+
+def assemble(workflow: str, repo: str, base: str, *, resume: bool, own_slots: bool) -> _Setup:
     root = Path(repo).resolve()
     state = root / ".yose"
     home = Path(workflow).resolve().parent
     text = Path(workflow).read_text(encoding="utf-8")
     plan = flow.pinned(any_workflow.compile_plan(any_workflow.load(text)), home)
     pool = Pool(root, dict(os.environ))
-    if fetch or resume:
+    if own_slots:
         with pool.setting_up():
             if not resume:
                 subprocess.run(("git", "fetch", "origin", remote_branch(base)), cwd=root, env=for_repo(), check=True)
@@ -496,4 +504,5 @@ async def _run(setup: _Setup, pool: Slots, inputs: _RunInputs) -> Plain:
 app = verbs.App("yose", version="0", instructions="The AI factory: slots, workflow plans and the gate.")
 app.include(Verbs(), group=None)
 app.include(OwnerVerbs(), group=None)
+app.include(FeatureVerbs(), group=None)
 app.include(OnboardVerbs(), group=None)

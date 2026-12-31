@@ -75,7 +75,17 @@ def _environment(cwd: Path, source: Mapping[str, str]) -> dict[str, str]:
         if not re.search(r"TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL", k, re.IGNORECASE)
         and not re.search(r"://[^/\s]*@|authorization", v, re.IGNORECASE)
     }
-    for key in ("YOSE_RECEIPTS", "PYTHONPATH", "PYTEST_ADDOPTS", "TEST_RESULTS_PROBE_DIR", "TEST_RESULTS_PROBE_ROOT"):
+    for key in (
+        "YOSE_RECEIPTS",
+        "PYTHONPATH",
+        "PYTEST_ADDOPTS",
+        "TEST_RESULTS_PROBE_DIR",
+        "TEST_RESULTS_PROBE_ROOT",
+        "EVIDENCE_OUT",
+        "EVIDENCE_PHASE",
+        "EVIDENCE_COMMIT",
+        "EVIDENCE_REPORTS",
+    ):
         if key in source:
             env[key] = source[key]
     owner = Path(env.get("HOME", str(Path.home()))).resolve()

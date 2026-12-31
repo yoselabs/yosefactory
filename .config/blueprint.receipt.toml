@@ -1,5 +1,7 @@
 # What `blueprint apply` wrote: path, sha256, row, version. Derived: never edit; commit it.
 [files]
-".claude/settings.json" = { sha256 = "f1120c9f00f0967a652a150f8c882719707df5f7b42dc02252eaf2bc34274dd4", row = "agents.gate-allowlist", version = "0.51.0", write = "merged" }
-".config/pre-commit-config.yaml" = { sha256 = "bb57d06c91efb8311a1ddc8fc074b2533897c8c47e33456e6a67b55f307e37b6", row = "hooks.entry-is-the-recipe", version = "0.51.0", write = "merged" }
+".claude/settings.json" = { sha256 = "53494b97a5f982fdb02258cad73eb8269dfe594e5788a6d1fb085b212c295b58", row = "hooks.beads-sync", version = "0.56.2", write = "merged" }
+".config/blueprint/base.just" = { sha256 = "bf6bffe25a5efdc5437a515aafaff43f659114c1515aecb7eeb4adbbe651a82f", row = "init.write-files", version = "0.56.2", write = "merged" }
+".config/blueprint/step-inputs.toml" = { sha256 = "c7ec9b14c6ac018dcbc2067e2128e07c5ea69f4afae9789d99bb1744ab15f5d5", row = "init.write-files", version = "0.56.2", write = "merged" }
+".config/pre-commit-config.yaml" = { sha256 = "93133d8f384364727e87ba9eac2cac6f1cb7573e07a814f21280d1c60ef0bf6a", row = "hooks.beads-sync", version = "0.56.2", write = "merged" }
 "pyproject.toml" = { sha256 = "5c315ea535950d3542da7bd648b2778a18b3bc3341d20739fa4fd27a1d7c4018", row = "init.write-files", version = "0.51.0", write = "merged" }

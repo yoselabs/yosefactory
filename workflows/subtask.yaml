@@ -1,0 +1,41 @@
+# One subtask of a feature: the direct workflow without the publish step. The run ends on a committed, checked HEAD in its slot;
+# the feature controller offers that commit to the integrator. Same seal, frozen gate files, size limit and retry as direct.
+schema: factory.workflow/2
+name: subtask
+version: 1
+defaults:
+  model: tier:mid  # a tier, not a model: routing picks the license and model, and waits when a quota window is closed
+  timeout_s: 1800
+nodes:
+  - id: install
+    kind: tool
+    exec: python
+    call: yosefactory.steps:install
+    timeout_s: 1200
+  - id: seal
+    kind: tool
+    exec: shell
+    depends_on: [install]
+    argv: [bash, "{home}/checks/seal.sh", "{run}"]
+  - id: implement
+    kind: agent
+    prompt: prompts/implement.md
+    depends_on: [seal]
+  - id: scope
+    kind: gate
+    exec: shell
+    depends_on: [implement]
+    argv: [bash, "{home}/checks/scope.sh", "400", justfile, .config, .github]
+    retry: {max: 2, goto: implement}
+  - id: checks
+    kind: gate
+    exec: shell
+    depends_on: [scope]
+    argv: [just, check]
+    timeout_s: 3000
+    retry: {max: 2, goto: implement}
+  - id: findings
+    kind: tool
+    exec: shell
+    argv: [bash, "{home}/checks/findings.sh"]
+    final: true

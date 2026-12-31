@@ -9,7 +9,7 @@ Personal AI factory, **v2**. Restarted from scratch on 2026-12-03. Built: workfl
 
 ## The loop
 
-`just run` (or `python -m yosefactory.loop run --repo <repo> --workflow <file>`) is the factory as one local program, in the
+`just run` (or `python -m yosefactory.feature run --repo <repo> --workflow <file>`) is the factory as one local program, in the
 foreground: the loop and the UI server. Ctrl-C stops it cleanly and its runs resume at the next start; nothing is scheduled or
 installed outside it. The loop takes ready tickets, runs each with `yose run` in a process of its own, wakes runs that waited
 for quota, stops runs that hang, and goes on after a kill or a reboot without starting a ticket twice. `status`, `stop`

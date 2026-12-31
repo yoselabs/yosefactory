@@ -298,7 +298,6 @@ def _spend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[s
     return [json.loads(x) for x in log.path.read_text(encoding="utf-8").splitlines()], row
 
 
-@pytest.mark.xfail(strict=True, reason="fixed in shelf PR 748 (any-agent 0.44.1); passes once the pin moves to it")
 def test_the_event_files_token_lines_add_up_to_the_output_the_result_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     lines, row = _spend(tmp_path, monkeypatch)

@@ -1,4 +1,4 @@
-# rendered by `blueprint gate render` sha256=5d51cbc6613c07ac: never edit
+# rendered by `blueprint gate render` sha256=c36037ca4e5ab51b: never edit
 # The files each gate step reads (gate-runner):
 # a step none of whose inputs changed is not started.
 # The repo's .config/gate-inputs.toml holds only its exceptions: a list there widens a step, `[narrow]` with a reason narrows it.
@@ -20,3 +20,4 @@ secrets = "change-set: scans the commits since the base"
 lint-changed = "change-set: codespell checks the changed files, whatever they are"
 typecheck = "reads-everything: Python discovery reads shebangs at any path; the shared package selection scopes the type checker"
 test = "self-keyed: each unit and the reach selection key their own inputs"
+dep-audit = "outside-files: vulnerability advisories and dated exceptions change independently of the tree"

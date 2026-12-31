@@ -7,8 +7,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, ClassVar, override
-from urllib.parse import parse_qs, urlparse
+from typing import TYPE_CHECKING, ClassVar, Protocol, override
+from urllib.parse import parse_qs, unquote, urlparse
 
 from yosefactory.serve.intents import Inbox, IntentError
 from yosefactory.serve.sources import RUN_ID, Row
@@ -22,10 +22,21 @@ if TYPE_CHECKING:
 
 __all__ = ["Config", "Hub", "Server", "serve"]
 
+_EVIDENCE_PARTS = 4
 _RUN_ROUTE_PARTS = 4
 _BODY_MAX = 16 * 1024
 _HEARTBEAT_S = 15.0
 _RELAUNCH_AFTER_S = 30.0
+
+
+class Features(Protocol):
+    def listing(self) -> list[Row]: ...
+
+    def one(self, feature: str, /) -> Row | None: ...
+
+    def submit(self, body: Row, /) -> Row: ...
+
+    def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None: ...
 
 
 @dataclass(slots=True)
@@ -37,6 +48,7 @@ class Config:
     interval: float = 0.5
     token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     launch: Callable[[Intent], bool] | None = None
+    features: Features | None = None
 
 
 class Hub:
@@ -138,6 +150,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _file(self, body: bytes, kind: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        if kind == "application/octet-stream":
+            self.send_header("Content-Disposition", "attachment")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self'")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _common(self) -> None:
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -170,10 +196,26 @@ class Handler(BaseHTTPRequestHandler):
             self._run(parts[2], parts[3], query)
         elif parts == ["events"]:
             self._run(query.get("run", [model.newest()])[0], "events", query)
+        elif parts[:2] == ["api", "features"] and self._server.config.features is not None:
+            self._features(self._server.config.features, parts[2:])
         elif parts[:1] == ["api"]:
             self._refuse(404, "not found")
         else:
             self._static(url.path)
+
+    def _features(self, features: Features, rest: list[str]) -> None:
+        if len(rest) >= _EVIDENCE_PARTS and rest[1] == "evidence":
+            found = features.evidence_file(unquote(rest[0]), unquote(rest[2]), "/".join(unquote(p) for p in rest[3:]))
+            if found is None:
+                self._refuse(404, "no such evidence file")
+            else:
+                self._file(*found)
+            return
+        found = features.listing() if not rest else features.one(rest[0]) if len(rest) == 1 else None
+        if found is None:
+            self._refuse(404, "no such feature")
+        else:
+            self._json(200, found)
 
     def _run(self, run: str, what: str, query: dict[str, list[str]]) -> None:
         model = self._server.config.model
@@ -236,6 +278,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._intent(config)
 
+    def _feature_intent(self, features: Features, body: Row) -> None:
+        try:
+            self._json(202, features.submit(body))
+        except ValueError as refused:
+            self._refuse(int(getattr(refused, "status", 400)), str(refused))
+
     def _intent(self, config: Config) -> None:
         length = self.headers.get("Content-Length", "")
         if not (length.isascii() and length.isdigit()) or int(length) > _BODY_MAX:
@@ -247,6 +295,9 @@ class Handler(BaseHTTPRequestHandler):
             body = None
         if not isinstance(body, dict):
             self._refuse(400, "the body must be a JSON object")
+            return
+        if body.get("feature") and config.features is not None:
+            self._feature_intent(config.features, body)
             return
         try:
             intent, new = config.inbox.submit(body, config.model)

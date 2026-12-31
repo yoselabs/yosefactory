@@ -9,15 +9,21 @@ set allow-duplicate-recipes
 import '.config/blueprint/base.just'
 import '.config/blueprint/python.just'
 
-# The factory, in the foreground: the loop and the UI server. Ctrl-C stops it cleanly; its runs resume at the next start.
+# The factory, in the foreground: the loop, the features that have a go, and the UI server. Ctrl-C stops it cleanly; its runs resume at the next start.
 run *args:
-    uv run python -m yosefactory.loop run --repo . {{ args }}
+    uv run python -m yosefactory.feature run --repo . {{ args }}
+
+# A slot's one-time setup, run by the factory before any agent step. Trusts only this repo's own mise config, only for this
+# process, and only as committed at the slot's base: mise's own trust list on the machine is never touched.
+bootstrap:
+    git diff --quiet HEAD -- .config/mise.toml || { echo "bootstrap: .config/mise.toml differs from the committed base; not trusting it" >&2; exit 1; }
+    MISE_TRUSTED_CONFIG_PATHS="$PWD" sh .config/blueprint/workspace-init
 
 # Shell scripts are formatted the way .editorconfig says (shfmt, exit 1 and a diff when not). `scripts` (shellcheck) is rendered above.
 [group('gate')]
 shfmt:
     command -v shfmt >/dev/null || { echo "shfmt: not installed -- run just tools" >&2; exit 2; }
-    shfmt -d $(git ls-files '*.sh')
+    git ls-files -z '*.sh' | xargs -0 shfmt -d
 
 # The check scripts' own tests: bats, with every outside program a stub on PATH (tests/shell/stubs).
 [group('gate')]
