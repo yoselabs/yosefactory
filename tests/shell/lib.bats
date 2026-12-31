@@ -90,7 +90,7 @@ lib() { NODE=demo bash -c ". '$LIB'; $1"; }
     printf '[project]\ndependencies = ["a"]\n\n[tool.codespell]\nskip = "x"\n' >pyproject.toml
     run lib 'scope HEAD 400 justfile'
     [ "$status" -eq 0 ]
-    printf '[project]\ndependencies = ["a"]\n\n[tool.codespell]\nskip = "x"\nignore-words-list = "atleast"\n' >pyproject.toml
+    printf '[project]\ndependencies = ["a"]\n\n[tool.codespell]\nskip = "x"\nignore-words-list = "x"\n' >pyproject.toml
     run lib 'scope HEAD 400 justfile'
     [ "$status" -ne 0 ]
     [[ "$output" == *"[tool.codespell]"* ]]
