@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.ports import Ask, Builder, Event, Integrator, Pager, Prover, Tracker
     from yosefactory.feature.record import Feature, Record
 
-__all__ = ["BusyError", "Report", "World", "advance", "observe", "settle"]
+__all__ = ["BusyError", "Report", "World", "advance", "observe", "settle", "split_only"]
 
 BUDGET_WARN = 1.5
 
@@ -126,6 +126,21 @@ def _file_plan(world: World, feature: Feature, spec: Spec, tasks: Sequence[TaskP
     digest = hashlib.sha256("\n".join(f"{i.key}:{','.join(i.needs)}" for i in items).encode()).hexdigest()[:16]
     world.record.write_feature(replace(world.record.feature_json(), planned=digest))
     return []
+
+
+def split_only(record: Record, ask: Ask) -> tuple[list[TaskPlan], list[str], tuple[str, ...]]:
+    spec = record.spec()
+    if spec is None or record.feature_json().spec_revision == 0:
+        return [], ["there is no spec the owner said go to"], ()
+    if record.feature_json().planned:
+        return _load_plan(record.plan_text()), [], ()
+    if not record.plan_text():
+        result = steps.split(ask, spec)
+        if result.problems:
+            return [], list(result.problems), ()
+        record.write_plan(_dump_plan(result.tasks))
+        return list(result.tasks), [], result.warnings
+    return _load_plan(record.plan_text()), [], ()
 
 
 def _plan(world: World, feature: Feature, spec: Spec) -> tuple[str, ...]:

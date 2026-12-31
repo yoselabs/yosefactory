@@ -10,7 +10,7 @@ from any_slot.fakes import Script
 
 from tests.test_feature_runner_builder import FEATURE, ITEM, FakeProcs
 from yosefactory import given_slot
-from yosefactory.feature.controller import BusyError, World, advance
+from yosefactory.feature.controller import BusyError, World, advance, split_only
 from yosefactory.feature.derive import Inputs, derive
 from yosefactory.feature.ports import Event, Item, Run, Status
 from yosefactory.feature.record import Feature, Record
@@ -110,3 +110,16 @@ def test_a_kill_after_the_row_is_saved_but_before_the_slot_is_taken_finds_the_sa
     [run] = again.runs(ITEM.key)
     assert run.n == 1
     assert given_slot.lookup(repo, f"{FEATURE}-T1-1") is not None
+
+
+def test_splitting_alone_keeps_the_plan_and_files_and_starts_nothing(tmp_path: Path) -> None:
+    from tests.test_feature_e2e import PLAN, SPEC, Scene, _model  # noqa: PLC0415
+
+    scene = Scene(tmp_path, {})
+    scene.start()
+    tasks, problems, _ = split_only(scene.record, _model(SPEC, PLAN))
+    assert problems == []
+    assert [t.key for t in tasks]
+    assert scene.record.plan_text()
+    assert scene.record.feature_json().planned == ""
+    assert not (scene.root / "state" / "tracker.json").exists()
