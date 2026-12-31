@@ -74,12 +74,19 @@ def _task(item: Item, inputs: Inputs) -> TaskView:
         state = "merged"
     elif held.parked:
         state = "parked"
+    elif runs and runs[-1].state == "built" and not _reverted(inputs.events, item.key):
+        state = "built"
     elif held.status == "in_progress" and not held.lapsed:
         state = "running"
     else:
         state = "ready"
     failed = sum(1 for r in runs if r.state == "failed")
     return TaskView(item.key, state, failed, runs[-1] if runs else None, sum(r.cost_usd for r in runs))
+
+
+def _reverted(events: Sequence[Event], key: str) -> bool:
+    last = [e.kind for e in events if e.task == key][-1:]
+    return last == ["reverted"]
 
 
 def _tasks(inputs: Inputs) -> tuple[TaskView, ...]:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -19,6 +20,7 @@ from yosefactory.place import env_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from contextlib import AbstractContextManager
 
     from yosefactory.place import Place
 
@@ -45,6 +47,7 @@ class VerifyOptions:
     home: Path | None = None
     clock: Callable[[], float] | None = None
     lower: bool = False
+    watch: AbstractContextManager[None] | None = None
 
 
 class VerifyError(Exception):
@@ -272,17 +275,18 @@ def _gate(repo: Path, options: VerifyOptions) -> GateResult:
     before = summary.stat().st_mtime_ns if summary.exists() else 0
     snapshot = snapshot_tree(repo)
     started = int(time.time() if options.clock is None else options.clock())
-    code, output = (
-        (options.spawn(GATE, repo), "")
-        if options.spawn is not None
-        else repo_box.run(
-            GATE,
-            repo,
-            options=repo_box.LaunchOptions(
-                env=env_for("check", os.environ), timeout=options.timeout, slot=options.slot, place=options.place, home=options.home
-            ),
+    with options.watch or contextlib.nullcontext():
+        code, output = (
+            (options.spawn(GATE, repo), "")
+            if options.spawn is not None
+            else repo_box.run(
+                GATE,
+                repo,
+                options=repo_box.LaunchOptions(
+                    env=env_for("check", os.environ), timeout=options.timeout, slot=options.slot, place=options.place, home=options.home
+                ),
+            )
         )
-    )
     output = output[-_STEP_CHARS:]
     if code == _BOX_DENIED:
         raise VerifyError(output or "the gate could not start", output)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -11,7 +12,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from any_agent.harnesses import codex_quota
+from any_slot import Check
+from any_slot import Config as SlotConfig
+from any_slot import Pool as SlotPool
 
+from yosefactory.routing import DEFAULT, load_routes, routes_path
 from yosefactory.serve.model import SlotRow
 from yosefactory.serve.sources import RUN_ID, Row
 from yosefactory.slots import Pool
@@ -22,7 +27,16 @@ if TYPE_CHECKING:
     from yosefactory.serve.intents import Intent
     from yosefactory.serve.model import ReadModel
 
-__all__ = ["codex_meters", "file_tracker", "pool_slots", "relaunch", "watch_warnings"]
+__all__ = [
+    "codex_meters",
+    "configured_lanes",
+    "feature_pool",
+    "file_tracker",
+    "pool_slots",
+    "relaunch",
+    "use_feature_pool",
+    "watch_warnings",
+]
 
 
 def pool_slots(repo: Path, *, every: float = 2.0) -> Callable[[], Sequence[SlotRow]]:
@@ -36,6 +50,79 @@ def pool_slots(repo: Path, *, every: float = 2.0) -> Callable[[], Sequence[SlotR
         return kept[0][1]
 
     return rows
+
+
+_SLOT_STATES = {"acquired": "leased", "dirty": "blocked", "broken": "broken", "ready": "free", "unprepared": "unprepared"}
+_FRESH_S = 2.0
+_ROUTES_EVERY_S = 30.0
+
+
+class _Inert:
+    @property
+    def inputs(self) -> tuple[str, ...]:
+        return ()
+
+    @property
+    def probe(self) -> bool:
+        return False
+
+    def prepare(self, path: Path) -> Check:
+        return Check(ok=path.exists())
+
+    def ready(self, path: Path) -> Check:
+        return Check(ok=path.exists())
+
+
+def feature_pool(repo: Path, env: Mapping[str, str] | None = None) -> tuple[Callable[[], Sequence[SlotRow]], Callable[[], frozenset[str]]]:
+    state = repo / ".yose" / "feature"
+    pool = SlotPool(repo, _Inert(), dict(os.environ if env is None else env), SlotConfig(root=state / "slots", state=state / "slot-state"))
+    kept: list[tuple[float, tuple[SlotRow, ...], frozenset[str]]] = []
+
+    def load() -> tuple[tuple[SlotRow, ...], frozenset[str]]:
+        now = time.monotonic()
+        if not kept or now - kept[0][0] >= _FRESH_S:
+            rows = tuple(
+                SlotRow(f"feature/{s.name}", _SLOT_STATES.get(s.state, "free"), s.files, s.owner, s.ticket, s.why) for s in pool.slots()
+            )
+            kept[:] = [(now, rows, frozenset(w.run for w in pool.saved() if w.run))]
+        return kept[0][1], kept[0][2]
+
+    return (lambda: load()[0]), (lambda: load()[1])
+
+
+def use_feature_pool(model: ReadModel, repo: Path) -> None:
+    feature_rows, model.parked = feature_pool(repo)
+    ticket_rows = model.slots
+    model.slots = lambda: [*ticket_rows(), *feature_rows()]
+
+
+def configured_lanes(env: Mapping[str, str] | None = None, *, clock: Callable[[], float] = time.monotonic) -> Callable[[], Sequence[Row]]:
+    environ = dict(os.environ if env is None else env)
+    kept: list[tuple[float, list[Row]]] = []
+
+    def read() -> list[Row]:
+        path = routes_path(environ)
+        try:
+            routes = load_routes(path) if path.is_file() else DEFAULT
+        except (OSError, ValueError, KeyError):
+            routes = DEFAULT
+        return [
+            {"name": lic.name, "harness": lic.harness, "unavailable": _missing(lic.harness, lic.exe, environ)} for lic in routes.licenses
+        ]
+
+    def rows() -> Sequence[Row]:
+        if not kept or clock() - kept[0][0] >= _ROUTES_EVERY_S:
+            kept[:] = [(clock(), read())]
+        return kept[0][1]
+
+    return rows
+
+
+def _missing(harness: str, exe: str, env: Mapping[str, str]) -> str:
+    program = exe or harness
+    if shutil.which(program, path=env.get("PATH")) is None:
+        return f"{program} is not installed on this machine"
+    return ""
 
 
 def file_tracker(repo: Path) -> Callable[[str], Row | None]:

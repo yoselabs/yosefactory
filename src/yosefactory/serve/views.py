@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from operator import itemgetter
 from typing import TYPE_CHECKING
 
@@ -13,7 +14,7 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["cases", "lanes", "license_of", "loop", "stages", "trial", "wait"]
+__all__ = ["cases", "lanes", "license_of", "loop", "spend", "stages", "trial", "wait", "with_codex", "with_configured"]
 
 
 def _label(node: str) -> str:
@@ -161,6 +162,66 @@ def lanes(usage_rows: Sequence[Row], holders: Mapping[str, str], runs: Mapping[s
             lane |= {"lockedUntil": whole["resetsAt"], "resetsAt": whole["resetsAt"], "windowLabel": whole["label"]}
         out.append(lane)
     return out
+
+
+def with_configured(lanes_: list[Row], configured: Sequence[Row]) -> list[Row]:
+    have = {text(lane, "name") for lane in lanes_}
+    return [*lanes_, *(_unused(c) for c in configured if text(c, "name") not in have)]
+
+
+def _unused(found: Row) -> Row:
+    name = text(found, "name")
+    why = text(found, "unavailable")
+    return {
+        "id": name,
+        "name": name,
+        "harness": text(found, "harness"),
+        "model": "",
+        "state": "unavailable" if why else "ok",
+        "windowPct": None,
+        "weekPct": None,
+        "windows": [],
+        "meters": [],
+        "slots": [],
+        "running": [],
+        "waiting": [],
+        "statusAt": None,
+        "unused": True,
+        **({"note": why} if why else {"note": "not used on this machine yet"}),
+    }
+
+
+def spend(usage_rows: Sequence[Row], now: float) -> Row:
+    began = _day_start(now)
+    usd = 0.0
+    priced = unpriced = work = unknown = 0
+    for row in usage_rows:
+        at = num(row, "at")
+        if at is None or at < began:
+            continue
+        cost = num(row, "cost_usd")
+        if cost is None:
+            unpriced += 1
+        else:
+            usd += cost
+            priced += 1
+        parts = [num(row, k) for k in ("input", "cache_write", "output")]
+        if row.get("usage_known") is False or all(p is None for p in parts):
+            unknown += 1
+        work += int(sum(p for p in parts if p is not None))
+    return {
+        "since": began,
+        "usd": round(usd, 2),
+        "launches": priced + unpriced,
+        "unpriced": unpriced,
+        "workTokens": work,
+        "usageUnknown": unknown,
+    }
+
+
+def _day_start(now: float) -> float:
+    local = time.localtime(now)
+    return time.mktime((local.tm_year, local.tm_mon, local.tm_mday, 0, 0, 0, 0, 0, -1))
 
 
 def _windows(usage_rows: Sequence[Row], closed: Mapping[str, float], name: str) -> list[Row]:

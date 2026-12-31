@@ -134,6 +134,7 @@ class Extra:
     published: Obj | None = None
     publishing: bool = False
     lowered: Sequence[Obj] = ()
+    reviewer: Obj | None = None
 
 
 def _published(row: Obj | None, tip: str) -> Obj:
@@ -220,7 +221,7 @@ def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = No
                 for e in inputs.evidence
             ],
         },
-        "findings": [],
+        **(extra.reviewer or {"findings": [], "reviewState": "off", "reviewVerdict": "", "reviewNote": "", "reviewUnread": []}),
         "intents": list(extra.outcomes),
         "published": _published(extra.published, view.tip),
         "publish": "on" if extra.publishing else "off",

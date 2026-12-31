@@ -15,12 +15,19 @@ from yosefactory.feature.review.serve import FeatureSource
 from yosefactory.loop.__main__ import main as loop_main
 from yosefactory.loop.__main__ import parser, run_loop
 from yosefactory.serve.__main__ import config_for
+from yosefactory.serve.adapters import use_feature_pool
 from yosefactory.serve.model import Thresholds
-from yosefactory.serve.web import serve
+from yosefactory.serve.web import Config, serve
 
 __all__ = ["main"]
 
 _QUIET_S, _STUCK_S = 60.0, 180.0
+
+
+def _config(repo: Path, port: int, features: FeatureSource) -> Config:
+    config = config_for(repo, port, page_dir(), Thresholds(_QUIET_S, _STUCK_S), features)
+    use_feature_pool(config.model, repo)
+    return config
 
 
 def main(argv: list[str]) -> int:
@@ -31,7 +38,7 @@ def main(argv: list[str]) -> int:
     server = None
     if not args.no_ui and not args.once:
         features = FeatureSource(records_dir(os.environ), repo, lambda record: build_world(repo, record, os.environ))
-        server = serve(config_for(repo, args.ui_port, page_dir(), Thresholds(_QUIET_S, _STUCK_S), features))
+        server = serve(_config(repo, args.ui_port, features))
         threading.Thread(target=server.serve_forever, name="factory-ui", daemon=True).start()
         sys.stderr.write(f"serving {repo}\n{server.url}\n")
     args.no_ui = True

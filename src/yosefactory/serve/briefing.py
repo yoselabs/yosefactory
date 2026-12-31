@@ -76,6 +76,8 @@ def _work(fold: RunFold) -> float | None:
 def _stop(fold: RunFold, state: str, *, asks: bool) -> str:
     found = [
         (state == "done", "landed"),
+        (state == "superseded", "replaced"),
+        (state == "parked", "parked"),
         (fold.result == "stopped", "stopped"),
         (state in {"failed", "stuck"}, "failed"),
         (asks, "answer"),
@@ -112,7 +114,7 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
 def can(fold: RunFold, state: str, *, live: bool) -> list[str]:
     if live:
         return ["stop"]
-    return [] if state == "done" and fold.result == "done" else ["retry"]
+    return [] if (state == "done" and fold.result == "done") or state == "superseded" else ["retry"]
 
 
 def doing(fold: RunFold, state: str, now: float) -> Row | None:

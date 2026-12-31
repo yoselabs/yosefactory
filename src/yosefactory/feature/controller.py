@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.ports import Ask, Builder, Integrator, Pager, Prover, Tasks
     from yosefactory.feature.publish import Publishes
     from yosefactory.feature.record import Feature, Record
+    from yosefactory.feature.reviewer import Reviews
 
 __all__ = ["DEFAULT_FEATURE_CAP_USD", "BusyError", "Report", "World", "advance", "observe", "settle", "split_only", "wanted_items"]
 
@@ -58,6 +59,7 @@ class World:
     slots: int = 2
     feature_cap_usd: float = DEFAULT_FEATURE_CAP_USD
     publisher: Publishes | None = None
+    reviewer: Reviews | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -395,10 +397,17 @@ def _advance(world: World) -> Report:
     view = derive(inputs)
     did += _prove(world, view, inputs, feature)
     view = derive(observe(world)) if did else view
+    did += _review(world, view, feature)
     return Report(view, tuple(did), _budget(feature, view))
 
 
 _PUBLISH_TRIES = 3
+
+
+def _review(world: World, view: View, feature: Feature) -> list[str]:
+    if world.reviewer is None or view.state != "ready_for_review" or not view.tip:
+        return []
+    return [f"review:{view.tip[:12]}"] if world.reviewer.start(world.record, feature, world.record.spec(), view.tip) else []
 
 
 def _publish(world: World) -> list[str]:
