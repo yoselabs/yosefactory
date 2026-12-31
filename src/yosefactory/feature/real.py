@@ -14,6 +14,7 @@ from yosefactory.feature.boxed import BoxedPreparer, boxed_run
 from yosefactory.feature.cap import Capped
 from yosefactory.feature.controller import World
 from yosefactory.feature.land import BoxedLandChecks, Land
+from yosefactory.feature.looping import Where, make_loop
 from yosefactory.feature.ports import Tasks
 from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
 from yosefactory.feature.stand_ins import CommandProver
@@ -75,10 +76,13 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     procs = Procs(state / "runs", state / "leases", state / "events")
     workflow = repo / "workflows" / f"{_WORKFLOW}.yaml"
     wiring = Wiring(state / "builds.json", repo, workflow if workflow.is_file() else _packaged(), record.feature)
+    tasks = Tasks(beads, beads, beads)
+    builder = RunnerBuilder(wiring, pool, procs)
     return World(
         record,
-        Tasks(beads, beads, beads),
-        RunnerBuilder(wiring, pool, procs),
+        tasks,
+        make_loop(record, tasks, builder, land, Where(state / "loop" / record.feature, slots)),
+        builder,
         land,
         CommandProver(repo, state / "evidence", boxed_run("check", _CHECK_TIMEOUT_S, env)),
         None,

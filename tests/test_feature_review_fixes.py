@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from dataclasses import replace
 from typing import TYPE_CHECKING, override
 
 import pytest
 from any_slot import Config, Pool
 from any_slot.fakes import Script
+from any_tracker import Held
 
 from tests.test_feature_runner_builder import FEATURE, ITEM, FakeProcs
 from yosefactory import given_slot
@@ -62,12 +64,15 @@ def test_a_tip_red_is_not_hidden_by_a_later_event_about_another_task() -> None:
     assert derive(_inputs([*events, Event(4, "merged", "F/T2", head="c")], [], {})).tip_red is False
 
 
-def test_a_reverted_task_is_built_again_even_though_the_tracker_closed_it() -> None:
-    item = Item("F/T1", "t", "a", "b", (), (), "F", closed=True)
+def test_a_reverted_task_is_built_again_once_the_tracker_has_reopened_it() -> None:
+    item = Item("F/T1", "t", "a", "b", (), (), "F")
     run = Run("F/T1", 1, "built", "h1")
     events = [Event(1, "merged", "F/T1", head="h1"), Event(2, "reverted", "F/T1", head="h1")]
-    view = derive(_inputs(events, [item], {"F/T1": [run]}))
-    assert view.tasks[0].state != "merged"
+    reopened = Held("1", "F/T1", "fp", closed=False)
+    closed = Held("1", "F/T1", "fp", closed=True, status="closed")
+    again = _inputs(events, [item], {"F/T1": [run]})
+    assert derive(replace(again, held={"F/T1": reopened})).tasks[0].state == "ready"
+    assert derive(replace(again, held={"F/T1": closed})).tasks[0].state == "merged"
 
 
 def test_a_kill_after_the_row_is_saved_but_before_the_slot_is_taken_finds_the_same_run_again(tmp_path: Path) -> None:

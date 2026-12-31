@@ -4,7 +4,6 @@ import hashlib
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from any_tracker import Item as TrackedItem
@@ -18,27 +17,29 @@ from yosefactory.feature.jsonx import items, strs, text
 from yosefactory.feature.model import TaskPlan
 from yosefactory.feature.ports import Item
 from yosefactory.feature.record import Question
-from yosefactory.feature.refs import submission_ref
 from yosefactory.feature.steps import size_of
 from yosefactory.feature.words import leaks
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Generator, Mapping, Sequence
+
+    from any_ticket_loop import Loop
+    from any_tracker import Held
 
     from yosefactory.feature.model import Spec
-    from yosefactory.feature.ports import Ask, Builder, Event, Integrator, Pager, Prover, Tasks
+    from yosefactory.feature.ports import Ask, Builder, Integrator, Pager, Prover, Tasks
     from yosefactory.feature.record import Feature, Record
 
-__all__ = ["BusyError", "Report", "World", "advance", "observe", "settle", "split_only"]
+__all__ = ["BusyError", "Report", "World", "advance", "observe", "settle", "split_only", "wanted_items"]
 
 BUDGET_WARN = 1.5
-_REPORT_TAIL = 1500
 
 
 @dataclass(frozen=True, slots=True)
 class World:
     record: Record
     tasks: Tasks
+    loop: Loop
     builder: Builder
     integrator: Integrator
     prover: Prover
@@ -57,7 +58,8 @@ class Report:
 def observe(world: World) -> Inputs:
     record = world.record
     feature = record.feature_json()
-    items = _items(world, feature) if feature.planned else []
+    held = {h.key: h for h in world.tasks.graph.children(feature.id)} if feature.planned else {}
+    items = _items(world, feature, held) if feature.planned else []
     runs = {item.key: list(world.builder.runs(item.key)) for item in items}
     open_tasks = [i.key for i in items if not i.closed]
     status = world.integrator.status(feature.id, open_tasks) if feature.branch else None
@@ -65,7 +67,7 @@ def observe(world: World) -> Inputs:
     tip = status.tip if status else ""
     evidence = list(world.prover.current(feature.id)) if tip else []
     paged = world.pager is None or (bool(tip) and world.pager.built(feature.id, tip))
-    return Inputs(feature, record.spec(), items, runs, events, status, evidence, record.questions(), paged)
+    return Inputs(feature, record.spec(), items, runs, events, status, evidence, record.questions(), paged, held)
 
 
 def _published(spec: Spec, plan: TaskPlan) -> Item:
@@ -110,6 +112,11 @@ def _scoped(feature: str, key: str) -> str:
     return f"{feature}/{key}"
 
 
+def wanted_items(record: Record) -> list[Item]:
+    spec = record.spec()
+    return _wanted(record, record.feature_json(), spec) if spec is not None and record.plan_text() else []
+
+
 def _wanted(record: Record, feature: Feature, spec: Spec) -> list[Item]:
     tasks = _load_plan(record.plan_text())
     scoped = {t.key: _scoped(feature.id, t.key) for t in tasks}
@@ -119,18 +126,17 @@ def _wanted(record: Record, feature: Feature, spec: Spec) -> list[Item]:
             key=scoped[t.key],
             needs=tuple(scoped[n] for n in t.needs),
             parent=feature.id,
-            labels=(*_published(spec, t).labels, f"feature:{feature.id}"),
+            labels=(*_published(spec, t).labels, f"feature:{feature.id}", f"subtask:{feature.id}"),
         )
         for t in tasks
     ]
 
 
-def _items(world: World, feature: Feature) -> list[Item]:
+def _items(world: World, feature: Feature, held: Mapping[str, Held]) -> list[Item]:
     spec = world.record.spec()
     if spec is None or not world.record.plan_text():
         return []
-    closed = {h.key for h in world.tasks.graph.children(feature.id) if h.closed}
-    return [replace(i, closed=i.key in closed) for i in _wanted(world.record, feature, spec)]
+    return [replace(i, closed=i.key in held and held[i.key].closed) for i in _wanted(world.record, feature, spec)]
 
 
 def _tracked(item: Item, parent: str) -> TrackedItem:
@@ -198,55 +204,38 @@ def _plan(world: World, feature: Feature, spec: Spec) -> tuple[str, ...]:
     return ("plan:filed",)
 
 
-def _notes(world: World, task: str, events: Sequence[Event]) -> list[str]:
-    runs = world.builder.runs(task)
-    notes = [r.report_ref for r in runs if r.report_ref]
-    notes += [_report(e.ref) for e in events if e.task == task and e.ref]
-    return list(dict.fromkeys(n for n in notes if n))
+def _dependents(items: Sequence[Item], key: str) -> list[str]:
+    found: list[str] = [i.key for i in items if key in i.needs]
+    for name in list(found):
+        found += [d for d in _dependents(items, name) if d not in found]
+    return found
 
 
-def _report(ref: str) -> str:
-    path = Path(ref)
-    return path.read_text(encoding="utf-8", errors="replace")[-_REPORT_TAIL:] if path.is_file() else ""
-
-
-def _submit_and_close(world: World, view: View, feature: Feature) -> list[str]:
+def _repair(world: World, inputs: Inputs, feature: Feature) -> list[str]:
     did: list[str] = []
-    for task in view.tasks:
-        if task.submit and task.run is not None:
-            ref = submission_ref(feature.id, task.key, task.run.n)
-            world.integrator.submit(feature.id, task.key, task.run.head, task.run.started_from, ref)
-            did.append(f"submit:{task.key}")
-    if not view.tip_red and world.integrator.step():
-        did.append("round")
-    for task in view.tasks:
-        if task.close:
-            _close(world, feature.id, task.key)
-            did.append(f"close:{task.key}")
+    suspects = inputs.status.suspects if inputs.status else ()
+    for key in suspects:
+        world.integrator.revert(feature.id, key, _dependents(inputs.items, key))
+        held = inputs.held.get(key)
+        if held is not None and held.closed:
+            world.tasks.tracker.reopen(held)
+        did.append(f"revert:{key}")
     return did
 
 
-def _close(world: World, feature: str, key: str) -> None:
-    for held in world.tasks.graph.children(feature):
-        if held.key == key and not held.closed:
-            world.tasks.tracker.close(held, "merged into the feature branch")
-
-
-def _start(world: World, view: View, inputs: Inputs) -> list[str]:
+def _run_tasks(world: World, view: View, inputs: Inputs) -> list[str]:
+    if not view.tip_red and world.integrator.step():
+        return ["round"]
     status = inputs.status
     if status is None or status.paused or view.tip_red:
         return []
-    items = {i.key: i for i in inputs.items}
-    free = world.slots - world.builder.running()
-    did: list[str] = []
-    for task in view.tasks:
-        if free <= 0:
-            break
-        if task.state == "ready":
-            world.builder.start(items[task.key], status.tip, _notes(world, task.key, inputs.events))
-            did.append(f"start:{task.key}")
-            free -= 1
-    return did
+    report = world.loop.tick()
+    return [
+        *(f"start:{k}" for k in report.started),
+        *(f"close:{k}" for k in report.closed),
+        *(f"park:{k}" for k in report.parked),
+        *(f"lost:{k}" for k in report.lost),
+    ]
 
 
 def _ask_owner(world: World, view: View) -> list[str]:
@@ -325,9 +314,9 @@ def _advance(world: World) -> Report:
     world.integrator.expose(feature.id)
     inputs = observe(world)
     view = derive(inputs)
-    did += _submit_and_close(world, view, feature)
+    did += _repair(world, inputs, feature)
+    did += _run_tasks(world, view, inputs)
     world.integrator.expose(feature.id)
-    did += _start(world, view, inputs)
     did += _ask_owner(world, view)
     inputs = observe(world)
     view = derive(inputs)

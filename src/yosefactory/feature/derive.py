@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from any_tracker import Held
+
     from yosefactory.feature.model import Spec, TaskState
     from yosefactory.feature.ports import Event, Evidence, Item, Run, Status
     from yosefactory.feature.record import Feature, Question
 
-__all__ = ["MAX_ATTEMPTS", "FeatureState", "Inputs", "TaskView", "View", "derive", "serves"]
+__all__ = ["FeatureState", "Inputs", "TaskView", "View", "derive", "serves"]
 
-MAX_ATTEMPTS = 3
-_VERDICTS = ("merged", "conflict", "red", "held", "culprit")
 _SETTLED = ("merged", "deferred")
 
 type FeatureState = Literal["abandoned", "shaping", "planning", "merged", "ready_for_review", "proving", "checking", "building"]
@@ -30,6 +30,7 @@ class Inputs:
     evidence: Sequence[Evidence]
     questions: Sequence[Question]
     paged: bool = True
+    held: Mapping[str, Held] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,9 +39,6 @@ class TaskView:
     state: TaskState
     attempts: int
     run: Run | None
-    verdict: str
-    submit: bool
-    close: bool
     cost_usd: float
 
 
@@ -62,59 +60,28 @@ def serves(item: Item) -> tuple[str, ...]:
     return tuple(label.removeprefix("serves:") for label in item.labels if label.startswith("serves:"))
 
 
-def _verdict(events: Sequence[Event], task: str, run: Run | None) -> str:
-    if run is None or run.state != "built":
-        return ""
-    last = ""
-    for event in events:
-        if event.task != task:
-            continue
-        if event.kind in _VERDICTS and event.head == run.head:
-            last = event.kind
-        elif event.kind == "reverted" and last == "merged":
-            last = "reverted"
-    return last
-
-
-def _attempts(runs: Sequence[Run], events: Sequence[Event], task: str) -> int:
-    heads_bad = {e.head for e in events if e.task == task and e.kind in {"conflict", "red", "held", "culprit"}}
-    reverted = sum(1 for e in events if e.task == task and e.kind == "reverted")
-    failed = sum(1 for r in runs if r.state == "failed" or (r.state == "built" and r.head in heads_bad))
-    return failed + reverted
-
-
-def _task(item: Item, inputs: Inputs, settled: set[str]) -> TaskView:
+def _task(item: Item, inputs: Inputs) -> TaskView:
     runs = inputs.runs.get(item.key, ())
-    run = runs[-1] if runs else None
-    verdict = _verdict(inputs.events, item.key, run)
-    attempts = _attempts(runs, inputs.events, item.key)
-    cost = sum(r.cost_usd for r in runs)
-    submit = run is not None and run.state == "built" and verdict == ""
+    held = inputs.held.get(item.key)
     state: TaskState
     if "deferred" in item.labels:
         state = "deferred"
-    elif (item.closed and verdict != "reverted") or verdict == "merged":
-        state = "merged"
-    elif run is not None and (run.state == "running" or submit):
-        state = "running"
-    elif attempts >= MAX_ATTEMPTS:
-        state = "parked"
-    elif all(n in settled for n in item.needs):
-        state = "ready"
-    else:
+    elif held is None or held.blocked_by:
         state = "waiting"
-    return TaskView(item.key, state, attempts, run, verdict, submit, verdict == "merged" and not item.closed, cost)
+    elif held.closed:
+        state = "merged"
+    elif held.parked:
+        state = "parked"
+    elif held.status == "in_progress" and not held.lapsed:
+        state = "running"
+    else:
+        state = "ready"
+    failed = sum(1 for r in runs if r.state == "failed")
+    return TaskView(item.key, state, failed, runs[-1] if runs else None, sum(r.cost_usd for r in runs))
 
 
 def _tasks(inputs: Inputs) -> tuple[TaskView, ...]:
-    settled = {i.key for i in inputs.items if i.closed or "deferred" in i.labels}
-    settled |= {e.task for e in inputs.events if e.kind == "merged"}
-    for event in inputs.events:
-        if event.kind == "reverted":
-            settled.discard(event.task)
-        elif event.kind == "merged":
-            settled.add(event.task)
-    return tuple(_task(item, inputs, settled) for item in sorted(inputs.items, key=lambda i: i.key))
+    return tuple(_task(item, inputs) for item in sorted(inputs.items, key=lambda i: i.key))
 
 
 _TIP_EVENTS = {"tip_red", "merged", "reverted", "synced", "complete", "culprit", "full_red"}

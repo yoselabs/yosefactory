@@ -16,6 +16,7 @@ from yosefactory.feature import steps
 from yosefactory.feature.controller import World, advance, observe, settle
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.land import Land
+from yosefactory.feature.looping import Where, make_loop
 from yosefactory.feature.ports import Tasks
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
     from pathlib import Path
 
-    from any_tracker import Held
+    from any_tracker import Claim, Held
 
     from yosefactory.feature.ports import Item
 
@@ -135,11 +136,14 @@ class Scene:
 
     def world(self) -> World:
         state = self.root / "state"
+        builder = JsonBuilder(state / "runs.json", self.repo, self.agent, self.hold)
+        land = self.land()
         return World(
             self.record,
             self.tasks,
-            JsonBuilder(state / "runs.json", self.repo, self.agent, self.hold),
-            self.land(),
+            make_loop(self.record, self.tasks, builder, land, Where(state / "loop", self.slots)),
+            builder,
+            land,
             CommandProver(self.repo, state / "evidence", _plain),
             None,
             _model(SPEC, PLAN),
@@ -174,9 +178,9 @@ class KilledError(Exception):
     pass
 
 
-class DyingTracker(FakeTracker):
+class DyingDispatch(FakeDispatch):
     @override
-    def close(self, held: Held, reason: str, /) -> Held:
+    def close_claimed(self, claim: Claim, reason: str, /) -> Held:
         raise KilledError
 
 
@@ -188,9 +192,7 @@ class DyingIntegrator(Land):
 
 
 def _dying_tasks(scene: Scene) -> Tasks:
-    dying = DyingTracker()
-    dying.__dict__ = scene.tracker.__dict__
-    return Tasks(dying, FakeGraph(dying), FakeDispatch(dying))
+    return Tasks(scene.tracker, FakeGraph(scene.tracker), DyingDispatch(scene.tracker))
 
 
 def _states(scene: Scene) -> dict[str, str]:
@@ -253,11 +255,14 @@ def test_a_kill_at_any_point_is_repaired_by_the_next_pass(tmp_path: Path, dying:
     scene.start()
     state = tmp_path / "state"
     world = scene.world()
+    tasks = _dying_tasks(scene) if dying == "tracker" else world.tasks
+    land = DyingIntegrator(state / "integrate", scene.repo, scene.checks(), dict(os.environ)) if dying == "integrator" else world.integrator
     killed = World(
         world.record,
-        _dying_tasks(scene) if dying == "tracker" else world.tasks,
+        tasks,
+        make_loop(world.record, tasks, world.builder, land, Where(state / "loop", 2)),
         world.builder,
-        DyingIntegrator(state / "integrate", scene.repo, scene.checks(), dict(os.environ)) if dying == "integrator" else world.integrator,
+        land,
         world.prover,
         None,
         world.ask,

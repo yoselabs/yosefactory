@@ -103,6 +103,8 @@ class Integrator(Protocol):
 
     def pause(self, feature: str, /) -> None: ...
 
+    def revert(self, feature: str, task: str, dependents: Sequence[str] = (), /) -> int: ...
+
 
 @dataclass(frozen=True, slots=True)
 class Evidence:
