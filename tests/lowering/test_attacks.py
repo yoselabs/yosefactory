@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.test_lowering import (
+from tests.lowering.test_lowering import (
     CONSTRUCTS,
     FIXED_TESTS,
     TESTS,
@@ -148,7 +148,7 @@ def test_a_tool_that_replaces_a_record_with_a_link_does_not_corrupt_the_target(t
         (r / CONSTRUCTS).symlink_to("../src/mod.py")
 
     original = (repo / CONSTRUCTS).read_bytes()
-    with pytest.raises(lowering.LoweringRefused):
+    with pytest.raises(lowering.LoweringError):
         _apply(repo, base, _tool(repo, edit))
     assert (repo / "src/mod.py").read_text() == "x = 1\n", "the link target was overwritten"
     assert not (repo / CONSTRUCTS).is_symlink(), "the record was not put back"
@@ -166,7 +166,7 @@ def test_put_back_keeps_the_agents_uncommitted_edit_when_the_tool_strays(tmp_pat
         _write(r, "src/mod.py", "evil\n")
         _write(r, "src/new.py", "evil\n")
 
-    with pytest.raises(lowering.LoweringRefused):
+    with pytest.raises(lowering.LoweringError):
         _apply(repo, base, _tool(repo, edit))
     assert (repo / "src/mod.py").read_text() == "x = 2  # agent, uncommitted\n"
     assert (repo / "src/new.py").read_text() == "z = 1\n"
@@ -191,7 +191,7 @@ def test_a_tool_that_stages_a_file_is_not_hidden(tmp_path: Path) -> None:
         _lower_xfail(r)
         _git(r, "add", "src/mod.py")
 
-    with pytest.raises(lowering.LoweringRefused):
+    with pytest.raises(lowering.LoweringError):
         _apply(repo, base, _tool(repo, edit))
     assert _git(repo, "diff", "--cached", "--name-only") == ""
 
@@ -208,7 +208,7 @@ def test_a_tool_writing_an_ignored_file_is_refused(tmp_path: Path) -> None:
         _lower_xfail(r)
         _write(r, "build/payload.py", "evil\n")
 
-    with pytest.raises(lowering.LoweringRefused):
+    with pytest.raises(lowering.LoweringError):
         lowering.apply(repo, base=base, run=_tool(repo, edit), git=git_command, snapshot=lambda: snapshot_tree(repo, ignored=True))
 
 
@@ -220,7 +220,7 @@ def test_a_tool_that_creates_a_branch_or_tag_or_moves_ref_is_refused(tmp_path: P
         _lower_xfail(r)
         _git(r, "tag", "evil")
 
-    with pytest.raises(lowering.LoweringRefused):
+    with pytest.raises(lowering.LoweringError):
         _apply(repo, base, _tool(repo, edit))
 
 

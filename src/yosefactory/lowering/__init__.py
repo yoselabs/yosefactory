@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-__all__ = ["COMMAND", "RECORDS", "Held", "Lowered", "LoweringRefused", "apply", "describe", "section", "test_names"]
+__all__ = ["COMMAND", "RECORDS", "Held", "Lowered", "LoweringError", "apply", "describe", "section", "test_names"]
 
 RECORDS = (".config/constructs.json", ".config/escapes.json", ".config/rule-floor.json")
 COMMAND = ("uv", "run", "blueprint", "gate", "lower", "--repo", ".")
@@ -33,7 +33,7 @@ type Snapshot = Callable[[], dict[str, str]]
 type Run = Callable[[tuple[str, ...]], int | None]
 
 
-class LoweringRefused(Exception):  # noqa: N818
+class LoweringError(Exception):
     def __init__(self, reason: str, *, retry: bool = False) -> None:
         super().__init__(reason)
         self.reason = reason
@@ -74,16 +74,16 @@ def read_record(name: str, data: bytes) -> dict[str, int]:
         raw = json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
     except (UnicodeDecodeError, ValueError) as exc:
         message = f"{name} is not readable JSON ({exc})"
-        raise LoweringRefused(message) from exc
+        raise LoweringError(message) from exc
     if not isinstance(raw, dict):
         message = f"{name} is not a JSON object"
-        raise LoweringRefused(message)
+        raise LoweringError(message)
     fields: dict[str, object] = raw
     found: dict[str, int] = {}
     for key, value in fields.items():
         if not isinstance(value, int) or isinstance(value, bool) or value < 0 or " " not in key:
             message = f"{name}: {key!r} is not a count of a rule in a file"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         found[key] = value
     return found
 
@@ -92,10 +92,10 @@ def compare(name: str, before: dict[str, int], after: dict[str, int]) -> tuple[L
     for key, count in after.items():
         if key not in before:
             message = f"{name}: {key!r} is a new entry; a record only ever shrinks (a moved or renamed entry counts as new)"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         if count > before[key]:
             message = f"{name}: {key!r} rose from {before[key]} to {count}"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
     return tuple(Lowered(name, key, count, after.get(key)) for key, count in before.items() if after.get(key) != count)
 
 
@@ -183,7 +183,7 @@ def section(read: Callable[[str], tuple[bytes | None, bytes | None]]) -> str:
             continue
         try:
             lines.extend(f"- {entry.text()}" for entry in compare(name, read_record(name, old), read_record(name, new)))
-        except LoweringRefused as refused:
+        except LoweringError as refused:
             lines.append(f"- {name}: CHANGED, NOT AS A PLAIN LOWERING ({refused.reason}); the owner decides this")
     if not lines:
         return ""
@@ -238,27 +238,27 @@ def _judge(entries: Sequence[Lowered], repo: Path, base: str, git: Git, read_bas
         path = entry.path
         if not _clean(path):
             message = f"{entry.text()}: not a path inside the repository"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         if path in RECORDS:
             message = f"{entry.text()}: the records do not count their own files"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         here = repo / path
         if here.is_symlink() or not here.is_file():
             message = f"{entry.text()}: the file is gone, renamed or not a plain file. Deleting or moving code is not a fix; put it back"
-            raise LoweringRefused(message, retry=True)
+            raise LoweringError(message, retry=True)
         if path not in touched:
             message = (
                 f"{entry.text()}: this change did not touch {path}, so its count is stale on its own at the base commit. "
                 "The owner lowers it; nothing here can"
             )
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         old = read_base(path)
         if old is not None and old == here.read_bytes():
             message = f"{entry.text()}: {path} is the same as at the base (a mode change or a touch is not a change)"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         if _gutted(path, old, here.read_bytes()):
             message = f"{entry.text()}: {path} was emptied or broken, so the tool cannot see its problems. Deleting code is not a fix"
-            raise LoweringRefused(message, retry=True)
+            raise LoweringError(message, retry=True)
     if entries:
         _judge_tests(repo, base, git, read_base)
 
@@ -296,7 +296,7 @@ def _judge_tests(repo: Path, base: str, git: Git, read_base: Callable[[str], byt
                 f"{', '.join(lost[:_SHOWN])} in {path}, which existed at the base. "
                 "A deleted, renamed, moved, skipped or weakened test is not a fix; keep the test and make it pass"
             )
-            raise LoweringRefused(message, retry=True)
+            raise LoweringError(message, retry=True)
 
 
 def _write_plain(repo: Path, name: str, data: bytes) -> None:
@@ -361,7 +361,7 @@ def apply(repo: Path, *, base: str, run: Run, git: Git, snapshot: Snapshot) -> H
         path = repo / name
         if path.is_symlink():
             message = f"{name} is a link"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         if path.is_file():
             original[name] = path.read_bytes()
     before = snapshot()
@@ -376,7 +376,7 @@ def apply(repo: Path, *, base: str, run: Run, git: Git, snapshot: Snapshot) -> H
     after = snapshot()
     try:
         entries = _accept(repo, base, code, _Seen(before, after, original, index), git)
-    except LoweringRefused:
+    except LoweringError:
         _put_back(repo, kept, before, after, git)
         index.restore()
         raise
@@ -396,27 +396,27 @@ def _accept(repo: Path, base: str, code: int | None, seen: _Seen, git: Git) -> t
     moved = seen.index.moved()
     if code == 0 and moved:
         message = f"the lowering tool changed {moved}; it may change only {', '.join(RECORDS)}"
-        raise LoweringRefused(message)
+        raise LoweringError(message)
     if code != 0:
         message = f"the lowering tool did not finish ({'ran past its limit' if code is None else f'exit {code}'}); nothing was lowered"
-        raise LoweringRefused(message)
+        raise LoweringError(message)
     if before.get("HEAD") != after.get("HEAD"):
         message = "the lowering tool moved HEAD"
-        raise LoweringRefused(message)
+        raise LoweringError(message)
     moved = sorted(name for name in (before.keys() | after.keys()) - {"HEAD"} if before.get(name) != after.get(name))
     strays = [name for name in moved if name not in RECORDS]
     if strays:
         message = f"the lowering tool changed {', '.join(strays[:5])}; it may change only {', '.join(RECORDS)}"
-        raise LoweringRefused(message)
+        raise LoweringError(message)
     entries: list[Lowered] = []
     for name in moved:
         if name not in original or after.get(name) == "gone" or (repo / name).is_symlink():
             message = f"the lowering tool created or deleted {name}; it may only lower what is there"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         base_text = _at(git, repo, base, name)
         if base_text is None or base_text != original[name]:
             message = f"{name} differs from the base commit before the lowering; the owner decides it"
-            raise LoweringRefused(message)
+            raise LoweringError(message)
         entries.extend(compare(name, read_record(name, base_text), read_record(name, (repo / name).read_bytes())))
     _judge(entries, repo, base, git, lambda path: _at(git, repo, base, path))
     return tuple(entries)

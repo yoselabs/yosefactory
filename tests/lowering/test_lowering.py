@@ -5,10 +5,12 @@ import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
+from any_workflow import compile_plan, load
 
 from yosefactory import lowering
 from yosefactory.flow import receipts
-from yosefactory.verify import GATE, VerifyError, VerifyOptions, git_command, snapshot_tree, verify
+from yosefactory.prior import lowered_note
+from yosefactory.verify import GATE, GateResult, VerifyError, VerifyOptions, git_command, snapshot_tree, verify
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -80,9 +82,9 @@ def _lower_xfail(repo: Path) -> None:
     _record(repo, CONSTRUCTS, {"broad-except src/old.py": 2})
 
 
-def _refused(repo: Path, base: str, run: Callable[[tuple[str, ...]], int | None]) -> lowering.LoweringRefused:
+def _refused(repo: Path, base: str, run: Callable[[tuple[str, ...]], int | None]) -> lowering.LoweringError:
     before = {name: (repo / name).read_bytes() for name in lowering.RECORDS}
-    with pytest.raises(lowering.LoweringRefused) as raised:
+    with pytest.raises(lowering.LoweringError) as raised:
         _apply(repo, base, run)
     assert {name: (repo / name).read_bytes() for name in lowering.RECORDS} == before, "the records are put back"
     return raised.value
@@ -260,7 +262,7 @@ def test_a_record_edited_before_the_lowering_is_the_owners(tmp_path: Path) -> No
     repo, base = _repo(tmp_path)
     _agent(repo, _fix_xfail)
     _record(repo, FLOOR, {"ruff:E501 src/mod.py": 1})
-    with pytest.raises(lowering.LoweringRefused, match=r"differs from the base"):
+    with pytest.raises(lowering.LoweringError, match=r"differs from the base"):
         _apply(repo, base, _tool(repo, lambda r: _record(r, FLOOR, {})))
 
 
@@ -268,7 +270,7 @@ def test_a_linked_record_is_refused(tmp_path: Path) -> None:
     repo, base = _repo(tmp_path)
     (repo / FLOOR).unlink()
     (repo / FLOOR).symlink_to("rule-floor-real.json")
-    with pytest.raises(lowering.LoweringRefused, match="link"):
+    with pytest.raises(lowering.LoweringError, match="link"):
         _apply(repo, base, _tool(repo, lambda _r: None))
 
 
@@ -355,13 +357,9 @@ def test_a_refusal_stops_the_gate_and_says_why(tmp_path: Path) -> None:
 
 
 def test_the_new_head_is_given_as_the_verified_receipt() -> None:
-    from any_workflow import compile_plan, load  # noqa: PLC0415
-
-    from yosefactory.prior import _lowered_note  # noqa: PLC0415, PLC2701
-    from yosefactory.verify import GateResult  # noqa: PLC0415
 
     sha = "a" * 40
-    note = _lowered_note(GateResult("r", "ok", 1, (), lowered=(lowering.Lowered(CONSTRUCTS, "x y", 1, None),), head=sha))
+    note = lowered_note(GateResult("r", "ok", 1, (), lowered=(lowering.Lowered(CONSTRUCTS, "x y", 1, None),), head=sha))
     plan = compile_plan(
         load("schema: factory.workflow/2\nname: w\nversion: 1\nnodes:\n  - {id: checks, kind: gate, exec: shell, argv: [just, check]}\n")
     )

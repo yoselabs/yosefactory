@@ -228,13 +228,13 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
     if not options.lower:
         return _gate(repo, options)
     held = _lower(repo, options)
+    result: GateResult | None = None
     try:
         result = _gate(repo, options)
-    except BaseException:
-        held.revert()
-        raise
+    finally:
+        if result is None or not result.ok or not held.entries:
+            held.revert()
     if not result.ok or not held.entries:
-        held.revert()
         return result
     return replace(result, lowered=held.entries, head=held.commit())
 
@@ -255,7 +255,7 @@ def _lower(repo: Path, options: VerifyOptions) -> lowering.Held:
 
     try:
         return lowering.apply(repo, base=options.base, run=run, git=git_command, snapshot=lambda: snapshot_tree(repo, ignored=True))
-    except lowering.LoweringRefused as refused:
+    except lowering.LoweringError as refused:
         message = f"recorded counts: {refused.reason}"
         raise VerifyError(message, final=not refused.retry) from refused
 

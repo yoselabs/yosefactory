@@ -140,7 +140,7 @@ def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float
         head = "## gate timed out" if err.timed_out else "## gate"
         return Outcome(ok=False, output=f"{head}: {err}\n{err.output}".rstrip(), final=err.final)
     if result.ok:
-        return Outcome(ok=True, output=result.state + _lowered_note(result))
+        return Outcome(ok=True, output=result.state + lowered_note(result))
     try:
         return settle(result, ctx.slot, _base(ctx, node, result, base_of), ctx.base)
     except VerifyError as err:
@@ -157,7 +157,7 @@ def _base(ctx: Context, node: Node, result: GateResult, base_of: Callable[[Path,
     return _KNOWN[key]
 
 
-def _lowered_note(result: GateResult) -> str:
+def lowered_note(result: GateResult) -> str:
     if not result.lowered:
         return ""
     return (
