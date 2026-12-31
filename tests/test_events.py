@@ -9,6 +9,7 @@ from any_workflow import compile_plan, load
 from yosefactory.agent import agent
 from yosefactory.events import EventLog
 from yosefactory.runner import Context
+from yosefactory.serve.fold import RunFold
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -98,6 +99,17 @@ def test_an_agent_run_leaves_its_commands_tokens_and_cost_in_the_event_file(tmp_
     assert "FAILED 1 test" in tools[1]["out"]
     assert any(x["type"] == "assistant" and x["text"] == "fixing it" for x in lines)
     assert any(x["type"] == "tokens" and x["output"] for x in lines)
+
+
+def test_a_live_run_header_names_the_harness_that_runs_the_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    slot = setup_agent(tmp_path, monkeypatch)
+    log = EventLog(tmp_path / "run-1.jsonl")
+    node = compile_plan(load(WORKFLOW)).steps[0].node
+    assert agent(node, Context("t", slot, {}, "", 1, "run-1", home=slot, events=log)).ok
+    fold = RunFold("run-1")
+    for line in log.path.read_text(encoding="utf-8").splitlines():
+        fold.event(json.loads(line))
+    assert fold.status()["harness"] == "claude"
 
 
 def test_without_an_event_file_nothing_is_written_and_the_run_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

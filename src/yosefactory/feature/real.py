@@ -71,7 +71,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     cfg = settings_for(repo)
     state = repo / ".yose" / "feature"
     beads = BeadsTracker(Bd(holder(record.feature), cwd=str(repo), env=env))
-    land = Land(state / "integrate", repo, BoxedLandChecks(boxed_run("check", _CHECK_TIMEOUT_S, env)), env)
+    land = Land(state / "integrate", repo, BoxedLandChecks(boxed_run("check", _CHECK_TIMEOUT_S, env, repo)), env)
     land.base_from = cfg.text("base_from")
     preparer = BoxedPreparer(
         run=boxed_run("tool", _PREPARE_TIMEOUT_S, env),

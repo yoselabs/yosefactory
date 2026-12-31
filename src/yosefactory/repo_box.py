@@ -49,6 +49,7 @@ class LaunchOptions:
     home: Path | None = None
     writable: tuple[Path, ...] = ()
     readable: tuple[Path, ...] = ()
+    tracker: Path | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -270,12 +271,15 @@ def _copy_present(source: str, target: str) -> None:
 
 
 @contextmanager
-def _tracker(cwd: Path, common: Path | None) -> Generator[list[str]]:
+def _tracker(cwd: Path, common: Path | None, home: Path | None = None) -> Generator[list[str]]:
 
-    root = common.parent if common is not None and common.name == ".git" else cwd
+    root = home or (common.parent if common is not None and common.name == ".git" else cwd)
     beads = root / ".beads"
-    if beads.is_symlink() or not beads.is_dir():
+    if beads.is_symlink() or not beads.is_dir() or (home is not None and not (cwd / ".beads").is_dir()):
         yield []
+        return
+    if home is not None:
+        yield ["--ro-bind", str(beads), str(cwd / ".beads")]
         return
     with tempfile.TemporaryDirectory(prefix="yose-tracker-") as scratch:
         copy = Path(scratch) / ".beads"
@@ -307,7 +311,7 @@ def command(
             readable=options.readable,
         ),
     )
-    with control_pins(pins) as control, normal_git(cwd, common) as view, _tracker(cwd, common) as tracker:
+    with control_pins(pins) as control, normal_git(cwd, common) as view, _tracker(cwd, common, options.tracker) as tracker:
         tail: list[str] = [*view, *tracker, *_coverage(common, Path(clean["XDG_CACHE_HOME"]))]
         args = wrap(boundary, argv)
         at = args.index("--ro-bind") + 3
@@ -400,7 +404,14 @@ def _launched(argv: tuple[str, ...], cwd: Path, options: LaunchOptions, setup: L
 
 
 def run(argv: tuple[str, ...], cwd: Path, options: LaunchOptions = LaunchOptions()) -> tuple[int | None, str]:
-    setup = LaunchOptions(env=options.env, place=options.place, home=options.home, writable=options.writable, readable=options.readable)
+    setup = LaunchOptions(
+        env=options.env,
+        place=options.place,
+        home=options.home,
+        writable=options.writable,
+        readable=options.readable,
+        tracker=options.tracker,
+    )
     try:
         return _launched(argv, cwd, options, setup)
     except SetupTimeoutError as exc:

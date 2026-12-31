@@ -119,7 +119,7 @@ Other programs of the same user are not defended against: they can already write
 - A question can only come from an agent node's reply; a shell node cannot ask.
 - The stepper's `proof` (before and after) is not fed: no node reports it.
 - Capacity lanes have no used percentage: the usage ledger records exhaustion and resets, not utilisation.
-- A run's harness and license in the status line come from the usage ledger only (license); harness shows `?`.
+- A run's license in the status line comes from the usage ledger only; the harness is read from the agent's `start` event.
 - The journal is read straight from sqlite-journal's table; a `runs()` on the shelf package would remove that coupling.
 - `fold.py` repeats the arithmetic of `RunFollow` in the UI contract; a shared fixture test would keep the two honest.
 - An event file that is deleted, or a journal that is replaced, stays in a running server's model until it restarts.
