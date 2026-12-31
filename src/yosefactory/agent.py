@@ -316,7 +316,7 @@ def launch_agent(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[
             codex_sandbox = "workspace-write"
     else:
         place = "sandbox" if ctx.place.where == "sandbox" or (ctx.place.protect and lic.harness == "claude") else "direct"
-    live = ctx.events.sink(node.id, ctx.attempt, choice.choice.model) if ctx.events else None
+    live = ctx.events.sink(node.id, ctx.attempt, choice.choice.model, lic.harness) if ctx.events else None
     started: list[int] = []
 
     def note(worker: Worker) -> None:
