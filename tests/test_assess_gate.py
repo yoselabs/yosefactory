@@ -229,7 +229,16 @@ def test_a_gate_node_honours_its_timeout(tmp_path: Path, monkeypatch: pytest.Mon
         outcome = None
     assert time.monotonic() - began < 6, "the gate ran past the node's timeout_s"
     assert outcome is not None
-    assert not outcome.ok
+    assert (outcome.ok, outcome.final) == (False, True), "a gate stopped at its limit ends the node for good"
+    assert outcome.output.startswith("## gate timed out")
+
+
+def test_a_gate_with_no_result_for_another_reason_is_still_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(tmp_path / "repo")
+    _gate_script(monkeypatch, "true")
+    outcome = shell(_node(["just", "check"], kind="gate", timeout_s=30), _ctx(repo))
+    assert (outcome.ok, outcome.final) == (False, False)
+    assert outcome.output.startswith("## gate:")
 
 
 def _slow_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:

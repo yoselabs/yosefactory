@@ -48,7 +48,7 @@ class VerifyError(Exception):
     def __init__(self, message: str, output: str = "", *, timed_out: bool = False) -> None:
         super().__init__(message)
         self.output = output
-        self.timed_out = timed_out  # the gate was stopped at its time limit: another try would only meet the same limit
+        self.timed_out = timed_out
 
 
 @dataclass(frozen=True, slots=True)

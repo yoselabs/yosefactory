@@ -135,8 +135,6 @@ def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float
         result = verify(ctx.slot, VerifyOptions(base=ctx.base, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home))
     except VerifyError as err:
         head = "## gate timed out" if err.timed_out else "## gate"
-        # A gate stopped at its limit is not something the agent can fix by another attempt (it would re-run the suite and meet the
-        # same limit): the run ends with the change kept in the slot and the gate's logs named.
         return Outcome(ok=False, output=f"{head}: {err}\n{err.output}".rstrip(), final=err.timed_out)
     if result.ok:
         return Outcome(ok=True, output=result.state)

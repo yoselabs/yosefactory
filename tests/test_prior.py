@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 
 import pytest
-from any_workflow import Node, compile_plan, load
+from any_workflow import compile_plan, load
 
 from yosefactory import prior
 from yosefactory.fakes import World, make_world
 from yosefactory.place import Place
 from yosefactory.prior import ALREADY, findings, settle
 from yosefactory.runner import Context
-from yosefactory.verify import GateResult, StepResult, VerifyError, VerifyOptions
+from yosefactory.verify import GateResult, StepResult, VerifyOptions
 
 SETUP = """
 import pathlib
@@ -182,46 +182,3 @@ def test_base_install_enforcement_failure_keeps_its_reason(tmp_path: Path, monke
     monkeypatch.setattr(prior.repo_box, "run", denied)
     with pytest.raises(prior.VerifyError, match="host denies bwrap"):
         prior.base_findings(tmp_path, "a" * 40, Place(), 30)
-
-
-def _gate_node() -> Node:
-    return (
-        compile_plan(
-            load("""schema: factory.workflow/2
-name: w
-version: 1
-nodes:
-  - id: gate
-    kind: gate
-    exec: shell
-    argv: [just, check]
-""")
-        )
-        .steps[0]
-        .node
-    )
-
-
-def test_a_gate_stopped_at_its_time_limit_ends_the_node_for_good_and_names_its_logs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def verify(repo: Path, options: VerifyOptions) -> GateResult:
-        msg = "the gate ran past its 3000s limit and was stopped; its logs so far are in /logs"
-        raise VerifyError(msg, "tail", timed_out=True)
-
-    monkeypatch.setattr(prior, "verify", verify)
-    outcome = prior.gate(_gate_node(), Context("t", tmp_path, {}, "", 1, "r"))
-    assert (outcome.ok, outcome.final) == (False, True)
-    assert outcome.output.startswith("## gate timed out: the gate ran past its 3000s limit")
-    assert "/logs" in outcome.output
-
-
-def test_a_gate_with_no_result_for_another_reason_is_still_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def verify(repo: Path, options: VerifyOptions) -> GateResult:
-        msg = "the gate left no new summary"
-        raise VerifyError(msg, "tail")
-
-    monkeypatch.setattr(prior, "verify", verify)
-    outcome = prior.gate(_gate_node(), Context("t", tmp_path, {}, "", 1, "r"))
-    assert (outcome.ok, outcome.final) == (False, False)
-    assert outcome.output.startswith("## gate: the gate left no new summary")
