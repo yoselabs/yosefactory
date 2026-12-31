@@ -14,7 +14,7 @@ from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import JsonError, items, text
 from yosefactory.feature.record import Record
 from yosefactory.feature.review.view import Extra, feature_view, merges_from_git
-from yosefactory.feature.reviewing import review_of
+from yosefactory.feature.reviewing import outcomes_of, review_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -70,7 +70,9 @@ class FeatureSource:
         view = derive(inputs)
         base = inputs.feature.base
         merges = merges_from_git(self.repo, base, view.tip) if view.tip and base else []
-        return feature_view(inputs, view, base, Extra(merges, dict(review_of(record)), world.prover.artifacts(feature)))
+        merged = {t.key.rsplit("/", 1)[-1] for t in view.tasks if t.state == "merged"}
+        extra = Extra(merges, dict(review_of(record, merged, view.tip)), world.prover.artifacts(feature), outcomes_of(record))
+        return feature_view(inputs, view, base, extra)
 
     def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None:
         if feature not in self.ids():
@@ -153,6 +155,12 @@ class FeatureSource:
             message = f"no such feature {feature}"
             raise intents.IntentError(message)
         record = Record(self.root, self.repo.name, feature)
+        if text(body, "kind") == "approve":
+            shown = self.one(feature)
+            state = text(shown, "state") if shown else ""
+            if state != "ready_for_review":
+                message = f"this feature is not ready for review (it is {state or 'unknown'}), so it cannot be accepted yet"
+                raise intents.StaleTipError(message)
         if text(body, "kind") in intents.TIPPED:
             status = self.world_for(record).integrator.status(feature, ())
             shown = text(body, "tip")
