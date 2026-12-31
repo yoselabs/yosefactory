@@ -660,3 +660,33 @@ def test_a_dismissed_warning_comes_back_when_it_grows_by_half_or_turns_bad(tmp_p
     assert "dismissed" not in now(), "half again: it warns again"
     seen["warnings"] = [{"id": "r:slow", "code": "tries", "level": "warn", "run": "r", "observed": 100.0}]
     assert "dismissed" not in now(), "it got worse in kind"
+
+
+def test_each_plan_has_its_own_closures_and_one_plan_out_does_not_lock_the_other(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("claude", "opus", harness="claude", state="failed", exhaustion="window_exhausted", window="seven_day", resets_at=T0 + 5000)
+    run.usage("codex", "gpt-5", harness="codex", state="failed", exhaustion="window_exhausted", window="primary", resets_at=T0 + 900)
+    model = _model(tmp_path)
+    model.refresh()
+    lanes = _by(model.snapshot_tree(T0 + 60)["lanes"])
+    assert (lanes["claude"]["state"], lanes["claude"]["harness"]) == ("locked", "claude")
+    assert (lanes["codex"]["state"], lanes["codex"]["harness"]) == ("locked", "codex")
+    assert [w["resetsAt"] for w in object_rows(lanes["claude"]["windows"])] == [T0 + 5000]
+    later = _by(model.snapshot_tree(T0 + 901)["lanes"])
+    assert (later["codex"]["state"], later["claude"]["state"]) == ("ok", "locked"), "each plan comes back at its own reset"
+
+
+def test_a_closure_of_one_model_is_a_model_window_not_a_locked_plan_and_credits_count(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.usage("claude", "opus", state="failed", exhaustion="window_exhausted", window="opus_week", resets_at=T0 + 900)
+    run.usage("codex", "gpt-5", state="failed", exhaustion="usage_credits", resets_at=T0 + 900)
+    model = _model(tmp_path)
+    model.refresh()
+    lanes = _by(model.snapshot_tree(T0 + 60)["lanes"])
+    assert lanes["claude"]["state"] == "ok"
+    assert object_rows(lanes["claude"]["windows"]) == [{"scope": "model", "model": "opus", "label": "opus week", "resetsAt": T0 + 900}]
+    assert lanes["codex"]["state"] == "locked", "the router counts running out of credits; the page now does too"

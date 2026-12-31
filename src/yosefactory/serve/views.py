@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+from operator import itemgetter
 from typing import TYPE_CHECKING
 
+from yosefactory import usage
 from yosefactory.serve.sources import RUN_ID, Row, num, text
 
 if TYPE_CHECKING:
@@ -10,8 +12,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from yosefactory.serve.fold import RunFold
-
-_EXHAUSTION_REASONS = ("window_exhausted", "credit_exhausted")
 
 __all__ = ["cases", "lanes", "license_of", "loop", "stages", "trial", "wait"]
 
@@ -128,35 +128,55 @@ def license_of(usage: Sequence[Row], run: str) -> str:
     return next((text(r, "license") for r in reversed(usage) if r.get("run") == run), "")
 
 
-def lanes(usage: Sequence[Row], holders: Mapping[str, str], runs: Mapping[str, Row], now: float, retry_unknown_s: float) -> list[Row]:
+def lanes(usage_rows: Sequence[Row], holders: Mapping[str, str], runs: Mapping[str, Row], now: float, retry_unknown_s: float) -> list[Row]:
+    """One lane per plan (license), each with its own closures: the router's own reading of the ledger, not a shared number."""
+    closed = usage.blocked(usage_rows, now, int(retry_unknown_s))
     newest: dict[str, Row] = {}
-    for row in usage:
-        if name := text(row, "license"):
+    for row in usage_rows:
+        if row.get("kind", "launch") == "launch" and (name := text(row, "license")):
             newest[name] = row
     out: list[Row] = []
     for name, row in newest.items():
-        until = _locked_until(row, now, retry_unknown_s)
-        mine = {r for r in runs if license_of(usage, r) == name}
+        mine = {r for r in runs if license_of(usage_rows, r) == name}
+        windows = _windows(usage_rows, closed, name)
+        whole = next((w for w in windows if w["scope"] == "plan"), None)
         lane: Row = {
             "id": name,
             "name": name,
+            "harness": text(row, "harness"),
             "model": text(row, "model"),
-            "state": "locked" if until else "ok",
-            "windowPct": 100 if until else None,
+            "state": "locked" if whole else "ok",
+            "windowPct": 100 if whole else None,
             "weekPct": None,
+            "windows": windows,
             "slots": sorted(slot for slot, run in holders.items() if run in mine),
             "running": sorted(r for r in mine if runs[r]["state"] == "running"),
             "waiting": sorted(r for r in mine if runs[r]["state"] == "hold"),
             "statusAt": num(row, "at"),
         }
-        if until:
-            lane |= {"lockedUntil": until, "resetsAt": until, "windowLabel": text(row, "window").replace("_", " ")}
+        if whole:
+            lane |= {"lockedUntil": whole["resetsAt"], "resetsAt": whole["resetsAt"], "windowLabel": whole["label"]}
         out.append(lane)
     return out
 
 
-def _locked_until(row: Row, now: float, retry_unknown_s: float) -> float | None:
-    if row.get("exhaustion") not in _EXHAUSTION_REASONS:
-        return None
-    until = num(row, "resets_at") or (num(row, "at") or now) + retry_unknown_s
-    return until if until > now else None
+def _windows(usage_rows: Sequence[Row], closed: Mapping[str, float], name: str) -> list[Row]:
+    out: list[Row] = []
+    for key, until in sorted(closed.items(), key=itemgetter(1)):
+        lic, _, model = key.partition("/")
+        if lic != name:
+            continue
+        said = next(
+            (
+                r
+                for r in reversed(usage_rows)
+                if text(r, "license") == lic and (not model or text(r, "model") == model) and r.get("exhaustion") not in {None, "none"}
+            ),
+            {},
+        )
+        label = text(said, "window").replace("_", " ") or ("credits" if text(said, "exhaustion") == "usage_credits" else "limit")
+        window: Row = {"scope": "model" if model else "plan", "label": label, "resetsAt": until}
+        if model:
+            window["model"] = model
+        out.append(window)
+    return out
