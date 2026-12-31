@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from yosefactory.findings import Observer
     from yosefactory.loop.config import Config
     from yosefactory.loop.procs import Launcher, Result
 
@@ -54,6 +55,7 @@ class Services:
     intents: Callable[[str], Sequence[tuple[str, str]]] | None = None
     features: Callable[[], None] | None = None
     quota_open: Callable[[float], bool] | None = None
+    observer: Observer | None = None
 
 
 class Loop:
@@ -75,6 +77,7 @@ class Loop:
         self._intents = services.intents
         self._features = services.features
         self._quota_open = services.quota_open
+        self._observer = services.observer
         self._next_intents = float("-inf")
         self._stop_file = repo / ".yose" / "loop" / "stop"
         self._signal = ""
@@ -281,6 +284,8 @@ class Loop:
             self._store.put(replace(work, state="running", since=now, wake_at=None, wait=""))
             return
         if work.launches >= self._config.max_launches:
+            if self._observer is not None:
+                self._observer.gave_up(work)
             self._park(work, f"started {work.launches} times without finishing", now)
             return
         if self._landed(work):
@@ -341,6 +346,8 @@ class Loop:
 
     def _finish(self, work: Work, result: Result, now: float) -> None:
         point("finish.before")
+        if self._observer is not None:
+            self._observer.finished(work, result)
         if result.state == "done":
             note = ""
             try:
@@ -380,6 +387,8 @@ class Loop:
     def _crashed(self, work: Work, why: str, now: float) -> None:
         crashes = work.crashes + 1
         if crashes >= self._config.max_crashes:
+            if self._observer is not None:
+                self._observer.gave_up(replace(work, crashes=crashes))
             self._park(replace(work, crashes=crashes), f"{why} ({crashes} launches died)", now)
             return
         wake = now + min(self._config.backoff_s * 2 ** (crashes - 1), _BACKOFF_CAP_S)
