@@ -18,8 +18,8 @@ from yosefactory.feature.controller import World, observe, settle
 from yosefactory.feature.derive import derive
 from yosefactory.feature.driver import Driver, ids_with_a_go
 from yosefactory.feature.gitrun import git
-from yosefactory.feature.intents import IntentError
-from yosefactory.feature.jsonx import items, obj
+from yosefactory.feature.intents import IntentError, StaleTipError
+from yosefactory.feature.jsonx import items, obj, strs
 from yosefactory.feature.land import Land
 from yosefactory.feature.record import Record
 from yosefactory.feature.review.serve import FeatureSource
@@ -104,12 +104,45 @@ def test_an_approval_of_a_feature_that_is_not_ready_is_refused(tmp_path: Path) -
     driver.pass_once()
     page = source.one(FEATURE)
     assert page is not None
-    source.submit({"kind": "approve", "feature": FEATURE, "tip": page["tip"]})
+    assert "approve" not in strs(page, "can")
+    with pytest.raises(StaleTipError, match="not ready for review"):
+        source.submit({"kind": "approve", "feature": FEATURE, "tip": page["tip"]})
     driver.pass_once()
     page = source.one(FEATURE)
     assert page is not None
     assert page["state"] != "ready_for_review"
     assert page["approved"] is False
+    assert page["intents"] == [], "a refused approval is not kept as if it were waiting"
+
+
+def test_an_approval_that_goes_stale_after_it_was_sent_says_so_and_a_send_back_marks_its_comment_done_when_its_task_merges(
+    tmp_path: Path,
+) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}, "T101": {"badge.txt": "red\n"}})
+    scene.start()
+    driver = _driver(scene)
+    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
+    driver.pass_once()
+    first = source.one(FEATURE)
+    assert first is not None
+    assert {"approve", "send_back", "comment"} <= set(strs(first, "can"))
+    source.submit(
+        {"kind": "send_back", "feature": FEATURE, "comments": [{"type": "change", "text": COMMENT, "layer": "task", "ref": "T1"}]}
+    )
+    source.submit({"kind": "approve", "feature": FEATURE, "tip": first["tip"]})
+    mid = source.one(FEATURE)
+    assert mid is not None
+    assert [i["state"] for i in obj_list(mid["intents"])] == ["pending", "pending"]
+    assert [c["done"] for c in obj_list(obj(mid["review"])["comments"])] == [False]
+    driver.pass_once()
+    back = source.one(FEATURE)
+    assert back is not None
+    assert [c["done"] for c in obj_list(obj(back["review"])["comments"])] == [True]
+    states = [(i["kind"], i["state"]) for i in obj_list(back["intents"])]
+    assert states[0] == ("send_back", "applied")
+    assert states[1] == ("approve", "refused")
+    assert "sent changes back" in str(obj_list(back["intents"])[1]["note"])
+    assert back["approved"] is False, "the approval was of the old tip"
 
 
 def test_a_waiver_is_recorded_and_counts_as_the_owners_decision(tmp_path: Path) -> None:

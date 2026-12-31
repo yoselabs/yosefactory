@@ -165,6 +165,19 @@ class Record:
     def mark_applied(self, count: int) -> None:
         write_atomic(self.dir / "intents.applied", f"{count}\n")
 
+    def outcomes(self) -> dict[int, Obj]:
+        path = self.dir / "intents.outcomes.json"
+        try:
+            raw = parse_object(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except ValueError:
+            return {}
+        return {int(k): v for k, v in raw.items() if k.isdigit() and isinstance(v, dict)}
+
+    def mark_outcome(self, index: int, state: str, note: str) -> None:
+        done = {str(k): v for k, v in self.outcomes().items()}
+        done[str(index)] = {"state": state, "note": note}
+        write_atomic(self.dir / "intents.outcomes.json", _dump(done))
+
     def plan_text(self) -> str:
         path = self.dir / "plan.json"
         return path.read_text(encoding="utf-8") if path.is_file() else ""

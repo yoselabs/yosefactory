@@ -13,11 +13,13 @@ from any_tracker import Item as TrackedItem
 from any_tracker import plan as any_plan
 from process_lock import LockHeldError, ProcessLock
 
+from yosefactory.feature import receipts
 from yosefactory.feature.cap import spent
 from yosefactory.feature.derive import Inputs, View, derive, revert_failed
-from yosefactory.feature.jsonx import items, strs, text
+from yosefactory.feature.jsonx import items, number, strs, text
 from yosefactory.feature.model import TaskPlan
 from yosefactory.feature.ports import Item
+from yosefactory.feature.publish import PublishFailedError, PublishRefusedError, private_words
 from yosefactory.feature.record import Question
 from yosefactory.feature.reviewing import apply_intents, is_review, owner_overrides, placeholder
 from yosefactory.feature.shaping import steps
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
 
     from yosefactory.feature.model import Spec
     from yosefactory.feature.ports import Ask, Builder, Integrator, Pager, Prover, Tasks
+    from yosefactory.feature.publish import Publishes
     from yosefactory.feature.record import Feature, Record
 
 __all__ = ["DEFAULT_FEATURE_CAP_USD", "BusyError", "Report", "World", "advance", "observe", "settle", "split_only", "wanted_items"]
@@ -54,6 +57,7 @@ class World:
     ask: Ask | None = None
     slots: int = 2
     feature_cap_usd: float = DEFAULT_FEATURE_CAP_USD
+    publisher: Publishes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,6 +380,7 @@ def _advance(world: World) -> Report:
     world.integrator.expose(feature.id)
     taken, refile = apply_intents(record, status_tip(world, feature), derive(observe(world)).state)
     did += taken
+    did += _publish(world)
     if refile or (record.plan_text() and _digest(wanted_items(record)) != feature.planned):
         record.write_feature(replace(feature, planned=""))
         did += _plan(world, record.feature_json(), spec)
@@ -391,6 +396,33 @@ def _advance(world: World) -> Report:
     did += _prove(world, view, inputs, feature)
     view = derive(observe(world)) if did else view
     return Report(view, tuple(did), _budget(feature, view))
+
+
+_PUBLISH_TRIES = 3
+
+
+def _publish(world: World) -> list[str]:
+    record, publisher = world.record, world.publisher
+    feature = record.feature_json()
+    done = receipts.published(record)
+    settled = text(done, "tip") == feature.approved_tip and bool(done.get("url") or done.get("refused"))
+    if publisher is None or not feature.approved_tip or settled:
+        return []
+    accepted = receipts.accepted(record)
+    unshown = strs(accepted, "unshown") if text(accepted, "tip") == feature.approved_tip else ()
+    tries = int(number(done, "tries")) if text(done, "tip") == feature.approved_tip else 0
+    if tries >= _PUBLISH_TRIES:
+        return []
+    try:
+        out = publisher.publish(feature, record.spec(), unshown, private_words(record))
+    except PublishRefusedError as exc:
+        receipts.mark_published(record, {"tip": feature.approved_tip, "refused": str(exc)})
+        return [f"publish-refused:{feature.approved_tip[:12]}"]
+    except PublishFailedError as exc:
+        receipts.mark_published(record, {"tip": feature.approved_tip, "tries": tries + 1, "error": str(exc)})
+        return [f"publish-failed:{feature.approved_tip[:12]}"]
+    receipts.mark_published(record, {"tip": out.tip, "branch": out.branch, "url": out.url})
+    return [f"publish:{out.url}"]
 
 
 def settle(world: World, passes: int = 20) -> Report:

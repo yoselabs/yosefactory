@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,44 @@ __all__ = ["SLOT_NODE", "Question", "RunFold", "StageFold"]
 
 SLOT_NODE = "__slot__"
 _SAID_MAX = 300
+_GATE_STEPS = 60
+_GATE_SHORT = 80
+_GATE_TEXT = 300
+_GATE_TAIL = 4096
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _clamp(value: str, limit: int) -> str:
+    return _CONTROL.sub("", value)[:limit]
+
+
+def _dicts(values: list[object]) -> list[Row]:
+    out: list[Row] = []
+    for value in values:
+        if isinstance(value, dict):
+            entry: Row = value
+            out.append(entry)
+    return out
+
+
+def _gate_step(step: Row) -> Row:
+    out: Row = {
+        "step": _clamp(text(step, "step"), _GATE_SHORT),
+        "state": _clamp(text(step, "state"), _GATE_SHORT),
+        "lane": _clamp(text(step, "lane"), _GATE_SHORT),
+    }
+    for key in ("began", "ran", "ended", "seconds", "wait", "usualSec", "usualRuns"):
+        if (value := num(step, key)) is not None:
+            out[key] = value
+    if step.get("slow") is True:
+        out["slow"] = True
+    if text(step, "why"):
+        out["why"] = _clamp(text(step, "why"), _GATE_TEXT)
+    if text(step, "tail"):
+        out["tail"] = _clamp(text(step, "tail"), _GATE_TAIL)
+    return out
+
+
 _FAILURES_KEPT = 50
 
 
@@ -79,6 +118,7 @@ class RunFold:
     model: str = ""
     harness: str = ""
     cost_usd: float | None = None
+    ledger_usd: float = 0.0
     node: str = ""
     attempt: int = 0
     node_since: float | None = None
@@ -92,6 +132,7 @@ class RunFold:
     compactions: float | None = None
     questions: dict[str, Question] = field(default_factory=dict)
     said: tuple[str, float] | None = None
+    gate: Row | None = None
     wait_plans: list[str] = field(default_factory=list)
     acks: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     _counted: set[str] = field(default_factory=set)
@@ -117,6 +158,7 @@ class RunFold:
             "tokens": self._tokens,
             "question": self._question,
             "assistant": self._said,
+            "gate": self._gate,
             "intent": self._intent,
         }.get(text(line, "type"))
         if handler is not None:
@@ -128,6 +170,11 @@ class RunFold:
     def _seen(self, at: float) -> None:
         self.started_at = at if self.started_at is None else min(self.started_at, at)
         self.last_at = at if self.last_at is None else max(self.last_at, at)
+
+    @property
+    def total_usd(self) -> float | None:
+        known = max(self.ledger_usd, self.cost_usd or 0.0)
+        return known if known > 0 or self.cost_usd is not None else None
 
     def _run(self, line: Row, at: float) -> None:
         if line.get("state") == "start":
@@ -264,6 +311,29 @@ class RunFold:
             {str(k): str(v) for k, v in leads.items()},
         )
 
+    def _gate(self, line: Row, at: float) -> None:
+        steps = line.get("steps")
+        rows: list[object] = steps if isinstance(steps, list) else []
+        self.gate = {
+            "node": _clamp(text(line, "node"), _GATE_SHORT),
+            "attempt": int(num(line, "attempt") or 0),
+            "done": line.get("done") is True,
+            "at": at,
+            "steps": [_gate_step(step) for step in _dicts(rows[:_GATE_STEPS])],
+        }
+        queue = line.get("queue")
+        if isinstance(queue, dict):
+            holder = queue.get("holder")
+            self.gate["queue"] = {
+                "state": _clamp(text(queue, "state"), _GATE_SHORT),
+                "for": _clamp(text(queue, "for"), _GATE_TEXT),
+                "since": num(queue, "since"),
+                "holder": {k: _clamp(text(holder, k), _GATE_SHORT) for k in ("who",)} if isinstance(holder, dict) else {},
+            }
+        for key in ("label", "verdict"):
+            if text(line, key):
+                self.gate[key] = _clamp(text(line, key), _GATE_TEXT)
+
     def _said(self, line: Row, at: float) -> None:
         said = " ".join(text(line, "text").split())
         if said:
@@ -288,7 +358,8 @@ class RunFold:
                 "recentFailed": sum(1 for ok in self.recent if not ok),
                 "failures": list(self.failures),
             },
-            "costUsd": self.cost_usd,
+            "costUsd": self.total_usd,
+            "latestUsd": self.cost_usd,
             "compactions": self.compactions,
             "context": dict(self.context),
         }

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from yosefactory.feature.gitrun import git
+from yosefactory.feature.jsonx import text
 from yosefactory.feature.reviewing import merge_help
 
 if TYPE_CHECKING:
@@ -115,6 +116,32 @@ class Extra:
     merges: Sequence[Obj] = ()
     review: Obj | None = None
     artifacts: Sequence[Artifact] = ()
+    outcomes: Sequence[Obj] = ()
+    published: Obj | None = None
+    publishing: bool = False
+
+
+def _published(row: Obj | None, tip: str) -> Obj:
+    if not row or text(row, "tip") != tip:
+        return {}
+    keep = ("url", "branch", "refused", "error")
+    return {k: row[k] for k in keep if k in row}
+
+
+_OPEN_PROOF = frozenset({"failed", "unproven", "stale", "needs_look"})
+
+
+def _can(inputs: Inputs, view: View) -> list[str]:
+    can = ["comment"]
+    if view.tip:
+        can.append("send_back")
+    if view.state == "ready_for_review" and inputs.feature.approved_tip != view.tip:
+        can.append("approve")
+    if view.tip and (view.unproven or any(e.status in _OPEN_PROOF for e in inputs.evidence)):
+        can += ["waive", "look"]
+    if any(not q.answer for q in inputs.questions):
+        can.append("answer")
+    return can
 
 
 def _artifact(a: Artifact) -> Obj:
@@ -178,6 +205,10 @@ def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = No
             ],
         },
         "findings": [],
+        "intents": list(extra.outcomes),
+        "published": _published(extra.published, view.tip),
+        "publish": "on" if extra.publishing else "off",
+        "can": _can(inputs, view),
         "review": review or {"comments": [], "waivers": []},
         "approved": bool(view.tip) and inputs.feature.approved_tip == view.tip,
         "merge_help": merge_help(inputs.feature.id) if view.tip and inputs.feature.approved_tip == view.tip else [],

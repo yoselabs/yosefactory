@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from yosefactory.serve.sources import Row, text
@@ -9,9 +10,24 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["MIN_HISTORY", "baseline", "can", "contract_warning", "doing", "mark", "run_line", "stop_cost"]
+__all__ = ["MIN_HISTORY", "baseline", "can", "contract_warning", "doing", "mark", "run_line", "split_task", "stop_cost"]
 
 MIN_HISTORY = 5
+
+
+_TASK_PREFIX = re.compile(r"^(F-\d{8}-[0-9a-f]{4})/(T\d+):\s*")
+_TITLE_MAX = 100
+
+
+def split_task(task: str) -> tuple[str, Row]:
+    first = " ".join(task.strip().splitlines()[0].split()) if task.strip() else ""
+    ids: Row = {}
+    if found := _TASK_PREFIX.match(first):
+        ids = {"feature": found.group(1), "subtask": found.group(2)}
+        first = first[found.end() :]
+    if len(first) > _TITLE_MAX:
+        first = first[:_TITLE_MAX].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+    return first, ids
 
 
 def _label(node: str) -> str:
@@ -51,6 +67,12 @@ def baseline(fold: RunFold, others: Iterable[RunFold]) -> Row | None:
     return out
 
 
+def _work(fold: RunFold) -> float | None:
+    parts = [fold.tokens["input"], fold.tokens["cacheCreate"], fold.tokens["output"]]
+    known = [p for p in parts if p is not None]
+    return sum(known) if known else None
+
+
 def _stop(fold: RunFold, state: str, *, asks: bool) -> str:
     found = [
         (state == "done", "landed"),
@@ -70,7 +92,8 @@ def _position(fold: RunFold, state: str, health: str, now: float, *, asks: bool)
     since = fold.ended_at if fold.result else fold.node_since or fold.slot_at or fold.started_at
     out: Row = {
         "stop": stop,
-        "attempt": fold.stages[stage].attempts if stage in fold.stages else 0,
+        "attempt": next((u["attempt"] for u in reversed(fold.uses) if u["stage"] == stage and isinstance(u["attempt"], int)), 0)
+        or (fold.stages[stage].attempts if stage in fold.stages else 0),
         "since": since or now,
         "wentBack": fold.went_back,
         "done": [str(use["stage"]) for use in fold.uses if use["state"] == "ok"],
@@ -118,7 +141,7 @@ def stop_cost(fold: RunFold, state: str) -> Row | None:
     keeps = [
         f"the {len(done)} finished step{'s' if len(done) != 1 else ''} ({', '.join(done)}), recorded in the journal" if done else "",
         "the slot and the files in it, as they are now",
-        f"what was spent so far (${fold.cost_usd:.2f})" if fold.cost_usd is not None else "",
+        f"what was spent so far (${fold.total_usd:.2f})" if fold.total_usd is not None else "",
         "the ability to retry: the run continues from the first unfinished step",
     ]
     loses = [
@@ -148,7 +171,10 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
         "position": _position(fold, state, str(view["health"]), now, asks=asks),
         "activeSec": _active(fold),
         "freshTokens": fold.tokens["input"],
-        "costUsd": fold.cost_usd,
+        "workTokens": _work(fold),
+        "waitsOn": list(fold.wait_plans) if fold.wait is not None else [],
+        "costUsd": fold.total_usd,
+        "latestUsd": fold.cost_usd,
         "stagesUsed": [dict(use) for use in fold.uses],
         "waits": [
             {"kind": "answer" if asks and "to" not in wait else "quota", **{k: v for k, v in wait.items() if k != "node"}}

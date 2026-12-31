@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from any_slot import Save, SlotError, SlotReusedError
@@ -19,7 +20,6 @@ from yosefactory.feature.record import write_atomic
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from pathlib import Path
 
     from any_slot import Pool, Slot
 
@@ -31,6 +31,7 @@ DEFAULT_RUN_BUDGET_USD = 8.0
 __all__ = ["DEFAULT_RUN_BUDGET_USD", "RunnerBuilder", "Spawner", "Wiring", "run_argv", "submission_ref", "task_text"]
 
 MAX_LAUNCHES = 3
+_BLOCKED_TRIES, _BLOCKED_WAIT_S = 20, 60.0
 _TAIL = 1500
 _ACTIVE = ("starting", "running", "waiting")
 
@@ -51,6 +52,7 @@ class Wiring:
     feature: str
     clock: Callable[[], float] = time.time
     run_budget_usd: float = DEFAULT_RUN_BUDGET_USD
+    answered: Callable[[str], bool] = lambda _run: False
 
 
 def task_text(item: Item, notes: Sequence[str]) -> str:
@@ -183,7 +185,8 @@ class RunnerBuilder:
     def _built(self, row: Obj) -> bool:
         row["cost_usd"] = self._cost(text(row, "run_id"))
         slot = self._slot(row)
-        head = git(slot.path, "rev-parse", "HEAD").stdout.strip()
+        tip = git(self.wiring.repo, "rev-parse", "--verify", "-q", f"refs/heads/yose/{text(row, 'run_id')}", check=False).stdout.strip()
+        head = tip or git(slot.path, "rev-parse", "HEAD").stdout.strip()
         git(self.wiring.repo, "update-ref", submission_ref(self.wiring.feature, text(row, "task"), int(number(row, "n"))), head)
         try:
             slot.finish()
@@ -221,10 +224,36 @@ class RunnerBuilder:
             return self.pool.acquire(run_id, branch.stdout.strip() or base, ticket=text(row, "task").rsplit("/", 1)[-1])
 
     def _wake(self, row: Obj) -> bool:
-        if text(row, "waiting_on") == "owner" or number(row, "wake_at") > self.wiring.clock():
+        if text(row, "waiting_on") == "owner":
+            if not self.wiring.answered(text(row, "run_id")):
+                return False
+        elif number(row, "wake_at") > self.wiring.clock():
             return False
         slot = self._reopen(row)
-        self.held[text(row, "run_id")] = slot
+        run_id = text(row, "run_id")
+        holder = self._holder(run_id, slot)
+        if holder is not None:
+            return self._blocked(row, slot, holder)
+        self.held[run_id] = slot
         row.update({"state": "running", "launch": int(number(row, "launch")) + 1})
         self._launch(row, slot)
+        return True
+
+    def _holder(self, run_id: str, slot: Slot) -> Path | None:
+        listing = git(self.wiring.repo, "worktree", "list", "--porcelain").stdout.split("\n\n")
+        for block in listing:
+            lines = block.splitlines()
+            if f"branch refs/heads/yose/{run_id}" in lines and f"worktree {slot.path}" not in lines:
+                return Path(lines[0].removeprefix("worktree "))
+        return None
+
+    def _blocked(self, row: Obj, slot: Slot, holder: Path) -> bool:
+        slot.finish(Save.PAUSE)
+        if not git(holder, "status", "--porcelain").stdout.strip():
+            git(holder, "checkout", "-q", "--detach")
+        tries = int(number(row, "blocked")) + 1
+        if tries >= _BLOCKED_TRIES:
+            row.update({"state": "failed", "report_ref": "the run's branch stays checked out in another slot; nothing was started"})
+            return True
+        row.update({"blocked": tries, "waiting_on": "quota", "wake_at": self.wiring.clock() + _BLOCKED_WAIT_S})
         return True

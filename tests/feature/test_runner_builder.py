@@ -15,7 +15,7 @@ from yosefactory.feature.ports import Item
 from yosefactory.loop.procs import Result, Seen
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 FEATURE = "F-20261231-0001"
 ITEM = Item(f"{FEATURE}/T1", "badge", "A1: a badge", "write the badge", (), ())
@@ -30,6 +30,7 @@ class FakeProcs:
     script: list[Result | None] = field(default_factory=list)
     launches: list[tuple[str, int, tuple[str, ...]]] = field(default_factory=list)
     pending: dict[str, int] = field(default_factory=dict)
+    back_to: str = ""
 
     def prepare(self, run_id: str, launch: int, argv: Sequence[str]) -> None:
         self.launches.append((run_id, launch, tuple(argv)))
@@ -40,13 +41,18 @@ class FakeProcs:
         git(slot, "add", "-A")
         if git(slot, "status", "--porcelain").stdout.strip():
             git(slot, "commit", "-q", "-m", "work")
+        if self.back_to:
+            git(self.repo, "branch", "-f", f"yose/{run_id}", git(slot, "rev-parse", "HEAD").stdout.strip())
+            git(slot, "reset", "-q", "--hard", self.back_to)
         self.pending[run_id] = self.launches[-1][1]
 
     def seen(self, run_id: str, launch: int) -> Seen:
         return Seen(alive=False, result=self.script.pop(0) if self.script else Result("done"))
 
 
-def _scene(tmp_path: Path) -> tuple[Path, Pool, FakeProcs, RunnerBuilder, list[float]]:
+def _scene(
+    tmp_path: Path, answered: Callable[[str], bool] = lambda _run: False
+) -> tuple[Path, Pool, FakeProcs, RunnerBuilder, list[float]]:
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -64,7 +70,7 @@ def _scene(tmp_path: Path) -> tuple[Path, Pool, FakeProcs, RunnerBuilder, list[f
     )
     procs = FakeProcs(repo)
     now = [1000.0]
-    wiring = Wiring(tmp_path / "runs.json", repo, repo / "workflows" / "subtask.yaml", FEATURE, lambda: now[0])
+    wiring = Wiring(tmp_path / "runs.json", repo, repo / "workflows" / "subtask.yaml", FEATURE, lambda: now[0], answered=answered)
     return repo, pool, procs, RunnerBuilder(wiring, pool, procs), now
 
 
@@ -78,6 +84,17 @@ def test_a_finished_run_becomes_a_submission_on_a_ref_and_frees_its_slot(tmp_pat
     assert run.state == "built"
     assert git(repo, "rev-parse", f"refs/yose/submit/{FEATURE}/T1/1").stdout.strip() == run.head
     assert pool.acquire("next", base).path.exists()
+
+
+def test_a_built_run_is_submitted_at_the_tip_of_its_branch_whatever_slot_it_is_read_from(tmp_path: Path) -> None:
+    repo, _pool, procs, builder, _ = _scene(tmp_path)
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    procs.back_to = base
+    builder.start(ITEM, base, [])
+    [run] = builder.runs(ITEM.key)
+    assert run.head != base
+    assert run.head == git(repo, "rev-parse", f"yose/{FEATURE}-T1-1").stdout.strip()
+    assert git(repo, "rev-parse", f"refs/yose/submit/{FEATURE}/T1/1").stdout.strip() == run.head
 
 
 def test_a_failed_run_is_saved_to_a_branch_and_the_slot_is_free_for_the_next(tmp_path: Path) -> None:
@@ -104,6 +121,41 @@ def test_a_waiting_run_pauses_its_slot_and_resumes_at_the_wake_time(tmp_path: Pa
     assert [launch for _, launch, _ in procs.launches] == [1, 2]
     [run] = builder.runs(ITEM.key)
     assert run.state == "built"
+
+
+def test_a_run_waiting_for_the_owner_resumes_when_the_owner_has_answered(tmp_path: Path) -> None:
+    answered = [False]
+    repo, _pool, procs, builder, _ = _scene(tmp_path, lambda _run: answered[0])
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    procs.script = [Result("waiting", wake_at=999999.0, waiting_on="owner")]
+    builder.start(ITEM, base, [])
+    builder.runs(ITEM.key)
+    assert len(procs.launches) == 1
+    answered[0] = True
+    builder.runs(ITEM.key)
+    assert [launch for _, launch, _ in procs.launches] == [1, 2]
+
+
+def test_a_woken_run_waits_while_its_branch_is_checked_out_in_another_slot(tmp_path: Path) -> None:
+    repo, _pool, procs, builder, now = _scene(tmp_path)
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    procs.script = [Result("waiting", wake_at=1500.0, waiting_on="quota")]
+    builder.start(ITEM, base, [])
+    branch = f"yose/{FEATURE}-T1-1"
+    git(repo, "branch", branch, base)
+    other = tmp_path / "other"
+    git(repo, "worktree", "add", "-q", str(other), branch)
+    now[0] = 2000.0
+    [run] = builder.runs(ITEM.key)
+    assert run.state == "running"
+    assert len(procs.launches) == 1
+    now[0] = 2100.0
+    builder.runs(ITEM.key)
+    assert len(procs.launches) == 1
+    now[0] = 2200.0
+    builder.runs(ITEM.key)
+    assert [launch for _, launch, _ in procs.launches] == [1, 2]
+    assert git(other, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "HEAD"
 
 
 def test_a_run_that_dies_without_a_result_is_resumed_then_given_up(tmp_path: Path) -> None:
