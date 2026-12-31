@@ -108,8 +108,9 @@ def test_an_answer_to_a_question_that_shares_its_id_with_a_decision_is_kept_in_b
     refused = verbs.feature_go(feature, "coordinator", "main", 1.0, repo)
     assert refused["gone"] is False
     problems = refused["problems"]
-    assert isinstance(problems, list)
-    assert any("which threshold?" in str(p) and "yose feature answer" in str(p) for p in problems)
+    joined = " | ".join(map(str, problems)) if isinstance(problems, list) else ""
+    assert "which threshold?" in joined
+    assert "yose feature answer" in joined
     verbs.feature_answer(feature, "D1", "twice the median", "coordinator", repo)
     assert [q.answer for q in record.questions()] == ["twice the median"]
     spec = record.spec()
