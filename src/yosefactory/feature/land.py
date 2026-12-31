@@ -80,10 +80,15 @@ class Land:
     def _pinned(self) -> str:
         if self.base_from:
             return self.base_from
+        found = git(self.source, "remote", "get-url", "origin", check=False)
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
         mirror = self.root / "base.git"
         if not mirror.is_dir():
             self.root.mkdir(parents=True, exist_ok=True)
             git(self.source, "clone", "-q", "--bare", str(self.source), str(mirror))
+        else:
+            git(mirror, "fetch", "-q", str(self.source), "+refs/heads/*:refs/heads/*")
         return str(mirror)
 
     def submit(self, feature: str, task: str, head: str, started_from: str, ref: str, /) -> None:

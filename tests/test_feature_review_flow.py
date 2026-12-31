@@ -274,3 +274,39 @@ def test_the_base_is_a_mirror_the_factory_owns_and_an_unreadable_one_stops_and_a
     assert driver.pass_once() == []
     questions = [q.id for q in Record(tmp_path / "records", "repo", FEATURE).questions()]
     assert "source-unreadable" in questions
+
+
+def _advance_main(repo: Path, name: str) -> str:
+    (repo / name).write_text("x\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", name)
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_a_second_feature_starts_from_the_updated_main_of_origin_and_the_first_keeps_its_base(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {})
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "clone", "-q", "--bare", str(scene.repo), str(origin))
+    git(scene.repo, "remote", "add", "origin", str(origin))
+    land = scene.land()
+    first = land.open_feature("F-20261231-0001", "main")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "config", "user.email", "t@example.com")
+    git(other, "config", "user.name", "t")
+    moved = _advance_main(other, "merged-by-owner.txt")
+    git(other, "push", "-q", "origin", "HEAD:main")
+    second = land.open_feature("F-20261231-0002", "main")
+    assert second == moved
+    assert first != second
+    assert land.inner.events("F-20261231-0001")[0].data["base"] == first
+    assert not (tmp_path / "state" / "integrate" / "base.git").exists()
+
+
+def test_without_an_origin_the_mirror_follows_the_source_when_a_feature_opens(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {})
+    land = scene.land()
+    first = land.open_feature("F-20261231-0001", "main")
+    moved = _advance_main(scene.repo, "later.txt")
+    assert land.open_feature("F-20261231-0002", "main") == moved
+    assert first != moved

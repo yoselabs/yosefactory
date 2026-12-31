@@ -42,4 +42,4 @@ Open the page and pick the feature. You see the points and their proof, the task
 
 ## Where a feature starts from
 
-A feature branch is cut from a mirror of `main` that the factory clones once into its own state folder (`.yose/feature/integrate/base.git`), not from the working tree, so a run cannot start from a `main` that something moved. To start from your real origin instead, set `base_from = "<url or path>"` under `[feature]` in `yose.toml`. If that base cannot be read, the feature stops and asks you, and nothing merges.
+When the repository has an `origin`, a feature is cut from origin's `main`, fetched when the feature opens and on each sync; the exact commit used is recorded, so nothing changes in the middle of a step. After you merge a feature, the next one starts from the updated `main`. Without an origin, the factory keeps a mirror of the source's `main` (`.yose/feature/integrate/base.git`), refreshed when a feature opens; that is only as clean as the source was then. To pin another base, set `base_from = "<url or path>"` under `[feature]` in `yose.toml`. If the base cannot be read, the feature stops and asks you, and nothing merges.
