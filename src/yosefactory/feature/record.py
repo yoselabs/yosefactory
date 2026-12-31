@@ -29,6 +29,15 @@ def records_dir(env: Mapping[str, str]) -> Path:
     return Path(env.get("HOME", "~")).expanduser() / ".yose" / "records"
 
 
+WHO = ("owner", "coordinator")
+
+
+def _check_by(by: str) -> None:
+    if by not in WHO:
+        message = f"by must be one of {WHO}, not {by!r}"
+        raise ValueError(message)
+
+
 def write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
@@ -81,12 +90,25 @@ class Record:
         folder = self.dir / "source"
         return [p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.txt"))] if folder.is_dir() else []
 
-    def say(self, words: str) -> str:
+    def say(self, words: str, *, by: str) -> str:
+        _check_by(by)
         folder = self.dir / "source"
         folder.mkdir(parents=True, exist_ok=True)
         number = len(list(folder.glob("*.txt"))) + 1
         write_atomic(folder / f"{number:03d}.txt", words)
+        self.note(f"source/{number:03d}", by)
         return hashlib.sha256(words.encode("utf-8")).hexdigest()
+
+    def note(self, what: str, by: str) -> None:
+        _check_by(by)
+        path = self.dir / "provenance.jsonl"
+        before = path.read_text(encoding="utf-8") if path.is_file() else ""
+        write_atomic(path, before + json.dumps({"what": what, "by": by}, sort_keys=True) + "\n")
+
+    def provenance(self) -> list[tuple[str, str]]:
+        path = self.dir / "provenance.jsonl"
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line] if path.is_file() else []
+        return [(str(r["what"]), str(r["by"])) for r in rows]
 
     def spec(self) -> Spec | None:
         path = self.dir / "spec.json"
@@ -137,7 +159,8 @@ class Record:
         write_atomic(self.dir / "questions.json", _dump([_plain(q) for q in [*have, question]]))
         return True
 
-    def answer(self, question: str, value: str) -> None:
+    def answer(self, question: str, value: str, *, by: str) -> None:
+        self.note(f"answer/{question}", by)
         rows = [_plain(q if q.id != question else Question(q.id, q.text, q.options, q.cost, value)) for q in self.questions()]
         write_atomic(self.dir / "questions.json", _dump(rows))
 

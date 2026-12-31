@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-__all__ = ["ClaudeAsk", "ClaudeWorker", "model_for"]
+__all__ = ["ClaudeAsk", "model_for"]
 
 _MID = "mid"
 _TIMEOUT_S = 900.0
@@ -75,8 +75,3 @@ class ClaudeAsk:
             message = f"agent run {result.state}: {result.reason} {(result.detail or result.text)[-300:]}".strip()
             raise RuntimeError(message)
         return result.text
-
-
-class ClaudeWorker(ClaudeAsk):
-    read_only = False
-    budget_usd = 5.0

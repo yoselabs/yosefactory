@@ -7,7 +7,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Protocol, Self
 
 import git_porcelain
 from any_lease import Held, Leases
@@ -60,8 +60,12 @@ class SlotStatus:
     files: tuple[str, ...]
 
 
+class Releasable(Protocol):
+    def release(self) -> None: ...
+
+
 class Lease:
-    def __init__(self, name: str, path: Path, held: Held) -> None:
+    def __init__(self, name: str, path: Path, held: Releasable) -> None:
         self.name = name
         self.path = path
         self._held = held

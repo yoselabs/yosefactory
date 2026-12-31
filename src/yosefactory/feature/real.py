@@ -1,29 +1,29 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import tomllib
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from any_slot import CommandPreparer, Config, Pool
+from any_slot import Config, Pool
 
-from yosefactory import git_env
-from yosefactory.feature.agent_ask import ClaudeAsk, ClaudeWorker
+from yosefactory.feature.agent_ask import ClaudeAsk
+from yosefactory.feature.boxed import BoxedChecks, BoxedPreparer, boxed_run
 from yosefactory.feature.controller import World
-from yosefactory.feature.slot_builder import SlotBuilder
+from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
 from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonTracker
+from yosefactory.loop.procs import Procs
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
-    from pathlib import Path
+    from collections.abc import Mapping, Sequence
 
-    from yosefactory.feature.ports import Item
     from yosefactory.feature.record import Record
 
-__all__ = ["Settings", "build_world", "settings_for", "worker_prompt"]
+__all__ = ["Settings", "build_world", "settings_for"]
 
-_TAIL = 3000
 _CHECK_TIMEOUT_S = 3600.0
+_PREPARE_TIMEOUT_S = 1800.0
+_WORKFLOW = "subtask"
 
 
 class Settings:
@@ -51,47 +51,33 @@ def settings_for(repo: Path) -> Settings:
     return Settings(table if isinstance(table, dict) else {})
 
 
-def worker_prompt(item: Item, notes: Sequence[str]) -> str:
-    earlier = "\n".join(f"- {n}" for n in notes)
-    retry = f"\nEarlier attempts failed; their reports:\n{earlier}\nFix the cause; do not repeat the attempt.\n" if notes else ""
-    return (
-        f"Task {item.key}: {item.title}\n\n{item.body}\n\nAcceptance:\n{item.acceptance}\n{retry}\n"
-        "Work only inside this checkout. Follow AGENTS.md, write the tests that prove the acceptance first, keep every check green, "
-        "and leave your changes uncommitted; the factory commits them."
-    )
-
-
-def _agent(item: Item, path: Path, notes: Sequence[str]) -> float:
-    worker = ClaudeWorker(path)
-    worker("implement", worker_prompt(item, notes))
-    return worker.spent_usd
-
-
-def _check(argv: Sequence[str]) -> Callable[[Path], tuple[bool, str]]:
-    def run(tree: Path) -> tuple[bool, str]:
-        done = subprocess.run(argv, cwd=tree, env=git_env.for_repo(), capture_output=True, text=True, check=False, timeout=_CHECK_TIMEOUT_S)
-        return done.returncode == 0, (done.stdout + done.stderr)[-_TAIL:]
-
-    return run
-
-
 def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = None) -> World:
     env = dict(os.environ if environ is None else environ)
     cfg = settings_for(repo)
     state = repo / ".yose" / "feature"
-    preparer = CommandPreparer(
+    checks = BoxedChecks(boxed_run("check", _CHECK_TIMEOUT_S, env))
+    preparer = BoxedPreparer(
+        run=boxed_run("tool", _PREPARE_TIMEOUT_S, env),
         prepare_argv=cfg.argv("prepare", ("just", "bootstrap")),
         ready_argv=cfg.argv("ready", ("true",)),
         inputs=cfg.argv("inputs", ("uv.lock",)),
     )
-    pool = Pool(repo, preparer, env, Config(max_slots=cfg.number("slots", 2)))
+    slots = cfg.number("slots", 2)
+    pool = Pool(repo, preparer, env, Config(root=state / "slots", state=state / "slot-state", max_slots=slots))
+    procs = Procs(state / "runs", state / "leases", state / "events")
+    workflow = repo / "workflows" / f"{_WORKFLOW}.yaml"
+    wiring = Wiring(state / "builds.json", repo, workflow if workflow.is_file() else _packaged(), record.feature)
     return World(
         record,
         JsonTracker(state / "tracker.json"),
-        SlotBuilder(state / "runs.json", repo, _agent, pool, record.feature),
-        GitIntegrator(repo, state / "integrate", _check(cfg.argv("quick", ("just", "lint"))), _check(cfg.argv("full", ("just", "check")))),
-        CommandProver(repo, state / "evidence"),
+        RunnerBuilder(wiring, pool, procs),
+        GitIntegrator(repo, state / "integrate", checks(cfg.argv("quick", ("just", "lint"))), checks(cfg.argv("full", ("just", "check")))),
+        CommandProver(repo, state / "evidence", boxed_run("check", _CHECK_TIMEOUT_S, env)),
         None,
         ClaudeAsk(repo),
-        cfg.number("slots", 2),
+        slots,
     )
+
+
+def _packaged() -> Path:
+    return Path(__file__).resolve().parents[3] / "workflows" / f"{_WORKFLOW}.yaml"

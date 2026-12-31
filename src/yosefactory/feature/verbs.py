@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import verbs
+from any_slot import SlotError
 
 from yosefactory.feature import spec as specs
 from yosefactory.feature import steps
@@ -51,9 +52,9 @@ class FeatureVerbs:
         return {"feature": identifier, "dir": str(record.dir)}
 
     @verbs.write(destructive=False, idempotent=False, open_world=False, title="Store the owner's words verbatim")
-    def feature_say(self, feature: str, words: str, repo: str = ".") -> Plain:
-        """Append ``words`` unchanged to the feature's source; the agent never retypes them. Returns their digest."""
-        return {"digest": _record(repo, feature).say(words)}
+    def feature_say(self, feature: str, words: str, by: str, repo: str = ".") -> Plain:
+        """Append ``words`` unchanged to the feature's source; ``by`` is whose words they are, owner or coordinator, never guessed."""
+        return {"digest": _record(repo, feature).say(words, by=by)}
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Submit a proposed spec to the gate")
     def feature_spec(self, feature: str, spec_json: str, repo: str = ".") -> Plain:
@@ -85,7 +86,10 @@ class FeatureVerbs:
         """Split, run ready tasks in slots, merge them into the feature branch and prove it; safe to run again after a kill."""
         root = Path(repo).resolve()
         record = _record(repo, feature)
-        report = settle(build_world(root, record))
+        try:
+            report = settle(build_world(root, record))
+        except SlotError as exc:
+            return {"state": "stopped", "did": [], "needs_you": [f"slots: {exc}"], "cost_usd": 0.0, "warnings": []}
         view = report.view
         return {
             "state": view.state if view else "unknown",
@@ -101,20 +105,21 @@ class FeatureVerbs:
         return {"questions": _questions(_record(repo, feature))}
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Record the owner's answer to a question")
-    def feature_answer(self, feature: str, question: str, value: str, repo: str = ".") -> Plain:
+    def feature_answer(self, feature: str, question: str, value: str, by: str, repo: str = ".") -> Plain:
         """Write the answer to a spec decision or an owner question; ``value`` is the owner's choice."""
         record = _record(repo, feature)
+        record.note(f"answer/{question}", by)
         spec = record.spec()
         if spec is not None and any(d.id == question for d in spec.decisions):
             record.write_spec(replace(spec, decisions=tuple(replace(d, value=value) if d.id == question else d for d in spec.decisions)))
         else:
-            record.answer(question, value)
+            record.answer(question, value, by=by)
         return {"questions": _questions(record)}
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Say go: freeze the spec revision and budget")
-    def feature_go(self, feature: str, base: str = "main", estimate_usd: float = 0.0, repo: str = ".") -> Plain:
+    def feature_go(self, feature: str, by: str, base: str = "main", estimate_usd: float = 0.0, repo: str = ".") -> Plain:
         """Refused with the reasons while the gate or an open question objects; otherwise stamps the revision and the estimate."""
-        problems = steps.go(_record(repo, feature), base, estimate_usd)
+        problems = steps.go(_record(repo, feature), base, estimate_usd, by=by)
         return {"gone": not problems, "problems": problems}
 
     @verbs.read(open_world=False, title="A feature's spec, questions and stamps")
@@ -131,4 +136,5 @@ class FeatureVerbs:
             "questions": _questions(record),
             "go": stamp.spec_revision > 0,
             "planned": bool(stamp.planned),
+            "said_by": [{"what": what, "by": by} for what, by in record.provenance()],
         }

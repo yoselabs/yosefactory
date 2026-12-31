@@ -162,7 +162,7 @@ def next_questions(record: Record) -> list[Question]:
     return rows[:_MAX_QUESTIONS]
 
 
-def go(record: Record, base: str, estimate_usd: float) -> list[str]:
+def go(record: Record, base: str, estimate_usd: float, *, by: str) -> list[str]:
     spec = record.spec()
     if spec is None:
         return ["there is no spec"]
@@ -173,6 +173,7 @@ def go(record: Record, base: str, estimate_usd: float) -> list[str]:
     ]
     if problems:
         return problems
+    record.note(f"go/{spec.revision}", by)
     feature = record.feature_json()
     record.write_feature(replace(feature, title=spec.title, base=base, spec_revision=spec.revision, estimate_usd=estimate_usd))
     return []

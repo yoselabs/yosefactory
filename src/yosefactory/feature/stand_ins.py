@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from yosefactory import git_env
+from yosefactory.feature.boxed import refused
 from yosefactory.feature.jsonx import flag, items, number, obj, parse_object, strs, text
 from yosefactory.feature.ports import Event, Evidence, Item, Run, Status
 from yosefactory.feature.record import write_atomic
@@ -15,6 +16,7 @@ from yosefactory.feature.record import write_atomic
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from yosefactory.feature.boxed import Run as Command
     from yosefactory.feature.jsonx import Obj
     from yosefactory.feature.model import Point
 
@@ -247,9 +249,10 @@ def _verdict(value: str) -> Literal["proven", "failed", "stale", "unproven", "wa
 
 
 class CommandProver:
-    def __init__(self, repo: Path, state: Path) -> None:
+    def __init__(self, repo: Path, state: Path, run: Command) -> None:
         self.repo = repo
         self.state = state
+        self.run = run
 
     def _path(self, feature: str) -> Path:
         return self.state / f"{feature}.json"
@@ -277,8 +280,10 @@ class CommandProver:
             work = Path(tmp) / "proof"
             git(self.repo, "worktree", "add", "-q", "--detach", str(work), tip)
             try:
-                done = subprocess.run(point.command, cwd=work, env=git_env.for_repo(), capture_output=True, text=True, check=False)
+                code, output = self.run(tuple(point.command), work)
             finally:
                 git(self.repo, "worktree", "remove", "--force", str(work), check=False)
-        status = "proven" if done.returncode == 0 else "failed"
-        return Evidence(point.id, point.proof, status, tree, f"{' '.join(point.command)} exited {done.returncode}")
+        if refused(code):
+            return Evidence(point.id, point.proof, "failed", tree, f"not run: no box for repository commands ({output[-300:]})")
+        status = "proven" if code == 0 else "failed"
+        return Evidence(point.id, point.proof, status, tree, f"{' '.join(point.command)} exited {code}")

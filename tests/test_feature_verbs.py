@@ -33,16 +33,16 @@ def test_a_tool_can_run_the_whole_shaping_conversation_through_the_verbs(tmp_pat
     repo = str(tmp_path / "demo")
     verbs = FeatureVerbs()
     feature = str(verbs.feature_new(repo)["feature"])
-    verbs.feature_say(feature, WORDS, repo)
+    verbs.feature_say(feature, WORDS, "coordinator", repo)
     refused = verbs.feature_spec(feature, _spec("something never said"), repo)
     assert refused["kept"] is False
     kept = verbs.feature_spec(feature, _spec("I want the board to show a badge"), repo)
     assert kept["kept"] is True
-    assert verbs.feature_go(feature, "main", 1.0, repo)["gone"] is False
+    assert verbs.feature_go(feature, "coordinator", "main", 1.0, repo)["gone"] is False
     asked = verbs.feature_next(feature, repo)["questions"]
     assert asked == [{"id": "D1", "text": "threshold", "options": [], "cost": "cheap"}]
-    assert verbs.feature_answer(feature, "D1", "twice the median", repo)["questions"] == []
-    assert verbs.feature_go(feature, "main", 1.0, repo)["gone"] is True
+    assert verbs.feature_answer(feature, "D1", "twice the median", "coordinator", repo)["questions"] == []
+    assert verbs.feature_go(feature, "coordinator", "main", 1.0, repo)["gone"] is True
     shown = verbs.feature_show(feature, repo)
     assert shown["go"] is True
     assert shown["revision"] == 1
@@ -52,7 +52,7 @@ def test_the_words_are_stored_unchanged(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv(ENV, str(tmp_path / "records"))
     verbs = FeatureVerbs()
     feature = str(verbs.feature_new(str(tmp_path / "demo"))["feature"])
-    verbs.feature_say(feature, "  odd   spacing\nand a second line ", str(tmp_path / "demo"))
+    verbs.feature_say(feature, "  odd   spacing\nand a second line ", "owner", str(tmp_path / "demo"))
     stored = next((tmp_path / "records").rglob("001.txt"))
     assert stored.read_text(encoding="utf-8") == "  odd   spacing\nand a second line "
 
@@ -62,7 +62,7 @@ def _record_with_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[
     repo = str(tmp_path / "demo")
     verbs = FeatureVerbs()
     feature = str(verbs.feature_new(repo)["feature"])
-    verbs.feature_say(feature, WORDS, repo)
+    verbs.feature_say(feature, WORDS, "coordinator", repo)
     verbs.feature_spec(feature, _spec("I want the board to show a badge"), repo)
     return verbs, repo, feature, Record(tmp_path / "records", "demo", feature)
 

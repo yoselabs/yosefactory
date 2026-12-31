@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from dataclasses import replace
 from typing import TYPE_CHECKING, override
 
 import pytest
-from any_slot import Config, Pool
-from any_slot.fakes import Script
 
 from yosefactory import git_env
 from yosefactory.feature import steps
@@ -16,7 +13,6 @@ from yosefactory.feature.controller import World, advance, observe, settle
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
-from yosefactory.feature.slot_builder import SlotBuilder
 from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonBuilder, JsonTracker, git
 from yosefactory.feature.view import feature_view, merges_from_git
 
@@ -57,6 +53,11 @@ def task(key: str, serves: str, touches: Sequence[str] = (), needs: Sequence[str
 PLAN: dict[str, object] = {
     "tasks": [task("T1", "A1", ["badge.txt"], brief="write badge"), task("T2", "A2", ["setting.txt"], brief="write setting")]
 }
+
+
+def _plain(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
+    done = subprocess.run(argv, cwd=cwd, env=git_env.for_repo(), capture_output=True, text=True, check=False)
+    return done.returncode, done.stdout + done.stderr
 
 
 def _model(spec: dict[str, object], plan: dict[str, object], objections: Sequence[dict[str, object]] = ()) -> Callable[[str, str], str]:
@@ -114,18 +115,18 @@ class Scene:
             JsonTracker(state / "tracker.json"),
             JsonBuilder(state / "runs.json", self.repo, self.agent, self.hold),
             GitIntegrator(self.repo, state / "integrate", self.quick, self.full),
-            CommandProver(self.repo, state / "evidence"),
+            CommandProver(self.repo, state / "evidence", _plain),
             None,
             _model(SPEC, PLAN),
             self.slots,
         )
 
     def start(self) -> None:
-        self.record.say(WORDS)
+        self.record.say(WORDS, by="coordinator")
         spec, problems = steps.propose_spec(_model(SPEC, PLAN), self.record)
         assert problems == [], problems
         assert steps.grill(_model(SPEC, PLAN), self.record, enough=True).ready
-        assert steps.go(self.record, "main", 2.0) == []
+        assert steps.go(self.record, "main", 2.0, by="coordinator") == []
         assert spec.points
 
 
@@ -288,7 +289,7 @@ def test_the_spec_gate_refuses_a_quote_the_owner_never_said_and_a_defaulted_cost
         "decisions": [{"id": "D", "text": "t", "cost": "costly", "mode": "defaulted"}],
     }
     scene = Scene(tmp_path, {})
-    scene.record.say(WORDS)
+    scene.record.say(WORDS, by="coordinator")
     spec, problems = steps.propose_spec(_model(bad, PLAN), scene.record)
     assert spec.revision == 1
     assert "I1: quote is not in the stored words" in problems
@@ -298,7 +299,7 @@ def test_the_spec_gate_refuses_a_quote_the_owner_never_said_and_a_defaulted_cost
 
 def test_grilling_revises_until_no_sure_objection_is_left(tmp_path: Path) -> None:
     scene = Scene(tmp_path, {})
-    scene.record.say(WORDS)
+    scene.record.say(WORDS, by="coordinator")
     steps.propose_spec(_model(SPEC, PLAN), scene.record)
     calls: Iterator[list[dict[str, object]]] = iter([[{"text": "A2 has no threshold value", "sure": True}], []])
 
@@ -310,7 +311,7 @@ def test_grilling_revises_until_no_sure_objection_is_left(tmp_path: Path) -> Non
     result = steps.grill(model, scene.record, enough=True)
     assert result.ready
     assert result.spec.decisions[0].mode == "defaulted"
-    assert steps.go(scene.record, "main", 1.0) == []
+    assert steps.go(scene.record, "main", 1.0, by="coordinator") == []
     assert scene.record.feature_json().spec_revision == result.spec.revision
 
 
@@ -346,24 +347,6 @@ def test_the_server_serves_the_feature_view_and_takes_intents(tmp_path: Path) ->
     assert source.submit({"kind": "approve", "feature": FEATURE}) == {"state": "pending", "kind": "approve"}
     with pytest.raises(ValueError, match="no such feature"):
         source.submit({"kind": "approve", "feature": "F-20000101-0000"})
-
-
-def test_tasks_run_in_slots_from_the_slot_library(tmp_path: Path) -> None:
-    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
-    scene.start()
-    world = scene.world()
-    pool = Pool(
-        scene.repo,
-        Script(),
-        {"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
-        Config(root=tmp_path / "slots", state=tmp_path / "slotstate", min_free_gb=0.0),
-    )
-    builder = SlotBuilder(tmp_path / "state" / "slot-runs.json", scene.repo, scene.agent, pool, FEATURE)
-    report = settle(replace(world, builder=builder))
-    assert report.view is not None
-    assert report.view.state == "ready_for_review", report
-    refs = git(scene.repo, "for-each-ref", "refs/yose/submit", "--format=%(refname)").stdout.split()
-    assert refs == [f"refs/yose/submit/{FEATURE}/T1/1", f"refs/yose/submit/{FEATURE}/T2/1"]
 
 
 def test_a_hand_resolved_merge_shows_its_fix_under_integration(tmp_path: Path) -> None:
