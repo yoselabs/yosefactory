@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from yosefactory import box, usage
 from yosefactory.adapters import AgentReport, Launch, adapter
 from yosefactory.git_env import for_repo
-from yosefactory.place import env_for, worker_settings
+from yosefactory.place import claude_settings, env_for
 from yosefactory.runner import Context, Outcome
 
 if TYPE_CHECKING:
@@ -127,7 +127,7 @@ def ask(text: str, node: Node, ctx: Context, model: str) -> Verdict:
         timeout_s=float(node.timeout_s),
         budget_usd=left,
         place="sandbox" if ctx.place.where == "sandbox" or ctx.place.protect else "direct",
-        settings=worker_settings(ctx.place),
+        settings=claude_settings(ctx.place),
         read_only=True,
         box=box.policy(ctx.slot, ctx.place, "claude", "claude", os.environ),
     )

@@ -15,7 +15,7 @@ from any_sandbox import UnenforceableError
 
 from yosefactory import box, proc, usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
-from yosefactory.place import env_for, worker_settings
+from yosefactory.place import claude_settings, env_for
 from yosefactory.routing import DEFAULT, Choice, License, Pick, Routes, Wait, check_tiers, pick, spare, tier_of
 from yosefactory.runner import Context, Executor, Outcome, read_prompt
 
@@ -331,7 +331,7 @@ def launch_agent(node: Node, ctx: Context, choice: Pick, prompt: str, env: dict[
         effort=choice.choice.effort,
         budget_usd=ctx.budget_usd,
         place=place,
-        settings=worker_settings(ctx.place),
+        settings=claude_settings(ctx.place),
         live=live,
         hooks=RunHooks(started=note),
         credits=lic.credits,

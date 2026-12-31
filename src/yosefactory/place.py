@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-__all__ = ["DENY", "FILE", "ROLES", "WHERE", "Place", "PlaceError", "claude_settings", "env_for", "load", "parse", "worker_settings"]
+__all__ = ["DENY", "FILE", "ROLES", "WHERE", "Place", "PlaceError", "claude_settings", "env_for", "load", "parse"]
 
 FILE = "yose.toml"
 WHERE = ("direct", "sandbox")
@@ -133,14 +133,6 @@ def claude_settings(place: Place) -> str:
         paths = place.denied
         settings["sandbox"] = {**sandbox, "filesystem": {"denyRead": list(paths)}}
         settings["permissions"] = {"deny": [f"Read({p}/**)" for p in paths], "blockReadsOutsideWorkingDirectories": True}
-    return json.dumps(settings)
-
-
-def worker_settings(place: Place) -> str:
-    """Return the settings every claude worker launches with: the place's own, and no way to switch itself to bypass mode."""
-    settings: dict[str, object] = json.loads(claude_settings(place) or "{}")
-    permissions = settings.get("permissions")
-    settings["permissions"] = {**(permissions if isinstance(permissions, dict) else {}), "disableBypassPermissionsMode": "disable"}
     return json.dumps(settings)
 
 

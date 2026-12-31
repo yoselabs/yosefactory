@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
@@ -16,6 +17,7 @@ from yosefactory import usage
 from yosefactory.agent import agent, compose, routed
 from yosefactory.executors import shell
 from yosefactory.flow import declared_budget
+from yosefactory.place import Place
 from yosefactory.routing import Choice, License, Routes
 from yosefactory.runner import Context, RunRequest, run_plan
 from yosefactory.slots import Pool
@@ -375,13 +377,16 @@ def test_the_worker_does_not_get_the_operators_ssh_agent(tmp_path: Path, monkeyp
     assert "SSH_AUTH_SOCK=" not in (log / "0.env").read_text(encoding="utf-8")
 
 
-def test_the_worker_is_launched_with_a_tool_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("place", [Place(), Place("sandbox")], ids=["direct", "sandbox"])
+def test_the_worker_is_launched_with_a_fixed_tool_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: Place) -> None:
 
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
-    agent(_nodes()[0], _ctx(_slot(tmp_path)))
+    slot = _slot(tmp_path)
+    agent(_nodes()[0], replace(_ctx(slot), place=place))
     argv = _argvs(log)[0]
-    assert "Bash" in argv[argv.index("--tools") + 1]
-    assert argv[argv.index("--settings") + 1].strip()
+    assert set(argv[argv.index("--tools") + 1].split(",")) == {"Bash", "Read", "Glob", "Grep", "Edit", "Write"}
+    assert "--restricted" in argv
+    assert "--strict-mcp-config" in argv
 
 
 @pytest.mark.parametrize("role", ["reviewer", "advisory"])
