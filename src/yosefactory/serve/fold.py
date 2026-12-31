@@ -74,6 +74,7 @@ class RunFold:
     started_at: float | None = None
     last_at: float | None = None
     model: str = ""
+    harness: str = ""
     cost_usd: float | None = None
     node: str = ""
     attempt: int = 0
@@ -190,6 +191,7 @@ class RunFold:
     def _agent(self, line: Row, _at: float) -> None:
         if line.get("type") == "start":
             self.model = text(line, "model") or self.model
+            self.harness = text(line, "harness") or self.harness
             return
         self.running = None
         self.cost_usd = _add(self.cost_usd, num(line, "cost_usd"))
@@ -257,7 +259,7 @@ class RunFold:
     def status(self) -> Row:
         started = self.started_at or 0.0
         out: Row = {
-            "harness": "?",
+            "harness": self.harness or "?",
             "model": self.model or "?",
             "startedAt": started,
             "lastEventAt": self.last_at or started,

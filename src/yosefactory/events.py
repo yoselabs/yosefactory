@@ -42,19 +42,20 @@ class EventLog:
         except OSError:
             return
 
-    def sink(self, node: str, attempt: int, model: str = "") -> NodeSink:
-        return NodeSink(self, node, attempt, model)
+    def sink(self, node: str, attempt: int, model: str = "", harness: str = "") -> NodeSink:
+        return NodeSink(self, node, attempt, model, harness)
 
 
 class NodeSink:
-    def __init__(self, log: EventLog, node: str, attempt: int, model: str) -> None:
-        self._log, self._tag, self._model = log, {"node": node, "attempt": attempt}, model
+    def __init__(self, log: EventLog, node: str, attempt: int, model: str, harness: str) -> None:
+        self._log, self._tag = log, {"node": node, "attempt": attempt}
+        self._model, self._harness = model, harness
 
     def _w(self, type_: str, **fields: object) -> None:
         self._log.write(type_, **self._tag, **fields)
 
     def started(self, pid: int) -> None:
-        self._w("start", pid=pid, model=self._model)
+        self._w("start", pid=pid, model=self._model, harness=self._harness)
 
     def poll(self, idle_s: float) -> None:
         pass
