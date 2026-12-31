@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from any_land import parse
 
 from tests.feature.test_e2e import FEATURE, Scene
 from yosefactory.feature import receipts
@@ -263,3 +264,24 @@ def test_the_feature_view_says_publishing_is_off_when_the_repository_has_it_off(
     page = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world()).one(FEATURE)
     assert page is not None
     assert page["publish"] == "off"
+
+
+def test_a_task_that_changes_the_factorys_config_is_held_and_the_policy_itself_no_longer_asks_for_the_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    scene = Scene(tmp_path, {"T1": {".config/constructs.json": "{}\n"}, "T2": {"setting.txt": "s\n"}})
+    real = (Path(__file__).resolve().parents[2] / ".config" / "yose-integrate.toml").read_text(encoding="utf-8")
+    (scene.repo / ".config").mkdir(exist_ok=True)
+    (scene.repo / ".config" / "yose-integrate.toml").write_text(real, encoding="utf-8")
+    git(scene.repo, "add", "-A")
+    git(scene.repo, "commit", "-q", "-am", "the real integrate policy")
+    git(scene.repo, "push", "-q", str(scene.base_mirror), "main")
+    scene.start()
+    report = settle(scene.world())
+    assert report.view is not None
+    states = {t.key.split("/")[-1]: t.state for t in report.view.tasks}
+    assert states["T1"] != "merged"
+    assert states["T2"] == "merged"
+    held, _ = parse(real.encode()).holds([".config/constructs.json", ".config/escapes.json", ".config/rule-floor.json"])
+    assert held == ()

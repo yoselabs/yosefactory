@@ -14,6 +14,7 @@ import git_porcelain
 
 from yosefactory import lowering, proc, protected, repo_box
 from yosefactory.git_env import for_repo
+from yosefactory.lowering import trust
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
@@ -236,7 +237,9 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
             held.revert()
     if not result.ok or not held.entries:
         return result
-    return replace(result, lowered=held.entries, head=held.commit())
+    head = held.commit()
+    trust.remember(head)
+    return replace(result, lowered=held.entries, head=head)
 
 
 def _lower(repo: Path, options: VerifyOptions) -> lowering.Held:

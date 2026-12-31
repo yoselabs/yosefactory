@@ -13,7 +13,7 @@ from yosefactory.feature.controller import observe
 from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import JsonError, items, text
 from yosefactory.feature.record import Record
-from yosefactory.feature.review.view import Extra, feature_view, merges_from_git
+from yosefactory.feature.review.view import Extra, feature_view, lowered_from_git, merges_from_git
 from yosefactory.feature.reviewing import outcomes_of, review_of
 
 if TYPE_CHECKING:
@@ -78,6 +78,7 @@ class FeatureSource:
             outcomes_of(record),
             receipts.published(record),
             publishing=world.publisher is not None,
+            lowered=lowered_from_git(self.repo, base, view.tip) if view.tip and base else [],
         )
         return feature_view(inputs, view, base, extra)
 

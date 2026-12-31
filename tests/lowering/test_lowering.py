@@ -9,6 +9,7 @@ from any_workflow import compile_plan, load
 
 from yosefactory import lowering
 from yosefactory.flow import receipts
+from yosefactory.lowering import report
 from yosefactory.prior import lowered_note
 from yosefactory.verify import GATE, GateResult, VerifyError, VerifyOptions, git_command, snapshot_tree, verify
 
@@ -372,9 +373,9 @@ def _sources(old: dict[str, bytes | None], new: dict[str, bytes | None]) -> Call
 
 def test_the_pull_request_text_lists_what_fell_and_flags_anything_else() -> None:
     two, one = b'{"a src/x.py": 2}', b'{"a src/x.py": 1}'
-    assert lowering.section(_sources({CONSTRUCTS: two}, {CONSTRUCTS: two})) == ""
-    text = lowering.section(_sources({CONSTRUCTS: two}, {CONSTRUCTS: one}))
+    assert report.section(_sources({CONSTRUCTS: two}, {CONSTRUCTS: two})) == ""
+    text = report.section(_sources({CONSTRUCTS: two}, {CONSTRUCTS: one}))
     assert f"{CONSTRUCTS}: a src/x.py: 2 -> 1" in text
-    raised = lowering.section(_sources({FLOOR: one}, {FLOOR: two}))
+    raised = report.section(_sources({FLOOR: one}, {FLOOR: two}))
     assert "NOT AS A PLAIN LOWERING" in raised
-    assert "CREATED OR DELETED" in lowering.section(_sources({FLOOR: one}, {}))
+    assert "CREATED OR DELETED" in report.section(_sources({FLOOR: one}, {}))

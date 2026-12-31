@@ -2,5 +2,5 @@ enabled = true
 quick = ["just", "lint"]
 full = ["just", "check"]
 full_interval_s = 1800
-ask = ["justfile", "mise.toml", ".config/*", ".github/*", "yose.toml"]
+ask = ["justfile", "mise.toml", ".github/*", "yose.toml"]
 tests = ["tests/*"]

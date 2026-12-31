@@ -11,7 +11,19 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-__all__ = ["COMMAND", "RECORDS", "Held", "Lowered", "LoweringError", "apply", "describe", "section", "test_names"]
+__all__ = [
+    "COMMAND",
+    "RECORDS",
+    "Held",
+    "Lowered",
+    "LoweringError",
+    "apply",
+    "compare",
+    "describe",
+    "read_record",
+    "test_file",
+    "test_names",
+]
 
 RECORDS = (".config/constructs.json", ".config/escapes.json", ".config/rule-floor.json")
 COMMAND = ("uv", "run", "blueprint", "gate", "lower", "--repo", ".")
@@ -103,7 +115,7 @@ def _clean(path: str) -> bool:
     return bool(path) and not path.startswith("/") and posixpath.normpath(path) == path and not path.startswith("../")
 
 
-def _test_file(path: str) -> bool:
+def test_file(path: str) -> bool:
     pure = PurePosixPath(path)
     return pure.suffix == ".py" and (pure.name.startswith("test_") or pure.stem.endswith("_test") or "tests" in pure.parts[:-1])
 
@@ -170,28 +182,6 @@ def _weakened(old: str, new: str) -> list[str]:
     if _disablers(new) > _disablers(old):
         lost.append("a skip or __test__ switch was added")
     return lost
-
-
-def section(read: Callable[[str], tuple[bytes | None, bytes | None]]) -> str:
-    lines: list[str] = []
-    for name in RECORDS:
-        old, new = read(name)
-        if old == new:
-            continue
-        if old is None or new is None:
-            lines.append(f"- {name}: CREATED OR DELETED; the owner decides this")
-            continue
-        try:
-            lines.extend(f"- {entry.text()}" for entry in compare(name, read_record(name, old), read_record(name, new)))
-        except LoweringError as refused:
-            lines.append(f"- {name}: CHANGED, NOT AS A PLAIN LOWERING ({refused.reason}); the owner decides this")
-    if not lines:
-        return ""
-    head = (
-        "## Recorded problem counts lowered\n\n"
-        "The factory's own lowering, outside the agent's step; each count only fell, as the repository's own tools report.\n\n"
-    )
-    return head + "\n".join(lines) + "\n"
 
 
 @dataclass(slots=True)
@@ -285,7 +275,7 @@ def _judge_tests(repo: Path, base: str, git: Git, read_base: Callable[[str], byt
     listed = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=DMT", "--name-only", "-z", base, "--")
     for raw in sorted(set(listed.split(b"\0")) - {b""}):
         path = raw.decode("utf-8", errors="surrogateescape")
-        if not _test_file(path):
+        if not test_file(path):
             continue
         old = read_base(path)
         here = repo / path

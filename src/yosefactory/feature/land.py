@@ -11,6 +11,7 @@ from yosefactory.feature.building.boxed import refused
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.ports import Event, Status
 from yosefactory.feature.record import write_atomic
+from yosefactory.lowering import LoweringError, trust
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -112,6 +113,10 @@ class Land:
             raise SourceUnreadableError(message)
 
     def submit(self, feature: str, task: str, head: str, started_from: str, ref: str, /) -> None:
+        listed = git(self.source, "log", "--no-renames", "--format=%x00%H", "--name-only", f"{started_from}..{head}", check=False).stdout
+        if problems := trust.foreign(trust.parse_log(listed), trust.trusted()):
+            message = "; ".join(problems)
+            raise LoweringError(message)
         self.inner.submit(feature, short(task), head, started_from, ref)
 
     def expose(self, feature: str, /) -> None:

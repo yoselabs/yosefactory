@@ -20,12 +20,13 @@ import git_porcelain
 from any_lease import LeaseTimeoutError
 from any_pipeline import Entry, Journal, fingerprint
 
-from yosefactory import flow, lowering, proc
+from yosefactory import flow, proc
 from yosefactory.git_env import for_repo
 from yosefactory.github import GitHubError
 from yosefactory.land import GateRun, Lander, Landing
 from yosefactory.land_guard import run_clone
 from yosefactory.land_policy import POLICY_PATH, PolicyError, parse
+from yosefactory.lowering import report
 from yosefactory.runner import Outcome
 from yosefactory.verify import VerifyError, VerifyOptions, failure_report, verify
 
@@ -123,7 +124,13 @@ def _lowered(slot: Path, git: _Commands, receipts: dict[str, str]) -> str:
         return read
 
     old, new = at(receipts["base"]), at(receipts["verified"])
-    return lowering.section(lambda name: (old(name), new(name)))
+
+    def edits(path: str) -> tuple[int, int] | None:
+        line = git.read(slot, "diff", "--numstat", "--no-renames", receipts["base"], receipts["verified"], "--", path)
+        parts = line.split("\t")
+        return (int(parts[0]), int(parts[1])) if len(parts) > 1 and parts[0].isdigit() and parts[1].isdigit() else None
+
+    return report.section(lambda name: (old(name), new(name)), edits)
 
 
 def _inputs(ctx: Context, git: _Commands) -> _Inputs:
