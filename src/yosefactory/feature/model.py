@@ -14,7 +14,7 @@ __all__ = [
 ]
 
 ProofKind = Literal["test", "command", "screenshot", "look"]
-TaskState = Literal["waiting", "ready", "running", "parked", "merged", "deferred"]
+TaskState = Literal["waiting", "ready", "built", "running", "parked", "merged", "deferred"]
 PROOF_KINDS: tuple[ProofKind, ...] = ("test", "command", "screenshot", "look")
 SIZES = ("s", "m", "l")
 

@@ -10,3 +10,13 @@ enabled = false
 # Read from the feature's base, never from the feature's own branch. Off unless enabled here.
 [publish]
 on_accept = true
+
+# Whether a finished feature gets one advisory review of the whole change, run in the background while it already shows as ready for review.
+# Read from the feature's base, never from the feature's own branch. Off unless enabled here.
+[feature]
+review = true
+
+# Whether the factory files tickets about problems it notices during a run (at most three a run, labelled factory-found, never
+# picked up until a person adds the factory label). On unless set to false here, on the base branch.
+[findings]
+enabled = true
