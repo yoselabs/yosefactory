@@ -85,6 +85,8 @@ scope() {
     shift 2
     touched="$(changed "$ref" | under "$@" "${ALWAYS_FROZEN[@]}")"
     [ -z "$touched" ] || die "these paths are frozen (they judge the work); put them back as they were" "$touched"
+    touched="$(python3 "$(dirname "${BASH_SOURCE[0]}")/tool_settings.py" "$ref")" ||
+        die "tool settings judge the work (checks, linters, spelling, tests); put them back as they were" "$touched"
     [ -n "$(changed "$ref")" ] || die "nothing was changed"
     [ -s .yose/pr.md ] || die "no report: write .yose/pr.md as the prompt says"
     git add -A

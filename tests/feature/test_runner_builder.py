@@ -121,6 +121,25 @@ def test_a_run_waiting_for_the_owner_resumes_when_the_owner_has_answered(tmp_pat
     assert [launch for _, launch, _ in procs.launches] == [1, 2]
 
 
+def test_a_woken_run_waits_while_its_branch_is_checked_out_in_another_slot(tmp_path: Path) -> None:
+    repo, _pool, procs, builder, now = _scene(tmp_path)
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    procs.script = [Result("waiting", wake_at=1500.0, waiting_on="quota")]
+    builder.start(ITEM, base, [])
+    branch = f"yose/{FEATURE}-T1-1"
+    git(repo, "branch", branch, base)
+    other = tmp_path / "other"
+    git(repo, "worktree", "add", "-q", str(other), branch)
+    now[0] = 2000.0
+    [run] = builder.runs(ITEM.key)
+    assert run.state == "running"
+    assert len(procs.launches) == 1
+    git(repo, "worktree", "remove", "--force", str(other))
+    now[0] = 2100.0
+    builder.runs(ITEM.key)
+    assert [launch for _, launch, _ in procs.launches] == [1, 2]
+
+
 def test_a_run_that_dies_without_a_result_is_resumed_then_given_up(tmp_path: Path) -> None:
     repo, _pool, procs, builder, _ = _scene(tmp_path)
     base = git(repo, "rev-parse", "HEAD").stdout.strip()
