@@ -390,3 +390,21 @@ def test_a_box_that_cannot_be_built_in_its_setup_limit_ends_with_a_setup_failure
     assert code == 126
     assert "setup limit" in out
     assert time.monotonic() - began < 4
+
+
+def test_a_standalone_clone_reads_the_given_repos_tracker_and_cannot_write_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    repo, clone = home / "repo", home / "clone"
+    for folder, text in ((repo, "factory"), (clone, "empty")):
+        folder.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=folder, check=True)
+        commit = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]
+        subprocess.run(commit, cwd=folder, check=True)
+        (folder / ".beads").mkdir()
+        (folder / ".beads/issues").write_text(text)
+    monkeypatch.setenv("HOME", str(home))
+    probe = 'test "$(cat .beads/issues)" = factory && ! { echo planted > .beads/issues; } 2>/dev/null'
+    code, output = repo_box.run(("sh", "-c", probe), clone, repo_box.LaunchOptions(tracker=repo))
+    assert code == 0, output
+    assert (repo / ".beads/issues").read_text() == "factory"
+    assert (clone / ".beads/issues").read_text() == "empty"
