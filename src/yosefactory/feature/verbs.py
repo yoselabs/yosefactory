@@ -5,6 +5,7 @@ import secrets
 import time
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import verbs
 from any_slot import SlotError
@@ -12,10 +13,14 @@ from any_slot import SlotError
 from yosefactory.feature import spec as specs
 from yosefactory.feature import steps
 from yosefactory.feature.agent_ask import ClaudeAsk
+from yosefactory.feature.cap import Capped, CapReachedError, spent
 from yosefactory.feature.controller import BusyError, settle, split_only
 from yosefactory.feature.jsonx import parse_object
-from yosefactory.feature.real import build_world
-from yosefactory.feature.record import Record, records_dir
+from yosefactory.feature.real import DEFAULT_CAP_USD, build_world, settings_for
+from yosefactory.feature.record import Feature, Record, records_dir
+
+if TYPE_CHECKING:
+    from yosefactory.feature.model import Spec
 
 __all__ = ["ALIASES", "FeatureVerbs"]
 
@@ -33,6 +38,21 @@ ALIASES = {
     "feature_go": ("feature", "go"),
     "feature_show": ("feature", "show"),
 }
+
+
+def _asker(repo: str, record: Record) -> Capped:
+    root = Path(repo).resolve()
+    meter = ClaudeAsk(root)
+    return Capped(meter, meter, record, float(settings_for(root).number("cap_usd", DEFAULT_CAP_USD)))
+
+
+def _readable(feature: str, spec: Spec | None, stamp: Feature) -> str:
+    if spec is None:
+        return f"{feature}: no spec yet"
+    lines = [f"{feature}: {spec.title} (revision {spec.revision}, {'go said' if stamp.spec_revision else 'not yet go'})", "Points:"]
+    lines += [f"  {p.id} [{p.proof}] {p.text}" for p in spec.points]
+    lines += ["Decisions:", *(f"  {d.id} [{d.mode}{', ' + d.value if d.value else ''}] {d.text}" for d in spec.decisions)]
+    return "\n".join(lines)
 
 
 def _record(repo: str, feature: str) -> Record:
@@ -75,24 +95,30 @@ class FeatureVerbs:
     def feature_draft(self, feature: str, repo: str = ".", *, enough: bool = False) -> Plain:
         """Draft the spec from the stored words with an agent, then grill it with a fresh one; ``enough`` defaults cheap open items."""
         record = _record(repo, feature)
-        ask = ClaudeAsk(Path(repo).resolve())
-        problems = steps.propose_spec(ask, record)[1]
-        if problems:
-            return {"ready": False, "open": problems, "spent_usd": ask.spent_usd}
-        result = steps.grill(ask, record, enough=enough)
-        return {"ready": result.ready, "open": list(result.open), "revision": result.spec.revision, "spent_usd": ask.spent_usd}
+        ask = _asker(repo, record)
+        try:
+            problems = steps.propose_spec(ask, record)[1]
+            if problems:
+                return {"ready": False, "open": problems, "spent_usd": spent(record)}
+            result = steps.grill(ask, record, enough=enough)
+        except CapReachedError as exc:
+            return {"ready": False, "open": [str(exc)], "spent_usd": spent(record)}
+        return {"ready": result.ready, "open": list(result.open), "revision": result.spec.revision, "spent_usd": spent(record)}
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Split the feature into subtasks and show them, run nothing")
     def feature_plan(self, feature: str, repo: str = ".") -> Plain:
         """Split a spec the owner said go to into subtasks with their dependencies and keep the split; no task is filed or started."""
         record = _record(repo, feature)
-        ask = ClaudeAsk(Path(repo).resolve())
-        tasks, problems, warnings = split_only(record, ask)
+        ask = _asker(repo, record)
+        try:
+            tasks, problems, warnings = split_only(record, ask)
+        except CapReachedError as exc:
+            return {"tasks": [], "problems": [str(exc)], "warnings": [], "spent_usd": spent(record)}
         rows = [
             {"key": t.key, "title": t.title, "size": t.size, "serves": list(t.serves), "touches": list(t.touches), "needs": list(t.needs)}
             for t in tasks
         ]
-        return {"tasks": rows, "problems": problems, "warnings": list(warnings), "spent_usd": ask.spent_usd}
+        return {"tasks": rows, "problems": problems, "warnings": list(warnings), "spent_usd": spent(record)}
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Move a feature forward as far as it can go now")
     def feature_advance(self, feature: str, repo: str = ".") -> Plain:
@@ -101,6 +127,8 @@ class FeatureVerbs:
         record = _record(repo, feature)
         try:
             report = settle(build_world(root, record))
+        except CapReachedError as exc:
+            return {"state": "stopped", "did": [], "needs_you": [str(exc)], "cost_usd": 0.0, "warnings": []}
         except BusyError as exc:
             return {"state": "busy", "did": [], "needs_you": [], "cost_usd": 0.0, "warnings": [str(exc)]}
         except SlotError as exc:
@@ -156,5 +184,6 @@ class FeatureVerbs:
             "questions": _questions(record),
             "go": stamp.spec_revision > 0,
             "planned": bool(stamp.planned),
+            "text": _readable(feature, spec, stamp),
             "said_by": [{"what": what, "by": by} for what, by in record.provenance()],
         }

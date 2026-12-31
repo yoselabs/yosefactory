@@ -9,6 +9,7 @@ from any_slot import Config, Pool
 
 from yosefactory.feature.agent_ask import ClaudeAsk
 from yosefactory.feature.boxed import BoxedChecks, BoxedPreparer, boxed_run
+from yosefactory.feature.cap import Capped
 from yosefactory.feature.controller import World
 from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
 from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonTracker
@@ -19,8 +20,9 @@ if TYPE_CHECKING:
 
     from yosefactory.feature.record import Record
 
-__all__ = ["Settings", "build_world", "settings_for"]
+__all__ = ["DEFAULT_CAP_USD", "Settings", "build_world", "settings_for"]
 
+DEFAULT_CAP_USD = 8
 _CHECK_TIMEOUT_S = 3600.0
 _PREPARE_TIMEOUT_S = 1800.0
 _WORKFLOW = "subtask"
@@ -63,6 +65,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         inputs=cfg.argv("inputs", ("uv.lock",)),
     )
     slots = cfg.number("slots", 2)
+    meter = ClaudeAsk(repo)
     pool = Pool(repo, preparer, env, Config(root=state / "slots", state=state / "slot-state", max_slots=slots))
     procs = Procs(state / "runs", state / "leases", state / "events")
     workflow = repo / "workflows" / f"{_WORKFLOW}.yaml"
@@ -74,7 +77,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         GitIntegrator(repo, state / "integrate", checks(cfg.argv("quick", ("just", "lint"))), checks(cfg.argv("full", ("just", "check")))),
         CommandProver(repo, state / "evidence", boxed_run("check", _CHECK_TIMEOUT_S, env)),
         None,
-        ClaudeAsk(repo),
+        Capped(meter, meter, record, float(cfg.number("cap_usd", DEFAULT_CAP_USD))),
         slots,
     )
 

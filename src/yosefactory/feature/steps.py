@@ -18,12 +18,38 @@ if TYPE_CHECKING:
     from yosefactory.feature.ports import Ask
     from yosefactory.feature.record import Record
 
-__all__ = ["GrillResult", "Split", "go", "grill", "next_questions", "parse_json", "propose_spec", "split"]
+__all__ = [
+    "GrillResult",
+    "Limits",
+    "Split",
+    "apply_patch",
+    "go",
+    "grill",
+    "limits_for",
+    "next_questions",
+    "parse_json",
+    "propose_spec",
+    "split",
+]
 
 _REPAIRS = 2
-_GRILL_ROUNDS = 3
+_SMALL_WORDS = 120
+_MEDIUM_WORDS = 400
 _FENCE = re.compile(r"\{.*\}", re.DOTALL)
 _MAX_QUESTIONS = 3
+
+
+@dataclass(frozen=True, slots=True)
+class Limits:
+    rounds: int
+    points: int
+
+
+def limits_for(sources: Sequence[str]) -> Limits:
+    words = sum(len(s.split()) for s in sources)
+    if words <= _SMALL_WORDS:
+        return Limits(1, 5)
+    return Limits(2, 8) if words <= _MEDIUM_WORDS else Limits(3, 14)
 
 
 def parse_json(raw: str) -> Obj:
@@ -37,7 +63,7 @@ def parse_json(raw: str) -> Obj:
         raise specs.SpecError(str(exc)) from exc
 
 
-def _spec_prompt(sources: Sequence[str], previous: str, problems: Sequence[str]) -> str:
+def _spec_prompt(sources: Sequence[str], previous: str, problems: Sequence[str], limit: int) -> str:
     words = "\n---\n".join(sources)
     fix = "\nFix these first:\n- " + "\n- ".join(problems) if problems else ""
     return (
@@ -45,6 +71,10 @@ def _spec_prompt(sources: Sequence[str], previous: str, problems: Sequence[str])
         "from below), decisions [{id, text, cost cheap|costly, mode asked|defaulted, value, default}], points [{id, text, proof "
         "test|command|screenshot|look, command []}] (one proof each; a test or command names its argv), non_goals [].\n"
         "A costly decision is never defaulted. Write point text and title in plain cleaned wording, never copying the owner's sentences.\n"
+        f"Use the fewest points that prove the idea, at most {limit}; put edge cases inside the point they belong to. "
+        "A rare edge case with an easy default is a cheap decision with a default, not a question. "
+        "If the work needs changes in another repository, add a costly decision whose text lists the options "
+        "(split into one feature per repository, do only this repository, or something else).\n"
         f"Owner's words:\n{words}\nCurrent spec:\n{previous or 'none'}{fix}"
     )
 
@@ -53,21 +83,30 @@ def propose_spec(ask: Ask, record: Record) -> tuple[Spec, list[str]]:
     sources = record.sources()
     current = record.spec()
     previous = specs.dump(current) if current else ""
+    limit = limits_for(sources).points
     problems: list[str] = []
     spec = current or Spec(0, "", (), (), ())
     for _ in range(_REPAIRS + 1):
         try:
             spec = specs.parse(
-                parse_json(ask("shape", _spec_prompt(sources, previous, problems))), (current.revision if current else 0) + 1
+                parse_json(ask("shape", _spec_prompt(sources, previous, problems, limit))), (current.revision if current else 0) + 1
             )
         except specs.SpecError as exc:
             problems = [str(exc)]
             continue
-        problems = specs.gate(spec, sources)
+        problems = [*specs.gate(spec, sources), *_too_many(spec, limit)]
         if not problems:
             break
-    record.write_spec(spec) if not problems else None
+    if not problems:
+        spec = _default_open(spec)
+        record.write_spec(spec)
     return spec, problems
+
+
+def _too_many(spec: Spec, limit: int) -> list[str]:
+    if len(spec.points) <= limit:
+        return []
+    return [f"{len(spec.points)} points; at most {limit}: merge edge cases into the point they belong to"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,26 +116,42 @@ class GrillResult:
     open: tuple[str, ...]
 
 
-def _grill_prompt(sources: Sequence[str], spec: Spec) -> str:
+def _grill_prompt(sources: Sequence[str], spec: Spec, *, questions: bool) -> str:
+    ask = (
+        "questions [{id, text, options [], cost cheap|costly}]: list every question you need answered, all now, only those whose "
+        "wrong answer is costly or changes what is built; a rare edge case with an easy default is not a question. "
+        if questions
+        else "Ask no questions. "
+    )
     return (
-        "You see only the owner's words and the spec. Attack the spec. Answer one JSON object: objections [{text, sure true|false}], "
-        "questions [{id, text, options [], cost cheap|costly}] "
-        "(only questions whose wrong answer is costly or that change what is built).\n"
+        "You see only the owner's words and the spec. Attack the spec, and also say what can be cut. Answer one JSON object: "
+        "objections [{text, sure true|false, changes build|proof}] (an objection counts only if it changes what gets built "
+        f"or how it is proven), cuts [point ids that are not needed to prove the idea], {ask}\n"
         f"Owner's words:\n{chr(10).join(sources)}\nSpec:\n{specs.dump(spec)}"
     )
 
 
-def _objections(raw: Obj) -> tuple[list[str], list[Question]]:
+def _objections(raw: Obj) -> tuple[list[str], list[Question], list[str]]:
     try:
-        sure = [text(o, "text") for o in items(raw.get("objections", []), "objections") if flag(o, "sure")]
+        sure = [
+            text(o, "text")
+            for o in items(raw.get("objections", []), "objections")
+            if flag(o, "sure") and text(o, "changes") in {"build", "proof"}
+        ]
         asked = [
             Question(text(q, "id"), text(q, "text"), strs(q, "options"), text(q, "cost", "cheap"))
             for q in items(raw.get("questions", []), "questions")
             if q.get("id")
         ]
+        cuts = list(strs(raw, "cuts"))
     except JsonError as exc:
         raise specs.SpecError(str(exc)) from exc
-    return sure, asked
+    return sure, asked, cuts
+
+
+def _cut(spec: Spec, ids: Sequence[str]) -> Spec:
+    kept = tuple(p for p in spec.points if p.id not in ids)
+    return replace(spec, points=kept) if kept and len(kept) < len(spec.points) else spec
 
 
 def _default_open(spec: Spec) -> Spec:
@@ -107,19 +162,23 @@ def _default_open(spec: Spec) -> Spec:
     return replace(spec, decisions=decisions)
 
 
-def grill(ask: Ask, record: Record, *, enough: bool = False, rounds: int = _GRILL_ROUNDS) -> GrillResult:
+def grill(ask: Ask, record: Record, *, enough: bool = False, rounds: int | None = None) -> GrillResult:
     spec = record.spec()
     if spec is None:
         message = "there is no spec to grill"
         raise specs.SpecError(message)
     sources = record.sources()
     sure: list[str] = []
-    for _ in range(rounds):
-        sure, asked = _objections(parse_json(ask("review", _grill_prompt(sources, spec))))
+    for n in range(limits_for(sources).rounds if rounds is None else rounds):
+        sure, asked, cuts = _objections(parse_json(ask("review", _grill_prompt(sources, spec, questions=n == 0))))
         decided = {d.id for d in spec.decisions}
         for question in asked:
             if question.cost == "costly" and question.id not in decided:
                 record.ask(question)
+        cut = _cut(spec, cuts)
+        if cut is not spec:
+            spec = cut
+            record.write_spec(spec)
         if not sure:
             break
         spec, problems = propose_spec_from(ask, record, spec, sure)
@@ -137,18 +196,36 @@ def grill(ask: Ask, record: Record, *, enough: bool = False, rounds: int = _GRIL
     return GrillResult(spec, not open_items, tuple(open_items))
 
 
+def _patch_prompt(sources: Sequence[str], spec: Spec, notes: Sequence[str]) -> str:
+    return (
+        "Change only the parts of the spec these notes affect. Answer one JSON object with only what changes: "
+        "points [full point objects, new or replaced, same ids replace], decisions [same, by id], remove [ids of points or decisions "
+        "to drop]. Leave everything else out.\n"
+        "Notes:\n- " + "\n- ".join(notes) + f"\nOwner's words:\n{chr(10).join(sources)}\nSpec:\n{specs.dump(spec)}"
+    )
+
+
+def apply_patch(spec: Spec, patch: Obj) -> Spec:
+    base = parse_object(specs.dump(spec))
+    gone = set(strs(patch, "remove"))
+    for key in ("points", "decisions"):
+        changed = {text(r, "id"): r for r in items(patch.get(key, []), key)}
+        rows = [changed.pop(text(r, "id"), r) for r in items(base.get(key, []), key) if text(r, "id") not in gone]
+        base[key] = [*rows, *changed.values()]
+    return specs.parse(base, spec.revision)
+
+
 def propose_spec_from(ask: Ask, record: Record, spec: Spec, objections: Sequence[str]) -> tuple[Spec, list[str]]:
     sources = record.sources()
+    limit = limits_for(sources).points
     problems: list[str] = []
     for _ in range(_REPAIRS + 1):
         try:
-            revised = specs.parse(
-                parse_json(ask("shape", _spec_prompt(sources, specs.dump(spec), [*objections, *problems]))), spec.revision
-            )
+            revised = apply_patch(spec, parse_json(ask("shape", _patch_prompt(sources, spec, [*objections, *problems]))))
         except specs.SpecError as exc:
             problems = [str(exc)]
             continue
-        problems = specs.gate(revised, sources)
+        problems = [*specs.gate(revised, sources), *_too_many(revised, limit)]
         if not problems:
             record.write_spec(revised)
             return revised, []
