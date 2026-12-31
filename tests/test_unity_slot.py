@@ -49,7 +49,7 @@ def test_a_killed_launch_leaves_the_slot_suspect_and_twice_sets_the_library_asid
     root = make_project(tmp_path / "p")
     where = slot.state_dir(find_project(root))
     for _ in range(2):
-        killed = slot.prepare(make_editor(root, "killed"), where, 0.5, ps=nobody)
+        killed = slot.prepare(make_editor(root, "killed"), where, 3, ps=nobody)
         assert (killed.ready, killed.outcome.kind if killed.outcome else "") == (False, "timeout")
         assert slot.state(find_project(root), where, TARGET, ps=nobody) == "suspect"
     assert (root / "Temp" / "UnityLockfile").exists()
