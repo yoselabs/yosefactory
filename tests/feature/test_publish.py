@@ -1,22 +1,38 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from tests.feature.test_e2e import FEATURE, Scene
 from yosefactory.feature import receipts
+from yosefactory.feature.controller import settle
 from yosefactory.feature.driver import Driver
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.model import Point, Spec
-from yosefactory.feature.publish import Published, Publisher, PublishRefusedError, enabled_on, scan, slug_of
-from yosefactory.feature.record import Feature, Record
+from yosefactory.feature.publish import (
+    Leaks,
+    Published,
+    Publisher,
+    PublishFailedError,
+    PublishRefusedError,
+    body_of,
+    enabled_on,
+    gitleaks,
+    private_words,
+    repeats,
+    scan,
+    slug_of,
+    title_of,
+)
+from yosefactory.feature.record import Feature, Question, Record
 from yosefactory.feature.review.serve import FeatureSource
+from yosefactory.serve.intents import append_line
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
 ID = "F-20261231-0001"
 SPEC = Spec(1, "Louder badge", (), (), (Point("P1", "the badge is red when far over budget", "test"),))
@@ -54,8 +70,12 @@ def _repo(tmp_path: Path, message: str = "add the badge", content: str = "badge\
     return repo, origin, tip
 
 
-def _publisher(repo: Path, gh: Gh) -> Publisher:
-    return Publisher(repo, gh, lambda _url: "acme/app")
+def _clean(_repo: Path, _base: str, _tip: str) -> str:
+    return ""
+
+
+def _publisher(repo: Path, gh: Gh, leaks: Leaks = _clean) -> Publisher:
+    return Publisher(repo, gh, lambda _url: "acme/app", leaks)
 
 
 def _feature(tip: str) -> Feature:
@@ -137,7 +157,7 @@ def test_an_accepted_feature_is_published_once_with_the_parts_the_owner_could_no
     calls: list[tuple[str, tuple[str, ...]]] = []
 
     class Fake:
-        def publish(self, feature: Feature, spec: Spec | None, unshown: Sequence[str] = (), /) -> Published:
+        def publish(self, feature: Feature, spec: Spec | None, unshown: Sequence[str] = (), private: Sequence[str] = (), /) -> Published:
             calls.append((feature.approved_tip, tuple(unshown)))
             return Published(feature.approved_tip, f"yose/feature/{feature.id}", "https://github.com/acme/app/pull/9")
 
@@ -159,3 +179,77 @@ def test_an_accepted_feature_is_published_once_with_the_parts_the_owner_could_no
 
 def source_record(tmp_path: Path) -> Record:
     return Record(tmp_path / "records", "repo", FEATURE)
+
+
+def test_a_subtask_that_edits_the_setting_that_decides_publishing_is_held_for_the_owner(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"yose.toml": "[publish]\non_accept = true\n"}, "T2": {"setting.txt": "s\n"}})
+    real = (Path(__file__).resolve().parents[2] / ".config" / "yose-integrate.toml").read_text(encoding="utf-8")
+    (scene.repo / ".config" / "yose-integrate.toml").write_text(real, encoding="utf-8")
+    git(scene.repo, "commit", "-q", "-am", "the real integrate policy")
+    git(scene.repo, "push", "-q", str(scene.base_mirror), "main")
+    scene.start()
+    report = settle(scene.world())
+    assert report.view is not None
+    states = {t.key.split("/")[-1]: t.state for t in report.view.tasks}
+    assert states["T1"] != "merged"
+    tree = git(scene.repo, "ls-tree", "-r", "--name-only", f"refs/yose/feature/{FEATURE}").stdout.split()
+    assert "yose.toml" not in tree
+    assert "setting.txt" in tree
+
+
+def test_gitleaks_that_is_missing_failing_or_finding_something_stops_the_publish_and_says_why(tmp_path: Path) -> None:
+    repo, origin, tip = _repo(tmp_path)
+
+    def found(_r: Path, _b: str, _t: str) -> str:
+        return "gitleaks reported a possible secret"
+
+    def missing(_r: Path, _b: str, _t: str) -> str:
+        message = "gitleaks is not installed"
+        raise PublishFailedError(message)
+
+    with pytest.raises(PublishRefusedError, match="possible secret"):
+        _publisher(repo, Gh(), found).publish(_feature(tip), SPEC)
+    with pytest.raises(PublishFailedError, match="not installed"):
+        _publisher(repo, Gh(), missing).publish(_feature(tip), SPEC)
+    assert git(origin, "for-each-ref", check=False).stdout == ""
+
+
+def test_the_real_gitleaks_runner_refuses_when_the_tool_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, _origin, tip = _repo(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
+    with pytest.raises(PublishFailedError, match="gitleaks is not installed"):
+        gitleaks(repo, "main", tip)
+
+
+MARKERS = {
+    "source": "zebra quartz marker alpha one two three four",
+    "answer": "yes use the quartz zebra marker beta five six",
+    "comment": "make the quartz marker gamma seven eight nine ten",
+    "title": "quartz delta marker eleven twelve",
+}
+
+
+def test_nothing_from_the_private_records_reaches_the_title_the_body_or_a_commit_message(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {})
+    record = scene.record
+    record.say(MARKERS["source"], by="owner")
+    record.write_feature(replace(record.feature_json(), title=MARKERS["title"], approved_tip="a" * 40))
+    record.ask(Question("q1", "which colour?", ("red", "grey"), "cheap"))
+    record.answer("q1", MARKERS["answer"], by="owner")
+    append_line(
+        record.dir / "intents.jsonl",
+        {"kind": "send_back", "feature": record.feature, "tip": "a" * 40, "comments": [{"type": "change", "text": MARKERS["comment"]}]},
+    )
+    private = private_words(record)
+    assert all(any(m == p for p in private) or any(m in p for p in private) for m in MARKERS.values())
+    feature = record.feature_json()
+    body = body_of(feature, SPEC, ["demo.mp4 (too large to show)"])
+    for outgoing in (title_of(feature, SPEC), body, title_of(feature, None), body_of(feature, None)):
+        assert not repeats(outgoing, private)
+    (tmp_path / "git").mkdir()
+    repo, origin, tip = _repo(tmp_path / "git", message=f"fix: {MARKERS['comment']}")
+    with pytest.raises(PublishRefusedError, match="owner's own words"):
+        _publisher(repo, Gh()).publish(replace(feature, id=ID, base="main", approved_tip=tip), SPEC, (), private)
+    assert git(origin, "for-each-ref", check=False).stdout == ""
+    assert repeats(f"see {MARKERS['title']} here", private), "a short private title is caught as a whole"
+    assert not repeats("make the badge louder", private)

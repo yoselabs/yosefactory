@@ -19,7 +19,7 @@ from yosefactory.feature.derive import Inputs, View, derive, revert_failed
 from yosefactory.feature.jsonx import items, number, strs, text
 from yosefactory.feature.model import TaskPlan
 from yosefactory.feature.ports import Item
-from yosefactory.feature.publish import PublishFailedError, PublishRefusedError
+from yosefactory.feature.publish import PublishFailedError, PublishRefusedError, private_words
 from yosefactory.feature.record import Question
 from yosefactory.feature.reviewing import apply_intents, is_review, owner_overrides, placeholder
 from yosefactory.feature.shaping import steps
@@ -414,7 +414,7 @@ def _publish(world: World) -> list[str]:
     if tries >= _PUBLISH_TRIES:
         return []
     try:
-        out = publisher.publish(feature, record.spec(), unshown)
+        out = publisher.publish(feature, record.spec(), unshown, private_words(record))
     except PublishRefusedError as exc:
         receipts.mark_published(record, {"tip": feature.approved_tip, "refused": str(exc)})
         return [f"publish-refused:{feature.approved_tip[:12]}"]

@@ -1,26 +1,48 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import tempfile
 import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from yosefactory.feature.gitrun import git
+from yosefactory.feature.intents import comments_of
+from yosefactory.feature.jsonx import JsonError, text
+from yosefactory.feature.shaping.words import leaks, tokens
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from pathlib import Path
 
     from yosefactory.feature.model import Spec
-    from yosefactory.feature.record import Feature
+    from yosefactory.feature.record import Feature, Record
 
-__all__ = ["Gh", "PublishFailedError", "PublishRefusedError", "Published", "Publisher", "Publishes", "enabled_on", "scan", "slug_of"]
+__all__ = [
+    "Gh",
+    "Leaks",
+    "PublishFailedError",
+    "PublishRefusedError",
+    "Published",
+    "Publisher",
+    "Publishes",
+    "enabled_on",
+    "gitleaks",
+    "private_words",
+    "repeats",
+    "scan",
+    "slug_of",
+    "title_of",
+]
 
 EXPOSED = "refs/yose/feature/"
 MAX_SCANNED = 20_000_000
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _SLUG = re.compile(r"(?:https://[^/@]*github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?")
 _BODY_POINTS = 40
+_MIN_QUOTED = 4
 _TITLE = 100
 _SHOWN = 200
 
@@ -80,19 +102,74 @@ def enabled_on(repo: Path, base: str) -> bool:
 
 
 class Publishes(Protocol):
-    def publish(self, feature: Feature, spec: Spec | None, unshown: Sequence[str] = (), /) -> Published: ...
+    def publish(self, feature: Feature, spec: Spec | None, unshown: Sequence[str] = (), private: Sequence[str] = (), /) -> Published: ...
+
+
+def private_words(record: Record) -> list[str]:
+    out = [*record.sources(), record.feature_json().title]
+    out += [q.answer for q in record.questions() if q.answer]
+    for row in record.intents():
+        out += [text(row, "text"), text(row, "value")]
+        try:
+            out += [text(c, "text") for c in comments_of(row)] if text(row, "kind") == "send_back" else []
+        except JsonError:
+            continue
+    return [t for t in out if t.strip()]
 
 
 type Gh = Callable[[Sequence[str], str], tuple[int, str]]
 
 
+type Leaks = Callable[[Path, str, str], str]
+_GITLEAKS_TIMEOUT_S = 600.0
+_CONFIG = ".config/gitleaks.toml"
+
+
+def gitleaks(repo: Path, base: str, tip: str) -> str:
+    found = shutil.which("gitleaks")
+    if found is None:
+        message = "gitleaks is not installed (pinned in .config/mise.toml), so nothing was published; run `just tools`"
+        raise PublishFailedError(message)
+    config = git(repo, "show", f"{base}:{_CONFIG}", check=False)
+    with tempfile.TemporaryDirectory() as scratch:
+        argv = [
+            found,
+            "git",
+            "--no-banner",
+            "--no-color",
+            "--redact",
+            "--log-level",
+            "error",
+            "--exit-code",
+            "1",
+            "--log-opts",
+            f"{base}..{tip}",
+        ]
+        if config.returncode == 0:
+            path = Path(scratch) / "gitleaks.toml"
+            path.write_text(config.stdout, encoding="utf-8")
+            argv += ["--config", str(path)]
+        try:
+            done = subprocess.run([*argv, str(repo)], capture_output=True, text=True, timeout=_GITLEAKS_TIMEOUT_S, check=False, cwd=scratch)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            message = "gitleaks could not run to the end, so nothing was published"
+            raise PublishFailedError(message) from exc
+    if done.returncode == 0:
+        return ""
+    if done.returncode == 1:
+        return "gitleaks reported a possible secret"
+    message = f"gitleaks failed (exit {done.returncode}), so nothing was published"
+    raise PublishFailedError(message)
+
+
 class Publisher:
-    def __init__(self, repo: Path, gh: Gh, slug: Callable[[str], str] = slug_of) -> None:
+    def __init__(self, repo: Path, gh: Gh, slug: Callable[[str], str] = slug_of, leaks: Leaks = gitleaks) -> None:
         self.repo = repo
         self.gh = gh
         self.slug = slug
+        self.leaks = leaks
 
-    def publish(self, feature: Feature, spec: Spec | None, unshown: Sequence[str] = ()) -> Published:
+    def publish(self, feature: Feature, spec: Spec | None, unshown: Sequence[str] = (), private: Sequence[str] = ()) -> Published:
         tip = feature.approved_tip
         if not _SHA.fullmatch(tip):
             message = "no accepted commit to publish"
@@ -105,14 +182,15 @@ class Publisher:
         if not _SHA.fullmatch(base):
             message = "cannot tell where the feature started"
             raise PublishRefusedError(message)
-        self._clean(base, tip)
+        title, body = title_of(feature, spec), body_of(feature, spec, unshown)
+        self._clean(base, tip, (title, body), private)
         branch = f"yose/feature/{feature.id}"
         url = git(self.repo, "remote", "get-url", "origin", check=False).stdout.strip()
         slug = self.slug(url)
         self._push(tip, branch)
         return Published(tip, branch, self._open(slug, branch, feature, spec, unshown))
 
-    def _clean(self, base: str, tip: str) -> None:
+    def _clean(self, base: str, tip: str, outgoing: Sequence[str], private: Sequence[str]) -> None:
         shown = git(self.repo, "log", "--no-color", "--format=commit %H%n%an <%ae>%n%B", "-p", f"{base}..{tip}", check=False)
         if shown.returncode != 0:
             message = "cannot read the commits to publish"
@@ -123,6 +201,13 @@ class Publisher:
         found = scan(shown.stdout)
         if found:
             message = f"not published: the commits (messages included) look like they hold {', '.join(found)}"
+            raise PublishRefusedError(message)
+        messages = git(self.repo, "log", "--format=%B", f"{base}..{tip}", check=False).stdout
+        if repeats(" ".join((*outgoing, messages)), private):
+            message = "not published: the title, the description or a commit message repeats the owner's own words"
+            raise PublishRefusedError(message)
+        if said := self.leaks(self.repo, base, tip):
+            message = f"not published: {said}"
             raise PublishRefusedError(message)
 
     def _push(self, tip: str, branch: str) -> None:
@@ -162,7 +247,7 @@ class Publisher:
             raise PublishFailedError(message)
         if out.strip():
             return out.strip()
-        title = (" ".join(spec.title.split()) if spec and spec.title else feature.id)[:_TITLE]
+        title = title_of(feature, spec)
         code, out = self.gh(
             (
                 "api",
@@ -186,6 +271,17 @@ class Publisher:
             message = "the pull request could not be opened"
             raise PublishFailedError(message)
         return out.strip()
+
+
+def title_of(feature: Feature, spec: Spec | None) -> str:
+    return (" ".join(spec.title.split()) if spec and spec.title else feature.id)[:_TITLE]
+
+
+def repeats(outgoing: str, private: Sequence[str]) -> bool:
+    if leaks(outgoing, private):
+        return True
+    flat = " ".join(tokens(outgoing))
+    return any(len(words) >= _MIN_QUOTED and " ".join(words) in flat for words in map(tokens, private))
 
 
 def body_of(feature: Feature, spec: Spec | None, unshown: Sequence[str] = ()) -> str:
