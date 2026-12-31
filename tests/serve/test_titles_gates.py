@@ -73,3 +73,16 @@ def test_the_newest_gate_of_a_run_is_folded_with_its_strings_clamped_and_older_o
     assert len(str(steps[0]["tail"])) == 4096
     assert (steps[0]["slow"], steps[1]["usualSec"]) == (True, 1.2)
     assert object_dict(gate["queue"])["holder"] == {"who": "run-x"}
+
+
+def test_the_harness_comes_from_the_start_event_of_the_step_before_the_ledger(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    append_line(
+        tmp_path / ".yose" / "events" / "r.jsonl",
+        {"at": clock(), "type": "start", "node": "implement", "attempt": 1, "pid": 5, "model": "gpt-5", "harness": "codex"},
+    )
+    model = _model(tmp_path)
+    model.refresh()
+    assert object_dict(object_dict(model.snapshot_tree(clock.now)["statuses"])["r"])["harness"] == "codex"
