@@ -116,8 +116,9 @@ def grill(ask: Ask, record: Record, *, enough: bool = False, rounds: int = _GRIL
     sure: list[str] = []
     for _ in range(rounds):
         sure, asked = _objections(parse_json(ask("review", _grill_prompt(sources, spec))))
+        decided = {d.id for d in spec.decisions}
         for question in asked:
-            if question.cost == "costly":
+            if question.cost == "costly" and question.id not in decided:
                 record.ask(question)
         if not sure:
             break
@@ -162,6 +163,11 @@ def next_questions(record: Record) -> list[Question]:
     return rows[:_MAX_QUESTIONS]
 
 
+def _open_line(record: Record, q: Question) -> str:
+    answer = f'yose feature answer --feature {record.feature} --question {q.id} --value "<answer>" --by <owner|coordinator>'
+    return f"question:{q.id} is open: {q.text} (answer with: {answer})"
+
+
 def go(record: Record, base: str, estimate_usd: float, *, by: str) -> list[str]:
     spec = record.spec()
     if spec is None:
@@ -169,7 +175,7 @@ def go(record: Record, base: str, estimate_usd: float, *, by: str) -> list[str]:
     problems = [
         *specs.gate(spec, record.sources()),
         *specs.unanswered(spec),
-        *(f"question:{q.id} is open" for q in record.questions() if not q.answer),
+        *(_open_line(record, q) for q in record.questions() if not q.answer),
     ]
     if problems:
         return problems

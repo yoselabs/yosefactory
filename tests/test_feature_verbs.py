@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from yosefactory.feature.intents import IntentError, submit
-from yosefactory.feature.record import ENV, Record
+from yosefactory.feature.record import ENV, Question, Record
 from yosefactory.feature.verbs import FeatureVerbs
 
 if TYPE_CHECKING:
@@ -92,3 +92,28 @@ def test_a_look_is_refused_for_a_point_that_has_a_test(tmp_path: Path, monkeypat
     record.write_spec(replace(spec, points=(replace(spec.points[0], proof="test", command=("true",)),)))
     with pytest.raises(IntentError, match="only a point whose proof is a look"):
         submit(record, {"kind": "look", "point": "A1", "text": "fine"})
+
+
+def test_an_answer_to_a_question_that_shares_its_id_with_a_decision_is_kept_in_both_and_logged_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ENV, str(tmp_path / "records"))
+    repo = str(tmp_path / "demo")
+    verbs = FeatureVerbs()
+    feature = str(verbs.feature_new(repo)["feature"])
+    verbs.feature_say(feature, WORDS, "coordinator", repo)
+    verbs.feature_spec(feature, _spec("I want the board to show a badge"), repo)
+    record = Record(tmp_path / "records", "demo", feature)
+    record.ask(Question("D1", "which threshold?", (), "costly"))
+    refused = verbs.feature_go(feature, "coordinator", "main", 1.0, repo)
+    assert refused["gone"] is False
+    problems = refused["problems"]
+    assert isinstance(problems, list)
+    assert any("which threshold?" in p and "yose feature answer" in p for p in problems)
+    verbs.feature_answer(feature, "D1", "twice the median", "coordinator", repo)
+    assert [q.answer for q in record.questions()] == ["twice the median"]
+    spec = record.spec()
+    assert spec is not None
+    assert spec.decisions[0].value == "twice the median"
+    assert [w for w, _ in record.provenance() if w == "answer/D1"] == ["answer/D1"]
+    assert verbs.feature_go(feature, "coordinator", "main", 1.0, repo)["gone"] is True

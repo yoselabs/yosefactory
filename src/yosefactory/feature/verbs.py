@@ -123,12 +123,17 @@ class FeatureVerbs:
     def feature_answer(self, feature: str, question: str, value: str, by: str, repo: str = ".") -> Plain:
         """Write the answer to a spec decision or an owner question; ``value`` is the owner's choice."""
         record = _record(repo, feature)
-        record.note(f"answer/{question}", by)
         spec = record.spec()
-        if spec is not None and any(d.id == question for d in spec.decisions):
+        decision = spec is not None and any(d.id == question for d in spec.decisions)
+        known = any(q.id == question for q in record.questions())
+        if not decision and not known:
+            return {"questions": _questions(record), "error": f"no open question or decision {question}"}
+        if spec is not None and decision:
             record.write_spec(replace(spec, decisions=tuple(replace(d, value=value) if d.id == question else d for d in spec.decisions)))
-        else:
+        if known:
             record.answer(question, value, by=by)
+        else:
+            record.note(f"answer/{question}", by)
         return {"questions": _questions(record)}
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Say go: freeze the spec revision and budget")
