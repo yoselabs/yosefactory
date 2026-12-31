@@ -18,12 +18,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Baseline",
+    "CostExcess",
     "Limits",
     "NodeLimit",
     "PreflightOptions",
     "RunWarning",
     "ScanOptions",
     "baseline",
+    "cost_excess",
     "node_limits",
     "preflight",
     "scan",
@@ -47,6 +49,7 @@ from yosefactory.watch_base import (
     _usd,
 )
 from yosefactory.watch_live import ScanOptions, scan
+from yosefactory.watch_spend import CostExcess, cost_excess
 
 
 def node_limits(plan: PlanView) -> dict[str, NodeLimit]:
@@ -185,13 +188,21 @@ def _read(path: Path) -> list[Row]:
     return rows
 
 
-def baseline(runs: Mapping[str, Sequence[Row]], workflow: str, *, skip: str = "") -> Baseline:
+def baseline(
+    runs: Mapping[str, Sequence[Row]],
+    workflow: str,
+    *,
+    skip: str = "",
+    limits: Limits = _DEFAULT_LIMITS,
+    until: float | None = None,
+) -> Baseline:
     costs: list[float] = []
     secs: list[float] = []
     outs: list[float] = []
     n = 0
-    for run, ev in runs.items():
-        segs = _segments([e for e in ev if isinstance(e, dict)])
+    for run, rows in runs.items():
+        ev = [e for e in rows if isinstance(e, dict) and (until is None or _at(e) <= until)]
+        segs = _segments(ev)
         began = next((e for e in segs[-1] if _is(e, "run", "start")), None) if segs else None
         end = next((e for e in reversed(segs[-1]) if _is(e, "run", "end")), None) if segs else None
         if run == skip or began is None or end is None or end.get("result") != "done":
@@ -210,7 +221,7 @@ def baseline(runs: Mapping[str, Sequence[Row]], workflow: str, *, skip: str = ""
             outs.append(sum(o))
 
     def med(xs: list[float]) -> float | None:
-        return statistics.median(xs) if len(xs) >= Limits().history_min else None
+        return statistics.median(xs) if xs and len(xs) >= limits.history_min else None
 
     return Baseline(n, med(costs), med(secs), med(outs))
 
@@ -242,7 +253,7 @@ def scan_repo(
         wf = str(began.get("workflow", "")) if began else ""
         if wf and wf not in plans:
             plans[wf] = _plan_limits(wf)
-        usual = baseline(runs, wf, skip=run) if wf else None
+        usual = baseline(runs, wf, skip=run, limits=limits) if wf else None
         found += scan(run, ev, ScanOptions(now=now, nodes=plans.get(wf) or None, usual=usual, limits=limits, alive=alive))
     by_run: dict[str, list[Row]] = {}
     for w in found:
