@@ -1,0 +1,306 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import replace
+from typing import TYPE_CHECKING, override
+
+import pytest
+
+from yosefactory import git_env
+from yosefactory.feature import steps
+from yosefactory.feature.controller import World, advance, settle
+from yosefactory.feature.record import Record
+from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonBuilder, JsonTracker, git
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+    from pathlib import Path
+
+    from yosefactory.feature.ports import Item
+
+FEATURE = "F-20261231-0001"
+WORDS = "when a run burns way more tokens than usual I want the board to show a badge and let me see which step"
+
+SPEC: dict[str, object] = {
+    "title": "Badge for costly runs",
+    "intents": [{"id": "I1", "quote": "I want the board to show a badge"}],
+    "decisions": [
+        {"id": "D1", "text": "what counts as way more", "cost": "cheap", "mode": "asked", "value": "", "default": "twice the median"}
+    ],
+    "points": [
+        {"id": "A1", "text": "a costly run shows a badge", "proof": "test", "command": ["test", "-f", "badge.txt"]},
+        {"id": "A2", "text": "the threshold is a setting", "proof": "command", "command": ["test", "-f", "setting.txt"]},
+    ],
+}
+
+
+def task(key: str, serves: str, touches: Sequence[str] = (), needs: Sequence[str] = (), brief: str = "do the work") -> dict[str, object]:
+    return {
+        "key": key,
+        "title": f"task {key}",
+        "size": "s",
+        "serves": [serves],
+        "touches": list(touches),
+        "needs": list(needs),
+        "brief": brief,
+    }
+
+
+PLAN: dict[str, object] = {
+    "tasks": [task("T1", "A1", ["badge.txt"], brief="write badge"), task("T2", "A2", ["setting.txt"], brief="write setting")]
+}
+
+
+def _model(spec: dict[str, object], plan: dict[str, object], objections: Sequence[dict[str, object]] = ()) -> Callable[[str, str], str]:
+    def answer(role: str, prompt: str) -> str:
+        if role == "plan":
+            return json.dumps(plan)
+        if role == "review":
+            return json.dumps({"objections": list(objections), "questions": []})
+        return json.dumps(spec)
+
+    return answer
+
+
+class Scene:
+    def __init__(self, root: Path, files: dict[str, dict[str, str]], *, slots: int = 2, hold: set[str] | None = None) -> None:
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.email", "t@example.com")
+        git(self.repo, "config", "user.name", "t")
+        (self.repo / "README").write_text("hello\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "base")
+        self.root = root
+        self.files = files
+        self.fail: set[str] = set()
+        self.record = Record(root / "records", "demo", FEATURE)
+        self.hold = hold if hold is not None else set()
+        self.slots = slots
+        self.red = False
+        self.custom: Callable[[Item, Path, Sequence[str]], float] | None = None
+
+    def agent(self, item: Item, tree: Path, notes: Sequence[str]) -> float:
+        if self.custom is not None:
+            return self.custom(item, tree, notes)
+        key = item.key.split("/")[-1]
+        if key in self.fail:
+            message = "agent crashed"
+            raise RuntimeError(message)
+        for name, text in self.files.get(key, {}).items():
+            (tree / name).write_text(text, encoding="utf-8")
+        return 0.25
+
+    def quick(self, tree: Path) -> tuple[bool, str]:
+        return (not self.red, "quick red" if self.red else "")
+
+    def full(self, tree: Path) -> tuple[bool, str]:
+        return (True, "")
+
+    def world(self) -> World:
+        state = self.root / "state"
+        return World(
+            self.record,
+            JsonTracker(state / "tracker.json"),
+            JsonBuilder(state / "runs.json", self.repo, self.agent, self.hold),
+            GitIntegrator(self.repo, state / "integrate", self.quick, self.full),
+            CommandProver(self.repo, state / "evidence"),
+            None,
+            _model(SPEC, PLAN),
+            self.slots,
+        )
+
+    def start(self) -> None:
+        self.record.say(WORDS)
+        spec, problems = steps.propose_spec(_model(SPEC, PLAN), self.record)
+        assert problems == [], problems
+        assert steps.grill(_model(SPEC, PLAN), self.record, enough=True).ready
+        assert steps.go(self.record, "main", 2.0) == []
+        assert spec.points
+
+
+def test_a_normal_feature_goes_from_words_to_ready(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.start()
+    report = settle(scene.world())
+    assert report.view is not None
+    assert report.view.state == "ready_for_review", report
+    assert [t.state for t in report.view.tasks] == ["merged", "merged"]
+    assert report.view.cost_usd == pytest.approx(0.5)
+    tip = git(scene.repo, "rev-parse", f"yose/feature/{FEATURE}").stdout.strip()
+    tree = subprocess.run(
+        ("git", "ls-tree", "--name-only", tip), cwd=scene.repo, env=git_env.for_repo(), capture_output=True, text=True, check=True
+    )
+    assert {"badge.txt", "setting.txt"} <= set(tree.stdout.split())
+
+
+class KilledError(Exception):
+    pass
+
+
+class DyingTracker(JsonTracker):
+    @override
+    def close(self, key: str, /) -> None:
+        raise KilledError
+
+
+class DyingIntegrator(GitIntegrator):
+    @override
+    def submit(self, feature: str, task: str, head: str, started_from: str, /) -> None:
+        super().submit(feature, task, head, started_from)
+        raise KilledError
+
+
+def _states(scene: Scene) -> dict[str, str]:
+    report = advance(scene.world())
+    assert report.view is not None
+    return {t.key.split("/")[-1]: t.state for t in report.view.tasks}
+
+
+def test_overlapping_files_become_a_dependency_not_a_conflict(tmp_path: Path) -> None:
+    plan: dict[str, object] = {"tasks": [task("T1", "A1", ["x.py"]), task("T2", "A2", ["x.py"])]}
+    scene = Scene(tmp_path, {})
+    scene.start()
+    world = scene.world()
+    world = replace(world, ask=_model(SPEC, plan))
+    advance(world)
+    items = {i.key.split("/")[-1]: i for i in world.tracker.children(FEATURE)}
+    assert items["T2"].needs == (f"{FEATURE}/T1",)
+    assert items["T1"].needs == ()
+
+
+def test_a_failed_subtask_parks_alone_and_the_rest_continue(tmp_path: Path) -> None:
+    plan: dict[str, object] = {"tasks": [task("T1", "A1"), task("T2", "A2"), task("T3", "A2", needs=["T2"])]}
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}})
+    scene.fail = {"T2"}
+    scene.start()
+    world = scene.world()
+    world = replace(world, ask=_model(SPEC, plan))
+    report = settle(world)
+    assert report.view is not None
+    states = {t.key.split("/")[-1]: t.state for t in report.view.tasks}
+    assert states == {"T1": "merged", "T2": "parked", "T3": "waiting"}
+    assert report.view.state == "building"
+    assert f"parked:{FEATURE}/T2" in report.view.needs_you
+    assert [q.id for q in scene.record.questions()] == [f"parked-{FEATURE}/T2"]
+
+
+def test_a_merge_conflict_sends_the_task_back_to_run_from_the_new_tip(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {})
+
+    def agent(item: Item, tree: Path, notes: Sequence[str]) -> float:
+        name = tree / "shared.txt"
+        key = item.key.split("/")[-1]
+        name.write_text((name.read_text(encoding="utf-8") if name.exists() else "") + f"{key}\n", encoding="utf-8")
+        (tree / ("badge.txt" if key == "T1" else "setting.txt")).write_text("x\n", encoding="utf-8")
+        return 0.1
+
+    scene.custom = agent
+    scene.start()
+    report = settle(scene.world())
+    assert report.view is not None
+    assert report.view.state == "ready_for_review", report
+    runs = scene.world().builder.runs(f"{FEATURE}/T2")
+    assert len(runs) == 2
+    assert git(scene.repo, "show", f"yose/feature/{FEATURE}:shared.txt").stdout.split() == ["T1", "T2"]
+
+
+@pytest.mark.parametrize("dying", ["tracker", "integrator"])
+def test_a_kill_at_any_point_is_repaired_by_the_next_pass(tmp_path: Path, dying: str) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.start()
+    state = tmp_path / "state"
+    world = scene.world()
+    killed = World(
+        world.record,
+        DyingTracker(state / "tracker.json") if dying == "tracker" else world.tracker,
+        world.builder,
+        DyingIntegrator(scene.repo, state / "integrate", scene.quick, scene.full) if dying == "integrator" else world.integrator,
+        world.prover,
+        None,
+        world.ask,
+        2,
+    )
+    with pytest.raises(KilledError):
+        settle(killed)
+    report = settle(scene.world())
+    assert report.view is not None
+    assert report.view.state == "ready_for_review", report
+    merges = [e for e in scene.world().integrator.events(FEATURE) if e.kind == "merged"]
+    assert sorted(e.task for e in merges) == [f"{FEATURE}/T1", f"{FEATURE}/T2"]
+
+
+def test_no_more_tasks_start_than_there_are_slots(tmp_path: Path) -> None:
+    held = {f"{FEATURE}/T1", f"{FEATURE}/T2"}
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}}, slots=1, hold=held)
+    scene.start()
+    world = scene.world()
+    advance(world)
+    assert world.builder.running() == 1
+    advance(world)
+    assert world.builder.running() == 1
+    first = next(k for k in sorted(held) if any(r.state == "running" for r in world.builder.runs(k)))
+    item = world.tracker.get(first)
+    assert item is not None
+    assert isinstance(world.builder, JsonBuilder)
+    scene.hold.discard(first)
+    world.builder.finish(item)
+    settle(world)
+    assert world.builder.running() == 1
+
+
+def test_a_plan_that_repeats_the_owners_words_is_refused_and_filed_nowhere(tmp_path: Path) -> None:
+    leaky: dict[str, object] = {"tasks": [task("T1", "A1", brief=WORDS), task("T2", "A2")]}
+    scene = Scene(tmp_path, {})
+    scene.start()
+    world = scene.world()
+    world = replace(world, ask=_model(SPEC, leaky))
+    report = advance(world)
+    assert report.did == ("plan:leak",)
+    assert world.tracker.children(FEATURE) == []
+    assert [q.id for q in scene.record.questions()] == ["plan-leak"]
+
+
+def test_a_red_quick_check_keeps_the_task_off_the_branch(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.red = True
+    scene.start()
+    report = settle(scene.world())
+    assert report.view is not None
+    assert {t.state for t in report.view.tasks} == {"parked"}
+    assert git(scene.repo, "rev-parse", f"yose/feature/{FEATURE}").stdout == git(scene.repo, "rev-parse", "main").stdout
+
+
+def test_the_spec_gate_refuses_a_quote_the_owner_never_said_and_a_defaulted_costly_decision(tmp_path: Path) -> None:
+    bad = {
+        **SPEC,
+        "intents": [{"id": "I1", "quote": "something nobody said"}],
+        "decisions": [{"id": "D", "text": "t", "cost": "costly", "mode": "defaulted"}],
+    }
+    scene = Scene(tmp_path, {})
+    scene.record.say(WORDS)
+    spec, problems = steps.propose_spec(_model(bad, PLAN), scene.record)
+    assert spec.revision == 1
+    assert "I1: quote is not in the stored words" in problems
+    assert "D: a costly decision may not be defaulted" in problems
+    assert scene.record.spec() is None
+
+
+def test_grilling_revises_until_no_sure_objection_is_left(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {})
+    scene.record.say(WORDS)
+    steps.propose_spec(_model(SPEC, PLAN), scene.record)
+    calls: Iterator[list[dict[str, object]]] = iter([[{"text": "A2 has no threshold value", "sure": True}], []])
+
+    def model(role: str, prompt: str) -> str:
+        if role == "review":
+            return json.dumps({"objections": next(calls), "questions": []})
+        return json.dumps(SPEC)
+
+    result = steps.grill(model, scene.record, enough=True)
+    assert result.ready
+    assert result.spec.decisions[0].mode == "defaulted"
+    assert steps.go(scene.record, "main", 1.0) == []
+    assert scene.record.feature_json().spec_revision == result.spec.revision

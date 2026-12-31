@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+from yosefactory.feature import steps
+from yosefactory.feature.derive import Inputs, View, derive
+from yosefactory.feature.jsonx import items, strs, text
+from yosefactory.feature.model import TaskPlan
+from yosefactory.feature.ports import Item
+from yosefactory.feature.record import Question
+from yosefactory.feature.steps import size_of
+from yosefactory.feature.words import leaks
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from yosefactory.feature.model import Spec
+    from yosefactory.feature.ports import Ask, Builder, Event, Integrator, Pager, Prover, Tracker
+    from yosefactory.feature.record import Feature, Record
+
+__all__ = ["Report", "World", "advance", "observe", "settle"]
+
+BUDGET_WARN = 1.5
+
+
+@dataclass(frozen=True, slots=True)
+class World:
+    record: Record
+    tracker: Tracker
+    builder: Builder
+    integrator: Integrator
+    prover: Prover
+    pager: Pager | None = None
+    ask: Ask | None = None
+    slots: int = 2
+
+
+@dataclass(frozen=True, slots=True)
+class Report:
+    view: View | None
+    did: tuple[str, ...]
+    warnings: tuple[str, ...] = ()
+
+
+def observe(world: World) -> Inputs:
+    record = world.record
+    feature = record.feature_json()
+    items = list(world.tracker.children(feature.id)) if feature.planned else []
+    runs = {item.key: list(world.builder.runs(item.key)) for item in items}
+    status = world.integrator.status(feature.id) if feature.branch else None
+    events = list(world.integrator.events(feature.id)) if feature.branch else []
+    tip = status.tip if status else ""
+    evidence = list(world.prover.current(feature.id)) if tip else []
+    paged = world.pager is None or (bool(tip) and world.pager.built(feature.id, tip))
+    return Inputs(feature, record.spec(), items, runs, events, status, evidence, record.questions(), paged)
+
+
+def _published(spec: Spec, plan: TaskPlan) -> Item:
+    texts = {p.id: p.text for p in spec.points}
+    acceptance = "\n".join(f"{p}: {texts[p]}" for p in plan.serves if p in texts)
+    labels = tuple(f"serves:{p}" for p in plan.serves)
+    return Item(plan.key, plan.title, acceptance, plan.brief, labels, plan.needs)
+
+
+def _dump_plan(tasks: Sequence[TaskPlan]) -> str:
+    return json.dumps([_plan_row(t) for t in tasks], indent=2, sort_keys=True) + "\n"
+
+
+def _plan_row(t: TaskPlan) -> dict[str, object]:
+    return {
+        "key": t.key,
+        "title": t.title,
+        "size": t.size,
+        "serves": list(t.serves),
+        "touches": list(t.touches),
+        "needs": list(t.needs),
+        "brief": t.brief,
+    }
+
+
+def _load_plan(raw: str) -> list[TaskPlan]:
+    return [
+        TaskPlan(
+            text(r, "key"),
+            text(r, "title"),
+            size_of(text(r, "size")),
+            strs(r, "serves"),
+            strs(r, "touches"),
+            strs(r, "needs"),
+            text(r, "brief"),
+        )
+        for r in items(json.loads(raw))
+    ]
+
+
+def _scoped(feature: str, key: str) -> str:
+    return f"{feature}/{key}"
+
+
+def _file_plan(world: World, feature: Feature, spec: Spec, tasks: Sequence[TaskPlan]) -> list[str]:
+    sources = world.record.sources()
+    scoped = {t.key: _scoped(feature.id, t.key) for t in tasks}
+    parent = Item(feature.id, spec.title, "", "", (f"feature:{feature.id}", "type:feature"), ())
+    items = [
+        replace(
+            _published(spec, t),
+            key=scoped[t.key],
+            needs=tuple(scoped[n] for n in t.needs),
+            parent=feature.id,
+            labels=(*_published(spec, t).labels, f"feature:{feature.id}"),
+        )
+        for t in tasks
+    ]
+    for item in (parent, *items):
+        if leaks(f"{item.title} {item.acceptance} {item.body}", sources):
+            return [f"{item.key}: its text repeats the owner's words"]
+    world.tracker.put(parent)
+    for item in items:
+        world.tracker.put(item)
+    digest = hashlib.sha256("\n".join(f"{i.key}:{','.join(i.needs)}" for i in items).encode()).hexdigest()[:16]
+    world.record.write_feature(replace(world.record.feature_json(), planned=digest))
+    return []
+
+
+def _plan(world: World, feature: Feature, spec: Spec) -> tuple[str, ...]:
+    record = world.record
+    if not record.plan_text():
+        if world.ask is None:
+            return ("plan:no agent",)
+        result = steps.split(world.ask, spec)
+        if result.problems:
+            record.ask(Question("plan", "the split is not valid: " + "; ".join(result.problems), (), "costly"))
+            return ("plan:refused",)
+        record.write_plan(_dump_plan(result.tasks))
+    tasks = _load_plan(record.plan_text())
+    problems = _file_plan(world, feature, spec, tasks)
+    if problems:
+        record.ask(Question("plan-leak", "; ".join(problems), (), "costly"))
+        return ("plan:leak",)
+    return ("plan:filed",)
+
+
+def _notes(world: World, task: str, events: Sequence[Event]) -> list[str]:
+    runs = world.builder.runs(task)
+    refs = [r.report_ref for r in runs if r.report_ref]
+    refs += [e.ref for e in events if e.task == task and e.ref]
+    return list(dict.fromkeys(refs))
+
+
+def _submit_and_close(world: World, view: View, feature: Feature) -> list[str]:
+    did: list[str] = []
+    for task in view.tasks:
+        if task.submit and task.run is not None:
+            world.integrator.submit(feature.id, task.key, task.run.head, task.run.started_from)
+            did.append(f"submit:{task.key}")
+    for task in view.tasks:
+        if task.close:
+            world.tracker.close(task.key)
+            did.append(f"close:{task.key}")
+    return did
+
+
+def _start(world: World, view: View, inputs: Inputs) -> list[str]:
+    status = inputs.status
+    if status is None or status.paused or view.tip_red:
+        return []
+    items = {i.key: i for i in inputs.items}
+    free = world.slots - world.builder.running()
+    did: list[str] = []
+    for task in view.tasks:
+        if free <= 0:
+            break
+        if task.state == "ready":
+            world.builder.start(items[task.key], status.tip, _notes(world, task.key, inputs.events))
+            did.append(f"start:{task.key}")
+            free -= 1
+    return did
+
+
+def _ask_owner(world: World, view: View) -> list[str]:
+    did: list[str] = [
+        f"ask:parked-{key}"
+        for key in view.stuck
+        if world.record.ask(
+            Question(f"parked-{key}", f"{key} failed repeatedly; retry, rewrite or defer it", ("retry", "rewrite", "defer"), "costly")
+        )
+    ]
+    if view.tip_red and world.record.ask(Question("tip-red", "the feature branch fails with no suspect", (), "costly")):
+        did.append("ask:tip-red")
+    return did
+
+
+def _prove(world: World, view: View, inputs: Inputs, feature: Feature) -> list[str]:
+    spec = inputs.spec
+    if spec is None or view.state not in {"proving", "ready_for_review"} or not view.complete:
+        return []
+    did: list[str] = []
+    if view.unproven:
+        world.prover.capture(feature.id, view.tip, [p for p in spec.points if p.id in view.unproven])
+        did.append("prove")
+    elif world.pager is not None and not world.pager.built(feature.id, view.tip):
+        world.pager.build(feature.id, view.tip)
+        did.append("page")
+    return did
+
+
+def _budget(feature: Feature, view: View) -> tuple[str, ...]:
+    if feature.estimate_usd > 0 and view.cost_usd > BUDGET_WARN * feature.estimate_usd:
+        return (f"budget: {view.cost_usd:.2f} USD spent against an estimate of {feature.estimate_usd:.2f}",)
+    return ()
+
+
+def advance(world: World) -> Report:
+    record = world.record
+    feature = record.feature_json()
+    spec = record.spec()
+    if feature.abandoned or feature.spec_revision == 0 or spec is None:
+        return Report(derive(observe(world)), ())
+    did: list[str] = []
+    if not feature.planned:
+        did += _plan(world, feature, spec)
+        feature = record.feature_json()
+        if not feature.planned:
+            return Report(derive(observe(world)), tuple(did))
+    if not feature.branch:
+        tip = world.integrator.open_feature(feature.id, feature.base)
+        record.write_feature(replace(feature, branch=f"yose/feature/{feature.id}"))
+        feature = record.feature_json()
+        did.append(f"open:{tip}")
+    inputs = observe(world)
+    view = derive(inputs)
+    did += _submit_and_close(world, view, feature)
+    did += _start(world, view, inputs)
+    did += _ask_owner(world, view)
+    inputs = observe(world)
+    view = derive(inputs)
+    did += _prove(world, view, inputs, feature)
+    view = derive(observe(world)) if did else view
+    return Report(view, tuple(did), _budget(feature, view))
+
+
+def settle(world: World, passes: int = 20) -> Report:
+    report = advance(world)
+    for _ in range(passes):
+        if not report.did:
+            break
+        report = advance(world)
+    return report
