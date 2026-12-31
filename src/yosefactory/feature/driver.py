@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
 from any_slot import SlotError
@@ -9,7 +11,7 @@ from any_slot import SlotError
 from yosefactory.feature.cap import CapReachedError
 from yosefactory.feature.controller import BusyError, settle
 from yosefactory.feature.real import build_world
-from yosefactory.feature.record import Record, records_dir
+from yosefactory.feature.record import Question, Record, records_dir
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -20,6 +22,8 @@ if TYPE_CHECKING:
 __all__ = ["Driver", "driver_for", "ids_with_a_go"]
 
 _SEEN = 40
+_FIRST_DELAY_S = 30.0
+_LONGEST_DELAY_S = 3600.0
 
 
 def ids_with_a_go(root: Path, repo: Path) -> list[str]:
@@ -37,26 +41,59 @@ def ids_with_a_go(root: Path, repo: Path) -> list[str]:
 
 
 class Driver:
-    def __init__(self, root: Path, repo: Path, world_for: Callable[[Record], World]) -> None:
+    def __init__(
+        self, root: Path, repo: Path, world_for: Callable[[Record], World], clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self.root = root
         self.repo = repo
         self.world_for = world_for
+        self.clock = clock
         self._thread: threading.Thread | None = None
+        self._failures: dict[str, int] = {}
+        self._retry_at: dict[str, float] = {}
         self.said: list[str] = []
 
     def pass_once(self) -> list[str]:
         out: list[str] = []
         for feature in ids_with_a_go(self.root, self.repo):
-            record = Record(self.root, self.repo.name, feature)
-            try:
-                report = settle(self.world_for(record))
-            except BusyError:
+            if self.clock() < self._retry_at.get(feature, 0.0):
                 continue
-            except (CapReachedError, SlotError) as exc:
-                out.append(f"{feature}: stopped, {exc}")
-                continue
-            out += [f"{feature}: {line}" for line in report.did]
+            out += self._work(feature)
         return out
+
+    def _work(self, feature: str) -> list[str]:
+        lines: list[str] = []
+        with suppress(Exception):
+            try:
+                lines = self._settle(feature)
+            finally:
+                self._after(feature, sys.exception())
+        return lines
+
+    def _settle(self, feature: str) -> list[str]:
+        record = Record(self.root, self.repo.name, feature)
+        try:
+            report = settle(self.world_for(record))
+        except BusyError:
+            return []
+        except (CapReachedError, SlotError) as exc:
+            return [f"{feature}: stopped, {exc}"]
+        return [f"{feature}: {line}" for line in report.did]
+
+    def _after(self, feature: str, failure: BaseException | None) -> None:
+        if failure is None:
+            self._failures.pop(feature, None)
+            self._retry_at.pop(feature, None)
+            return
+        count = self._failures.get(feature, 0) + 1
+        self._failures[feature] = count
+        self._retry_at[feature] = self.clock() + min(_FIRST_DELAY_S * 2 ** (count - 1), _LONGEST_DELAY_S)
+        what = f"{type(failure).__name__}: {str(failure)[:300]}"
+        Record(self.root, self.repo.name, feature).ask(
+            Question("driver-failed", f"failed {count} time(s); retrying with a growing delay: {what}", (), "cheap")
+        )
+        self.said = [*self.said, f"{feature}: failed: {what}"][-_SEEN:]
+        sys.stderr.write(f"feature driver: {feature}: failed: {what}\n")
 
     def tick(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -66,8 +103,6 @@ class Driver:
 
     def _run(self) -> None:
         self.said = [*self.said, *self.pass_once()][-_SEEN:]
-        for line in self.said[-1:]:
-            sys.stderr.write(f"feature driver: {line}\n")
 
     def join(self) -> None:
         if self._thread is not None:

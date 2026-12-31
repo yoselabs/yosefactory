@@ -104,6 +104,8 @@ class Scene:
         (self.repo / ".config" / "yose-integrate.toml").write_text(POLICY, encoding="utf-8")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "base")
+        self.base_mirror = root / "base.git"
+        git(root, "clone", "-q", "--bare", str(self.repo), str(self.base_mirror))
         self.root = root
         self.files = files
         self.fail: set[str] = set()
@@ -136,7 +138,9 @@ class Scene:
         self.override = checks
 
     def land(self) -> Land:
-        return self.land_class(self.root / "state" / "integrate", self.repo, self.checks(), dict(os.environ))
+        made = self.land_class(self.root / "state" / "integrate", self.repo, self.checks(), dict(os.environ))
+        made.base_from = str(self.base_mirror)
+        return made
 
     def world(self) -> World:
         state = self.root / "state"
@@ -260,7 +264,10 @@ def test_a_kill_at_any_point_is_repaired_by_the_next_pass(tmp_path: Path, dying:
     state = tmp_path / "state"
     world = scene.world()
     tasks = _dying_tasks(scene) if dying == "tracker" else world.tasks
-    land = DyingIntegrator(state / "integrate", scene.repo, scene.checks(), dict(os.environ)) if dying == "integrator" else world.integrator
+    land = world.integrator
+    if dying == "integrator":
+        land = DyingIntegrator(state / "integrate", scene.repo, scene.checks(), dict(os.environ))
+        land.base_from = str(scene.base_mirror)
     killed = World(
         world.record,
         tasks,
@@ -387,7 +394,7 @@ def test_the_server_serves_the_feature_view_and_takes_intents(tmp_path: Path) ->
     assert page is not None
     assert page["state"] == "ready_for_review"
     assert source.one("F-20000101-0000") is None
-    assert source.submit({"kind": "approve", "feature": FEATURE}) == {"state": "pending", "kind": "approve"}
+    assert source.submit({"kind": "approve", "feature": FEATURE, "tip": page["tip"]}) == {"state": "pending", "kind": "approve"}
     with pytest.raises(ValueError, match="no such feature"):
         source.submit({"kind": "approve", "feature": "F-20000101-0000"})
 

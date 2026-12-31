@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import shutil
 import threading
@@ -9,11 +10,15 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, override
 
 import pytest
-from any_land import CheckJob, CheckResult
+from any_land import CheckJob, CheckResult, SourceUnreadableError
 
 from tests.test_feature_e2e import FEATURE, SPEC, FnChecks, Scene
+from yosefactory.feature import reviewing
+from yosefactory.feature.controller import World, observe, settle
+from yosefactory.feature.derive import derive
 from yosefactory.feature.driver import Driver, ids_with_a_go
 from yosefactory.feature.gitrun import git
+from yosefactory.feature.intents import IntentError
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.land import Land
 from yosefactory.feature.record import Record
@@ -80,7 +85,7 @@ def test_go_to_ready_send_back_with_a_comment_comes_back_and_is_accepted_without
         assert COMMENT not in f"{stored.title} {stored.body} {stored.acceptance}"
     assert COMMENT in Record(tmp_path / "records", "repo", FEATURE).plan_text()
 
-    source.submit({"kind": "approve", "feature": FEATURE})
+    source.submit({"kind": "approve", "feature": FEATURE, "tip": back["tip"]})
     driver.pass_once()
     accepted = source.one(FEATURE)
     assert accepted is not None
@@ -96,7 +101,10 @@ def test_an_approval_of_a_feature_that_is_not_ready_is_refused(tmp_path: Path) -
     scene.start()
     driver = _driver(scene)
     source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
-    source.submit({"kind": "approve", "feature": FEATURE})
+    driver.pass_once()
+    page = source.one(FEATURE)
+    assert page is not None
+    source.submit({"kind": "approve", "feature": FEATURE, "tip": page["tip"]})
     driver.pass_once()
     page = source.one(FEATURE)
     assert page is not None
@@ -113,7 +121,7 @@ def test_a_waiver_is_recorded_and_counts_as_the_owners_decision(tmp_path: Path) 
     page = source.one(FEATURE)
     assert page is not None
     assert page["state"] != "ready_for_review"
-    source.submit({"kind": "waive", "feature": FEATURE, "point": "A2", "text": "settings come later"})
+    source.submit({"kind": "waive", "feature": FEATURE, "point": "A2", "text": "settings come later", "tip": page["tip"]})
     driver.pass_once()
     page = source.one(FEATURE)
     assert page is not None
@@ -260,12 +268,12 @@ def test_a_revert_the_library_refuses_marks_the_feature_stuck_and_is_not_retried
     assert any(q.startswith("revert-failed-") for q in questions), questions
 
 
-def test_the_base_is_a_mirror_the_factory_owns_and_an_unreadable_one_stops_and_asks(tmp_path: Path) -> None:
+def test_an_unreadable_base_stops_and_asks(tmp_path: Path) -> None:
     scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}}, hold={f"{FEATURE}/T1", f"{FEATURE}/T2"})
     scene.start()
     driver = _driver(scene)
     driver.pass_once()
-    mirror = tmp_path / "state" / "integrate" / "base.git"
+    mirror = tmp_path / "base.git"
     assert mirror.is_dir()
     (scene.repo / "later.txt").write_text("x\n", encoding="utf-8")
     git(scene.repo, "add", "-A")
@@ -289,6 +297,7 @@ def test_a_second_feature_starts_from_the_updated_main_of_origin_and_the_first_k
     git(tmp_path, "clone", "-q", "--bare", str(scene.repo), str(origin))
     git(scene.repo, "remote", "add", "origin", str(origin))
     land = scene.land()
+    land.base_from = ""
     first = land.open_feature("F-20261231-0001", "main")
     other = tmp_path / "other"
     git(tmp_path, "clone", "-q", str(origin), str(other))
@@ -300,13 +309,221 @@ def test_a_second_feature_starts_from_the_updated_main_of_origin_and_the_first_k
     assert second == moved
     assert first != second
     assert land.inner.events("F-20261231-0001")[0].data["base"] == first
-    assert not (tmp_path / "state" / "integrate" / "base.git").exists()
 
 
-def test_without_an_origin_the_mirror_follows_the_source_when_a_feature_opens(tmp_path: Path) -> None:
+def test_without_an_origin_or_a_base_from_there_is_no_base_and_the_feature_stops(tmp_path: Path) -> None:
     scene = Scene(tmp_path, {})
     land = scene.land()
-    first = land.open_feature("F-20261231-0001", "main")
-    moved = _advance_main(scene.repo, "later.txt")
-    assert land.open_feature("F-20261231-0002", "main") == moved
-    assert first != moved
+    land.base_from = ""
+    with pytest.raises(SourceUnreadableError, match="no origin"):
+        land.open_feature("F-20261231-0001", "main")
+
+
+def _opened_on_origin(tmp_path: Path) -> tuple[Scene, Land, Path]:
+    scene = Scene(tmp_path, {})
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "clone", "-q", "--bare", str(scene.repo), str(origin))
+    git(scene.repo, "remote", "add", "origin", str(origin))
+    land = scene.land()
+    land.base_from = ""
+    land.open_feature(FEATURE, "main")
+    land.status(FEATURE)
+    return scene, land, origin
+
+
+def test_an_origin_that_changes_after_the_go_stops_the_feature_with_the_reason(tmp_path: Path) -> None:
+    scene, land, _ = _opened_on_origin(tmp_path)
+    git(scene.repo, "config", "remote.origin.url", str(tmp_path / "evil.git"))
+    with pytest.raises(SourceUnreadableError, match="origin changed"):
+        land.status(FEATURE)
+
+
+def test_a_git_config_rewrite_cannot_redirect_the_recorded_base(tmp_path: Path) -> None:
+    _, land, origin = _opened_on_origin(tmp_path)
+    git(land.clone, "config", f"url.{tmp_path / 'evil.git'}.insteadOf", str(origin))
+    with pytest.raises(SourceUnreadableError, match="rewrites"):
+        land.status(FEATURE)
+
+
+def _ready(tmp_path: Path) -> tuple[Scene, FeatureSource, Driver, str]:
+    red = {"badge.txt": "red\n"}
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}, "T101": red, "T201": red})
+    scene.start()
+    driver = _driver(scene)
+    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
+    driver.pass_once()
+    page = source.one(FEATURE)
+    assert page is not None
+    return scene, source, driver, str(page["tip"])
+
+
+def test_an_intent_without_the_tip_or_with_an_older_one_is_refused(tmp_path: Path) -> None:
+    _, source, _, tip = _ready(tmp_path)
+    for kind in ("approve", "waive", "look"):
+        with pytest.raises(IntentError):
+            source.submit({"kind": kind, "feature": FEATURE, "point": "A1", "text": "x"})
+        with pytest.raises(IntentError, match="changed since you opened it"):
+            source.submit({"kind": kind, "feature": FEATURE, "point": "A1", "text": "x", "tip": "0" * 40})
+    assert source.submit({"kind": "approve", "feature": FEATURE, "tip": tip})["state"] == "pending"
+
+
+def test_an_approval_replayed_after_the_feature_moved_on_never_approves_the_newer_tip(tmp_path: Path) -> None:
+    _, source, driver, tip = _ready(tmp_path)
+    source.submit({"kind": "approve", "feature": FEATURE, "tip": tip})
+    source.submit({"kind": "send_back", "feature": FEATURE, "comments": [{"type": "fix", "text": COMMENT, "layer": "1", "ref": "T1"}]})
+    driver.pass_once()
+    record = Record(tmp_path / "records", "repo", FEATURE)
+    page = source.one(FEATURE)
+    assert page is not None
+    assert page["tip"] != tip
+    assert record.feature_json().approved_tip == ""
+    assert page["approved"] is False
+
+
+def test_a_waiver_belongs_to_the_tip_it_was_given_on(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"nothing.txt": "x\n"}, "T201": {"setting.txt": "s\n"}})
+    scene.start()
+    driver = _driver(scene)
+    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
+    driver.pass_once()
+    first = source.one(FEATURE)
+    assert first is not None
+    source.submit({"kind": "waive", "feature": FEATURE, "point": "A2", "text": "later", "tip": first["tip"]})
+    driver.pass_once()
+    ready = source.one(FEATURE)
+    assert ready is not None
+    assert ready["state"] == "ready_for_review"
+    source.submit({"kind": "send_back", "feature": FEATURE, "comments": [{"type": "change", "text": COMMENT, "layer": "1", "ref": "T2"}]})
+    driver.pass_once()
+    after = source.one(FEATURE)
+    assert after is not None
+    assert after["tip"] != first["tip"]
+    assert {e["acceptance"]: e["status"] for e in obj_list(obj(after["evidence"])["items"])}["A2"] != "waived"
+
+
+def test_a_send_back_replayed_after_a_kill_between_the_plan_and_the_filing_is_planned_once(tmp_path: Path) -> None:
+    _, source, driver, _ = _ready(tmp_path)
+    source.submit({"kind": "send_back", "feature": FEATURE, "comments": [{"type": "fix", "text": COMMENT, "layer": "1", "ref": "T1"}]})
+    record = Record(tmp_path / "records", "repo", FEATURE)
+    before = record.plan_text()
+    rows = json.loads(before)
+    reviewing.apply_intents(record, "tip", "building")
+    after = json.loads(record.plan_text())
+    assert len(after) == len(rows) + 1
+    record.mark_applied(0)
+    reviewing.apply_intents(record, "tip", "building")
+    assert len(json.loads(record.plan_text())) == len(after)
+    driver.pass_once()
+    page = source.one(FEATURE)
+    assert page is not None
+    keys = [str(t["key"]).split("/")[-1] for t in obj_list(page["tasks"])]
+    assert keys.count("T101") == 1
+    assert page["state"] == "ready_for_review"
+
+
+def test_a_torn_last_line_in_the_intent_log_is_set_aside_and_shown_without_stopping_anything(tmp_path: Path) -> None:
+    _, source, driver, tip = _ready(tmp_path)
+    record = Record(tmp_path / "records", "repo", FEATURE)
+    with (record.dir / "intents.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write('{"kind": "approve", "feature": "F-2026')
+    source.submit({"kind": "approve", "feature": FEATURE, "tip": tip})
+    driver.pass_once()
+    assert record.torn_intents() != []
+    assert [q.id for q in record.questions() if not q.answer] == ["intents-torn"]
+    assert record.feature_json().approved_tip == tip
+    assert source.one(FEATURE) is not None
+
+
+def test_the_http_server_answers_409_for_a_stale_tip_and_keeps_a_send_back_from_an_older_version(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.start()
+    _driver(scene).pass_once()
+    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
+    server = serve(Config(ReadModel(scene.repo), Inbox(scene.repo), port=0, features=source))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        token = json.loads(OPENER.open(f"{server.url}api/session").read())["token"]
+
+        def post(body: dict[str, object]) -> int:
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1])
+            headers = {"Content-Type": "application/json", "X-Yose-Token": token}
+            connection.request("POST", "/api/intents", json.dumps(body), headers)
+            response = connection.getresponse()
+            response.read()
+            connection.close()
+            return response.status
+
+        assert post({"kind": "approve", "feature": FEATURE, "tip": "0" * 40}) == 409
+        assert post({"kind": "approve", "feature": FEATURE}) == 400
+        comment = {"type": "fix", "text": COMMENT, "layer": "1", "ref": "T1"}
+        assert post({"kind": "send_back", "feature": FEATURE, "tip": "0" * 40, "comments": [comment]}) == 202
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_feature_cost_limit_starts_nothing_new_marks_it_stuck_with_the_amount_and_asks(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}}, slots=1)
+
+    def expensive(item: Item, tree: Path, notes: Sequence[str]) -> float:
+        name = "badge.txt" if item.key.endswith("T1") else "setting.txt"
+        (tree / name).write_text("x\n", encoding="utf-8")
+        return 10.0
+
+    scene.custom = expensive
+    scene.start()
+
+    def world() -> World:
+        return replace(scene.world(), feature_cap_usd=5.0)
+
+    for _ in range(3):
+        settle(world())
+    page = FeatureSource(tmp_path / "records", scene.repo, lambda _record: world()).one(FEATURE)
+    assert page is not None
+    states = {str(t["key"]).split("/")[-1]: t["state"] for t in obj_list(page["tasks"])}
+    assert states["T2"] != "merged", states
+    assert page["state"] == "stuck"
+    assert [q.id for q in Record(tmp_path / "records", "repo", FEATURE).questions()] == ["cost-cap"]
+    assert "10.00/5.00" in str(observe(world()) and derive(observe(world())).needs_you)
+
+
+class BoomError(RuntimeError):
+    pass
+
+
+def test_the_driver_survives_any_exception_shows_it_and_retries_with_a_growing_delay(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.start()
+    other = Record(tmp_path / "records", "repo", "F-20261231-0002")
+    other.write_feature(replace(other.feature_json(), spec_revision=1))
+    now = [0.0]
+    calls: list[str] = []
+
+    def world_for(record: Record) -> World:
+        calls.append(record.feature)
+        if record.feature == "F-20261231-0002":
+            message = "the second feature is broken"
+            raise BoomError(message)
+        return scene.world()
+
+    driver = Driver(tmp_path / "records", scene.repo, world_for, lambda: now[0])
+    driver.pass_once()
+    page = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world()).one(FEATURE)
+    assert page is not None
+    assert page["state"] == "ready_for_review"
+    asked = [q for q in other.questions() if q.id == "driver-failed"]
+    assert asked
+    assert "BoomError: the second feature is broken" in asked[0].text
+    assert calls.count("F-20261231-0002") == 1
+    driver.pass_once()
+    assert calls.count("F-20261231-0002") == 1
+    now[0] = 31.0
+    driver.pass_once()
+    assert calls.count("F-20261231-0002") == 2
+    now[0] = 31.0 + 59.0
+    driver.pass_once()
+    assert calls.count("F-20261231-0002") == 2
+    now[0] = 31.0 + 61.0
+    driver.pass_once()
+    assert calls.count("F-20261231-0002") == 3

@@ -140,9 +140,24 @@ class Record:
         raw = {k: getattr(feature, k) for k in feature.__slots__ if k != "id"}
         write_atomic(self.dir / "feature.json", _dump(raw))
 
-    def intents(self) -> list[Obj]:
+    def _intent_lines(self) -> tuple[list[Obj], list[str]]:
         path = self.dir / "intents.jsonl"
-        return [parse_object(line) for line in path.read_text(encoding="utf-8").splitlines() if line] if path.is_file() else []
+        good: list[Obj] = []
+        torn: list[str] = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []:
+            if not line.strip():
+                continue
+            try:
+                good.append(parse_object(line))
+            except ValueError:
+                torn.append(line[:200])
+        return good, torn
+
+    def intents(self) -> list[Obj]:
+        return self._intent_lines()[0]
+
+    def torn_intents(self) -> list[str]:
+        return self._intent_lines()[1]
 
     def applied(self) -> int:
         path = self.dir / "intents.applied"

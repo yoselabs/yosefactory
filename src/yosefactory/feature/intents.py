@@ -11,14 +11,19 @@ if TYPE_CHECKING:
     from yosefactory.feature.model import Spec
     from yosefactory.feature.record import Record
 
-__all__ = ["KINDS", "IntentError", "comments_of", "submit"]
+__all__ = ["KINDS", "TIPPED", "IntentError", "comments_of", "submit"]
 
 KINDS = ("approve", "send_back", "waive", "look", "comment", "answer")
 _COMMENT_TYPES = ("fix", "change")
+TIPPED = ("approve", "waive", "look")
 _MAX_TEXT = 4000
 
 
 class IntentError(ValueError):
+    pass
+
+
+class StaleTipError(IntentError):
     pass
 
 
@@ -46,6 +51,8 @@ def comments_of(body: Obj) -> list[Obj]:
 
 def _check(record: Record, body: Obj, kind: str) -> None:
     spec = record.spec()
+    if kind in TIPPED:
+        _need(body, "tip")
     if kind == "waive":
         _point(spec, body)
         _need(body, "text")
@@ -81,6 +88,8 @@ def submit(record: Record, body: Obj, now: float | None = None) -> Obj:
         raise IntentError(str(exc)) from exc
     row: Obj = {**body, "feature": record.feature, "at": time.time() if now is None else now}
     record.dir.mkdir(parents=True, exist_ok=True)
-    with (record.dir / "intents.jsonl").open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(row, sort_keys=True) + "\n")
+    path = record.dir / "intents.jsonl"
+    lead = "\n" if path.is_file() and path.stat().st_size and not path.read_bytes().endswith(b"\n") else ""
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(lead + json.dumps(row, sort_keys=True) + "\n")
     return {"state": "pending", "kind": kind}

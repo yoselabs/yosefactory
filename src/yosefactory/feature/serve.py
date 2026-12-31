@@ -65,4 +65,11 @@ class FeatureSource:
         if feature not in self._ids():
             message = f"no such feature {feature}"
             raise intents.IntentError(message)
-        return intents.submit(Record(self.root, self.repo.name, feature), body)
+        record = Record(self.root, self.repo.name, feature)
+        if text(body, "kind") in intents.TIPPED:
+            status = self.world_for(record).integrator.status(feature, ())
+            shown = text(body, "tip")
+            if shown and (status is None or status.tip != shown):
+                message = "this feature changed since you opened it; reload and look again"
+                raise intents.StaleTipError(message)
+        return intents.submit(record, body)

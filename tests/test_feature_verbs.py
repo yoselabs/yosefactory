@@ -69,11 +69,13 @@ def _record_with_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[
 
 def test_owner_intents_are_checked_and_kept_only_in_the_private_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _, _, feature, record = _record_with_spec(tmp_path, monkeypatch)
-    assert submit(record, {"kind": "look", "point": "A1", "text": "looks right"})["state"] == "pending"
-    assert submit(record, {"kind": "waive", "point": "A1", "text": "not worth proving"})["kind"] == "waive"
+    assert submit(record, {"kind": "look", "point": "A1", "text": "looks right", "tip": "t"})["state"] == "pending"
+    assert submit(record, {"kind": "waive", "point": "A1", "text": "not worth proving", "tip": "t"})["kind"] == "waive"
     bads: tuple[dict[str, object], ...] = (
-        {"kind": "waive", "point": "A1", "text": ""},
-        {"kind": "waive", "point": "A9", "text": "x"},
+        {"kind": "waive", "point": "A1", "text": "", "tip": "t"},
+        {"kind": "waive", "point": "A1", "text": "no tip"},
+        {"kind": "approve"},
+        {"kind": "waive", "point": "A9", "text": "x", "tip": "t"},
         {"kind": "send_back", "comments": [{"type": "nit", "text": "x"}]},
         {"kind": "merge"},
     )
@@ -91,7 +93,7 @@ def test_a_look_is_refused_for_a_point_that_has_a_test(tmp_path: Path, monkeypat
     assert spec is not None
     record.write_spec(replace(spec, points=(replace(spec.points[0], proof="test", command=("true",)),)))
     with pytest.raises(IntentError, match="only a point whose proof is a look"):
-        submit(record, {"kind": "look", "point": "A1", "text": "fine"})
+        submit(record, {"kind": "look", "point": "A1", "text": "fine", "tip": "t"})
 
 
 def test_an_answer_to_a_question_that_shares_its_id_with_a_decision_is_kept_in_both_and_logged_once(

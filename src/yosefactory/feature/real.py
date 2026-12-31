@@ -12,12 +12,12 @@ from beads_client import Bd
 from yosefactory.feature.agent_ask import ClaudeAsk
 from yosefactory.feature.boxed import BoxedPreparer, boxed_run
 from yosefactory.feature.cap import Capped
-from yosefactory.feature.controller import World
+from yosefactory.feature.controller import DEFAULT_FEATURE_CAP_USD, World
 from yosefactory.feature.land import BoxedLandChecks, Land
 from yosefactory.feature.looping import Where, make_loop
 from yosefactory.feature.ports import Tasks
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
-from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
+from yosefactory.feature.runner_builder import DEFAULT_RUN_BUDGET_USD, RunnerBuilder, Wiring
 from yosefactory.loop.procs import Procs
 
 if TYPE_CHECKING:
@@ -50,6 +50,10 @@ class Settings:
         value = self.table.get(key, default)
         return value if isinstance(value, str) else default
 
+    def amount(self, key: str, default: float) -> float:
+        value = self.table.get(key, default)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
     def number(self, key: str, default: int) -> int:
         value = self.table.get(key, default)
         return value if isinstance(value, int) and not isinstance(value, bool) else default
@@ -80,7 +84,13 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     pool = Pool(repo, preparer, env, Config(root=state / "slots", state=state / "slot-state", max_slots=slots))
     procs = Procs(state / "runs", state / "leases", state / "events")
     workflow = repo / "workflows" / f"{_WORKFLOW}.yaml"
-    wiring = Wiring(state / "builds.json", repo, workflow if workflow.is_file() else _packaged(), record.feature)
+    wiring = Wiring(
+        state / "builds.json",
+        repo,
+        workflow if workflow.is_file() else _packaged(),
+        record.feature,
+        run_budget_usd=cfg.amount("run_budget_usd", DEFAULT_RUN_BUDGET_USD),
+    )
     tasks = Tasks(beads, beads, beads)
     builder = RunnerBuilder(wiring, pool, procs)
     return World(
@@ -93,6 +103,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         None,
         Capped(meter, meter, record, float(cfg.number("cap_usd", DEFAULT_CAP_USD))),
         slots,
+        cfg.amount("feature_cap_usd", DEFAULT_FEATURE_CAP_USD),
     )
 
 

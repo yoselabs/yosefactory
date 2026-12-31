@@ -42,4 +42,8 @@ Open the page and pick the feature. You see the points and their proof, the task
 
 ## Where a feature starts from
 
-When the repository has an `origin`, a feature is cut from origin's `main`, fetched when the feature opens and on each sync; the exact commit used is recorded, so nothing changes in the middle of a step. After you merge a feature, the next one starts from the updated `main`. Without an origin, the factory keeps a mirror of the source's `main` (`.yose/feature/integrate/base.git`), refreshed when a feature opens; that is only as clean as the source was then. To pin another base, set `base_from = "<url or path>"` under `[feature]` in `yose.toml`. If the base cannot be read, the feature stops and asks you, and nothing merges.
+When the owner says go and the feature opens, the factory records, in its own state folder (`.yose/feature/integrate/pins.json`), the base URL (the repository's `origin`, or `base_from` under `[feature]` in `yose.toml`) and fetches origin's `main` itself; the exact commit is recorded too. From then on only that record is used: agents in slots can change the shared Git config, so a changed origin URL, or a Git rewrite of the recorded URL, stops the feature with the reason and nothing merges. A repository with neither an origin nor `base_from` has no base and the feature stops and asks. After you merge a feature, the next one starts from the updated `main`.
+
+## Limits and failures
+
+Spending is limited three ways, defaults in code, each settable in `yose.toml` `[feature]`: `cap_usd` (8) for shaping and grilling, `run_budget_usd` (8) for each subtask run, `feature_cap_usd` (40) for everything one feature spends, repairs and send-backs included. At the feature limit nothing new starts, the feature shows as stuck with the amount spent, and it asks you. If the factory itself fails on a feature, the failure shows on that feature as a question and the loop carries on with the others, retrying with a growing delay.

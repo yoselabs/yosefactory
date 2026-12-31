@@ -122,5 +122,4 @@ def test_the_task_text_carries_the_brief_acceptance_and_earlier_reports(tmp_path
     assert "red gate on checks" in text
     argv = run_argv(Wiring(tmp_path / "r.json", tmp_path, tmp_path / "w.yaml", FEATURE), "run-1", "abc", "do it")
     assert argv[argv.index("--base") + 1] == "abc"
-    with pytest.raises(ValueError, match="not in list"):
-        argv.index("--budget-usd")
+    assert argv[argv.index("--budget-usd") + 1] == "8"

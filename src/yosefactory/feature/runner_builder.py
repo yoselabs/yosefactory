@@ -26,7 +26,8 @@ if TYPE_CHECKING:
     from yosefactory.feature.ports import Item
     from yosefactory.loop.procs import Seen
 
-__all__ = ["RunnerBuilder", "Spawner", "Wiring", "run_argv", "submission_ref", "task_text"]
+DEFAULT_RUN_BUDGET_USD = 8.0
+__all__ = ["DEFAULT_RUN_BUDGET_USD", "RunnerBuilder", "Spawner", "Wiring", "run_argv", "submission_ref", "task_text"]
 
 MAX_LAUNCHES = 3
 _TAIL = 1500
@@ -48,6 +49,7 @@ class Wiring:
     workflow: Path
     feature: str
     clock: Callable[[], float] = time.time
+    run_budget_usd: float = DEFAULT_RUN_BUDGET_USD
 
 
 def task_text(item: Item, notes: Sequence[str]) -> str:
@@ -58,7 +60,7 @@ def task_text(item: Item, notes: Sequence[str]) -> str:
 
 def run_argv(wiring: Wiring, run_id: str, base: str, task: str) -> list[str]:
     argv = [sys.executable, "-I", "-m", "yosefactory", "run", "--workflow", str(wiring.workflow), "--repo", str(wiring.repo)]
-    return [*argv, "--task", task, "--run-id", run_id, "--base", base]
+    return [*argv, "--task", task, "--run-id", run_id, "--base", base, "--budget-usd", f"{wiring.run_budget_usd:g}"]
 
 
 def _run(row: Obj) -> Run:

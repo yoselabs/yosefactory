@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, ClassVar, Protocol, override
 from urllib.parse import parse_qs, unquote, urlparse
 
+from yosefactory.feature.intents import StaleTipError
 from yosefactory.serve.intents import Inbox, IntentError
 from yosefactory.serve.sources import RUN_ID, Row
 
@@ -282,6 +283,8 @@ class Handler(BaseHTTPRequestHandler):
     def _feature_intent(self, features: Features, body: Obj) -> None:
         try:
             self._json(202, features.submit(body))
+        except StaleTipError as stale:
+            self._refuse(409, str(stale))
         except ValueError as refused:
             self._refuse(400, str(refused))
 

@@ -13,6 +13,7 @@ from any_tracker import plan as any_plan
 from process_lock import LockHeldError, ProcessLock
 
 from yosefactory.feature import steps
+from yosefactory.feature.cap import spent
 from yosefactory.feature.derive import Inputs, View, derive, revert_failed
 from yosefactory.feature.jsonx import items, strs, text
 from yosefactory.feature.model import TaskPlan
@@ -32,9 +33,12 @@ if TYPE_CHECKING:
     from yosefactory.feature.ports import Ask, Builder, Integrator, Pager, Prover, Tasks
     from yosefactory.feature.record import Feature, Record
 
-__all__ = ["BusyError", "Report", "World", "advance", "observe", "settle", "split_only", "wanted_items"]
+__all__ = ["DEFAULT_FEATURE_CAP_USD", "BusyError", "Report", "World", "advance", "observe", "settle", "split_only", "wanted_items"]
 
 BUDGET_WARN = 1.5
+
+
+DEFAULT_FEATURE_CAP_USD = 40.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +52,7 @@ class World:
     pager: Pager | None = None
     ask: Ask | None = None
     slots: int = 2
+    feature_cap_usd: float = DEFAULT_FEATURE_CAP_USD
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,9 +73,11 @@ def observe(world: World) -> Inputs:
     events = list(world.integrator.events(feature.id)) if feature.branch else []
     tip = status.tip if status else ""
     spec = record.spec()
-    evidence = owner_overrides(world.prover.current(feature.id, tip, spec.points), record) if tip and spec else []
+    evidence = owner_overrides(world.prover.current(feature.id, tip, spec.points), record, tip) if tip and spec else []
     paged = world.pager is None or (bool(tip) and world.pager.built(feature.id, tip))
-    return Inputs(feature, record.spec(), items, runs, events, status, evidence, record.questions(), paged, held)
+    return Inputs(
+        feature, record.spec(), items, runs, events, status, evidence, record.questions(), paged, held, spent(record), world.feature_cap_usd
+    )
 
 
 def _published(spec: Spec, plan: TaskPlan) -> Item:
@@ -156,6 +163,10 @@ def _tracked(item: Item, parent: str) -> TrackedItem:
     )
 
 
+def _digest(wanted: Sequence[Item]) -> str:
+    return hashlib.sha256("\n".join(f"{i.key}:{','.join(i.needs)}" for i in wanted).encode()).hexdigest()[:16]
+
+
 def _file_plan(world: World, feature: Feature, spec: Spec, tasks: Sequence[TaskPlan]) -> list[str]:
     del tasks
     sources = world.record.sources()
@@ -171,8 +182,7 @@ def _file_plan(world: World, feature: Feature, spec: Spec, tasks: Sequence[TaskP
         Policy(absent="leave"),
     )
     apply(world.tasks.tracker, steps_)
-    digest = hashlib.sha256("\n".join(f"{i.key}:{','.join(i.needs)}" for i in wanted).encode()).hexdigest()[:16]
-    world.record.write_feature(replace(world.record.feature_json(), planned=digest))
+    world.record.write_feature(replace(world.record.feature_json(), planned=_digest(wanted)))
     return []
 
 
@@ -247,7 +257,7 @@ def _run_tasks(world: World, view: View, inputs: Inputs) -> list[str]:
     if not view.tip_red and world.integrator.step():
         return ["round"]
     status = inputs.status
-    if status is None or status.paused or view.tip_red:
+    if status is None or status.paused or view.tip_red or any(line.startswith("cost_cap:") for line in view.needs_you):
         return []
     report = world.loop.tick()
     return [
@@ -268,6 +278,10 @@ def _ask_owner(world: World, view: View) -> list[str]:
         )
     ]
     for line in view.needs_you:
+        if line.startswith("cost_cap:") and world.record.ask(
+            Question("cost-cap", f"spent {line.removeprefix('cost_cap:')} USD; nothing new starts until you raise the limit", (), "costly")
+        ):
+            did.append("ask:cost-cap")
         key = line.removeprefix("revert_failed:")
         if key != line and world.record.ask(
             Question(
@@ -359,7 +373,7 @@ def _advance(world: World) -> Report:
     world.integrator.expose(feature.id)
     taken, refile = apply_intents(record, status_tip(world, feature), derive(observe(world)).state)
     did += taken
-    if refile:
+    if refile or (record.plan_text() and _digest(wanted_items(record)) != feature.planned):
         record.write_feature(replace(feature, planned=""))
         did += _plan(world, record.feature_json(), spec)
         feature = record.feature_json()

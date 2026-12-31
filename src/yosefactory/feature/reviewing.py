@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from yosefactory.feature import steps
 from yosefactory.feature.intents import comments_of
 from yosefactory.feature.jsonx import items, text
+from yosefactory.feature.record import Question
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -72,6 +73,10 @@ def apply_intents(record: Record, tip: str, state: str) -> tuple[list[str], bool
     did: list[str] = []
     refile = False
     rows = record.intents()
+    torn = record.torn_intents()
+    sorry = f"{len(torn)} line(s) of your review intents were unreadable and set aside: {torn[0] if torn else ''}"
+    if torn and record.ask(Question("intents-torn", sorry, (), "cheap")):
+        did.append("ask:intents-torn")
     for index in range(record.applied(), len(rows)):
         row = rows[index]
         kind = text(row, "kind")
@@ -80,7 +85,8 @@ def apply_intents(record: Record, tip: str, state: str) -> tuple[list[str], bool
             record.write_feature(replace(record.feature_json(), approved_tip=""))
             did.append(f"send_back:{index}")
         elif kind == "approve":
-            if state == "ready_for_review" and tip:
+            seen = text(row, "tip")
+            if state == "ready_for_review" and tip and seen == tip:
                 record.write_feature(replace(record.feature_json(), approved_tip=tip))
                 did.append(f"approve:{tip[:12]}")
             else:
@@ -92,11 +98,13 @@ def apply_intents(record: Record, tip: str, state: str) -> tuple[list[str], bool
     return did, refile
 
 
-def owner_overrides(evidence: Sequence[Evidence], record: Record) -> list[Evidence]:
+def owner_overrides(evidence: Sequence[Evidence], record: Record, tip: str = "") -> list[Evidence]:
     waived: dict[str, str] = {}
     looked: dict[str, str] = {}
     for row in record.intents():
         point = text(row, "point")
+        if not tip or text(row, "tip") != tip:
+            continue
         if text(row, "kind") == "waive":
             waived[point] = text(row, "text")
         elif text(row, "kind") == "look":

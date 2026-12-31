@@ -31,6 +31,8 @@ class Inputs:
     questions: Sequence[Question]
     paged: bool = True
     held: Mapping[str, Held] = field(default_factory=dict)
+    spent_usd: float = 0.0
+    cap_usd: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +92,18 @@ _TIP_EVENTS = {"tip_red", "merged", "reverted", "synced", "complete", "culprit",
 _UNREVERTED = frozenset({"revert_failed", "revert_refused"})
 
 
+def total_usd(inputs: Inputs, tasks: Sequence[TaskView]) -> float:
+    return inputs.spent_usd + sum(t.cost_usd for t in tasks)
+
+
+def _cap_line(inputs: Inputs, tasks: Sequence[TaskView]) -> tuple[str, ...]:
+    return (f"cost_cap:{total_usd(inputs, tasks):.2f}/{inputs.cap_usd:.2f}",) if capped(inputs, tasks) else ()
+
+
+def capped(inputs: Inputs, tasks: Sequence[TaskView]) -> bool:
+    return inputs.cap_usd > 0 and total_usd(inputs, tasks) >= inputs.cap_usd
+
+
 def revert_failed(events: Sequence[Event]) -> tuple[str, ...]:
     last = {e.task: e.kind for e in events if e.task}
     return tuple(task for task, kind in last.items() if kind in _UNREVERTED)
@@ -115,7 +129,7 @@ def _state(inputs: Inputs, tasks: Sequence[TaskView], *, complete: bool, unprove
         (feature.spec_revision == 0, "shaping"),
         (not feature.planned, "planning"),
         (feature.merged, "merged"),
-        (bool(revert_failed(inputs.events)), "stuck"),
+        (bool(revert_failed(inputs.events)) or capped(inputs, tasks), "stuck"),
         (all_done and complete and not unproven and inputs.paged, "ready_for_review"),
         (all_done and complete, "proving"),
         (all_done, "checking"),
@@ -141,7 +155,13 @@ def derive(inputs: Inputs) -> View:
         tree,
         complete,
         stuck,
-        (*(f"parked:{k}" for k in stuck if k not in unrevertable), *(f"revert_failed:{k}" for k in unrevertable), *open_questions, *bad),
+        (
+            *_cap_line(inputs, tasks),
+            *(f"parked:{k}" for k in stuck if k not in unrevertable),
+            *(f"revert_failed:{k}" for k in unrevertable),
+            *open_questions,
+            *bad,
+        ),
         sum(t.cost_usd for t in tasks),
         tip_red,
         unproven,
