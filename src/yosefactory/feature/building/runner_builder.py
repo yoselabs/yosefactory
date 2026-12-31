@@ -31,6 +31,7 @@ DEFAULT_RUN_BUDGET_USD = 8.0
 __all__ = ["DEFAULT_RUN_BUDGET_USD", "RunnerBuilder", "Spawner", "Wiring", "run_argv", "submission_ref", "task_text"]
 
 MAX_LAUNCHES = 3
+_BLOCKED_TRIES, _BLOCKED_WAIT_S = 20, 60.0
 _TAIL = 1500
 _ACTIVE = ("starting", "running", "waiting")
 
@@ -228,7 +229,24 @@ class RunnerBuilder:
         elif number(row, "wake_at") > self.wiring.clock():
             return False
         slot = self._reopen(row)
-        self.held[text(row, "run_id")] = slot
+        run_id = text(row, "run_id")
+        if self._elsewhere(run_id, slot):
+            return self._blocked(row, slot)
+        self.held[run_id] = slot
         row.update({"state": "running", "launch": int(number(row, "launch")) + 1})
         self._launch(row, slot)
+        return True
+
+    def _elsewhere(self, run_id: str, slot: Slot) -> bool:
+        listing = git(self.wiring.repo, "worktree", "list", "--porcelain").stdout.split("\n\n")
+        mine = f"branch refs/heads/yose/{run_id}"
+        return any(mine in block.splitlines() and f"worktree {slot.path}" not in block.splitlines() for block in listing)
+
+    def _blocked(self, row: Obj, slot: Slot) -> bool:
+        slot.finish(Save.PAUSE)
+        tries = int(number(row, "blocked")) + 1
+        if tries >= _BLOCKED_TRIES:
+            row.update({"state": "failed", "report_ref": "the run's branch stays checked out in another slot; nothing was started"})
+            return True
+        row.update({"blocked": tries, "waiting_on": "quota", "wake_at": self.wiring.clock() + _BLOCKED_WAIT_S})
         return True
