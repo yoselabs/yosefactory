@@ -211,6 +211,25 @@ def test_the_issue_tracker_can_be_read_and_never_written(tmp_path: Path, monkeyp
     assert (repo / ".beads/issues").read_text() == "factory"
 
 
+def test_a_standalone_clone_reads_the_given_repos_tracker_and_cannot_write_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if why := check():
+        pytest.skip(why)
+    home = tmp_path / "home"
+    repo, clone = home / "repo", home / "clone"
+    for folder, text in ((repo, "factory"), (clone, "empty")):
+        folder.mkdir(parents=True)
+        git(folder, "init", "-q", "-b", "main")
+        git(folder, "commit", "-q", "--allow-empty", "-m", "base")
+        (folder / ".beads").mkdir()
+        (folder / ".beads/issues").write_text(text)
+    monkeypatch.setenv("HOME", str(home))
+    probe = 'test "$(cat .beads/issues)" = factory && ! { echo planted > .beads/issues; } 2>/dev/null'
+    code, output = repo_box.run(("sh", "-c", probe), clone, repo_box.LaunchOptions(tracker=repo))
+    assert code == 0, output
+    assert (repo / ".beads/issues").read_text() == "factory"
+    assert (clone / ".beads/issues").read_text() == "empty"
+
+
 def test_a_gate_never_writes_the_shared_coverage_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     if why := check():
         pytest.skip(why)
