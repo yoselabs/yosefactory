@@ -107,3 +107,29 @@ def test_the_feature_stops_asking_agents_once_its_cap_is_spent(tmp_path: Path) -
     capped("shape", "b")
     with pytest.raises(CapReachedError, match="cap"):
         capped("shape", "c")
+
+
+def _task(key: str, serves: str, needs: tuple[str, ...] = ()) -> dict[str, object]:
+    return {"key": key, "title": key, "size": "s", "serves": [serves], "touches": [f"{key}.py"], "needs": list(needs), "brief": f"do {key}"}
+
+
+def test_a_straight_line_of_tasks_becomes_one_task_that_carries_every_proof_command(tmp_path: Path) -> None:
+    record = _record(tmp_path)
+    proven, _ = steps.propose_spec(Script({"shape": [SPEC]}), record)
+    ask = Script({"plan": [{"tasks": [_task("T1", "A1"), _task("T2", "A2", ("T1",))]}]})
+    result = steps.split(ask, proven, 2)
+    assert [t.key for t in result.tasks] == ["T1"]
+    assert result.tasks[0].serves == ("A1", "A2")
+    assert "Prove it with" in result.tasks[0].brief
+    assert "test -f badge.txt" in result.tasks[0].brief
+    assert any("one chain" in w for w in result.warnings)
+    assert "2 tasks can run at once" in ask.calls[0][1].replace("2 tasks", "2 tasks")
+
+
+def test_independent_tasks_stay_apart_and_the_longest_chain_is_reported(tmp_path: Path) -> None:
+    record = _record(tmp_path)
+    proven, _ = steps.propose_spec(Script({"shape": [SPEC]}), record)
+    ask = Script({"plan": [{"tasks": [_task("T1", "A1"), _task("T2", "A2")]}]})
+    result = steps.split(ask, proven, 2)
+    assert len(result.tasks) == 2
+    assert result.chain == 1

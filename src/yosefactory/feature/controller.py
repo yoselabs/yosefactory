@@ -128,14 +128,14 @@ def _file_plan(world: World, feature: Feature, spec: Spec, tasks: Sequence[TaskP
     return []
 
 
-def split_only(record: Record, ask: Ask) -> tuple[list[TaskPlan], list[str], tuple[str, ...]]:
+def split_only(record: Record, ask: Ask, slots: int = 2) -> tuple[list[TaskPlan], list[str], tuple[str, ...]]:
     spec = record.spec()
     if spec is None or record.feature_json().spec_revision == 0:
         return [], ["there is no spec the owner said go to"], ()
     if record.feature_json().planned:
         return _load_plan(record.plan_text()), [], ()
     if not record.plan_text():
-        result = steps.split(ask, spec)
+        result = steps.split(ask, spec, slots)
         if result.problems:
             return [], list(result.problems), ()
         record.write_plan(_dump_plan(result.tasks))
@@ -148,7 +148,7 @@ def _plan(world: World, feature: Feature, spec: Spec) -> tuple[str, ...]:
     if not record.plan_text():
         if world.ask is None:
             return ("plan:no agent",)
-        result = steps.split(world.ask, spec)
+        result = steps.split(world.ask, spec, world.slots)
         if result.problems:
             record.ask(Question("plan", "the split is not valid: " + "; ".join(result.problems), (), "costly"))
             return ("plan:refused",)

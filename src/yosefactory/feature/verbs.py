@@ -111,7 +111,7 @@ class FeatureVerbs:
         record = _record(repo, feature)
         ask = _asker(repo, record)
         try:
-            tasks, problems, warnings = split_only(record, ask)
+            tasks, problems, warnings = split_only(record, ask, settings_for(Path(repo).resolve()).number("slots", 2))
         except CapReachedError as exc:
             return {"tasks": [], "problems": [str(exc)], "warnings": [], "spent_usd": spent(record)}
         rows = [

@@ -56,28 +56,28 @@ dev = [
 ]
 
 [tool.uv.sources]
-any-sandbox = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-sandbox", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-agent", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-slot = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-slot", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-process-lock = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/process-lock", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-content-digest = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/content-digest", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/child-env", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-lease", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-workflow", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-yaml = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-yaml", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/verbs", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-pipeline", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-json-doc", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-fence", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/factory-ui", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-repo-detect", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-test-results", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/git-porcelain", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/stream-proc", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/sqlite-journal", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/blueprint", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner-python", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
-gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner", rev = "e850216a9601e12f61a5d9f7bb99a3d07a24d17d" }
+any-sandbox = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-sandbox", tag = "any-slot-v0.1.0" }
+any-agent = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-agent", tag = "any-slot-v0.1.0" }
+any-slot = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-slot", tag = "any-slot-v0.1.0" }
+process-lock = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/process-lock", tag = "any-slot-v0.1.0" }
+content-digest = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/content-digest", tag = "any-slot-v0.1.0" }
+child-env = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/child-env", tag = "any-slot-v0.1.0" }
+any-lease = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-lease", tag = "any-slot-v0.1.0" }
+any-workflow = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-workflow", tag = "any-slot-v0.1.0" }
+any-yaml = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-yaml", tag = "any-slot-v0.1.0" }
+verbs = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/verbs", tag = "any-slot-v0.1.0" }
+any-pipeline = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-pipeline", tag = "any-slot-v0.1.0" }
+any-json-doc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-json-doc", tag = "any-slot-v0.1.0" }
+any-fence = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-fence", tag = "any-slot-v0.1.0" }
+factory-ui = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/factory-ui", tag = "any-slot-v0.1.0" }
+any-repo-detect = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-repo-detect", tag = "any-slot-v0.1.0" }
+any-test-results = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/any-test-results", tag = "any-slot-v0.1.0" }
+git-porcelain = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/git-porcelain", tag = "any-slot-v0.1.0" }
+stream-proc = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/stream-proc", tag = "any-slot-v0.1.0" }
+sqlite-journal = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/sqlite-journal", tag = "any-slot-v0.1.0" }
+blueprint = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/blueprint", tag = "any-slot-v0.1.0" }
+gate-runner-python = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner-python", tag = "any-slot-v0.1.0" }
+gate-runner = { git = "https://github.com/yoselabs/shelf", subdirectory = "python/gate-runner", tag = "any-slot-v0.1.0" }
 
 [build-system]
 requires = ["hatchling"]

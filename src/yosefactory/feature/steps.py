@@ -267,9 +267,10 @@ class Split:
     tasks: tuple[TaskPlan, ...]
     problems: tuple[str, ...]
     warnings: tuple[str, ...] = ()
+    chain: int = 0
 
 
-def _plan_prompt(spec: Spec, problems: Sequence[str]) -> str:
+def _plan_prompt(spec: Spec, problems: Sequence[str], slots: int) -> str:
     published = {
         "title": spec.title,
         "points": [{"id": p.id, "text": p.text, "proof": p.proof} for p in spec.points],
@@ -280,7 +281,10 @@ def _plan_prompt(spec: Spec, problems: Sequence[str]) -> str:
     return (
         "Split this spec into technical tasks. Answer one JSON object: tasks [{key T1.., title, size s|m, serves [point ids], "
         "touches [paths you expect to edit], needs [task keys], brief}]. Every point is served by a task; no task is larger than m; "
-        f"a task defining names others use comes first; brief is a self-contained instruction in plain words.\n{json.dumps(published)}{fix}"
+        "a task defining names others use comes first; brief is a self-contained instruction in plain words. "
+        f"{slots} tasks can run at once: cut along files so tasks that can run together touch different files, and when the work is "
+        "one chain of dependent edits make it one task. Documentation goes into the task that makes the change, never its own task. "
+        f"Do not list the proof commands; they are added.\n{json.dumps(published)}{fix}"
     )
 
 
@@ -306,18 +310,31 @@ def _tasks(raw: Obj) -> tuple[TaskPlan, ...]:
         raise specs.SpecError(str(exc)) from exc
 
 
-def split(ask: Ask, spec: Spec) -> Split:
+def _with_proofs(spec: Spec, tasks: Sequence[TaskPlan]) -> tuple[TaskPlan, ...]:
+    points = {p.id: p for p in spec.points}
+    out: list[TaskPlan] = []
+    for task in tasks:
+        proofs = [f"{points[i].id}: {' '.join(points[i].command)}" for i in task.serves if i in points and points[i].command]
+        extra = "\n\nProve it with:\n" + "\n".join(proofs) if proofs else ""
+        out.append(replace(task, brief=task.brief + extra))
+    return tuple(out)
+
+
+def split(ask: Ask, spec: Spec, slots: int = 2) -> Split:
     ids = {p.id for p in spec.points}
     problems: list[str] = []
     tasks: tuple[TaskPlan, ...] = ()
     for _ in range(_REPAIRS + 1):
         try:
-            tasks = tuple(plans.with_overlap_needs(_tasks(parse_json(ask("plan", _plan_prompt(spec, problems))))))
+            tasks = tuple(plans.with_overlap_needs(_tasks(parse_json(ask("plan", _plan_prompt(spec, problems, slots))))))
         except specs.SpecError as exc:
             problems = [str(exc)]
             continue
         problems = plans.check_plan(ids, tasks)
-        warnings = tuple(f"{t.key}: serves more than {plans.MAX_SERVES} points" for t in tasks if len(t.serves) > plans.MAX_SERVES)
         if not problems:
-            return Split(tasks, (), warnings)
+            merged = plans.straight_line_as_one(tasks)
+            note = ("the tasks form one chain, so they run as one task",) if len(merged) < len(tasks) else ()
+            chain = plans.longest_chain(merged)
+            shape = f"longest chain {chain} of {len(merged)} tasks, {slots} slots"
+            return Split(_with_proofs(spec, merged), (), (*note, shape), chain)
     return Split(tasks, tuple(problems))

@@ -12,10 +12,10 @@ if TYPE_CHECKING:
 
     from yosefactory.feature.model import TaskPlan
 
-__all__ = ["MAX_SERVES", "SHARED", "check_plan", "with_overlap_needs"]
+__all__ = ["SHARED", "check_plan", "longest_chain", "straight_line_as_one", "with_overlap_needs"]
 
-MAX_SERVES = 3
 SHARED = ("uv.lock", "*.lock", "package-lock.json", "pnpm-lock.yaml", "CHANGELOG.md", "catalog/*", "*/__init__.py")
+_PAIR = 2
 _KEY = re.compile(r"T[0-9]+")
 
 
@@ -77,3 +77,35 @@ def with_overlap_needs(tasks: Sequence[TaskPlan], shared: Iterable[str] = SHARED
             if clash and not linked:
                 needs[later.key] = (*needs[later.key], earlier.key)
     return [replace(t, needs=needs[t.key]) for t in tasks]
+
+
+def longest_chain(tasks: Sequence[TaskPlan]) -> int:
+    needs = {t.key: t.needs for t in tasks}
+    depth: dict[str, int] = {}
+
+    def of(key: str) -> int:
+        if key not in depth:
+            depth[key] = 1 + max((of(n) for n in needs.get(key, ()) if n in needs), default=0)
+        return depth[key]
+
+    return max((of(t.key) for t in tasks), default=0)
+
+
+def straight_line_as_one(tasks: Sequence[TaskPlan]) -> tuple[TaskPlan, ...]:
+    if len(tasks) < _PAIR or longest_chain(tasks) != len(tasks):
+        return tuple(tasks)
+    ordered = sorted(tasks, key=lambda t: len(_reach({x.key: x.needs for x in tasks}, t.key)))
+    brief = "\n\n".join(f"Step {n}: {t.brief}" for n, t in enumerate(ordered, 1))
+    first = ordered[0]
+    return (
+        replace(
+            first,
+            key="T1",
+            title=first.title,
+            size="m",
+            serves=tuple(dict.fromkeys(p for t in ordered for p in t.serves)),
+            touches=tuple(dict.fromkeys(f for t in ordered for f in t.touches)),
+            needs=(),
+            brief=brief,
+        ),
+    )

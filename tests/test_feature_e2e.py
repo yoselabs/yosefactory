@@ -169,7 +169,7 @@ def _states(scene: Scene) -> dict[str, str]:
 
 
 def test_overlapping_files_become_a_dependency_not_a_conflict(tmp_path: Path) -> None:
-    plan: dict[str, object] = {"tasks": [task("T1", "A1", ["x.py"]), task("T2", "A2", ["x.py"])]}
+    plan: dict[str, object] = {"tasks": [task("T1", "A1", ["x.py"]), task("T2", "A2", ["x.py"]), task("T3", "A2", ["y.py"])]}
     scene = Scene(tmp_path, {})
     scene.start()
     world = scene.world()
