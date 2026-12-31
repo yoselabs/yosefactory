@@ -365,10 +365,8 @@ def _validate_run_start(run_id: str, base: str) -> None:
 async def setup_for_run(workflow: str, repo: str, base: str, run_id: str) -> _Setup:
     recorded = await recorded_base_at(repo, run_id)
     given = await asyncio.to_thread(given_slot.lookup, Path(repo), run_id)
-    if recorded is None:
-        setup = await asyncio.to_thread(assemble, workflow, repo, base, resume=False, own_slots=given is None)
-    else:
-        setup = await asyncio.to_thread(assemble, workflow, repo, recorded, resume=True, own_slots=given is None)
+    base_ref = base if recorded is None else recorded
+    setup = await asyncio.to_thread(assemble, workflow, repo, base_ref, resume=recorded is not None, own_slots=given is None)
     slot = await recorded_slot(setup.journal, run_id)
     if given is None and slot is not None and setup.pool.held(slot):
         raise RunLiveError(run_id, slot)
