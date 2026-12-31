@@ -63,20 +63,18 @@ def test_the_flag_and_the_warning_agree_after_the_usual_cost_moves(tmp_path: Pat
 
 @dataclass(frozen=True, slots=True)
 class Release:
-    """A run and a release that changes its verdict: ``before`` under the default limits, ``after`` under ``limits``."""
-
     history: tuple[float, ...]
     spent: float
     limits: Limits
-    before: tuple[float, float] | None
-    after: tuple[float, float] | None
-    later: float = 0.5  # the cost of runs that finish after an ended run, chosen so that counting them changes a verdict
+    under_default: tuple[float, float] | None
+    under_release: tuple[float, float] | None
+    later_cost: float = 0.5
 
 
 _RELEASES = [
     pytest.param(Release((0.1, 0.1, 0.1), 0.25, Limits(usual_cost=3.0), (0.25, 0.1), None), id="multiple-raised"),
     pytest.param(Release((0.1, 0.1, 0.1), 0.17, Limits(usual_cost=1.5), None, (0.17, 0.1)), id="multiple-lowered"),
-    pytest.param(Release((0.1, 0.1, 0.1), 0.25, Limits(history_min=4), (0.25, 0.1), None, later=0.1), id="history-min-raised"),
+    pytest.param(Release((0.1, 0.1, 0.1), 0.25, Limits(history_min=4), (0.25, 0.1), None, later_cost=0.1), id="history-min-raised"),
     pytest.param(Release((0.1, 0.1), 0.25, Limits(history_min=2), None, (0.25, 0.1)), id="history-min-lowered"),
 ]
 
@@ -86,9 +84,9 @@ def test_a_running_run_follows_a_new_releases_limits(tmp_path: Path, case: Relea
     clock = Clock()
     _history(tmp_path, clock, *case.history)
     _run = running_run(tmp_path, "now", clock, case.spent)
-    assert _card_flag(tmp_path) == _warning(tmp_path, clock) == case.before
+    assert _card_flag(tmp_path) == _warning(tmp_path, clock) == case.under_default
 
-    assert _card_flag(tmp_path, case.limits) == _warning(tmp_path, clock, case.limits) == case.after
+    assert _card_flag(tmp_path, case.limits) == _warning(tmp_path, clock, case.limits) == case.under_release
 
 
 @pytest.mark.parametrize("case", _RELEASES)
@@ -96,7 +94,7 @@ def test_an_ended_run_is_judged_by_new_limits_against_the_history_at_its_end(tmp
     clock = Clock()
     _history(tmp_path, clock, *case.history)
     running_run(tmp_path, "now", clock, case.spent).finish()
-    _history(tmp_path, clock, *[case.later] * 4, prefix="later")
+    _history(tmp_path, clock, *[case.later_cost] * 4, prefix="later")
 
-    assert _card_flag(tmp_path) == case.before
-    assert _card_flag(tmp_path, case.limits) == case.after
+    assert _card_flag(tmp_path) == case.under_default
+    assert _card_flag(tmp_path, case.limits) == case.under_release
