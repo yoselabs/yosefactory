@@ -372,7 +372,7 @@ def test_a_cli_that_dies_is_a_failure_with_its_last_words(play: Run) -> None:
 
 
 def test_a_hang_is_stopped_by_the_timeout_and_its_whole_tree_is_gone(play: Run) -> None:
-    report, seen = play("hang", timeout_s=1.0)
+    report, seen = play("hang", timeout_s=3.0)
     assert (report.state, report.verdict) == ("failed", "timeout")
     assert _gone(seen.pids())
 
