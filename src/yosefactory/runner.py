@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import re
 import shutil
@@ -19,6 +18,7 @@ from yosefactory.adapters import Usage
 from yosefactory.git_env import for_repo
 from yosefactory.install import recipes
 from yosefactory.place import Place
+from yosefactory.resume import START_NODE, RunChangedError, check_workflow, same_start
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -47,7 +47,6 @@ _CAPPED = 4000
 _HEAD = 500
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SLOT_NODE = "__slot__"
-START_NODE = "__start__"
 BASE_NODE = "__base__"
 PROMPTS_NODE = "__prompts__"
 
@@ -165,7 +164,7 @@ async def run_plan(plan: Plan, request: RunRequest) -> RunResult:
         prompts = await _starting_prompts(plan, request, lease.path)
         trusted_base = await _starting_base(journal, guard, run_id, lease.path)
         writers.lift(lease.path)
-        await _same_start(journal, guard, run_id, plan.digest, task)
+        await same_start(journal, guard, run_id, plan.digest, task)
         if failed := await _prepare_slot(lease, journal, guard, run_id):
             return failed
         shared = Context(
@@ -197,10 +196,6 @@ def check_run_id(run_id: str) -> None:
         raise ValueError(message)
 
 
-class RunChangedError(Exception):
-    pass
-
-
 async def _prepare_slot(lease: Lease, journal: Journal, guard: Callable[[], None], run_id: str) -> RunResult | None:
     if not shutil.which("just") or "bootstrap" not in recipes(lease.path):
         return None
@@ -212,19 +207,6 @@ async def _prepare_slot(lease: Lease, journal: Journal, guard: Callable[[], None
         await _record_outcome(journal, guard, run_id, fingerprint("__bootstrap__", "", run_id), Outcome(ok=False, output=output))
         return RunResult("failed", (), failed_node="__bootstrap__", failure=output)
     return None
-
-
-async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, digest: str, task: str) -> None:
-
-    fp = fingerprint(START_NODE, "", run_id)
-    now = json.dumps({"plan": digest, "task": hashlib.sha256(task.encode()).hexdigest()})
-    was = next((entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp), None)
-    if was is None:
-        await journal.append(Entry(run_id, fp, now, time.time()), guard=guard)
-    elif was != now:
-        what = "workflow" if json.loads(was)["plan"] != digest else "task"
-        message = f"run {run_id} started with another {what}; resume it with the same one, or start a new run id"
-        raise RunChangedError(message)
 
 
 async def _starting_prompts(plan: Plan, request: RunRequest, slot: Path) -> dict[str, str]:
@@ -276,8 +258,9 @@ async def recorded_base_at(repo: str, run_id: str) -> str | None:
     return await recorded_base(journal, run_id) if journal else None
 
 
-async def recorded_slot(journal: Journal, run_id: str) -> str | None:
-
+async def recorded_slot(journal: Journal, run_id: str, digest: str = "") -> str | None:
+    if digest:
+        await check_workflow(journal, run_id, digest)
     fp = fingerprint(SLOT_NODE, "", run_id)
     held = [entry.value for entry in await journal.read(run_id) if entry.fingerprint == fp]
     return held[-1] if held else None

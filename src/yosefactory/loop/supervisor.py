@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from any_lease import Leases
 
 from yosefactory.git_env import for_repo
+from yosefactory.loop import carry
 from yosefactory.loop.faults import point
 from yosefactory.loop.files import document
 from yosefactory.loop.state import ACTIVE, Store, Work
@@ -33,6 +34,7 @@ _NO_TIME_WAIT_S = 300.0
 _SLOT_WAIT_S = 60.0
 _BACKOFF_CAP_S = 900.0
 _POLL_CAP_S = 600.0
+_OWNER_RECHECK_S = 300.0
 
 
 class AlreadyRunningError(Exception):
@@ -203,7 +205,7 @@ class Loop:
         self._next_intents = now + self._poll_s
         for work in self._store.all():
             if work.state == "queued" and work.wait == "owner" and work.wake_at is not None and work.wake_at > now:
-                if any(kind in {"answer", "approve"} for kind, _ in self._intents(work.run_id)):
+                if any(kind in {"answer", "approve"} for kind, _ in self._intents(carry.source(self._store, work))):
                     self._store.put(replace(work, wake_at=None))
             elif work.state == "parked":
                 self._retry(work, now)
@@ -295,6 +297,10 @@ class Loop:
             text = self._tickets.text(work.ticket)
         except TrackerError:
             return
+        text, free = carry.launch_text(self._store, self._repo, work, text)
+        if not free:
+            self._requeue(work, now, wait="owner", note="waiting for the owner's answer", wake_at=now + _OWNER_RECHECK_S)
+            return
         launch = work.launches + 1
         self._launcher.prepare(work.run_id, launch, self._command(work, text))
         point("launch.before-row")
@@ -360,12 +366,7 @@ class Loop:
             self._store.put(replace(work, state="done", since=now, wake_at=None, wait="", note=note))
             self._store.set_meta("streak", "0")
         elif result.state == "waiting":
-            point("wait.before")
-            wake = max(result.wake_at or now + _NO_TIME_WAIT_S, now + _QUOTA_FLOOR_S)
-            owner = result.waiting_on == "owner"
-            self._requeue(
-                work, now, wait="owner" if owner else "quota", note="asked the owner" if owner else "no license has quota", wake_at=wake
-            )
+            self._waiting(work, result, now)
         elif result.state == "no_slot":
             self._requeue(
                 replace(work, launches=max(work.launches - 1, 0)),
@@ -374,12 +375,29 @@ class Loop:
                 note="every slot is leased or blocked",
                 wake_at=now + _SLOT_WAIT_S,
             )
+        elif result.state == "changed":
+            self._changed(work, result, now)
         elif result.state == "stopped":
             self._park(work, "stopped by the owner", now, counts=False)
         elif result.state in {"failed", "stuck"}:
             self._park(work, f"{result.state} at {result.failed_node or '?'}: {result.detail}", now)
         else:
             self._crashed(work, f"{result.state}: {result.detail}", now)
+
+    def _waiting(self, work: Work, result: Result, now: float) -> None:
+        point("wait.before")
+        wake = max(result.wake_at or now + _NO_TIME_WAIT_S, now + _QUOTA_FLOOR_S)
+        owner = result.waiting_on == "owner"
+        self._requeue(
+            work, now, wait="owner" if owner else "quota", note="asked the owner" if owner else "no license has quota", wake_at=wake
+        )
+
+    def _changed(self, work: Work, result: Result, now: float) -> None:
+        again = carry.restart(self._store, self._repo, work, result.detail.strip(), now)
+        if again is None:
+            self._park(work, f"the workflow changed again after one automatic restart ({result.detail[:12] or '?'})", now, counts=False)
+        else:
+            self._store.put(again)
 
     def _requeue(self, work: Work, now: float, *, wait: str, note: str, wake_at: float | None = None) -> None:
         self._store.put(replace(work, state="queued", since=now, wake_at=wake_at, wait=wait, note=note[:_NOTE]))

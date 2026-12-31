@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,7 @@ from any_ticket_loop import Done, Failed, Gone, Running
 from yosefactory.feature.building.refs import submission_ref
 from yosefactory.feature.jsonx import number, obj, parse_object, text
 from yosefactory.feature.record import write_atomic
+from yosefactory.loop import carry
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -32,6 +34,7 @@ def _report(ref: str) -> str:
 
 class FeatureRunner:
     def __init__(self, path: Path, feature: str, builder: Builder, integrator: Integrator, items: Callable[[], Sequence[Item]]) -> None:
+        self.repo: Path | None = None
         self.path = path
         self.feature = feature
         self.builder = builder
@@ -84,11 +87,30 @@ class FeatureRunner:
         run = self._run(run_id)
         if run is None:
             return Gone("no run was recorded for it")
+        if run.state == "failed" and run.changed:
+            return self._restart(run_id, run)
         if run.state == "failed":
             return Failed(run.report_ref or "the run failed")
         if run.state == "running":
             return Running()
         return self._landed(run)
+
+    def _restart(self, run_id: str, run: Run) -> Outcome:
+        rows = self._rows()
+        key = f"restarted/{run.task}/{run.changed}"
+        item = next((i for i in self.items() if i.key == run.task), None)
+        if key in rows or item is None or run_id not in rows:
+            return Failed(f"the workflow changed again after one automatic restart on version {run.changed[:12]}", retry=False)
+        n = len(self.builder.runs(run.task)) + 1
+        rows[key] = {"from": run.run_id}
+        rows[run_id] = {"task": run.task, "n": n}
+        write_atomic(self.path, json.dumps(rows, indent=1, sort_keys=True))
+        extra = carry.instructions(self.repo, run.run_id) if self.repo is not None else ""
+        self.integrator.expose(self.feature)
+        self.builder.start(replace(item, body=item.body + extra), self.integrator.status(self.feature).tip, [])
+        if self.repo is not None:
+            carry.carried_into(self.repo, run.run_id, f"{self.feature}-{run.task.rsplit('/', 1)[-1]}-{n}")
+        return Running()
 
     def _landed(self, run: Run) -> Outcome:
         self.integrator.submit(self.feature, run.task, run.head, run.started_from, submission_ref(self.feature, run.task, run.n))

@@ -33,6 +33,7 @@ class Where:
     state: Path
     slots: int
     clock: Callable[[], float] = time.time
+    repo: Path | None = None
 
 
 class Subtasks:
@@ -61,6 +62,7 @@ class Subtasks:
 def make_loop(record: Record, tasks: Tasks, builder: Builder, integrator: Integrator, where: Where) -> Loop:
     feature = record.feature
     runner = FeatureRunner(where.state / "runner.json", feature, builder, integrator, lambda: wanted_items(record))
+    runner.repo = where.repo
     config = Config(
         f"subtask:{feature}",
         holder(feature),
