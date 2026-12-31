@@ -16,9 +16,15 @@ CLAUDE = f"""\
 #!{sys.executable}
 import json, pathlib, sys
 prompt = sys.stdin.read() + " ".join(sys.argv)
+sid = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a in ("--session-id", "--resume", "-r")), "s1")
+kept = pathlib.Path(__file__).parent / ("session-" + sid)
+if "--resume" in sys.argv and kept.exists():
+    prompt = kept.read_text() + prompt
+else:
+    kept.write_text(prompt)
 scope = {{"prompt": prompt, "again": "## The previous attempt failed" in prompt, "answer": "built"}}
 exec((pathlib.Path(__file__).parent / "agent.py").read_text(), scope)  # beside itself: HOME is hidden from an agent
-print(json.dumps({{"type": "result", "result": scope["answer"], "session_id": "s1", "is_error": False, "num_turns": 1,
+print(json.dumps({{"type": "result", "result": scope["answer"], "session_id": sid, "is_error": False, "num_turns": 1,
                   "usage": {{"input_tokens": 1, "output_tokens": 1}}}}))
 """
 UV = """\
