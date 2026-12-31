@@ -23,6 +23,7 @@ from any_agent import RunHooks
 
 from yosefactory import proc, usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
+from yosefactory.brief import ask, handoff
 from yosefactory.place import claude_settings, env_for, refuse_unprotected
 from yosefactory.routing import DEFAULT, Pick, Routes, Wait, pick, spare, tier_of
 from yosefactory.runner import Context, Executor, Outcome
@@ -47,7 +48,8 @@ ADVISORY = "advisory"  # a node with ``role: advisory`` may fail without failing
 def compose(node: Node, ctx: Context) -> str:
     """The prompt: the node's prompt file, the task, what the nodes it depends on said and what the last attempt failed on.
 
-    Only ``depends_on`` outputs go in: a prompt that repeated every earlier output would grow with the workflow.
+    Only ``depends_on`` outputs go in: a prompt that repeated every earlier output would grow with the workflow. Of each, the
+    handoff note is what goes in when the step left one (:mod:`yosefactory.brief`); the prompt ends by asking for this step's note.
     """
     folder = (ctx.home or ctx.slot).resolve()
     path = (folder / node.prompt).resolve()
@@ -55,9 +57,10 @@ def compose(node: Node, ctx: Context) -> str:
         message = f"prompt {node.prompt!r} is outside {'the workflow folder' if ctx.home else 'the slot'}"
         raise ValueError(message)
     parts = [path.read_text(encoding="utf-8").strip(), f"## Task\n{ctx.task}"]
-    parts += [f"## Output of {name}\n{text[-_TAIL:]}" for name, text in ctx.outputs.items() if name in node.depends_on and text.strip()]
+    parts += [handoff(name, text, _TAIL) for name, text in ctx.outputs.items() if name in node.depends_on and text.strip()]
     if ctx.feedback:
         parts.append(f"## The previous attempt failed (attempt {ctx.attempt - 1}); fix this\n{ctx.feedback}")
+    parts.append(ask())
     return "\n\n".join(parts)
 
 
