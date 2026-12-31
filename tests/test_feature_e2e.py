@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import replace
 from typing import TYPE_CHECKING, override
 
 import pytest
+from any_slot import Config, Pool
+from any_slot.fakes import Script
 
 from yosefactory import git_env
 from yosefactory.feature import steps
@@ -13,6 +16,7 @@ from yosefactory.feature.controller import World, advance, observe, settle
 from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
+from yosefactory.feature.slot_builder import SlotBuilder
 from yosefactory.feature.stand_ins import CommandProver, GitIntegrator, JsonBuilder, JsonTracker, git
 from yosefactory.feature.view import feature_view, merges_from_git
 
@@ -74,6 +78,7 @@ class Scene:
         git(self.repo, "config", "user.email", "t@example.com")
         git(self.repo, "config", "user.name", "t")
         (self.repo / "README").write_text("hello\n", encoding="utf-8")
+        (self.repo / ".gitignore").write_text(".venv/\n", encoding="utf-8")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "base")
         self.root = root
@@ -341,3 +346,21 @@ def test_the_server_serves_the_feature_view_and_takes_intents(tmp_path: Path) ->
     assert source.submit({"kind": "approve", "feature": FEATURE}) == {"state": "pending", "kind": "approve"}
     with pytest.raises(ValueError, match="no such feature"):
         source.submit({"kind": "approve", "feature": "F-20000101-0000"})
+
+
+def test_tasks_run_in_slots_from_the_slot_library(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.start()
+    world = scene.world()
+    pool = Pool(
+        scene.repo,
+        Script(),
+        {"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        Config(root=tmp_path / "slots", state=tmp_path / "slotstate", min_free_gb=0.0),
+    )
+    builder = SlotBuilder(tmp_path / "state" / "slot-runs.json", scene.repo, scene.agent, pool, FEATURE)
+    report = settle(replace(world, builder=builder))
+    assert report.view is not None
+    assert report.view.state == "ready_for_review", report
+    refs = git(scene.repo, "for-each-ref", "refs/yose/submit", "--format=%(refname)").stdout.split()
+    assert refs == [f"refs/yose/submit/{FEATURE}/T1/1", f"refs/yose/submit/{FEATURE}/T2/1"]

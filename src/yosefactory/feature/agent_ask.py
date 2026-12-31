@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-__all__ = ["ClaudeAsk", "model_for"]
+__all__ = ["ClaudeAsk", "ClaudeWorker", "model_for"]
 
 _MID = "mid"
 _TIMEOUT_S = 900.0
@@ -38,6 +38,9 @@ def _guard(cwd: Path, place: Place, environ: Mapping[str, str]) -> box.Box | Non
 
 
 class ClaudeAsk:
+    read_only = True
+    budget_usd: float | None = None
+
     def __init__(self, cwd: Path, place: Place | None = None, environ: Mapping[str, str] | None = None) -> None:
         self.cwd = cwd
         self.place = place or Place()
@@ -55,9 +58,11 @@ class ClaudeAsk:
             prompt=prompt,
             model=model_for(role),
             timeout_s=_TIMEOUT_S,
+            budget_usd=self.budget_usd,
+            credits=False,
             place="sandbox" if self.place.where == "sandbox" or self.place.protect else "direct",
             settings=claude_settings(self.place),
-            read_only=True,
+            read_only=self.read_only,
             box=self.guard(self.cwd, self.place, self.environ),
         )
         result = self.start(launch, self.environ)
@@ -70,3 +75,8 @@ class ClaudeAsk:
             message = f"agent run {result.state}: {result.reason} {(result.detail or result.text)[-300:]}".strip()
             raise RuntimeError(message)
         return result.text
+
+
+class ClaudeWorker(ClaudeAsk):
+    read_only = False
+    budget_usd = 5.0

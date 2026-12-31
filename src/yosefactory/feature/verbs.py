@@ -11,7 +11,9 @@ import verbs
 from yosefactory.feature import spec as specs
 from yosefactory.feature import steps
 from yosefactory.feature.agent_ask import ClaudeAsk
+from yosefactory.feature.controller import settle
 from yosefactory.feature.jsonx import parse_object
+from yosefactory.feature.real import build_world
 from yosefactory.feature.record import Record, records_dir
 
 __all__ = ["ALIASES", "FeatureVerbs"]
@@ -23,6 +25,7 @@ ALIASES = {
     "feature_say": ("feature", "say"),
     "feature_spec": ("feature", "spec"),
     "feature_draft": ("feature", "draft"),
+    "feature_advance": ("feature", "advance"),
     "feature_next": ("feature", "next"),
     "feature_answer": ("feature", "answer"),
     "feature_go": ("feature", "go"),
@@ -76,6 +79,21 @@ class FeatureVerbs:
             return {"ready": False, "open": problems, "spent_usd": ask.spent_usd}
         result = steps.grill(ask, record, enough=enough)
         return {"ready": result.ready, "open": list(result.open), "revision": result.spec.revision, "spent_usd": ask.spent_usd}
+
+    @verbs.write(destructive=False, idempotent=True, open_world=True, title="Move a feature forward as far as it can go now")
+    def feature_advance(self, feature: str, repo: str = ".") -> Plain:
+        """Split, run ready tasks in slots, merge them into the feature branch and prove it; safe to run again after a kill."""
+        root = Path(repo).resolve()
+        record = _record(repo, feature)
+        report = settle(build_world(root, record))
+        view = report.view
+        return {
+            "state": view.state if view else "unknown",
+            "did": list(report.did),
+            "needs_you": list(view.needs_you) if view else [],
+            "cost_usd": view.cost_usd if view else 0.0,
+            "warnings": list(report.warnings),
+        }
 
     @verbs.read(open_world=False, title="The questions still open, at most three")
     def feature_next(self, feature: str, repo: str = ".") -> Plain:

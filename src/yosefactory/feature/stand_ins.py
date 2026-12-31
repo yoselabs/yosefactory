@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from yosefactory.feature.jsonx import Obj
     from yosefactory.feature.model import Point
 
-__all__ = ["CommandProver", "GitIntegrator", "JsonBuilder", "JsonTracker", "git"]
+__all__ = ["Agent", "CommandProver", "GitIntegrator", "JsonBuilder", "JsonTracker", "git"]
 
 type Check = Callable[[Path], tuple[bool, str]]
 type Agent = Callable[[Item, Path, Sequence[str]], float]
