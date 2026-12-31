@@ -102,7 +102,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     return World(
         record,
         tasks,
-        make_loop(record, tasks, builder, land, Where(state / "loop" / record.feature, slots)),
+        make_loop(record, tasks, builder, land, Where(state / "loop" / record.feature, slots, repo=repo)),
         builder,
         land,
         AnyProver(repo, state / "evidence", state / "proof-scratch", BoxedProofRunner(env)),
