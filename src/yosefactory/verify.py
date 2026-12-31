@@ -165,7 +165,6 @@ _CACHES = (".venv", "venv", "node_modules", "__pycache__", ".yose", ".cache", ".
 
 
 def snapshot_tree(repo: Path, *, ignored: bool = False) -> dict[str, str]:
-    """Hash what differs from the index; with `ignored`, also every ignored file outside the usual caches (a tool may not leave those)."""
     listed = git_command(repo, "ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard")
     if ignored:
         skip = tuple(f":(exclude,glob)**/{name}/**" for name in _CACHES)

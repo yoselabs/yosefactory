@@ -1,19 +1,3 @@
-"""Lowering of recorded problem counts, by the factory and never by an agent.
-
-A repository's gate freezes the problems it already has in record files (`.config/constructs.json`, `.config/escapes.json`,
-`.config/rule-floor.json`): one count per rule and file, and a count may only fall. When an agent really fixes a recorded
-problem, the record must fall with it, but agents may not touch `.config`. So the factory runs the repository's own lowering
-tool (`blueprint gate lower`) itself, after the agent's step and before the check that judges the result, and accepts only
-what this module can prove is a plain lowering:
-
-- the tool changed nothing but the record files, and none of them was created or deleted;
-- every entry fell or was removed; none rose, none is new (a moved entry is a new key, so a move is refused);
-- every entry that fell belongs to a file the agent's change touched, and that file still exists;
-- in a test file, no test that existed at the base is missing now (a deleted or renamed test is not a fix).
-
-Anything else is refused with the reason and the records are put back. A pass is then committed on its own, by the factory.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -49,9 +33,7 @@ type Snapshot = Callable[[], dict[str, str]]
 type Run = Callable[[tuple[str, ...]], int | None]
 
 
-class LoweringRefused(Exception):  # noqa: N818 - a refusal, named for what it says
-    """The lowering was not accepted; the records are as they were. `retry`: the agent's own change caused it, so it may fix it."""
-
+class LoweringRefused(Exception):  # noqa: N818
     def __init__(self, reason: str, *, retry: bool = False) -> None:
         super().__init__(reason)
         self.reason = reason
@@ -140,7 +122,7 @@ def _tests(source: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
                     found[prefix + node.name] = node
             elif isinstance(node, ast.ClassDef):
                 walk(node.body, f"{prefix}{node.name}.")
-            else:  # a test under `if`, `try`, `with`, `for`, `match` is still a test
+            else:
                 for field in ("body", "orelse", "finalbody"):
                     walk([n for n in getattr(node, field, []) if isinstance(n, ast.stmt)], prefix)
                 for handler in getattr(node, "handlers", []):
@@ -153,7 +135,6 @@ def _tests(source: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
 
 
 def test_names(source: str) -> frozenset[str]:
-    """Every test function of a module, as `name` or `Class.name`, also under `if`/`try`; a module that does not parse has none."""
     return frozenset(_tests(source))
 
 
@@ -163,7 +144,6 @@ _DISABLERS = frozenset(
 
 
 def _disablers(source: str) -> int:
-    """How many places in a module can switch tests off without removing them (skip marks and calls, `__test__`, ignores)."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
@@ -174,13 +154,11 @@ def _disablers(source: str) -> int:
 
 
 def _decorators(source: str) -> dict[str, list[str]]:
-    """Give each test's decorators but its xfail marks (a fix removes those); a parametrize or fixture mark must stay as it was."""
     shown = {name: [ast.unparse(d) for d in node.decorator_list] for name, node in _tests(source).items()}
     return {name: [d for d in marks if "xfail" not in d] for name, marks in shown.items()}
 
 
 def _weakened(old: str, new: str) -> list[str]:
-    """List what a changed test module lost against its base: tests, their marks, or a way to switch tests off it gained."""
     lost: list[str] = []
     after = _decorators(new)
     lost.extend(f"{name} (missing)" for name in sorted(test_names(old) - after.keys()))
@@ -195,7 +173,6 @@ def _weakened(old: str, new: str) -> list[str]:
 
 
 def section(read: Callable[[str], tuple[bytes | None, bytes | None]]) -> str:
-    """Give the pull-request text on what the records say now against the base, computed from the files, never from a commit message."""
     lines: list[str] = []
     for name in RECORDS:
         old, new = read(name)
@@ -219,8 +196,6 @@ def section(read: Callable[[str], tuple[bytes | None, bytes | None]]) -> str:
 
 @dataclass(slots=True)
 class Held:
-    """A lowering applied to the working tree and not yet committed. Commit it when the gate passes; revert it otherwise."""
-
     repo: Path
     entries: tuple[Lowered, ...]
     original: dict[str, bytes]
@@ -234,7 +209,6 @@ class Held:
             self.open = False
 
     def commit(self) -> str:
-        """Commit the lowered records on their own, as the factory; returns the new HEAD."""
         names = sorted({entry.record for entry in self.entries})
         self.git(self.repo, "add", "--", *names, check=True)
         title = (
@@ -308,7 +282,6 @@ def _gutted(path: str, old: bytes | None, new: bytes) -> bool:
 
 
 def _judge_tests(repo: Path, base: str, git: Git, read_base: Callable[[str], bytes | None]) -> None:
-    """In every test file the change modified or deleted, nothing existing may go missing or be switched off, lowered entry or not."""
     listed = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=DMT", "--name-only", "-z", base, "--")
     for raw in sorted(set(listed.split(b"\0")) - {b""}):
         path = raw.decode("utf-8", errors="surrogateescape")
@@ -327,7 +300,6 @@ def _judge_tests(repo: Path, base: str, git: Git, read_base: Callable[[str], byt
 
 
 def _write_plain(repo: Path, name: str, data: bytes) -> None:
-    """Write a file as a plain file in place, never through a link a tool left there, in the file or in a folder above it."""
     path = repo / name
     for parent in reversed(path.relative_to(repo).parents[:-1]):
         folder = repo / parent
@@ -346,7 +318,7 @@ def _put_back(repo: Path, kept: dict[str, bytes], before: dict[str, str], after:
         if name in kept:
             _write_plain(repo, name, kept[name])
         elif name in before and before[name] != "gone" and not before[name].startswith("link:"):
-            continue  # unreadable at the start: nothing better to put back than what is there
+            continue
         elif name not in before and git(repo, "ls-tree", "-z", "HEAD", "--", name):
             git(repo, "checkout", "-q", "HEAD", "--", name)
         else:
@@ -356,8 +328,6 @@ def _put_back(repo: Path, kept: dict[str, bytes], before: dict[str, str], after:
 
 
 class _Index:
-    """What a tool must not move: the staged state and every ref. Taken before and compared after."""
-
     def __init__(self, repo: Path, git: Git) -> None:
         self.repo = repo
         self.git = git
@@ -386,7 +356,6 @@ class _Index:
 
 
 def apply(repo: Path, *, base: str, run: Run, git: Git, snapshot: Snapshot) -> Held:
-    """Run the lowering tool in the working tree and keep its result only if it is a plain lowering (see the module text)."""
     original: dict[str, bytes] = {}
     for name in RECORDS:
         path = repo / name

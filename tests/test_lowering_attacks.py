@@ -1,5 +1,3 @@
-"""Adversarial attempts at getting a false lowering accepted. Each test is an attack that must be refused (or safe)."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -161,7 +159,7 @@ def test_put_back_keeps_the_agents_uncommitted_edit_when_the_tool_strays(tmp_pat
     repo, base = _repo(tmp_path)
     _agent(repo, _fix_xfail)
     _write(repo, "src/mod.py", "x = 2  # agent, uncommitted\n")
-    _write(repo, "src/new.py", "z = 1\n")  # untracked
+    _write(repo, "src/new.py", "z = 1\n")
 
     def edit(r: Path) -> None:
         _lower_xfail(r)
@@ -178,7 +176,7 @@ def test_commit_does_not_sweep_in_other_staged_changes(tmp_path: Path) -> None:
     repo, base = _repo(tmp_path)
     _agent(repo, _fix_xfail)
     _write(repo, "src/mod.py", "x = 3\n")
-    _git(repo, "add", "src/mod.py")  # staged by the agent, not committed
+    _git(repo, "add", "src/mod.py")
     held = _apply(repo, base, _tool(repo, _lower_xfail))
     held.commit()
     assert _git(repo, "diff", "--name-only", "HEAD~1", "HEAD") == CONSTRUCTS
