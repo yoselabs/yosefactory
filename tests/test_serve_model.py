@@ -752,7 +752,10 @@ def test_a_subtask_title_is_clean_whole_and_its_ids_are_separate(tmp_path: Path)
     ticket = object_dict(object_dict(model.snapshot_tree(clock.now)["tickets"])["r"])
     assert (ticket["feature"], ticket["subtask"]) == ("F-20261231-c21c", "T1")
     title = str(ticket["title"])
-    assert not title.startswith("F-") and title.endswith("…") and len(title) <= 101 and " …" not in title
+    assert not title.startswith("F-")
+    assert title.endswith("…")
+    assert len(title) <= 101
+    assert " …" not in title
     assert object_dict(object_dict(model.snapshot_tree(clock.now)["statuses"])["r"])["harness"] == "claude"
 
 
