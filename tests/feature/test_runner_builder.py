@@ -134,10 +134,13 @@ def test_a_woken_run_waits_while_its_branch_is_checked_out_in_another_slot(tmp_p
     [run] = builder.runs(ITEM.key)
     assert run.state == "running"
     assert len(procs.launches) == 1
-    git(repo, "worktree", "remove", "--force", str(other))
     now[0] = 2100.0
     builder.runs(ITEM.key)
+    assert len(procs.launches) == 1
+    now[0] = 2200.0
+    builder.runs(ITEM.key)
     assert [launch for _, launch, _ in procs.launches] == [1, 2]
+    assert git(other, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "HEAD"
 
 
 def test_a_run_that_dies_without_a_result_is_resumed_then_given_up(tmp_path: Path) -> None:
