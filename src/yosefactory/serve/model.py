@@ -56,6 +56,7 @@ class _Snapshot:
     waits: list[Row] = field(default_factory=list)
     states: dict[str, str] = field(default_factory=dict)
     lines: list[Row] = field(default_factory=list)
+    gates: dict[str, Row] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -227,6 +228,8 @@ class ReadModel:
                     "acceptance": [],
                     **briefing.split_task(fold.task)[1],
                 }
+                if fold.gate is not None:
+                    snapshot.gates[fold.run] = fold.gate
                 snapshot.statuses[fold.run] = fold.status() | {"state": state, "health": health}
                 snapshot.statuses[fold.run]["harness"] = self._harness(fold)
                 asks = bool(self._open(fold))
@@ -274,6 +277,7 @@ class ReadModel:
                 "intents": self._intent_rows(),
                 "stages": snapshot.stages,
                 "waitingRuns": snapshot.waits,
+                "gates": snapshot.gates,
                 "landing": self._landing or {"enabled": False, "target": "main", "items": []},
                 "cases": views.cases(self._dir / "cases", self._runs, snapshot.states),
                 "runLines": snapshot.lines,
