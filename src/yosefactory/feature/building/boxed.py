@@ -25,10 +25,10 @@ def refused(code: int | None) -> bool:
     return code is None or code == _REFUSED
 
 
-def boxed_run(role: str, timeout_s: float, ambient: Mapping[str, str] | None = None) -> Run:
+def boxed_run(role: str, timeout_s: float, ambient: Mapping[str, str] | None = None, tracker: Path | None = None) -> Run:
     def run(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
         env = env_for(role, os.environ if ambient is None else ambient)
-        code, output = repo_box.run(argv, cwd, repo_box.LaunchOptions(env=env, timeout=timeout_s))
+        code, output = repo_box.run(argv, cwd, repo_box.LaunchOptions(env=env, timeout=timeout_s, tracker=tracker))
         return (_REFUSED if code is None else code), output
 
     return run
