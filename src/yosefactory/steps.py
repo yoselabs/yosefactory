@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from yosefactory import bootstrap, proc, repo_box
 from yosefactory.install import install_command, recipes
+from yosefactory.loop.agent_note import collect
 from yosefactory.place import env_for
 from yosefactory.prior import gate
 from yosefactory.publish import publish
@@ -77,8 +78,20 @@ def changed(_node: Node, ctx: Context) -> Outcome:
     return Outcome(ok=True, output="changed" if output.strip() else "unchanged")
 
 
+def agent_note(_node: Node, ctx: Context) -> Outcome:
+    return Outcome(ok=True, output=collect(ctx.slot, ctx.run))
+
+
 STEPS: MappingProxyType[str, Executor] = MappingProxyType(
-    {"install": install, "gate": gate, "task_type": task_type, "changed": changed, "review": review, "publish": publish}
+    {
+        "install": install,
+        "gate": gate,
+        "task_type": task_type,
+        "changed": changed,
+        "review": review,
+        "publish": publish,
+        "agent_note": agent_note,
+    }
 )
 
 

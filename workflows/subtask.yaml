@@ -34,6 +34,11 @@ nodes:
     argv: [just, check]
     timeout_s: 3000
     retry: {max: 2, goto: implement}
+  - id: note
+    kind: tool
+    exec: python
+    call: yosefactory.steps:agent_note
+    final: true
   - id: findings
     kind: tool
     exec: shell
