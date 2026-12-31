@@ -161,9 +161,15 @@ def _confined(step: StepResult, folder: Path) -> StepResult:
     return replace(step, log="", why=f"{step.why} (log outside the gate folder, not read)".strip())
 
 
-def snapshot_tree(repo: Path) -> dict[str, str]:
+_CACHES = (".venv", "venv", "node_modules", "__pycache__", ".yose", ".cache", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".hypothesis")
 
+
+def snapshot_tree(repo: Path, *, ignored: bool = False) -> dict[str, str]:
+    """Hash what differs from the index; with `ignored`, also every ignored file outside the usual caches (a tool may not leave those)."""
     listed = git_command(repo, "ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard")
+    if ignored:
+        skip = tuple(f":(exclude,glob)**/{name}/**" for name in _CACHES)
+        listed += git_command(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ".", *skip)
     staged = git_command(repo, "diff", "--cached", "--name-only", "-z")
     state = {"HEAD": git_command(repo, "rev-parse", "HEAD").decode().strip()}
     for raw in sorted(set((listed + staged).split(b"\0")) - {b""}):
@@ -249,7 +255,7 @@ def _lower(repo: Path, options: VerifyOptions) -> lowering.Held:
         return code
 
     try:
-        return lowering.apply(repo, base=options.base, run=run, git=git_command, snapshot=lambda: snapshot_tree(repo))
+        return lowering.apply(repo, base=options.base, run=run, git=git_command, snapshot=lambda: snapshot_tree(repo, ignored=True))
     except lowering.LoweringRefused as refused:
         message = f"recorded counts: {refused.reason}"
         raise VerifyError(message, final=not refused.retry) from refused

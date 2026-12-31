@@ -5,7 +5,6 @@ import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
-from gate_runner.runlog import RunLog  # noqa: F401 - keeps the gate_runner import path the other verify tests use
 
 from yosefactory import lowering
 from yosefactory.flow import receipts
@@ -67,6 +66,10 @@ def _tool(repo: Path, edit: Callable[[Path], None], code: int = 0) -> Callable[[
 
 def _apply(repo: Path, base: str, run: Callable[[tuple[str, ...]], int | None]) -> lowering.Held:
     return lowering.apply(repo, base=base, run=run, git=git_command, snapshot=lambda: snapshot_tree(repo))
+
+
+def _rename(old: Path, new: Path) -> None:
+    old.rename(new)
 
 
 def _fix_xfail(repo: Path) -> None:
@@ -152,7 +155,7 @@ def test_a_deleted_test_file_is_not_a_fix(tmp_path: Path) -> None:
 
 def test_a_moved_file_is_not_a_fix(tmp_path: Path) -> None:
     repo, base = _repo(tmp_path)
-    _agent(repo, lambda r: (r / TESTS).rename(r / "tests/test_b.py"))
+    _agent(repo, lambda r: _rename(r / TESTS, r / "tests/test_b.py"))
 
     def moved(r: Path) -> None:
         _record(r, CONSTRUCTS, {"broad-except src/old.py": 2, "test-xfail tests/test_b.py": 1})
@@ -257,7 +260,7 @@ def test_a_record_edited_before_the_lowering_is_the_owners(tmp_path: Path) -> No
     repo, base = _repo(tmp_path)
     _agent(repo, _fix_xfail)
     _record(repo, FLOOR, {"ruff:E501 src/mod.py": 1})
-    with pytest.raises(lowering.LoweringRefused, match="differs from the base"):
+    with pytest.raises(lowering.LoweringRefused, match=r"differs from the base"):
         _apply(repo, base, _tool(repo, lambda r: _record(r, FLOOR, {})))
 
 
@@ -345,7 +348,7 @@ def test_a_refusal_stops_the_gate_and_says_why(tmp_path: Path) -> None:
     repo, base = _repo(tmp_path)
     _agent(repo, lambda r: _write(r, TESTS, "def test_two():\n    assert True\n"))
     calls: list[tuple[str, ...]] = []
-    with pytest.raises(VerifyError, match="recorded counts: .*test_one") as raised:
+    with pytest.raises(VerifyError, match=r"recorded counts: .*test_one") as raised:
         verify(repo, VerifyOptions(base=base, spawn=_passing_gate(repo, calls, _lower_xfail), lower=True))
     assert calls == [lowering.COMMAND]
     assert not raised.value.final
@@ -354,7 +357,7 @@ def test_a_refusal_stops_the_gate_and_says_why(tmp_path: Path) -> None:
 def test_the_new_head_is_given_as_the_verified_receipt() -> None:
     from any_workflow import compile_plan, load  # noqa: PLC0415
 
-    from yosefactory.prior import _lowered_note  # noqa: PLC0415
+    from yosefactory.prior import _lowered_note  # noqa: PLC0415, PLC2701
     from yosefactory.verify import GateResult  # noqa: PLC0415
 
     sha = "a" * 40

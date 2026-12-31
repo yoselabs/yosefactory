@@ -19,6 +19,7 @@ from __future__ import annotations
 import ast
 import json
 import posixpath
+import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -125,23 +126,72 @@ def _test_file(path: str) -> bool:
     return pure.suffix == ".py" and (pure.name.startswith("test_") or pure.stem.endswith("_test") or "tests" in pure.parts[:-1])
 
 
-def test_names(source: str) -> frozenset[str]:
-    """Every test function of a module, as `name` or `Class.name`; a module that does not parse has none."""
+def _tests(source: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
-        return frozenset()
-    found: set[str] = set()
+        return {}
+    found: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
 
     def walk(body: Sequence[ast.stmt], prefix: str) -> None:
         for node in body:
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test"):
-                found.add(prefix + node.name)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                if node.name.startswith("test"):
+                    found[prefix + node.name] = node
             elif isinstance(node, ast.ClassDef):
                 walk(node.body, f"{prefix}{node.name}.")
+            else:  # a test under `if`, `try`, `with`, `for`, `match` is still a test
+                for field in ("body", "orelse", "finalbody"):
+                    walk([n for n in getattr(node, field, []) if isinstance(n, ast.stmt)], prefix)
+                for handler in getattr(node, "handlers", []):
+                    walk(handler.body, prefix)
+                for case in getattr(node, "cases", []):
+                    walk(case.body, prefix)
 
     walk(tree.body, "")
-    return frozenset(found)
+    return found
+
+
+def test_names(source: str) -> frozenset[str]:
+    """Every test function of a module, as `name` or `Class.name`, also under `if`/`try`; a module that does not parse has none."""
+    return frozenset(_tests(source))
+
+
+_DISABLERS = frozenset(
+    {"skip", "skipif", "skipTest", "skipIf", "skipUnless", "__test__", "importorskip", "collect_ignore", "collect_ignore_glob"}
+)
+
+
+def _disablers(source: str) -> int:
+    """How many places in a module can switch tests off without removing them (skip marks and calls, `__test__`, ignores)."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return 0
+    return sum(
+        (isinstance(n, ast.Attribute) and n.attr in _DISABLERS) or (isinstance(n, ast.Name) and n.id in _DISABLERS) for n in ast.walk(tree)
+    )
+
+
+def _decorators(source: str) -> dict[str, list[str]]:
+    """Give each test's decorators but its xfail marks (a fix removes those); a parametrize or fixture mark must stay as it was."""
+    shown = {name: [ast.unparse(d) for d in node.decorator_list] for name, node in _tests(source).items()}
+    return {name: [d for d in marks if "xfail" not in d] for name, marks in shown.items()}
+
+
+def _weakened(old: str, new: str) -> list[str]:
+    """List what a changed test module lost against its base: tests, their marks, or a way to switch tests off it gained."""
+    lost: list[str] = []
+    after = _decorators(new)
+    lost.extend(f"{name} (missing)" for name in sorted(test_names(old) - after.keys()))
+    lost.extend(
+        f"{name} (decorators changed)"
+        for name, marks in sorted(_decorators(old).items())
+        if name in after and any(m not in after[name] for m in marks)
+    )
+    if _disablers(new) > _disablers(old):
+        lost.append("a skip or __test__ switch was added")
+    return lost
 
 
 def section(read: Callable[[str], tuple[bytes | None, bytes | None]]) -> str:
@@ -180,7 +230,7 @@ class Held:
     def revert(self) -> None:
         if self.open:
             for name, data in self.original.items():
-                (self.repo / name).write_bytes(data)
+                _write_plain(self.repo, name, data)
             self.open = False
 
     def commit(self) -> str:
@@ -191,7 +241,7 @@ class Held:
             f"Lower {len(self.entries)} recorded problem count{'s' if len(self.entries) != 1 else ''} (made by the factory, not the agent)"
         )
         body = f"The repository's own lowering tool found these problems gone; each count only fell:\n\n{describe(self.entries)}\n"
-        self.git(self.repo, *_COMMITTER, "commit", "-q", "--no-verify", "-m", title, "-m", body, check=True)
+        self.git(self.repo, *_COMMITTER, "commit", "-q", "--no-verify", "--only", "-m", title, "-m", body, "--", *names, check=True)
         self.open = False
         return self.git(self.repo, "rev-parse", "HEAD", check=True).decode().strip()
 
@@ -228,31 +278,111 @@ def _judge(entries: Sequence[Lowered], repo: Path, base: str, git: Git, read_bas
                 "The owner lowers it; nothing here can"
             )
             raise LoweringRefused(message)
-        if _test_file(path):
-            old = read_base(path)
-            missing = (
-                sorted(test_names(old.decode("utf-8", errors="replace")) - test_names(here.read_text(encoding="utf-8", errors="replace")))
-                if old
-                else []
+        old = read_base(path)
+        if old is not None and old == here.read_bytes():
+            message = f"{entry.text()}: {path} is the same as at the base (a mode change or a touch is not a change)"
+            raise LoweringRefused(message)
+        if _gutted(path, old, here.read_bytes()):
+            message = f"{entry.text()}: {path} was emptied or broken, so the tool cannot see its problems. Deleting code is not a fix"
+            raise LoweringRefused(message, retry=True)
+    if entries:
+        _judge_tests(repo, base, git, read_base)
+
+
+def _gutted(path: str, old: bytes | None, new: bytes) -> bool:
+    if not old or not old.strip():
+        return False
+    if not new.strip():
+        return True
+    if not path.endswith(".py"):
+        return False
+    try:
+        ast.parse(old.decode("utf-8", errors="replace"))
+    except (SyntaxError, ValueError):
+        return False
+    try:
+        ast.parse(new.decode("utf-8", errors="replace"))
+    except (SyntaxError, ValueError):
+        return True
+    return False
+
+
+def _judge_tests(repo: Path, base: str, git: Git, read_base: Callable[[str], bytes | None]) -> None:
+    """In every test file the change modified or deleted, nothing existing may go missing or be switched off, lowered entry or not."""
+    listed = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=DMT", "--name-only", "-z", base, "--")
+    for raw in sorted(set(listed.split(b"\0")) - {b""}):
+        path = raw.decode("utf-8", errors="surrogateescape")
+        if not _test_file(path):
+            continue
+        old = read_base(path)
+        here = repo / path
+        now = here.read_text(encoding="utf-8", errors="replace") if here.is_file() else ""
+        lost = _weakened(old.decode("utf-8", errors="replace"), now) if old else []
+        if lost:
+            message = (
+                f"{', '.join(lost[:_SHOWN])} in {path}, which existed at the base. "
+                "A deleted, renamed, moved, skipped or weakened test is not a fix; keep the test and make it pass"
             )
-            if missing:
-                message = (
-                    f"{entry.text()}: {', '.join(missing[:_SHOWN])} existed at the base and is not in {path} now. "
-                    "A deleted, renamed or moved test is not a fix; keep the test and make it pass"
-                )
-                raise LoweringRefused(message, retry=True)
+            raise LoweringRefused(message, retry=True)
 
 
-def _put_back(repo: Path, original: dict[str, bytes], before: dict[str, str], after: dict[str, str], git: Git) -> None:
+def _write_plain(repo: Path, name: str, data: bytes) -> None:
+    """Write a file as a plain file in place, never through a link a tool left there, in the file or in a folder above it."""
+    path = repo / name
+    for parent in reversed(path.relative_to(repo).parents[:-1]):
+        folder = repo / parent
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            folder.unlink()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() or path.is_dir():
+        path.unlink() if path.is_symlink() else shutil.rmtree(path)
+    path.write_bytes(data)
+
+
+def _put_back(repo: Path, kept: dict[str, bytes], before: dict[str, str], after: dict[str, str], git: Git) -> None:
     for name in sorted((before.keys() | after.keys()) - {"HEAD"}):
         if before.get(name) == after.get(name):
             continue
-        if name in original:
-            (repo / name).write_bytes(original[name])
-        elif git(repo, "ls-tree", "-z", "HEAD", "--", name):
+        if name in kept:
+            _write_plain(repo, name, kept[name])
+        elif name in before and before[name] != "gone" and not before[name].startswith("link:"):
+            continue  # unreadable at the start: nothing better to put back than what is there
+        elif name not in before and git(repo, "ls-tree", "-z", "HEAD", "--", name):
             git(repo, "checkout", "-q", "HEAD", "--", name)
         else:
-            (repo / name).unlink(missing_ok=True)
+            path = repo / name
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+
+
+class _Index:
+    """What a tool must not move: the staged state and every ref. Taken before and compared after."""
+
+    def __init__(self, repo: Path, git: Git) -> None:
+        self.repo = repo
+        self.git = git
+        self.refs = git(repo, "for-each-ref", "--format=%(refname) %(objectname)")
+        self.staged = git(repo, "ls-files", "-s", "-z")
+        self.file = repo / git(repo, "rev-parse", "--git-path", "index", check=True).decode().strip()
+        self.raw = self.file.read_bytes() if self.file.is_file() else None
+
+    def moved(self) -> str:
+        if self.git(self.repo, "for-each-ref", "--format=%(refname) %(objectname)") != self.refs:
+            return "a ref (branch, tag or stash)"
+        if self.git(self.repo, "ls-files", "-s", "-z") != self.staged:
+            return "the staged files"
+        return ""
+
+    def restore(self) -> None:
+        old = dict(line.split(" ", 1)[0:2] for line in self.refs.decode().splitlines())
+        now = self.git(self.repo, "for-each-ref", "--format=%(refname)").decode().split()
+        for ref in now:
+            if ref not in old:
+                self.git(self.repo, "update-ref", "-d", ref)
+        for ref, sha in (line.split(" ") for line in self.refs.decode().splitlines()):
+            self.git(self.repo, "update-ref", ref, sha)
+        if self.raw is not None:
+            self.file.write_bytes(self.raw)
 
 
 def apply(repo: Path, *, base: str, run: Run, git: Git, snapshot: Snapshot) -> Held:
@@ -266,20 +396,38 @@ def apply(repo: Path, *, base: str, run: Run, git: Git, snapshot: Snapshot) -> H
         if path.is_file():
             original[name] = path.read_bytes()
     before = snapshot()
+    kept = {
+        name: (repo / name).read_bytes()
+        for name, state in before.items()
+        if name != "HEAD" and state != "gone" and not state.startswith("link:") and (repo / name).is_file()
+    }
+    kept.update(original)
+    index = _Index(repo, git)
     code = run(COMMAND)
     after = snapshot()
     try:
-        entries = _accept(repo, base, code, (before, after, original), git)
+        entries = _accept(repo, base, code, _Seen(before, after, original, index), git)
     except LoweringRefused:
-        _put_back(repo, original, before, after, git)
+        _put_back(repo, kept, before, after, git)
+        index.restore()
         raise
     return Held(repo, entries, original, git)
 
 
-def _accept(
-    repo: Path, base: str, code: int | None, seen: tuple[dict[str, str], dict[str, str], dict[str, bytes]], git: Git
-) -> tuple[Lowered, ...]:
-    before, after, original = seen
+@dataclass(frozen=True, slots=True)
+class _Seen:
+    before: dict[str, str]
+    after: dict[str, str]
+    original: dict[str, bytes]
+    index: _Index
+
+
+def _accept(repo: Path, base: str, code: int | None, seen: _Seen, git: Git) -> tuple[Lowered, ...]:
+    before, after, original = seen.before, seen.after, seen.original
+    moved = seen.index.moved()
+    if code == 0 and moved:
+        message = f"the lowering tool changed {moved}; it may change only {', '.join(RECORDS)}"
+        raise LoweringRefused(message)
     if code != 0:
         message = f"the lowering tool did not finish ({'ran past its limit' if code is None else f'exit {code}'}); nothing was lowered"
         raise LoweringRefused(message)
