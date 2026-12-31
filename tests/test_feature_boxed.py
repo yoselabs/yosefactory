@@ -6,11 +6,14 @@ import pytest
 
 from yosefactory.feature.boxed import BoxedChecks, BoxedPreparer
 from yosefactory.feature.model import Point
+from yosefactory.feature.proof import AnyProver, BoxedProofRunner
 from yosefactory.feature.record import Record
-from yosefactory.feature.stand_ins import CommandProver, git
+from yosefactory.feature.stand_ins import git
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from yosefactory.repo_box import LaunchOptions
 
 
 def _denied(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
@@ -55,10 +58,15 @@ def test_slot_preparation_blames_the_environment_when_there_is_no_box(tmp_path: 
 
 def test_a_proof_command_is_not_run_outside_the_box(tmp_path: Path) -> None:
     repo, tip = _repo(tmp_path)
-    prover = CommandProver(repo, tmp_path / "evidence", _denied)
-    made = prover.capture("F-1", tip, [Point("P1", "it works", "test", ("true",))])
+
+    def no_box(argv: tuple[str, ...], cwd: Path, options: LaunchOptions) -> tuple[int | None, str]:
+        return 126, "no repository command: bwrap is not installed"
+
+    prover = AnyProver(repo, tmp_path / "evidence", tmp_path / "scratch", BoxedProofRunner({"PATH": "/usr/bin"}, no_box))
+    point = Point("P1", "it works", "command", ("true",))
+    made = prover.capture("F-1", tip, [point])
     assert [(e.point, e.status) for e in made] == [("P1", "failed")]
-    assert "not run" in made[0].summary
+    assert "exited 0" not in made[0].summary
 
 
 def test_every_saying_names_who_said_it_and_only_owner_or_coordinator_are_allowed(tmp_path: Path) -> None:

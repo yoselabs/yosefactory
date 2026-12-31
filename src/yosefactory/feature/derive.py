@@ -92,10 +92,10 @@ def _tip_red(events: Sequence[Event]) -> bool:
     return last == ["tip_red"]
 
 
-def _unproven(inputs: Inputs, tree: str) -> tuple[str, ...]:
+def _unproven(inputs: Inputs) -> tuple[str, ...]:
     if inputs.spec is None:
         return ()
-    have = {e.point for e in inputs.evidence if e.tree == tree and e.status != "stale"}
+    have = {e.point for e in inputs.evidence if e.status not in {"stale", "unproven"}}
     return tuple(p.id for p in inputs.spec.points if p.id not in have)
 
 
@@ -118,7 +118,7 @@ def derive(inputs: Inputs) -> View:
     tasks = _tasks(inputs)
     complete = inputs.status.complete if inputs.status else False
     tree = inputs.status.tree if inputs.status else ""
-    unproven = _unproven(inputs, tree)
+    unproven = _unproven(inputs)
     state = _state(inputs, tasks, complete=complete, unproven=unproven)
     stuck = tuple(t.key for t in tasks if t.state == "parked")
     tip_red = _tip_red(inputs.events)

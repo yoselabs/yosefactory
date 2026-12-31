@@ -16,6 +16,7 @@ __all__ = [
     "Builder",
     "Event",
     "Evidence",
+    "EvidenceStatus",
     "Integrator",
     "Item",
     "Pager",
@@ -25,6 +26,7 @@ __all__ = [
     "Tasks",
 ]
 
+type EvidenceStatus = Literal["proven", "failed", "stale", "unproven", "waived", "needs_look"]
 type Ask = Callable[[str, str], str]
 
 
@@ -110,7 +112,7 @@ class Integrator(Protocol):
 class Evidence:
     point: str
     kind: str
-    status: Literal["proven", "failed", "stale", "unproven", "waived", "needs_look"]
+    status: EvidenceStatus
     tree: str = ""
     summary: str = ""
     ref: str = ""
@@ -119,7 +121,7 @@ class Evidence:
 class Prover(Protocol):
     def capture(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]: ...
 
-    def current(self, feature: str, /) -> Sequence[Evidence]: ...
+    def current(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]: ...
 
 
 class Pager(Protocol):

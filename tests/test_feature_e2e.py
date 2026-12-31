@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 from any_land import CheckJob, CheckResult
+from any_proof import StreamRunner
 from any_tracker.graph_testing import FakeGraph
 from any_tracker.testing import FakeDispatch, FakeTracker
 
@@ -18,9 +19,10 @@ from yosefactory.feature.jsonx import items, obj
 from yosefactory.feature.land import Land
 from yosefactory.feature.looping import Where, make_loop
 from yosefactory.feature.ports import Tasks
+from yosefactory.feature.proof import AnyProver
 from yosefactory.feature.record import Record
 from yosefactory.feature.serve import FeatureSource
-from yosefactory.feature.stand_ins import CommandProver, JsonBuilder, git
+from yosefactory.feature.stand_ins import JsonBuilder, git
 from yosefactory.feature.view import feature_view, merges_from_git
 
 if TYPE_CHECKING:
@@ -54,7 +56,7 @@ SPEC: dict[str, object] = {
         {"id": "D1", "text": "what counts as way more", "cost": "cheap", "mode": "asked", "value": "", "default": "twice the median"}
     ],
     "points": [
-        {"id": "A1", "text": "a costly run shows a badge", "proof": "test", "command": ["test", "-f", "badge.txt"]},
+        {"id": "A1", "text": "a costly run shows a badge", "proof": "command", "command": ["test", "-f", "badge.txt"]},
         {"id": "A2", "text": "the threshold is a setting", "proof": "command", "command": ["test", "-f", "setting.txt"]},
     ],
 }
@@ -75,11 +77,6 @@ def task(key: str, serves: str, touches: Sequence[str] = (), needs: Sequence[str
 PLAN: dict[str, object] = {
     "tasks": [task("T1", "A1", ["badge.txt"], brief="write badge"), task("T2", "A2", ["setting.txt"], brief="write setting")]
 }
-
-
-def _plain(argv: tuple[str, ...], cwd: Path) -> tuple[int, str]:
-    done = subprocess.run(argv, cwd=cwd, env=git_env.for_repo(), capture_output=True, text=True, check=False)
-    return done.returncode, done.stdout + done.stderr
 
 
 def _model(spec: dict[str, object], plan: dict[str, object], objections: Sequence[dict[str, object]] = ()) -> Callable[[str, str], str]:
@@ -144,7 +141,7 @@ class Scene:
             make_loop(self.record, self.tasks, builder, land, Where(state / "loop", self.slots)),
             builder,
             land,
-            CommandProver(self.repo, state / "evidence", _plain),
+            AnyProver(self.repo, state / "evidence", state / "scratch", StreamRunner()),
             None,
             _model(SPEC, PLAN),
             self.slots,

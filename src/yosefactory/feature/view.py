@@ -99,12 +99,12 @@ def merges_from_git(repo: Path, base: str, tip: str) -> list[Obj]:
     return merges
 
 
-def _point_status(inputs: Inputs, point: str, tree: str) -> tuple[str, list[str]]:
+def _point_status(inputs: Inputs, point: str) -> tuple[str, list[str]]:
     mine = [e for e in inputs.evidence if e.point == point]
     if not mine:
         return "unproven", []
     status = mine[-1].status
-    return ("stale" if tree and mine[-1].tree != tree and status == "proven" else status), [f"E-{point}"]
+    return status, [f"E-{point}"]
 
 
 def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = ()) -> Obj:
@@ -113,7 +113,7 @@ def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = 
     shas = {e.task: e.tip for e in inputs.events if e.kind == "merged"}
     points: list[Obj] = []
     for point in spec.points if spec else ():
-        status, evidence = _point_status(inputs, point.id, view.tree)
+        status, evidence = _point_status(inputs, point.id)
         points.append({"id": point.id, "text": point.text, "proof_kind": point.proof, "status": status, "evidence": evidence})
     items = {i.key: i for i in inputs.items}
     names = {key.rsplit("/", 1)[-1]: key for key in items}

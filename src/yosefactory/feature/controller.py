@@ -65,7 +65,8 @@ def observe(world: World) -> Inputs:
     status = world.integrator.status(feature.id, open_tasks) if feature.branch else None
     events = list(world.integrator.events(feature.id)) if feature.branch else []
     tip = status.tip if status else ""
-    evidence = list(world.prover.current(feature.id)) if tip else []
+    spec = record.spec()
+    evidence = list(world.prover.current(feature.id, tip, spec.points)) if tip and spec else []
     paged = world.pager is None or (bool(tip) and world.pager.built(feature.id, tip))
     return Inputs(feature, record.spec(), items, runs, events, status, evidence, record.questions(), paged, held)
 
@@ -257,7 +258,7 @@ def _prove(world: World, view: View, inputs: Inputs, feature: Feature) -> list[s
         return []
     did: list[str] = []
     if view.unproven:
-        world.prover.capture(feature.id, view.tip, [p for p in spec.points if p.id in view.unproven])
+        world.prover.capture(feature.id, view.tip, spec.points)
         did.append("prove")
     elif world.pager is not None and not world.pager.built(feature.id, view.tip):
         world.pager.build(feature.id, view.tip)

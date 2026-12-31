@@ -3,25 +3,21 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from yosefactory import git_env
-from yosefactory.feature.boxed import refused
 from yosefactory.feature.jsonx import items, number, parse_object, text
-from yosefactory.feature.ports import Evidence, Item, Run
+from yosefactory.feature.ports import Item, Run
 from yosefactory.feature.record import write_atomic
 from yosefactory.feature.refs import submission_ref
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from yosefactory.feature.boxed import Run as Command
     from yosefactory.feature.jsonx import Obj
-    from yosefactory.feature.model import Point
 
-__all__ = ["Agent", "CommandProver", "JsonBuilder", "git"]
+__all__ = ["Agent", "JsonBuilder", "git"]
 
 type Check = Callable[[Path], tuple[bool, str]]
 type Agent = Callable[[Item, Path, Sequence[str]], float]
@@ -106,51 +102,3 @@ class JsonBuilder:
             row.update(self._work(task, base, n, notes))
             self._save(rows)
         return _run(row)
-
-
-def _verdict(value: str) -> Literal["proven", "failed", "stale", "unproven", "waived", "needs_look"]:
-    for choice in ("proven", "failed", "stale", "waived", "needs_look"):
-        if choice == value:
-            return choice
-    return "unproven"
-
-
-class CommandProver:
-    def __init__(self, repo: Path, state: Path, run: Command) -> None:
-        self.repo = repo
-        self.state = state
-        self.run = run
-
-    def _path(self, feature: str) -> Path:
-        return self.state / f"{feature}.json"
-
-    def current(self, feature: str, /) -> Sequence[Evidence]:
-        path = self._path(feature)
-        rows = items(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else []
-        return [
-            Evidence(text(r, "point"), text(r, "kind"), _verdict(text(r, "status")), text(r, "tree"), text(r, "summary"), text(r, "ref"))
-            for r in rows
-        ]
-
-    def capture(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]:
-        tree = git(self.repo, "rev-parse", f"{tip}^{{tree}}").stdout.strip()
-        made = [self._prove(point, tip, tree) for point in points]
-        have = {e.point: e for e in self.current(feature)}
-        have.update({e.point: e for e in made})
-        write_atomic(self._path(feature), json.dumps([asdict(e) for e in have.values()], indent=1, sort_keys=True))
-        return made
-
-    def _prove(self, point: Point, tip: str, tree: str) -> Evidence:
-        if point.proof in {"look", "screenshot"} or not point.command:
-            return Evidence(point.id, point.proof, "needs_look", tree, "waits for the owner's look")
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp) / "proof"
-            git(self.repo, "worktree", "add", "-q", "--detach", str(work), tip)
-            try:
-                code, output = self.run(tuple(point.command), work)
-            finally:
-                git(self.repo, "worktree", "remove", "--force", str(work), check=False)
-        if refused(code):
-            return Evidence(point.id, point.proof, "failed", tree, f"not run: no box for repository commands ({output[-300:]})")
-        status = "proven" if code == 0 else "failed"
-        return Evidence(point.id, point.proof, status, tree, f"{' '.join(point.command)} exited {code}")

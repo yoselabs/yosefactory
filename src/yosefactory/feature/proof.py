@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from any_proof import GitRepo, Kind, RunResult, Setup, State, capture, latest, status
+from any_proof import Point as ProofPoint
+
+from yosefactory import repo_box
+from yosefactory.feature.boxed import refused
+from yosefactory.feature.ports import Evidence
+from yosefactory.place import env_for
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+    from any_proof import CommandRunner, PointStatus
+
+    from yosefactory.feature.model import Point
+    from yosefactory.feature.ports import EvidenceStatus
+
+__all__ = ["AnyProver", "BoxedProofRunner"]
+
+type Launch = Callable[[tuple[str, ...], Path, repo_box.LaunchOptions], tuple[int | None, str]]
+
+_PASS = ("EVIDENCE_OUT", "EVIDENCE_PHASE", "EVIDENCE_COMMIT", "EVIDENCE_REPORTS")
+_WRITABLE = ("EVIDENCE_OUT", "EVIDENCE_REPORTS")
+_TAIL = 800
+_STATUS: dict[State, EvidenceStatus] = {
+    State.proven: "proven",
+    State.failed: "failed",
+    State.stale: "stale",
+    State.unproven: "unproven",
+    State.waived: "waived",
+    State.needs_look: "needs_look",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class BoxedProofRunner:
+    ambient: Mapping[str, str]
+    launch: Launch = repo_box.run
+
+    def run(self, argv: Sequence[str], cwd: Path, env: Mapping[str, str], timeout: float) -> RunResult:
+        errors = Path(env["EVIDENCE_OUT"]) / "stderr.txt" if "EVIDENCE_OUT" in env else None
+        wrapped = ("sh", "-c", 'exec "$@" 2>>"$0"', str(errors), *argv) if errors is not None else tuple(argv)
+        passed = {k: v for k, v in env.items() if k in _PASS}
+        options = repo_box.LaunchOptions(
+            env={**env_for("check", self.ambient), **passed},
+            timeout=timeout,
+            writable=tuple(Path(env[k]) for k in _WRITABLE if k in env),
+        )
+        code, output = self.launch(wrapped, cwd, options)
+        if refused(code):
+            return RunResult(None, "", f"not run: no box for repository commands: {output[-_TAIL:]}")
+        said = errors.read_text(encoding="utf-8", errors="replace") if errors is not None and errors.is_file() else ""
+        return RunResult(code, output, said)
+
+
+def _point(point: Point) -> ProofPoint:
+    return ProofPoint(point.id, Kind(point.proof), tuple(point.command))
+
+
+def _evidence(done: PointStatus, kinds: Mapping[str, str], tree: str, ref: str) -> Evidence:
+    item = done.items[0] if done.items else None
+    return Evidence(
+        done.acceptance,
+        kinds.get(done.acceptance, "command"),
+        _STATUS[done.state],
+        item.tree if item else tree,
+        "; ".join(done.reasons)[:_TAIL] or (item.summary if item else ""),
+        ref,
+    )
+
+
+class AnyProver:
+    def __init__(self, repo: Path, root: Path, scratch: Path, runner: CommandRunner, main: str = "main") -> None:
+        self.repo = repo
+        self.root = root
+        self.git = GitRepo(repo, scratch, main)
+        self.runner = runner
+        self.main = main
+
+    def capture(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]:
+        setup = Setup(self.git, self.root, self.main, self.runner, dict(os.environ))
+        capture(feature, tip, [_point(p) for p in points], setup)
+        return self.current(feature, tip, points)
+
+    def current(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]:
+        found = latest(self.root, feature)
+        kinds = {p.id: p.proof for p in points}
+        tree = self.git.tree(tip)
+        ref = str(found.directory / "evidence.json") if found is not None else ""
+        return [_evidence(done, kinds, tree, ref) for done in status(found, [_point(p) for p in points], self.git, tip)]

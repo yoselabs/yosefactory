@@ -16,8 +16,8 @@ from yosefactory.feature.controller import World
 from yosefactory.feature.land import BoxedLandChecks, Land
 from yosefactory.feature.looping import Where, make_loop
 from yosefactory.feature.ports import Tasks
+from yosefactory.feature.proof import AnyProver, BoxedProofRunner
 from yosefactory.feature.runner_builder import RunnerBuilder, Wiring
-from yosefactory.feature.stand_ins import CommandProver
 from yosefactory.loop.procs import Procs
 
 if TYPE_CHECKING:
@@ -84,7 +84,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         make_loop(record, tasks, builder, land, Where(state / "loop" / record.feature, slots)),
         builder,
         land,
-        CommandProver(repo, state / "evidence", boxed_run("check", _CHECK_TIMEOUT_S, env)),
+        AnyProver(repo, state / "evidence", state / "proof-scratch", BoxedProofRunner(env)),
         None,
         Capped(meter, meter, record, float(cfg.number("cap_usd", DEFAULT_CAP_USD))),
         slots,
