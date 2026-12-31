@@ -80,3 +80,18 @@ lib() { NODE=demo bash -c ". '$LIB'; $1"; }
     cmp .git/info/exclude "$BATS_TEST_TMPDIR/../exclude-$BATS_TEST_NUMBER"
     [ "$(git branch --show-current)" = yose/shell-test ]
 }
+
+@test "scope refuses a changed tool setting in pyproject.toml and allows a dependency change" {
+    printf '[project]\ndependencies = []\n\n[tool.codespell]\nskip = "x"\n' >pyproject.toml
+    git add pyproject.toml
+    git commit -q -m pyproject
+    mkdir -p .yose
+    echo report >.yose/pr.md
+    printf '[project]\ndependencies = ["a"]\n\n[tool.codespell]\nskip = "x"\n' >pyproject.toml
+    run lib 'scope HEAD 400 justfile'
+    [ "$status" -eq 0 ]
+    printf '[project]\ndependencies = ["a"]\n\n[tool.codespell]\nskip = "x"\nignore-words-list = "atleast"\n' >pyproject.toml
+    run lib 'scope HEAD 400 justfile'
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"[tool.codespell]"* ]]
+}
