@@ -250,6 +250,9 @@ class _Features:
     def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None:
         return None
 
+    def digest(self) -> tuple[list[dict[str, object]], dict[str, str]]:
+        return self.waiting(), {}
+
     def waiting(self) -> list[dict[str, object]]:
         return [{"kind": "feature", "id": "F-1", "title": "badge", "since": 1.0, "why": "review"}]
 

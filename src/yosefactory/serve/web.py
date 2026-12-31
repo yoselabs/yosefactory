@@ -39,6 +39,8 @@ class Features(Protocol):
 
     def waiting(self) -> list[Row]: ...
 
+    def digest(self) -> tuple[list[Row], dict[str, str]]: ...
+
     def create(self, words: str, title: str, /) -> Row: ...
 
     def submit(self, body: Row, /) -> Row: ...
@@ -71,10 +73,11 @@ class Hub:
         self.refresh()
 
     def refresh(self) -> None:
+        waiting = self._feature_waiting()
         self._model.refresh()
         snapshot = self._model.snapshot_tree()
         held = snapshot.get("waiting")
-        snapshot["waiting"] = [*(held if isinstance(held, list) else []), *self._feature_waiting()]
+        snapshot["waiting"] = [*(held if isinstance(held, list) else []), *waiting]
         digest = self._model.digest(snapshot)
         with self._changed:
             self.snapshot = snapshot
@@ -87,10 +90,14 @@ class Hub:
         now = time.monotonic()
         if self._features is not None and now - self._waiting_at >= _WAITING_EVERY_S:
             self._waiting_at = now
+            waiting: list[Row] = []
+            tasks: dict[str, str] = {}
             try:
-                self._waiting = self._features.waiting()
+                waiting, tasks = self._features.digest()
             except (OSError, ValueError):
-                self._waiting = []
+                pass
+            self._waiting = waiting
+            self._model.set_tasks(tasks)
         return self._waiting
 
     def run(self) -> None:

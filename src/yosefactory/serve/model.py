@@ -6,12 +6,12 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from yosefactory.serve import briefing, landing, views
+from yosefactory.serve import briefing, landing, outcome, views
 from yosefactory.serve.fold import RunFold
 from yosefactory.serve.sources import GATE, RUN_ID, JournalTail, JsonlTail, Row, num, read_from, text
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
     from pathlib import Path
 
     from yosefactory.serve.visits import Visits
@@ -26,6 +26,9 @@ class SlotRow:
     name: str
     state: str
     files: tuple[str, ...] = ()
+    owner: str = ""
+    ticket: str = ""
+    why: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +73,9 @@ class ReadModel:
     pool: str = ""
     visits: Visits | None = None
     codex: Callable[[], Sequence[Row]] | None = None
+    parked: Callable[[], Collection[str]] | None = None
+    configured: Callable[[], Sequence[Row]] | None = None
+    task_states: dict[str, str] = field(default_factory=dict)
     thresholds: Thresholds = field(default_factory=Thresholds)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)
@@ -157,6 +163,15 @@ class ReadModel:
         with self._lock:
             return max(self._runs.values(), key=lambda f: f.last_at or 0.0).run if self._runs else ""
 
+    def set_tasks(self, states: dict[str, str]) -> None:
+        with self._lock:
+            self.task_states = dict(states)
+
+    def replaced(self, run: str) -> bool:
+        with self._lock:
+            fold = self._runs.get(run)
+            return fold is not None and bool(outcome.replaced_by(fold, self._runs.values(), self.task_states))
+
     def _holders(self) -> dict[str, str]:
         newest: dict[str, tuple[float, str]] = {}
         for fold in self._runs.values():
@@ -164,7 +179,11 @@ class ReadModel:
             if fold.slot and not fold.result and since >= newest.get(fold.slot, (0.0, ""))[0]:
                 newest[fold.slot] = (since, fold.run)
         leased = {s.name for s in self._slot_rows if s.state == "leased"}
-        return {slot: run for slot, (_, run) in newest.items() if slot in leased}
+        held = {slot: run for slot, (_, run) in newest.items() if slot in leased}
+        for slot in self._slot_rows:
+            if slot.state == "leased" and slot.owner and slot.owner in self._runs:
+                held[slot.name] = slot.owner
+        return held
 
     def _state(self, fold: RunFold, holders: dict[str, str]) -> str:
         if fold.result:
@@ -215,10 +234,14 @@ class ReadModel:
                 "slots": self._floor(holders, snapshot.runs, snapshot.tickets, now),
                 "queue": [{"id": c["id"], "title": c["title"]} for c in snapshot.cards if c["lane"] == "ready"],
                 "lanes": views.with_codex(
-                    views.lanes(self._usage, holders, snapshot.runs, now, self.thresholds.retry_unknown_s),
+                    views.with_configured(
+                        views.lanes(self._usage, holders, snapshot.runs, now, self.thresholds.retry_unknown_s),
+                        self.configured() if self.configured else (),
+                    ),
                     self.codex() if self.codex else (),
                     now,
                 ),
+                "spend": views.spend(self._usage, now),
                 "waiting": [
                     {"kind": "pull", "id": n["id"], "title": n["prompt"], "since": n["since"], "why": "merge", "url": n.get("url", "")}
                     for n in landing.needs(self._landing)
@@ -243,7 +266,7 @@ class ReadModel:
 
     def _fold_into(self, snapshot: _Snapshot, fold: RunFold, holders: dict[str, str], now: float) -> None:
         by_run = self._warned.get("by_run")
-        state = self._state(fold, holders)
+        state = outcome.outcome(fold, self._state(fold, holders), self._runs.values(), self.task_states, self._saved())
         health = self._health(fold, state, now)
         ticket = self.tracker(fold.run) if self.tracker else None
         title = self._title(fold, ticket)
@@ -254,7 +277,8 @@ class ReadModel:
         snapshot.costs.append(cost)
         if (need := self._need(fold, state, health, title)) is not None:
             snapshot.needs.append(need)
-        snapshot.questions.extend(self._questions(fold))
+        if state != "superseded":
+            snapshot.questions.extend(self._questions(fold))
         snapshot.tickets[fold.run] = ticket or {
             "id": fold.run,
             "title": title,
@@ -289,6 +313,9 @@ class ReadModel:
             "interrupted": state == "failed" and not fold.result,
         }
 
+    def _saved(self) -> Collection[str]:
+        return self.parked() if self.parked else ()
+
     def _spend(self) -> None:
         spent: dict[str, float] = {}
         for row in self._usage:
@@ -299,7 +326,7 @@ class ReadModel:
 
     def _card(self, fold: RunFold, state: str, title: str, holders: dict[str, str]) -> Row:
         at_gate = any(word in fold.node.lower() for word in _GATE_WORDS)
-        lane = {"done": "done", "ready": "ready", "running": "gate" if at_gate else "run"}.get(state, "hold")
+        lane = {"done": "done", "ready": "ready", "superseded": "old", "running": "gate" if at_gate else "run"}.get(state, "hold")
         card: Row = {"id": fold.run, "title": title, "lane": lane, "cost": fold.total_usd}
         if fold.slot and (holders.get(fold.slot) == fold.run or state != "done"):
             card["slot"], card["swim"] = fold.slot, fold.slot
@@ -337,35 +364,44 @@ class ReadModel:
         return out
 
     def _floor(self, holders: dict[str, str], runs: dict[str, Row], tickets: dict[str, Row], now: float) -> list[Row]:
-        out: list[Row] = []
-        for slot in self._slot_rows:
-            row: Row = {"id": slot.name, "name": slot.name, "lane": "", "state": "free"}
-            run = holders.get(slot.name, "")
-            if slot.state == "blocked":
-                listed = ", ".join(slot.files[:5])
-                row |= {"state": "look", "idleWhy": f"leftovers from an earlier run: {listed}", "problems": len(slot.files)}
-            elif slot.state == "leased" and run:
-                fold, view = self._runs[run], runs[run]
-                row["lane"] = self._license(run)
-                row["pool"] = self.pool or self.repo.name
-                row["ticket"] = {"id": run, "title": tickets[run]["title"]}
-                row["since"] = fold.node_since or fold.slot_at or now
-                if view["state"] == "hold":
-                    row |= {"state": "held", "idleWhy": "waits on your answer"}
-                elif view["health"] == "stuck":
-                    row |= {"state": "stuck", "problems": 1}
-                elif not fold.node and not fold.attempts:
-                    row |= {"state": "starting", "startup": "claimed · setup"}
-                else:
-                    row["state"] = "running"
-                if fold.node:
-                    row["doing"] = f"{fold.node} · attempt {fold.attempt}" if fold.attempt > 1 else fold.node
-            elif slot.state == "leased":
-                row |= {"state": "running", "doing": "leased by a run this journal does not know"}
-            else:
-                row["idleWhy"] = "no ready work"
-            out.append(row)
-        return out
+        return [self._slot_row(slot, holders.get(slot.name, ""), runs, tickets, now) for slot in self._slot_rows]
+
+    def _slot_row(self, slot: SlotRow, run: str, runs: dict[str, Row], tickets: dict[str, Row], now: float) -> Row:
+        row: Row = {"id": slot.name, "name": slot.name, "lane": "", "state": "free"}
+        if slot.state == "blocked":
+            listed = ", ".join(slot.files[:5]) or slot.why
+            row |= {"state": "look", "idleWhy": f"leftovers from {slot.owner or 'an earlier run'}: {listed}", "problems": len(slot.files)}
+            if slot.owner in tickets:
+                row["ticket"] = {"id": slot.owner, "title": tickets[slot.owner]["title"]}
+        elif slot.state == "broken":
+            row |= {"state": "look", "idleWhy": f"retired: {slot.why or 'it failed its checks'}", "problems": 1}
+        elif slot.state == "leased" and run:
+            row |= self._held_row(run, runs[run], tickets, now)
+        elif slot.state == "leased":
+            row |= {"state": "running", "doing": "leased by a run this journal does not know"}
+        else:
+            row["idleWhy"] = "not set up yet" if slot.state == "unprepared" else "no ready work"
+        return row
+
+    def _held_row(self, run: str, view: Row, tickets: dict[str, Row], now: float) -> Row:
+        fold = self._runs[run]
+        row: Row = {
+            "lane": self._license(run),
+            "pool": self.pool or self.repo.name,
+            "ticket": {"id": run, "title": tickets[run]["title"]},
+            "since": fold.node_since or fold.slot_at or now,
+        }
+        if view["state"] == "hold":
+            row |= {"state": "held", "idleWhy": "waits on your answer"}
+        elif view["health"] == "stuck":
+            row |= {"state": "stuck", "problems": 1}
+        elif not fold.node and not fold.attempts:
+            row |= {"state": "starting", "startup": "claimed · setup"}
+        else:
+            row["state"] = "running"
+        if fold.node:
+            row["doing"] = f"{fold.node} · attempt {fold.attempt}" if fold.attempt > 1 else fold.node
+        return row
 
     def _harness(self, fold: RunFold) -> str:
         said = next((text(r, "harness") for r in reversed(self._usage) if r.get("run") == fold.run and text(r, "harness")), "")

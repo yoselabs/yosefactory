@@ -10,13 +10,15 @@ from typing import TYPE_CHECKING
 from any_test_results import from_output
 
 from yosefactory import proc, repo_box
+from yosefactory.checks.watch import GateWatch
 from yosefactory.install import install_command
 from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome
-from yosefactory.verify import GATE, GateResult, VerifyError, VerifyOptions, failure_report, verify
+from yosefactory.verify import GATE, GateResult, VerifyError, VerifyOptions, failure_report, gate_directory, verify
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from contextlib import AbstractContextManager
 
     from any_workflow import Node
 
@@ -132,7 +134,10 @@ def gate(node: Node, ctx: Context, *, base_of: Callable[[Path, str, Place, float
 
 def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float | None], Base | None]) -> Outcome:
     try:
-        result = verify(ctx.slot, VerifyOptions(base=ctx.base, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home))
+        result = verify(
+            ctx.slot,
+            VerifyOptions(base=ctx.base, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home, watch=_watch(node, ctx)),
+        )
     except VerifyError as err:
         head = "## gate timed out" if err.timed_out else "## gate"
         return Outcome(ok=False, output=f"{head}: {err}\n{err.output}".rstrip(), final=err.timed_out)
@@ -142,6 +147,15 @@ def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float
         return settle(result, ctx.slot, _base(ctx, node, result, base_of), ctx.base)
     except VerifyError as err:
         return Outcome(ok=False, output=f"## base gate: {err}\n{err.output}".rstrip())
+
+
+def _watch(node: Node, ctx: Context) -> AbstractContextManager[None] | None:
+    if ctx.events is None:
+        return None
+    try:
+        return GateWatch(ctx.events, node.id, ctx.attempt, gate_directory(ctx.slot), env=os.environ).watching()
+    except VerifyError:
+        return None
 
 
 def _base(ctx: Context, node: Node, result: GateResult, base_of: Callable[[Path, str, Place, float | None], Base | None]) -> Base | None:

@@ -16,7 +16,7 @@ from pathlib import Path
 from factory_ui import page_dir
 
 from yosefactory import usage
-from yosefactory.serve.adapters import codex_meters, file_tracker, pool_slots, relaunch, watch_warnings
+from yosefactory.serve.adapters import codex_meters, configured_lanes, file_tracker, pool_slots, relaunch, watch_warnings
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.landing import gh_pulls
 from yosefactory.serve.model import ReadModel, Thresholds
@@ -24,10 +24,17 @@ from yosefactory.serve.visits import Visits
 from yosefactory.serve.web import Config, Features, serve
 
 
-def config_for(repo: Path, port: int, ui: Path, thresholds: Thresholds, features: Features | None = None) -> Config:
+def config_for(
+    repo: Path,
+    port: int,
+    ui: Path,
+    thresholds: Thresholds,
+    features: Features | None = None,
+) -> Config:
     model = ReadModel(
         repo,
         slots=pool_slots(repo),
+        configured=configured_lanes(os.environ),
         tracker=file_tracker(repo),
         pulls=gh_pulls(repo),
         ledger=usage.ledger_path(repo, os.environ),

@@ -114,6 +114,8 @@ class Inbox:
             raise IntentError(409, "the run is not running")
         elif kind == "retry" and model.live(run):
             raise IntentError(409, "the run is still running")
+        elif kind == "retry" and model.replaced(run):
+            raise IntentError(409, "a later attempt replaced this run; retry that one")
 
     def pending(self, run: str) -> list[Intent]:
         _, lines = read_from(self._events / f"{run}.jsonl", 0)

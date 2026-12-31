@@ -1,13 +1,18 @@
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 
+from any_tracker.beads import BeadsTracker
+from beads_client import Bd
+
 from yosefactory import usage
 from yosefactory.loop.config import Config, load
+from yosefactory.loop.findings import Filer, Observer, enabled_on
 from yosefactory.loop.procs import Procs
 from yosefactory.loop.state import Store, Work
 from yosefactory.loop.supervisor import AlreadyRunningError, Loop, Services, request_stop
-from yosefactory.loop.tracker import LocalTracker
+from yosefactory.loop.tracker import LocalTracker, TrackerError
 from yosefactory.routing import DEFAULT, any_open, load_routes, routes_path
 from yosefactory.serve.intents import Inbox
 
@@ -24,16 +29,40 @@ def _quota_open(repo: Path) -> Callable[[float], bool]:
     return open_now
 
 
+def _safe_text(tickets: LocalTracker, ticket: str) -> str:
+    try:
+        return tickets.text(ticket)
+    except TrackerError:
+        return ""
+
+
+def _observer(repo: Path, config: Config, store: Store, text: Callable[[str], str]) -> Observer:
+    tracker = BeadsTracker(Bd(f"{config.holder}/findings", cwd=str(repo), env=dict(os.environ), timeout=20))
+    runs = repo / ".yose" / "loop" / "runs"
+
+    def notes(run_id: str) -> str | None:
+        path = runs / run_id / "agent-findings.json"
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            return handle.read(4000).decode("utf-8", errors="replace")
+
+    filer = Filer(tracker, store, lambda: enabled_on(repo, config.base), time.time)
+    return Observer(filer, store, notes, text)
+
+
 def build(repo: Path, config: Config, features: Callable[[], None] | None = None) -> Loop:
     state = repo / ".yose"
     store = Store(state / "loop" / "loop.sqlite")
     config = config.named(store.meta("holder"))
     store.set_meta("holder", config.holder)
+    tickets = LocalTracker(state / "tickets.json")
     return Loop(
         repo,
         config,
         Services(
-            tickets=LocalTracker(state / "tickets.json"),
+            tickets=tickets,
+            observer=_observer(repo, config, store, lambda ticket: _safe_text(tickets, ticket)),
             store=store,
             launcher=Procs(state / "loop" / "runs", state / "leases", state / "events"),
             features=features,

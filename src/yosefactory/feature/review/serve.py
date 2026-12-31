@@ -14,6 +14,7 @@ from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import JsonError, items, text
 from yosefactory.feature.record import Record
 from yosefactory.feature.review.view import Extra, feature_view, merges_from_git
+from yosefactory.feature.reviewer import review_view
 from yosefactory.feature.reviewing import outcomes_of, review_of
 
 if TYPE_CHECKING:
@@ -78,6 +79,7 @@ class FeatureSource:
             outcomes_of(record),
             receipts.published(record),
             publishing=world.publisher is not None,
+            reviewer=review_view(record, view.tip, enabled=world.reviewer is not None, now=time.time()),
         )
         return feature_view(inputs, view, base, extra)
 
@@ -132,9 +134,17 @@ class FeatureSource:
         message = "could not find a free id; try again"
         raise intents.IntentError(message, 503)
 
+    def digest(self) -> tuple[list[Obj], dict[str, str]]:
+        rows = self.listing()
+        tasks = {text(t, "key"): text(t, "state") for row in rows for t in _objects(row.get("tasks"))}
+        return self._waiting(rows), tasks
+
     def waiting(self) -> list[Obj]:
+        return self._waiting(self.listing())
+
+    def _waiting(self, rows: list[Obj]) -> list[Obj]:
         out: list[Obj] = []
-        for feature in self.listing():
+        for feature in rows:
             fid = text(feature, "id")
             title = text(feature, "title") or Record(self.root, self.repo.name, fid).feature_json().title or fid
             since = _since(self.root / "features" / self.repo.name / fid)

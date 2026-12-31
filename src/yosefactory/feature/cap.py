@@ -20,9 +20,25 @@ class Meter(Protocol):
     spent_usd: float
 
 
-def spent(record: Record) -> float:
+def _own(record: Record) -> float:
     path = record.dir / "spend.json"
     return float(json.loads(path.read_text(encoding="utf-8")).get("usd", 0.0)) if path.is_file() else 0.0
+
+
+def spent(record: Record) -> float:
+    return _own(record) + _reviews(record)
+
+
+def _reviews(record: Record) -> float:
+    total = 0.0
+    folder = record.dir / "reviews"
+    for path in folder.glob("*.json") if folder.is_dir() else ():
+        try:
+            usd = json.loads(path.read_text(encoding="utf-8")).get("usd", 0.0)
+        except ValueError:
+            continue
+        total += float(usd) if isinstance(usd, (int, float)) and not isinstance(usd, bool) else 0.0
+    return total
 
 
 class Capped:
@@ -41,4 +57,4 @@ class Capped:
         try:
             return self.inner(role, prompt)
         finally:
-            write_atomic(self.record.dir / "spend.json", json.dumps({"usd": before + self.meter.spent_usd - start}))
+            write_atomic(self.record.dir / "spend.json", json.dumps({"usd": _own(self.record) + self.meter.spent_usd - start}))
