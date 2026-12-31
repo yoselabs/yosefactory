@@ -10,7 +10,7 @@ from any_tracker.beads import BeadsTracker
 from beads_client import Bd
 
 from yosefactory.feature.building.boxed import BoxedPreparer, boxed_run
-from yosefactory.feature.building.looping import Where, make_loop
+from yosefactory.feature.building.looping import Where, holder, make_loop
 from yosefactory.feature.building.runner_builder import DEFAULT_RUN_BUDGET_USD, RunnerBuilder, Wiring
 from yosefactory.feature.cap import Capped
 from yosefactory.feature.controller import DEFAULT_FEATURE_CAP_USD, World
@@ -70,7 +70,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     env = dict(os.environ if environ is None else environ)
     cfg = settings_for(repo)
     state = repo / ".yose" / "feature"
-    beads = BeadsTracker(Bd("feature", cwd=str(repo), env=env))
+    beads = BeadsTracker(Bd(holder(record.feature), cwd=str(repo), env=env))
     land = Land(state / "integrate", repo, BoxedLandChecks(boxed_run("check", _CHECK_TIMEOUT_S, env)), env)
     land.base_from = cfg.text("base_from")
     preparer = BoxedPreparer(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -260,6 +261,8 @@ def _run_tasks(world: World, view: View, inputs: Inputs) -> list[str]:
     if status is None or status.paused or view.tip_red or any(line.startswith("cost_cap:") for line in view.needs_you):
         return []
     report = world.loop.tick()
+    for error in report.errors:
+        sys.stderr.write(f"feature loop: {error}\n")
     return [
         *(f"start:{k}" for k in report.started),
         *(f"close:{k}" for k in report.closed),
