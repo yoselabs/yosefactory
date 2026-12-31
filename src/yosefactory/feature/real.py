@@ -19,6 +19,7 @@ from yosefactory.feature.ports import Tasks
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
 from yosefactory.feature.shaping.agent_ask import ClaudeAsk
 from yosefactory.loop.procs import Procs
+from yosefactory.serve.intents import Inbox
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -90,6 +91,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         workflow if workflow.is_file() else _packaged(),
         record.feature,
         run_budget_usd=cfg.amount("run_budget_usd", DEFAULT_RUN_BUDGET_USD),
+        answered=lambda run: any(i.kind in {"answer", "approve"} for i in Inbox(repo).pending(run)),
     )
     tasks = Tasks(beads, beads, beads)
     builder = RunnerBuilder(wiring, pool, procs)

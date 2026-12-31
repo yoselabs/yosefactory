@@ -279,13 +279,10 @@ def _tracker(cwd: Path, common: Path | None, home: Path | None = None, env: Mapp
     if beads.is_symlink() or not beads.is_dir() or (home is not None and not (cwd / ".beads").is_dir()):
         yield []
         return
-    if home is not None:
-        yield ["--ro-bind", str(beads), str(cwd / ".beads")]
-        return
     with tempfile.TemporaryDirectory(prefix="yose-tracker-") as scratch:
         copy = Path(scratch) / ".beads"
         shutil.copytree(beads, copy, symlinks=True, copy_function=_copy_present)
-        yield ["--bind", str(copy), str(beads)]
+        yield ["--bind", str(copy), str(cwd / ".beads" if home is not None else beads)]
 
 
 @contextmanager
