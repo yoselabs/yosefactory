@@ -77,6 +77,7 @@ class FeatureSource:
             world.prover.artifacts(feature),
             outcomes_of(record),
             receipts.published(record),
+            publishing=world.publisher is not None,
         )
         return feature_view(inputs, view, base, extra)
 
