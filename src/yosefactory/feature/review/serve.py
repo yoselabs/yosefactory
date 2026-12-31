@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import re
 import secrets
+import shutil
+import threading
 import time
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -23,6 +26,9 @@ if TYPE_CHECKING:
 SAFE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4", "text/plain"})
 
 MAX_UNSHAPED = 3
+_ID_TRIES = 20
+_ID = re.compile(r"F-[0-9]{8}-[0-9a-f]{4}")
+_CREATE = threading.Lock()
 _TITLE_MAX = 80
 
 __all__ = ["MAX_UNSHAPED", "SAFE_TYPES", "FeatureSource"]
@@ -43,7 +49,7 @@ class FeatureSource:
 
     def _ids(self) -> list[str]:
         folder = self.root / "features" / self.repo.name
-        return sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
+        return sorted(p.name for p in folder.iterdir() if p.is_dir() and _ID.fullmatch(p.name)) if folder.is_dir() else []
 
     def one(self, feature: str, /) -> Obj | None:
         if feature not in self._ids():
@@ -75,23 +81,45 @@ class FeatureSource:
 
     def create(self, words: str, title: str, /) -> Obj:
         """Record the owner's words verbatim as a new feature; start no agent. Refused while too many ideas are unshaped."""
-        unshaped = sum(1 for i in self._ids() if Record(self.root, self.repo.name, i).spec() is None)
-        if unshaped >= MAX_UNSHAPED:
-            message = f"{unshaped} ideas are still waiting to be shaped; shape or drop one first"
-            raise intents.IntentError(message, 429)
-        stamp = time.strftime("%Y%m%d", time.gmtime())
-        record = Record(self.root, self.repo.name, f"F-{stamp}-{secrets.token_hex(2)}")
-        record.dir.mkdir(parents=True, exist_ok=True)
-        record.say(words, by="owner")
-        shown = title.strip() or " ".join(words.split())[:_TITLE_MAX]
-        record.write_feature(replace(record.feature_json(), title=shown))
+        try:
+            words.encode("utf-8")
+            title.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            message = "the text is not valid Unicode"
+            raise intents.IntentError(message) from exc
+        with _CREATE:
+            unshaped = sum(1 for i in self._ids() if Record(self.root, self.repo.name, i).spec() is None)
+            if unshaped >= MAX_UNSHAPED:
+                message = f"{unshaped} ideas are still waiting to be shaped; shape or drop one first"
+                raise intents.IntentError(message, 429)
+            record = self._fresh()
+            try:
+                record.say(words, by="owner")
+                shown = title.strip() or " ".join(words.split())[:_TITLE_MAX]
+                record.write_feature(replace(record.feature_json(), title=shown))
+            except OSError:
+                shutil.rmtree(record.dir, ignore_errors=True)
+                raise
         return {"feature": record.feature, "state": "pending"}
+
+    def _fresh(self) -> Record:
+        stamp = time.strftime("%Y%m%d", time.gmtime())
+        for _ in range(_ID_TRIES):
+            record = Record(self.root, self.repo.name, f"F-{stamp}-{secrets.token_hex(2)}")
+            try:
+                record.dir.mkdir(parents=True, exist_ok=False)
+            except FileExistsError:
+                continue
+            return record
+        message = "could not find a free id; try again"
+        raise intents.IntentError(message, 503)
 
     def waiting(self) -> list[Obj]:
         """List what each feature waits on the owner for: a review, a stuck state or an open question."""
         out: list[Obj] = []
         for feature in self.listing():
-            fid, title = text(feature, "id"), text(feature, "title") or text(feature, "id")
+            fid = text(feature, "id")
+            title = text(feature, "title") or Record(self.root, self.repo.name, fid).feature_json().title or fid
             since = _since(self.root / "features" / self.repo.name / fid)
             if feature.get("state") == "ready_for_review" and not feature.get("approved"):
                 out.append({"kind": "feature", "id": fid, "title": title, "since": since, "why": "review"})
