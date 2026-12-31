@@ -82,7 +82,7 @@ def test_direct_publishes_a_finished_change_whose_agent_was_stopped_while_waitin
     )
     result = replace(world, workflows=home).run("direct", SLOW)
     assert result["state"] == "done", result
-    assert world.ran(result) == ["install", "seal", "implement", "scope", "checks", "publish", "findings"]
+    assert world.ran(result) == ["install", "seal", "implement", "scope", "checks", "publish", "note", "findings"]
     outputs = result["outputs"]
     assert isinstance(outputs, dict)
     entries: dict[str, object] = outputs

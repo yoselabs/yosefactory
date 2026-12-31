@@ -145,7 +145,7 @@ def test_a_task_runs_is_killed_resumes_passes_its_checks_lands_and_is_on_record(
     assert result["state"] == "done", result
     result = object_dict(result)
     rows = [object_list(row) for row in object_list(result["ran"])]
-    assert [node for node, _, _ in rows] == ["implement", "scope", "checks", "publish", "findings"]
+    assert [node for node, _, _ in rows] == ["implement", "scope", "checks", "publish", "note", "findings"]
     outputs = object_dict(result["outputs"])
     publish = outputs["publish"]
     assert isinstance(publish, str)
@@ -191,6 +191,6 @@ def _assert_run_records(world: tuple[Path, dict[str, str]]) -> None:
     assert [e["state"] for e in events if e["type"] == "run"] == ["start", "start", "end"]
     assert next(e for e in events if e["type"] == "run" and e["state"] == "end")["result"] == "done"
     ended = [e["node"] for e in events if e["type"] == "node" and e["state"] == "end" and e["ok"]]
-    assert ended == ["install", "seal", "implement", "scope", "checks", "publish", "findings"]
+    assert ended == ["install", "seal", "implement", "scope", "checks", "publish", "note", "findings"]
     assert any(e["type"] == "tool" and e["node"] == "publish" and e["exit"] == 0 for e in events)
     assert any(e["type"] == "end" and e["node"] == "implement" and e["cost_usd"] == 0.02 for e in events)

@@ -116,7 +116,7 @@ def test_a_workflow_can_only_call_the_factory_steps_by_name(tmp_path: Path) -> N
         node = load(HEAD + f"  - {{id: n, kind: tool, exec: python, call: '{name}'}}\n").nodes[0]
         return named(node, Context(task, tmp_path, {}, "", 1, "r"))
 
-    assert sorted(STEPS) == ["changed", "gate", "install", "publish", "review", "task_type"]
+    assert sorted(STEPS) == ["agent_note", "changed", "gate", "install", "publish", "review", "task_type"]
     assert call("yosefactory.steps:task_type", "Fix it\nType: Bug\n").output == "bug"
     assert call("yosefactory.steps:task_type", "a prototype: bug hunting").output == "unknown"
     refused = call("os:system")
@@ -127,12 +127,12 @@ def test_a_workflow_can_only_call_the_factory_steps_by_name(tmp_path: Path) -> N
 def test_auto_takes_a_bug_the_bugfix_way_and_anything_else_the_direct_way(world: World) -> None:
     bug = world.run("auto", AGENT, task="add(2, 3) returns -1\ntype: bug")
     assert bug["state"] == "done", bug
-    assert world.ran(bug) == ["install", "seal", "type", "reproduce", "red", "fix", "proof", "checks_fix", "publish", "findings"]
+    assert world.ran(bug) == ["install", "seal", "type", "reproduce", "red", "fix", "proof", "checks_fix", "publish", "note", "findings"]
     assert bug["skipped"] == ["implement", "scope", "checks_change"]
     assert str(bug["workflow"]).startswith("auto@1+")
     change = world.run("auto", AGENT, task="add(2, 3) returns -1\ntype: chore", run_id="run-2")
     assert change["state"] == "done", change
-    assert world.ran(change) == ["install", "seal", "type", "implement", "scope", "checks_change", "publish", "findings"]
+    assert world.ran(change) == ["install", "seal", "type", "implement", "scope", "checks_change", "publish", "note", "findings"]
     assert change["skipped"] == ["reproduce", "red", "fix", "proof", "checks_fix"]
 
 

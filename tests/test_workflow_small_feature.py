@@ -49,7 +49,7 @@ BLOCKER = SETUP + "review('fail', 'blocker') if reviewing else build()\n"
 def test_small_feature_ties_criteria_to_tests_and_prints_the_review_in_the_pull_request(world: World) -> None:
     result = world.run("small-feature", GOOD, task=TASK)
     assert result["state"] == "done"
-    assert world.ran(result) == [*START, "publish", "findings"]
+    assert world.ran(result) == [*START, "publish", "note", "findings"]
     assert world.published() == ["Add triple", "first"]
     body = world.pr_body()
     assert "calc.py:9 triple" in body
@@ -74,7 +74,7 @@ def test_small_feature_sends_back_a_change_with_no_test_file(world: World) -> No
 def test_small_feature_asks_once_more_for_a_missing_review_then_publishes_it_as_unavailable(world: World) -> None:
     result = world.run("small-feature", NO_REVIEW, task=TASK)
     assert result["state"] == "done"
-    assert world.ran(result)[6:] == ["review", "review_check!", "review", "review_check", "publish", "findings"]
+    assert world.ran(result)[6:] == ["review", "review_check!", "review", "review_check", "publish", "note", "findings"]
     assert "Verdict: **unavailable**. Nobody reviewed this change: the reviewer left no .yose/review/review.json." in world.pr_body()
 
 
@@ -95,7 +95,7 @@ def test_small_feature_finishes_with_unchanged_code_when_the_reviewer_tries_to_e
 def test_small_feature_publishes_a_failed_review_with_its_blocker_listed(world: World) -> None:
     result = world.run("small-feature", BLOCKER, task=TASK)
     assert result["state"] == "done"
-    assert world.ran(result) == [*START, "publish", "findings"]
+    assert world.ran(result) == [*START, "publish", "note", "findings"]
     body = world.pr_body()
     assert "Verdict: **fail**" in body
     assert "- blocker `calc.py:10`: AC-1: nothing tests triple(0)" in body
@@ -112,7 +112,7 @@ EDITS_PYTEST_CONFIG = (
 def test_small_feature_publishes_when_the_advisory_reviewer_itself_fails(world: World) -> None:
     result = world.run("small-feature", REVIEWER_CRASHES, task=TASK)
     assert result["state"] == "done"
-    assert world.ran(result)[-2:] == ["publish", "findings"]
+    assert world.ran(result)[-3:] == ["publish", "note", "findings"]
     assert "Verdict: **unavailable**" in world.pr_body()
 
 

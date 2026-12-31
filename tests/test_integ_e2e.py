@@ -227,7 +227,7 @@ def test_direct_ends_in_a_pushed_branch_and_one_draft_pr(world: World) -> None:
     result = json.loads(done.stdout)
     assert done.returncode == 0, done.stderr[-800:]
     assert result["state"] == "done", done.stderr[-800:]
-    assert [name for name, _, _ in result["ran"]] == ["install", "seal", "implement", "scope", "checks", "publish", "findings"]
+    assert [name for name, _, _ in result["ran"]] == ["install", "seal", "implement", "scope", "checks", "publish", "note", "findings"]
     assert world.pushed() == {"main", "yose/d1"}
     assert (world.ctl / "gh.calls").read_text(encoding="utf-8").count("pr create --draft --base main --head yose/d1") == 1
     assert [(r["run"], r["node"], r["cost_usd"], r["output"]) for r in world.usage()] == [("d1", "implement", 0.25, 10)]
@@ -248,6 +248,7 @@ def test_bugfix_ends_in_red_then_green_commits_and_one_draft_pr(world: World) ->
         "proof",
         "checks",
         "publish",
+        "note",
         "findings",
     ]
     body = (world.ctl / "gh" / "body.md").read_text(encoding="utf-8")

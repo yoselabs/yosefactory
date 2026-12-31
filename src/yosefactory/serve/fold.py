@@ -37,7 +37,7 @@ def _gate_step(step: Row) -> Row:
     out: Row = {
         "step": _clamp(text(step, "step"), _GATE_SHORT),
         "state": _clamp(text(step, "state"), _GATE_SHORT),
-        "lane": _clamp(text(step, "lane"), _GATE_SHORT),
+        "lane": int(lane) if (lane := num(step, "lane")) is not None and lane >= 0 else 0,
     }
     for key in ("began", "ran", "ended", "seconds", "wait", "usualSec", "usualRuns"):
         if (value := num(step, key)) is not None:
@@ -324,11 +324,14 @@ class RunFold:
         queue = line.get("queue")
         if isinstance(queue, dict):
             holder = queue.get("holder")
+            who: Row = {"who": _clamp(text(holder, "who"), _GATE_SHORT)} if isinstance(holder, dict) else {}
+            if isinstance(holder, dict) and (held_since := num(holder, "since")) is not None:
+                who["since"] = held_since
             self.gate["queue"] = {
                 "state": _clamp(text(queue, "state"), _GATE_SHORT),
                 "for": _clamp(text(queue, "for"), _GATE_TEXT),
                 "since": num(queue, "since"),
-                "holder": {k: _clamp(text(holder, k), _GATE_SHORT) for k in ("who",)} if isinstance(holder, dict) else {},
+                "holder": who,
             }
         for key in ("label", "verdict"):
             if text(line, key):

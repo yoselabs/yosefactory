@@ -33,6 +33,11 @@ nodes:
     exec: python
     call: yosefactory.steps:publish investigation main no-gate
     depends_on: [report_check]
+  - id: note
+    kind: tool
+    exec: python
+    call: yosefactory.steps:agent_note
+    final: true
   - id: findings
     kind: tool
     exec: shell
