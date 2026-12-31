@@ -128,7 +128,6 @@ def _repo_pool(tmp_path: Path) -> Pool:
 
 
 async def _run(tmp_path: Path, workflow: str, budget_usd: float | None) -> None:
-    """Run the way the app does: agents routed with the owner's ledger, and the budget the workflow file itself sets as the default."""
     budget_usd = budget_usd if budget_usd is not None else declared_budget(workflow)
     await run_plan(
         compile_plan(load(workflow)),
@@ -203,7 +202,7 @@ async def test_the_run_budget_is_a_ceiling_for_the_run_not_for_each_attempt(tmp_
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
     await _run(tmp_path, RETRYING, 0.5)
     caps = [float(argv[argv.index("--max-budget-usd") + 1]) for argv in _argvs(log)]
-    spent = 0.4242  # what each fake launch reports
+    spent = 0.4242
     assert len(caps) == 2, "the ceiling is spent after the second launch, so the third is not started"
     assert all(cap + spent * before <= 0.5 + 1e-9 for before, cap in enumerate(caps)), "each launch gets only what is left"
 

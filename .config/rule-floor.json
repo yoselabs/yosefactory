@@ -12,7 +12,6 @@
   "ruff:RUF069 tests/test_assess_agent.py": 1,
   "ruff:RUF069 tests/test_factory_e2e.py": 1,
   "ruff:RUF069 tests/test_integ_e2e.py": 1,
-  "ruff:RUF069 tests/test_integ_runner.py": 1,
   "ruff:RUF069 tests/test_outcome.py": 1,
   "ruff:S108 src/yosefactory/repo_box.py": 2,
   "ruff:S108 tests/test_assess_agent.py": 1,

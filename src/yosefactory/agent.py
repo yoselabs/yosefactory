@@ -15,9 +15,10 @@ from any_sandbox import UnenforceableError
 
 from yosefactory import box, proc, usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
+from yosefactory.flow import read_prompt
 from yosefactory.place import claude_settings, env_for
 from yosefactory.routing import DEFAULT, Choice, License, Pick, Routes, Wait, check_tiers, pick, spare, tier_of
-from yosefactory.runner import Context, Executor, Outcome, read_prompt
+from yosefactory.runner import Context, Executor, Outcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -274,7 +275,6 @@ class _Routed:
         return outcome
 
     def preflight(self, nodes: Sequence[Node]) -> None:
-        """Refuse before the first paid node when a node asks for a tier no license offers."""
         wrong = check_tiers([n for n in nodes if n.kind == "agent" and n.exec == "prompt"], self._routes)
         if wrong:
             message = "refused before any paid step: " + "; ".join(wrong)
