@@ -60,7 +60,9 @@ class BoxedProofRunner:
 
 
 def _point(point: Point) -> ProofPoint:
-    return ProofPoint(point.id, Kind(point.proof), tuple(point.command))
+    return ProofPoint(
+        point.id, Kind(point.proof), tuple(point.command), before=point.before and point.proof == "screenshot", before_may_be_absent=True
+    )
 
 
 def _evidence(done: PointStatus, kinds: Mapping[str, str], tree: str, ref: str) -> Evidence:
