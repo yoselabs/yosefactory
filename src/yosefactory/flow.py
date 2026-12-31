@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from any_workflow import Node, Plan
 
-__all__ = ["RECEIPTS", "check", "declared_budget", "pinned", "receipts", "result_of", "retry_scope", "skips", "version_id"]
+__all__ = ["RECEIPTS", "check", "declared_budget", "pinned", "read_prompt", "receipts", "result_of", "retry_scope", "skips", "version_id"]
 
 _WHEN = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(==|!=)\s*(\S(?:.*\S)?)\s*")
 _HOME = re.compile(r"\{home\}/([^/{}]+)(/?)")
@@ -127,3 +127,12 @@ def declared_budget(text: str) -> float | None:
     defaults = document.get("defaults") if isinstance(document, dict) else None
     value = defaults.get("budget_usd") if isinstance(defaults, dict) else None
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def read_prompt(node: Node, folder: Path, *, home: bool) -> str:
+    folder = folder.resolve()
+    path = (folder / node.prompt).resolve()
+    if not path.is_relative_to(folder):
+        message = f"prompt {node.prompt!r} is outside {'the workflow folder' if home else 'the slot'}"
+        raise ValueError(message)
+    return path.read_text(encoding="utf-8")

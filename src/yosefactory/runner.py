@@ -33,6 +33,7 @@ __all__ = [
     "Context",
     "Executor",
     "Outcome",
+    "RefusedError",
     "RunChangedError",
     "RunResult",
     "Slots",
@@ -66,6 +67,10 @@ class Slots(Protocol):
 
 
 class UnsupportedError(Exception):
+    pass
+
+
+class RefusedError(UnsupportedError, ValueError):
     pass
 
 
@@ -149,6 +154,12 @@ async def run_plan(plan: Plan, request: RunRequest) -> RunResult:
         flow.check(plan)
     except ValueError as err:
         raise UnsupportedError(str(err)) from err
+    nodes = [step.node for step in plan.steps]
+    for preflight in (p for p in (getattr(e, "preflight", None) for e in executors.values()) if callable(p)):
+        try:
+            preflight(nodes)
+        except ValueError as err:
+            raise RefusedError(str(err)) from err
     with await _lease(pool, base, run_id, journal, guard) as lease:
         prompts = await _starting_prompts(plan, request, lease.path)
         trusted_base = await _starting_base(journal, guard, run_id, lease.path)
@@ -215,15 +226,6 @@ async def _same_start(journal: Journal, guard: Callable[[], None], run_id: str, 
         raise RunChangedError(message)
 
 
-def read_prompt(node: Node, folder: Path, *, home: bool) -> str:
-    folder = folder.resolve()
-    path = (folder / node.prompt).resolve()
-    if not path.is_relative_to(folder):
-        message = f"prompt {node.prompt!r} is outside {'the workflow folder' if home else 'the slot'}"
-        raise ValueError(message)
-    return path.read_text(encoding="utf-8")
-
-
 async def _starting_prompts(plan: Plan, request: RunRequest, slot: Path) -> dict[str, str]:
     journal, guard, run_id, home = request.journal, request.guard, request.run_id, request.home
     entries = await journal.read(run_id)
@@ -239,7 +241,7 @@ async def _starting_prompts(plan: Plan, request: RunRequest, slot: Path) -> dict
     for step in plan.steps:
         if step.node.prompt:
             try:
-                prompts[step.node.id] = read_prompt(step.node, home or slot, home=home is not None)
+                prompts[step.node.id] = flow.read_prompt(step.node, home or slot, home=home is not None)
             except (OSError, ValueError):
                 continue
     await journal.append(Entry(run_id, fp, json.dumps(prompts), time.time()), guard=guard)

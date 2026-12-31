@@ -15,9 +15,10 @@ from any_sandbox import UnenforceableError
 
 from yosefactory import box, proc, usage, writers
 from yosefactory.adapters import AgentReport, Launch, adapter
+from yosefactory.flow import read_prompt
 from yosefactory.place import claude_settings, env_for
-from yosefactory.routing import DEFAULT, Choice, License, Pick, Routes, Wait, pick, spare, tier_of
-from yosefactory.runner import Context, Executor, Outcome, read_prompt
+from yosefactory.routing import DEFAULT, Choice, License, Pick, Routes, Wait, check_tiers, pick, spare, tier_of
+from yosefactory.runner import Context, Executor, Outcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -103,7 +104,7 @@ def routed(
                 return done
         return Outcome(ok=False, output="waiting for quota: every license refused", wait_until=clock() + routes.retry_unknown_s)
 
-    return _advisory(execute)
+    return _advisory(execute, routes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +162,10 @@ def _after(node: Node, ctx: Context, launched: tuple[AgentReport, usage.Row], st
     if report.verdict == "failed" and not state.crashed:
         state.crashed = True
         return None
+    if state.pinned is not None and row["exhaustion"] != "none":
+        closed = usage.blocked([row], state.setup.clock(), state.setup.routes.retry_unknown_s)
+        if closed:
+            return Outcome(ok=False, output=f"waiting for quota: {report.reason or report.verdict}", wait_until=max(closed.values()))
     if row["exhaustion"] == "none" or state.pinned is not None or report.state == "done":
         return _measured(_final(node, ctx, report, row, state.env), report)
     return None
@@ -259,15 +264,25 @@ def _spent(row: usage.Row) -> str:
     return f"{tokens}, cost {'unknown' if row['cost_usd'] is None else '$' + format(row['cost_usd'], '.4f')}"
 
 
-def _advisory(run: Executor) -> Executor:
+class _Routed:
+    def __init__(self, run: Executor, routes: Routes) -> None:
+        self._run, self._routes = run, routes
 
-    def execute(node: Node, ctx: Context) -> Outcome:
-        outcome = run(node, ctx)
+    def __call__(self, node: Node, ctx: Context) -> Outcome:
+        outcome = self._run(node, ctx)
         if node.role == ADVISORY and not outcome.ok and outcome.wait_until is None:
             return replace(outcome, ok=True, output=f"advisory step failed, no findings: {outcome.output}")
         return outcome
 
-    return execute
+    def preflight(self, nodes: Sequence[Node]) -> None:
+        wrong = check_tiers([n for n in nodes if n.kind == "agent" and n.exec == "prompt"], self._routes)
+        if wrong:
+            message = "refused before any paid step: " + "; ".join(wrong)
+            raise ValueError(message)
+
+
+def _advisory(run: Executor, routes: Routes) -> Executor:
+    return _Routed(run, routes)
 
 
 def agent(node: Node, ctx: Context) -> Outcome:

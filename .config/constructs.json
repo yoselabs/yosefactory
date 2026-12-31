@@ -28,7 +28,6 @@
   "test-skip tests/test_unity_editor.py": 1,
   "test-skip tests/test_workflow_shape.py": 1,
   "test-xfail tests/conformance/test_adapters.py": 1,
-  "test-xfail tests/test_assess_agent.py": 5,
   "test-xfail tests/test_integ_agent.py": 1,
-  "test-xfail tests/test_integ_runner.py": 4
+  "test-xfail tests/test_integ_runner.py": 1
 }

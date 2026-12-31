@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
@@ -12,8 +13,12 @@ from any_pipeline import MemoryJournal
 from any_workflow import compile_plan, load
 from sqlite_journal import SqliteJournal
 
-from yosefactory.agent import agent, compose
+from yosefactory import usage
+from yosefactory.agent import agent, compose, routed
 from yosefactory.executors import shell
+from yosefactory.flow import declared_budget
+from yosefactory.place import Place
+from yosefactory.routing import Choice, License, Routes
 from yosefactory.runner import Context, RunRequest, run_plan
 from yosefactory.slots import Pool
 
@@ -123,6 +128,7 @@ def _repo_pool(tmp_path: Path) -> Pool:
 
 
 async def _run(tmp_path: Path, workflow: str, budget_usd: float | None) -> None:
+    budget_usd = budget_usd if budget_usd is not None else declared_budget(workflow)
     await run_plan(
         compile_plan(load(workflow)),
         RunRequest(
@@ -132,7 +138,7 @@ async def _run(tmp_path: Path, workflow: str, budget_usd: float | None) -> None:
             base="HEAD",
             journal=MemoryJournal(),
             guard=lambda: None,
-            executors={"shell": shell, "prompt": agent},
+            executors={"shell": shell, "prompt": routed(ledger=tmp_path / ".yose" / usage.LEDGER)},
             budget_usd=budget_usd,
         ),
     )
@@ -191,17 +197,16 @@ nodes:
 )
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_the_run_budget_is_a_ceiling_for_the_run_not_for_each_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
     await _run(tmp_path, RETRYING, 0.5)
     caps = [float(argv[argv.index("--max-budget-usd") + 1]) for argv in _argvs(log)]
-    assert len(caps) == 3
-    assert sum(caps) <= 0.5
+    spent = 0.4242
+    assert len(caps) == 2, "the ceiling is spent after the second launch, so the third is not started"
+    assert all(cap + spent * before <= 0.5 + 1e-9 for before, cap in enumerate(caps)), "each launch gets only what is left"
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 async def test_the_workflows_own_default_budget_caps_the_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
@@ -247,13 +252,13 @@ def test_refused_tool_calls_are_not_a_silent_green(tmp_path: Path, monkeypatch: 
     assert "denied" in outcome.output.lower()
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_a_retry_resumes_the_session_of_the_attempt_it_repairs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
     slot = _slot(tmp_path)
-    agent(_nodes()[0], _ctx(slot))
-    agent(_nodes()[0], _ctx(slot, feedback="gate red: lint", attempt=2))
+    execute = routed(ledger=tmp_path / ".yose" / usage.LEDGER)
+    execute(_nodes()[0], _ctx(slot))
+    execute(_nodes()[0], _ctx(slot, feedback="gate red: lint", attempt=2))
     second = _argvs(log)[1]
     assert "--resume" in second
     assert second[second.index("--resume") + 1] == "5f0c2a2e-1111-4222-8333-444455556666"
@@ -354,12 +359,12 @@ def test_a_headless_host_can_authenticate_and_reach_the_api(tmp_path: Path, monk
     assert f"{name}=value-of-{name}" in (log / "0.env").read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
 def test_an_api_key_host_can_run_an_agent_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-fake")
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
-    agent(_nodes()[0], _ctx(_slot(tmp_path)))
+    keyed = Routes(licenses=(License("key", "claude", {"mid": (Choice("sonnet"),)}, credits=True, auth="api_key"),))
+    assert routed(keyed)(_nodes()[0], _ctx(_slot(tmp_path))).ok
     assert "ANTHROPIC_API_KEY=sk-fake" in (log / "0.env").read_text(encoding="utf-8")
 
 
@@ -371,14 +376,16 @@ def test_the_worker_does_not_get_the_operators_ssh_agent(tmp_path: Path, monkeyp
     assert "SSH_AUTH_SOCK=" not in (log / "0.env").read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(strict=True, reason="open finding, see the assessment")
-def test_the_worker_is_launched_with_a_tool_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("place", [Place(), Place("sandbox")], ids=["direct", "sandbox"])
+def test_the_worker_is_launched_with_a_fixed_tool_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: Place) -> None:
 
     log = _fake_claude(tmp_path, f"echo '{_result()}'", monkeypatch)
-    agent(_nodes()[0], _ctx(_slot(tmp_path)))
+    slot = _slot(tmp_path)
+    agent(_nodes()[0], replace(_ctx(slot), place=place))
     argv = _argvs(log)[0]
-    assert "Bash" in argv[argv.index("--tools") + 1]
-    assert argv[argv.index("--settings") + 1].strip()
+    assert set(argv[argv.index("--tools") + 1].split(",")) == {"Bash", "Read", "Glob", "Grep", "Edit", "Write"}
+    assert "--restricted" in argv
+    assert "--strict-mcp-config" in argv
 
 
 @pytest.mark.parametrize("role", ["reviewer", "advisory"])
