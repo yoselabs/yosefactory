@@ -162,11 +162,12 @@ def test_an_accepted_feature_is_published_once_with_the_parts_the_owner_could_no
             return Published(feature.approved_tip, f"yose/feature/{feature.id}", "https://github.com/acme/app/pull/9")
 
     driver = Driver(tmp_path / "records", scene.repo, lambda _record: replace(scene.world(), publisher=Fake()))
-    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world())
+    source = FeatureSource(tmp_path / "records", scene.repo, lambda _record: replace(scene.world(), publisher=Fake()))
     driver.pass_once()
     page = source.one(FEATURE)
     assert page is not None
     assert page["published"] == {}
+    assert page["publish"] == "on"
     source.submit({"kind": "approve", "feature": FEATURE, "tip": page["tip"], "unshown": ["demo.mp4 (too large to show)"]})
     driver.pass_once()
     driver.pass_once()
@@ -253,3 +254,12 @@ def test_nothing_from_the_private_records_reaches_the_title_the_body_or_a_commit
     assert git(origin, "for-each-ref", check=False).stdout == ""
     assert repeats(f"see {MARKERS['title']} here", private), "a short private title is caught as a whole"
     assert not repeats("make the badge louder", private)
+
+
+def test_the_feature_view_says_publishing_is_off_when_the_repository_has_it_off(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
+    scene.start()
+    Driver(tmp_path / "records", scene.repo, lambda _record: scene.world()).pass_once()
+    page = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world()).one(FEATURE)
+    assert page is not None
+    assert page["publish"] == "off"
