@@ -240,6 +240,21 @@ def next_questions(record: Record) -> list[Question]:
     return rows[:_MAX_QUESTIONS]
 
 
+def answer(record: Record, question: str, value: str, *, by: str) -> bool:
+    spec = record.spec()
+    decision = spec is not None and any(d.id == question for d in spec.decisions)
+    known = any(q.id == question for q in record.questions())
+    if not decision and not known:
+        return False
+    if spec is not None and decision:
+        record.write_spec(replace(spec, decisions=tuple(replace(d, value=value) if d.id == question else d for d in spec.decisions)))
+    if known:
+        record.answer(question, value, by=by)
+    else:
+        record.note(f"answer/{question}", by)
+    return True
+
+
 def _open_line(record: Record, q: Question) -> str:
     answer = f'yose feature answer --feature {record.feature} --question {q.id} --value "<answer>" --by <owner|coordinator>'
     return f"question:{q.id} is open: {q.text} (answer with: {answer})"

@@ -95,7 +95,7 @@ def _tip_red(events: Sequence[Event]) -> bool:
 def _unproven(inputs: Inputs) -> tuple[str, ...]:
     if inputs.spec is None:
         return ()
-    have = {e.point for e in inputs.evidence if e.status not in {"stale", "unproven"}}
+    have = {e.point for e in inputs.evidence if e.status in {"proven", "waived", "needs_look"}}
     return tuple(p.id for p in inputs.spec.points if p.id not in have)
 
 

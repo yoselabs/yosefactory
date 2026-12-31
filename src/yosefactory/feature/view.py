@@ -4,6 +4,7 @@ import re
 from typing import TYPE_CHECKING
 
 from yosefactory.feature.gitrun import git
+from yosefactory.feature.reviewing import merge_help
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -148,5 +149,7 @@ def feature_view(inputs: Inputs, view: View, base: str, merges: Sequence[Obj] = 
             ],
         },
         "findings": [],
+        "approved": bool(view.tip) and inputs.feature.approved_tip == view.tip,
+        "merge_help": merge_help(inputs.feature.id) if view.tip and inputs.feature.approved_tip == view.tip else [],
         "questions": [{"id": q.id, "text": q.text, "options": list(q.options), "cost": q.cost} for q in inputs.questions if not q.answer],
     }

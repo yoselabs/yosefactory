@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 __all__ = ["FeatureRunner"]
 
 _REPORT_TAIL = 1500
-_RED = ("conflict", "red")
+_RED = ("conflict", "red", "full_red")
 
 
 def _report(ref: str) -> str:
@@ -58,12 +58,17 @@ class FeatureRunner:
         mine = self._rows().get(run_id)
         runs = self.builder.runs(task.key)
         n = len(runs) + 1
-        if mine is not None and int(number(mine, "n")) <= len(runs):
+        if mine is not None and int(number(mine, "n")) <= len(runs) and not self._reverted(task.key, runs[int(number(mine, "n")) - 1]):
             return
         item = next(i for i in self.items() if i.key == task.key)
         self._remember(run_id, task.key, n)
         self.integrator.expose(self.feature)
         self.builder.start(item, self.integrator.status(self.feature).tip, self._notes(task.key))
+
+    def _reverted(self, task: str, run: Run) -> bool:
+        kinds = [e.kind for e in self.integrator.events(self.feature) if e.task == task and (e.head == run.head or e.kind == "reverted")]
+        merged = [i for i, k in enumerate(kinds) if k == "merged"]
+        return bool(merged) and "reverted" in kinds[merged[-1] :]
 
     def _run(self, run_id: str) -> Run | None:
         mine = self._rows().get(run_id)
@@ -92,6 +97,9 @@ class FeatureRunner:
             return Done(f"merged {run.head[:12]}")
         if last == "held":
             return Failed("held for the owner: the change touches a protected path", retry=False)
+        if last == "reverted":
+            broke = [e for e in self.integrator.events(self.feature) if e.task == run.task and e.kind == "full_red"]
+            return Failed(f"reverted: the full check broke on this change: {_report(broke[-1].ref) if broke else 'see the report'}")
         if last in _RED:
             return Failed(f"{last}: {_report(seen[-1].ref) or 'see the report'}")
         return Running()

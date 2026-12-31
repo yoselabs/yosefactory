@@ -6,8 +6,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from any_tracker import Claim, Policy, apply
 from any_tracker import Item as TrackedItem
-from any_tracker import Policy, apply
 from any_tracker import plan as any_plan
 from process_lock import LockHeldError, ProcessLock
 
@@ -17,6 +17,7 @@ from yosefactory.feature.jsonx import items, strs, text
 from yosefactory.feature.model import TaskPlan
 from yosefactory.feature.ports import Item
 from yosefactory.feature.record import Question
+from yosefactory.feature.reviewing import apply_intents, is_review, owner_overrides, placeholder
 from yosefactory.feature.steps import size_of
 from yosefactory.feature.words import leaks
 
@@ -66,7 +67,7 @@ def observe(world: World) -> Inputs:
     events = list(world.integrator.events(feature.id)) if feature.branch else []
     tip = status.tip if status else ""
     spec = record.spec()
-    evidence = list(world.prover.current(feature.id, tip, spec.points)) if tip and spec else []
+    evidence = owner_overrides(world.prover.current(feature.id, tip, spec.points), record) if tip and spec else []
     paged = world.pager is None or (bool(tip) and world.pager.built(feature.id, tip))
     return Inputs(feature, record.spec(), items, runs, events, status, evidence, record.questions(), paged, held)
 
@@ -115,15 +116,17 @@ def _scoped(feature: str, key: str) -> str:
 
 def wanted_items(record: Record) -> list[Item]:
     spec = record.spec()
-    return _wanted(record, record.feature_json(), spec) if spec is not None and record.plan_text() else []
+    return _wanted(record, record.feature_json(), spec, publish=False) if spec is not None and record.plan_text() else []
 
 
-def _wanted(record: Record, feature: Feature, spec: Spec) -> list[Item]:
+def _wanted(record: Record, feature: Feature, spec: Spec, *, publish: bool = True) -> list[Item]:
     tasks = _load_plan(record.plan_text())
     scoped = {t.key: _scoped(feature.id, t.key) for t in tasks}
     return [
         replace(
             _published(spec, t),
+            title=f"Review comment {t.key}" if publish and is_review(t.key) else t.title,
+            body=placeholder(t.key) if publish and is_review(t.key) else t.brief,
             key=scoped[t.key],
             needs=tuple(scoped[n] for n in t.needs),
             parent=feature.id,
@@ -212,6 +215,12 @@ def _dependents(items: Sequence[Item], key: str) -> list[str]:
     return found
 
 
+def _reopen(world: World, held: Held) -> None:
+    opened = world.tasks.tracker.reopen(held)
+    if opened.holder:
+        world.tasks.dispatch.release(Claim(opened.id, opened.holder))
+
+
 def _repair(world: World, inputs: Inputs, feature: Feature) -> list[str]:
     did: list[str] = []
     suspects = inputs.status.suspects if inputs.status else ()
@@ -219,8 +228,14 @@ def _repair(world: World, inputs: Inputs, feature: Feature) -> list[str]:
         world.integrator.revert(feature.id, key, _dependents(inputs.items, key))
         held = inputs.held.get(key)
         if held is not None and held.closed:
-            world.tasks.tracker.reopen(held)
+            _reopen(world, held)
         did.append(f"revert:{key}")
+    last = {e.task: e.kind for e in inputs.events if e.task}
+    for key, kind in last.items():
+        held = inputs.held.get(key)
+        if kind == "reverted" and held is not None and held.closed:
+            _reopen(world, held)
+            did.append(f"reopen:{key}")
     return did
 
 
@@ -294,6 +309,11 @@ def advance(world: World) -> Report:
         return _advance(world)
 
 
+def status_tip(world: World, feature: Feature) -> str:
+    status = world.integrator.status(feature.id, ())
+    return status.tip if status else ""
+
+
 def _advance(world: World) -> Report:
     record = world.record
     feature = record.feature_json()
@@ -313,6 +333,12 @@ def _advance(world: World) -> Report:
         did.append(f"open:{tip}")
         world.integrator.expose(feature.id)
     world.integrator.expose(feature.id)
+    taken, refile = apply_intents(record, status_tip(world, feature), derive(observe(world)).state)
+    did += taken
+    if refile:
+        record.write_feature(replace(feature, planned=""))
+        did += _plan(world, record.feature_json(), spec)
+        feature = record.feature_json()
     inputs = observe(world)
     view = derive(inputs)
     did += _repair(world, inputs, feature)

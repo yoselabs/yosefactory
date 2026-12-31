@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from dataclasses import asdict, replace
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from any_lease import Leases
 
+from yosefactory.feature.driver import driver_for
 from yosefactory.loop import AlreadyRunningError, LocalTracker, Store, build, load, request_stop
 
 if TYPE_CHECKING:
@@ -95,7 +97,7 @@ def _run(repo: Path, args: argparse.Namespace) -> object:
         config = replace(config, workflow=str(_DIRECT))
     ui = None
     try:
-        loop = build(repo, config)
+        loop = build(repo, config, None if args.once else driver_for(repo, os.environ).tick)
         if not args.no_ui and not args.once:
             ui = subprocess.Popen((sys.executable, "-I", "-m", "yosefactory.serve", str(repo), "--port", str(args.ui_port)))
         return {"ended": loop.run(once=args.once)}

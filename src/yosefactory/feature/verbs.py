@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import secrets
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -151,17 +150,8 @@ class FeatureVerbs:
     def feature_answer(self, feature: str, question: str, value: str, by: str, repo: str = ".") -> Plain:
         """Write the answer to a spec decision or an owner question; ``value`` is the owner's choice."""
         record = _record(repo, feature)
-        spec = record.spec()
-        decision = spec is not None and any(d.id == question for d in spec.decisions)
-        known = any(q.id == question for q in record.questions())
-        if not decision and not known:
+        if not steps.answer(record, question, value, by=by):
             return {"questions": _questions(record), "error": f"no open question or decision {question}"}
-        if spec is not None and decision:
-            record.write_spec(replace(spec, decisions=tuple(replace(d, value=value) if d.id == question else d for d in spec.decisions)))
-        if known:
-            record.answer(question, value, by=by)
-        else:
-            record.note(f"answer/{question}", by)
         return {"questions": _questions(record)}
 
     @verbs.write(destructive=False, idempotent=True, open_world=False, title="Say go: freeze the spec revision and budget")

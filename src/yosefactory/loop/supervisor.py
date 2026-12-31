@@ -52,6 +52,7 @@ class Services:
     clock: Callable[[], float] = time.time
     command: Callable[[Work, str], Sequence[str]] | None = None
     intents: Callable[[str], Sequence[tuple[str, str]]] | None = None
+    features: Callable[[], None] | None = None
 
 
 class Loop:
@@ -71,6 +72,7 @@ class Loop:
         self._clock = services.clock
         self._command = services.command or self._yose_run
         self._intents = services.intents
+        self._features = services.features
         self._next_intents = float("-inf")
         self._stop_file = repo / ".yose" / "loop" / "stop"
         self._signal = ""
@@ -152,6 +154,8 @@ class Loop:
         self._renew(now)
         if drain:
             return False
+        if self._features is not None:
+            self._features()
         self._owner(now)
         self._take(now)
         running = sum(w.state == "running" for w in self._store.active())

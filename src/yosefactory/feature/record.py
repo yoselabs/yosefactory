@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from yosefactory.feature import spec as specs
-from yosefactory.feature.jsonx import flag, items, number, parse_object, strs, text
+from yosefactory.feature.jsonx import Obj, flag, items, number, parse_object, strs, text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -63,6 +63,7 @@ class Feature:
     branch: str = ""
     abandoned: bool = False
     merged: bool = False
+    approved_tip: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,11 +133,23 @@ class Record:
             text(raw, "branch"),
             flag(raw, "abandoned"),
             flag(raw, "merged"),
+            text(raw, "approved_tip"),
         )
 
     def write_feature(self, feature: Feature) -> None:
         raw = {k: getattr(feature, k) for k in feature.__slots__ if k != "id"}
         write_atomic(self.dir / "feature.json", _dump(raw))
+
+    def intents(self) -> list[Obj]:
+        path = self.dir / "intents.jsonl"
+        return [parse_object(line) for line in path.read_text(encoding="utf-8").splitlines() if line] if path.is_file() else []
+
+    def applied(self) -> int:
+        path = self.dir / "intents.applied"
+        return int(path.read_text(encoding="utf-8").strip() or 0) if path.is_file() else 0
+
+    def mark_applied(self, count: int) -> None:
+        write_atomic(self.dir / "intents.applied", f"{count}\n")
 
     def plan_text(self) -> str:
         path = self.dir / "plan.json"

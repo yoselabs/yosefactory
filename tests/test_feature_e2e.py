@@ -111,6 +111,7 @@ class Scene:
         self.hold = hold if hold is not None else set()
         self.slots = slots
         self.red: set[str] = set()
+        self.override: FnChecks | None = None
         self.tracker = FakeTracker()
         self.tasks = Tasks(self.tracker, FakeGraph(self.tracker), FakeDispatch(self.tracker))
         self.custom: Callable[[Item, Path, Sequence[str]], float] | None = None
@@ -127,7 +128,10 @@ class Scene:
         return 0.25
 
     def checks(self) -> FnChecks:
-        return FnChecks(lambda: self.red)
+        return self.override or FnChecks(lambda: self.red)
+
+    def use(self, checks: FnChecks) -> None:
+        self.override = checks
 
     def land(self) -> Land:
         return Land(self.root / "state" / "integrate", self.repo, self.checks(), dict(os.environ))

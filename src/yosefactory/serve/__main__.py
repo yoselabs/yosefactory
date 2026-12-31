@@ -16,6 +16,9 @@ from pathlib import Path
 from factory_ui import page_dir
 
 from yosefactory import usage
+from yosefactory.feature.real import build_world
+from yosefactory.feature.record import records_dir
+from yosefactory.feature.serve import FeatureSource
 from yosefactory.serve.adapters import file_tracker, pool_slots, relaunch, watch_warnings
 from yosefactory.serve.intents import Inbox
 from yosefactory.serve.landing import gh_pulls
@@ -42,7 +45,8 @@ def main(argv: list[str]) -> int:
         warnings=watch_warnings(repo),
         thresholds=Thresholds(args.quiet, args.stuck),
     )
-    config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else page_dir(), port=args.port)
+    features = FeatureSource(records_dir(os.environ), repo, lambda record: build_world(repo, record, os.environ))
+    config = Config(model, Inbox(repo), ui=Path(args.ui) if args.ui else page_dir(), port=args.port, features=features)
     if args.allow_launch:
         config.launch = relaunch(repo, model)
     server = serve(config)
