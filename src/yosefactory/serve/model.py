@@ -7,8 +7,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from yosefactory.serve import briefing, landing, views
+from yosefactory.serve.costflag import CostFlags
 from yosefactory.serve.fold import RunFold
 from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, read_from, text
+from yosefactory.watch import Limits
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -66,6 +68,8 @@ class ReadModel:
     warnings: Callable[[float], Row] | None = None
     ledger: Path | None = None
     thresholds: Thresholds = field(default_factory=Thresholds)
+    limits: Limits = field(default_factory=Limits)
+    _costs: CostFlags = field(default_factory=CostFlags)
     _runs: dict[str, RunFold] = field(default_factory=dict)
     _tails: dict[str, JsonlTail] = field(default_factory=dict)
     _journal: JournalTail | None = None
@@ -116,11 +120,13 @@ class ReadModel:
             replaced, lines = tail.poll()
             if replaced:
                 self._runs.pop(run, None)
+                self._costs.forget(run)
                 for row in self._journal.rows if self._journal else ():
                     if row.run == run:
                         self._fold(run).journal(row)
             for line in lines:
                 self._fold(run).event(line)
+                self._costs.keep(run, line)
 
     def _fold(self, run: str) -> RunFold:
         return self._runs.setdefault(run, RunFold(run))
@@ -275,6 +281,8 @@ class ReadModel:
             card["budgetUsd"] = fold.budget_usd
         if failed := fold.failed_node or (fold.last_failed[0] if fold.last_failed and state == "failed" else ""):
             card["failedNode"] = failed
+        if flag := self._costs.flag(fold.run, self.limits):
+            card["costFlag"] = flag
         return card
 
     def _need(self, fold: RunFold, state: str, health: str, title: str) -> Row | None:
