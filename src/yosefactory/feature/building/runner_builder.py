@@ -185,7 +185,8 @@ class RunnerBuilder:
     def _built(self, row: Obj) -> bool:
         row["cost_usd"] = self._cost(text(row, "run_id"))
         slot = self._slot(row)
-        head = git(slot.path, "rev-parse", "HEAD").stdout.strip()
+        tip = git(self.wiring.repo, "rev-parse", "--verify", "-q", f"refs/heads/yose/{text(row, 'run_id')}", check=False).stdout.strip()
+        head = tip or git(slot.path, "rev-parse", "HEAD").stdout.strip()
         git(self.wiring.repo, "update-ref", submission_ref(self.wiring.feature, text(row, "task"), int(number(row, "n"))), head)
         try:
             slot.finish()

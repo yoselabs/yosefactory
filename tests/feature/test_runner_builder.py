@@ -30,6 +30,7 @@ class FakeProcs:
     script: list[Result | None] = field(default_factory=list)
     launches: list[tuple[str, int, tuple[str, ...]]] = field(default_factory=list)
     pending: dict[str, int] = field(default_factory=dict)
+    back_to: str = ""
 
     def prepare(self, run_id: str, launch: int, argv: Sequence[str]) -> None:
         self.launches.append((run_id, launch, tuple(argv)))
@@ -40,6 +41,9 @@ class FakeProcs:
         git(slot, "add", "-A")
         if git(slot, "status", "--porcelain").stdout.strip():
             git(slot, "commit", "-q", "-m", "work")
+        if self.back_to:
+            git(self.repo, "branch", "-f", f"yose/{run_id}", git(slot, "rev-parse", "HEAD").stdout.strip())
+            git(slot, "reset", "-q", "--hard", self.back_to)
         self.pending[run_id] = self.launches[-1][1]
 
     def seen(self, run_id: str, launch: int) -> Seen:
@@ -80,6 +84,17 @@ def test_a_finished_run_becomes_a_submission_on_a_ref_and_frees_its_slot(tmp_pat
     assert run.state == "built"
     assert git(repo, "rev-parse", f"refs/yose/submit/{FEATURE}/T1/1").stdout.strip() == run.head
     assert pool.acquire("next", base).path.exists()
+
+
+def test_a_built_run_is_submitted_at_the_tip_of_its_branch_whatever_slot_it_is_read_from(tmp_path: Path) -> None:
+    repo, _pool, procs, builder, _ = _scene(tmp_path)
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    procs.back_to = base
+    builder.start(ITEM, base, [])
+    [run] = builder.runs(ITEM.key)
+    assert run.head != base
+    assert run.head == git(repo, "rev-parse", f"yose/{FEATURE}-T1-1").stdout.strip()
+    assert git(repo, "rev-parse", f"refs/yose/submit/{FEATURE}/T1/1").stdout.strip() == run.head
 
 
 def test_a_failed_run_is_saved_to_a_branch_and_the_slot_is_free_for_the_next(tmp_path: Path) -> None:
