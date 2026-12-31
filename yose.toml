@@ -5,3 +5,8 @@ where = "direct" # "direct": as the user, on this machine. "sandbox": the agent'
 # Whether the factory may merge pull requests on the owner's behalf. Off unless enabled here, on the target branch.
 [land]
 enabled = false
+
+# Whether an accepted feature is pushed (exactly the accepted commit) and opened as a pull request by the factory. It merges nothing.
+# Read from the feature's base, never from the feature's own branch. Off unless enabled here.
+[publish]
+on_accept = true

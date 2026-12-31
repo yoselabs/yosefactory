@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from yosefactory.feature.gitrun import git
+from yosefactory.feature.jsonx import text
 from yosefactory.feature.reviewing import merge_help
 
 if TYPE_CHECKING:
@@ -116,6 +117,14 @@ class Extra:
     review: Obj | None = None
     artifacts: Sequence[Artifact] = ()
     outcomes: Sequence[Obj] = ()
+    published: Obj | None = None
+
+
+def _published(row: Obj | None, tip: str) -> Obj:
+    if not row or text(row, "tip") != tip:
+        return {}
+    keep = ("url", "branch", "refused", "error")
+    return {k: row[k] for k in keep if k in row}
 
 
 _OPEN_PROOF = frozenset({"failed", "unproven", "stale", "needs_look"})
@@ -196,6 +205,7 @@ def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = No
         },
         "findings": [],
         "intents": list(extra.outcomes),
+        "published": _published(extra.published, view.tip),
         "can": _can(inputs, view),
         "review": review or {"comments": [], "waivers": []},
         "approved": bool(view.tip) and inputs.feature.approved_tip == view.tip,
