@@ -81,6 +81,23 @@ The snapshot's keys are the contract's shapes (the contract of shelf's `ui-contr
 (`{caseId, title, trials: Trial[]}` for the compare cube, which picks two). Two keys are the server's own: `runs` (state, health,
 node in flight, `interrupted`) and `intents` (each with `pending | applied | rejected`).
 
+## costFlag
+
+`costFlag` is an optional field on a run's card. It is absent when the run is not flagged. It has three parts:
+
+- `spent`: dollars spent, rounded to 4 decimals.
+- `usual`: the usual spend in dollars, rounded to 4 decimals.
+- `isMinimum`: true when the spend is only a known minimum.
+
+It uses the same calculation and limits as the `cost_vs_usual` warning. It follows the history until the run ends, waits
+included. Then it is fixed at the run's end. It is recalculated from the run files and not stored.
+
+An ended run's flag can still change in three cases:
+
+- when run event files are deleted, moved or edited by hand;
+- when a release changes the limits;
+- once when a run is first shown as interrupted.
+
 ## Protection against other websites
 
 Any page in a browser can call `127.0.0.1`. So: loopback socket only; the `Host` header must name this server (DNS rebinding);
@@ -98,7 +115,9 @@ Other programs of the same user are not defended against: they can already write
 - A run's harness and license in the status line come from the usage ledger only (license); harness shows `?`.
 - The journal is read straight from sqlite-journal's table; a `runs()` on the shelf package would remove that coupling.
 - `fold.py` repeats the arithmetic of `RunFollow` in the UI contract; a shared fixture test would keep the two honest.
-- An event file that is deleted, or a journal that is replaced, stays in a running server's model until it restarts.
+- A journal that is replaced stays in a running server's model until it restarts. A deleted event file is dropped at the next
+  refresh.
+- A hand edit to an event file that does not make it shorter is only fully seen after a restart.
 - The slot pool's status is asked every two seconds (it runs git in each slot), so a slot leased a moment ago can read free
   for that long.
 - Two `yose run` processes for one run id are the fence's business, not this module's: the loser still writes its own verdict line.
