@@ -340,7 +340,10 @@ def test_an_asking_agent_may_give_background_and_what_each_option_leads_to(tmp_p
     fake.start("t", "slot-1")
 
     def agent(_node: Node, _ctx: Context) -> Outcome:
-        reply = "ASK-OWNER: Which profile?\nCONTEXT: The tests need the network.\nOPTIONS: strict => slower, safe | loose => fast, can reach the net"
+        reply = (
+            "ASK-OWNER: Which profile?\nCONTEXT: The tests need the network.\n"
+            "OPTIONS: strict => slower, safe | loose => fast, can reach the net"
+        )
         return Outcome(ok=True, output=reply)
 
     asking({"prompt": agent}, fake.record)["prompt"](_node("plan"), _ctx(tmp_path))

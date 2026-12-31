@@ -99,7 +99,13 @@ class FeatureSource:
                 out.append({"kind": "feature", "id": fid, "title": title, "since": since, "why": "stuck"})
             questions = feature.get("questions")
             out.extend(
-                {"kind": "feature", "id": f"{fid}/{text(q, 'id')}", "title": f"{title}: {text(q, 'text')}", "since": since, "why": "question"}
+                {
+                    "kind": "feature",
+                    "id": f"{fid}/{text(q, 'id')}",
+                    "title": f"{title}: {text(q, 'text')}",
+                    "since": since,
+                    "why": "question",
+                }
                 for q in (questions if isinstance(questions, list) else [])
                 if isinstance(q, dict)
             )

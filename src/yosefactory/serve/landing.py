@@ -37,6 +37,9 @@ def _policy(repo: Path) -> tuple[bool, str]:
     return table.get("enabled") is True, target if isinstance(target, str) and target else "main"
 
 
+_TITLED = 10
+
+
 def landing(repo: Path, log: Sequence[Row], pulls: Pulls | None) -> Row:
     newest: dict[int, Row] = {}
     undone: set[str] = set()
@@ -49,7 +52,12 @@ def landing(repo: Path, log: Sequence[Row], pulls: Pulls | None) -> Row:
         again = state == "rejected" and number in newest and text(newest[number], "state") == "landed"
         if number is not None and state not in {"off", "busy"} and not again:
             newest[number] = line
-    items = [item for number, line in newest.items() if (item := _item(number, line, undone, pulls)) is not None]
+    newest_numbers = set(sorted(newest, reverse=True)[:_TITLED])
+    items = [
+        item
+        for number, line in newest.items()
+        if (item := _item(number, line, undone, pulls if number in newest_numbers or text(line, "state") == "held" else None)) is not None
+    ]
     enabled, target = _policy(repo)
     return {"enabled": enabled, "target": target, "items": sorted(items, key=lambda i: -float(str(i["since"])))}
 
@@ -57,7 +65,7 @@ def landing(repo: Path, log: Sequence[Row], pulls: Pulls | None) -> Row:
 def _item(number: int, line: Row, undone: set[str], pulls: Pulls | None) -> Row | None:
     state, sha = text(line, "state"), text(line, "sha")
     item: Row = {"pr": number, "title": f"Pull request {number}", "head": text(line, "head")[:10], "since": num(line, "at") or 0.0}
-    seen = pulls(number) if pulls is not None and state == "held" else None
+    seen = pulls(number) if pulls is not None else None
     if seen is not None:
         item |= {"title": text(seen, "title")[:_TITLE] or item["title"], "url": text(seen, "url")}
     if state == "landed":

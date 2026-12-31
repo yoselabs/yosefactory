@@ -291,7 +291,7 @@ def test_the_visit_before_this_one_is_told_and_a_long_gap_starts_a_new_visit(tmp
     assert visits.before() is None, "ten minutes later is the same visit"
     now[0] += GAP_S + 1
     visits.touch()
-    assert visits.before() == 1600.0
+    assert visits.before() == pytest.approx(1600.0)
     now[0] += 60
     visits.touch()
-    assert visits.before() == 1600.0
+    assert visits.before() == pytest.approx(1600.0)

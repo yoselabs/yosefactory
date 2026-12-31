@@ -92,7 +92,8 @@ class Inbox:
                     raise IntentError(400, "action must be stop or retry")
                 self.submit({"run": run, "kind": action}, model)
             intent = Intent(secrets.token_hex(8), time.time(), run, kind, warning_id, action if kind == "confirm_warning" else "")
-            append_line(self.path, dict(asdict(intent)))
+            shown = {k: warning[k] for k in ("value", "severity") if k in warning}
+            append_line(self.path, {**asdict(intent), "shown": shown})
             return intent, True
 
     @staticmethod

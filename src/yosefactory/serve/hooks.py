@@ -32,6 +32,16 @@ class StartOptions:
     plan: Mapping[str, object] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Question:
+    prompt: str
+    options: Sequence[str] = ()
+    kind: str = "question"
+    node: str = ""
+    context: str = ""
+    effects: Mapping[str, str] | None = None
+
+
 class StoppedError(Exception):
     pass
 
@@ -77,23 +87,16 @@ class RunRecord:
             if intent.kind == "stop":
                 self.inbox.confirm(intent, applied=False, note="the run ended first", at=self._clock())
 
-    def ask(
-        self,
-        question: str,
-        prompt: str,
-        options: Sequence[str] = (),
-        *,
-        kind: str = "question",
-        node: str = "",
-        context: str = "",
-        effects: Mapping[str, str] | None = None,
-    ) -> None:
+    def ask(self, question: str, prompt: str, options: Sequence[str] = (), *, kind: str = "question", node: str = "") -> None:
+        self.put(question, Question(prompt, tuple(options), kind=kind, node=node))
+
+    def put(self, question: str, asked: Question) -> None:
         extra: dict[str, object] = {}
-        if context:
-            extra["context"] = context
-        if effects:
-            extra["effects"] = dict(effects)
-        self._write("question", id=question, text=prompt, options=list(options), kind=kind, node=node, **extra)
+        if asked.context:
+            extra["context"] = asked.context
+        if asked.effects:
+            extra["effects"] = dict(asked.effects)
+        self._write("question", id=question, text=asked.prompt, options=list(asked.options), kind=asked.kind, node=asked.node, **extra)
 
     def answer(self, question: str) -> str | None:
         for intent in self.inbox.pending(self.run):
@@ -194,7 +197,7 @@ def asking(executors: Mapping[str, Executor], record: RunRecord, *, clock: Calla
             if asked_now is None:
                 return outcome
             question, choices, context, effects = asked_now
-            record.ask(f"{node.id}#{len(asked) + 1}", question, choices, node=node.id, context=context, effects=effects)
+            record.put(f"{node.id}#{len(asked) + 1}", Question(question, choices, node=node.id, context=context, effects=effects))
             return Outcome(ok=False, output=outcome.output, wait_until=clock() + _RECHECK_S)
 
         return run

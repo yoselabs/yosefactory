@@ -30,7 +30,9 @@ class Visits:
             found = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        return {k: v for k, v in found.items() if k in {"last", "before"} and isinstance(v, (int, float))} if isinstance(found, dict) else {}
+        return (
+            {k: v for k, v in found.items() if k in {"last", "before"} and isinstance(v, (int, float))} if isinstance(found, dict) else {}
+        )
 
     def touch(self) -> None:
         now = self._clock()

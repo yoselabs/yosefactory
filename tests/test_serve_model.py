@@ -164,7 +164,15 @@ def test_a_question_stays_open_until_the_runner_confirms_the_answer(tmp_path: Pa
     model.refresh()
     snap = model.snapshot_tree(clock.now)
     assert snap["questions"] == [
-        {"id": "q1", "run": "r", "prompt": "Merge?", "options": ["Approve", "Reject"], "kind": "gate", "since": clock.now, "freeText": False}
+        {
+            "id": "q1",
+            "run": "r",
+            "prompt": "Merge?",
+            "options": ["Approve", "Reject"],
+            "kind": "gate",
+            "since": clock.now,
+            "freeText": False,
+        }
     ]
     assert (object_dict(object_rows(snap["cards"])[0])["lane"], object_dict(object_rows(snap["slots"])[0])["state"]) == ("hold", "held")
 
@@ -541,7 +549,13 @@ def test_warnings_pass_through_as_they_came_and_the_owners_word_marks_them(tmp_p
     inbox = Inbox(tmp_path)
     model.refresh()
     snap = model.snapshot_tree(clock.now)
-    assert snap["warnings"] == found["warnings"]
+    given = _by(found["warnings"])
+    for row in object_rows(snap["warnings"]):
+        assert {k: row[k] for k in given[str(row["id"])]} == given[str(row["id"])], "every field the detector gave is kept"
+    slow = _by(snap["warnings"])["r:slow"]
+    assert (slow["kind"], slow["severity"], slow["scope"], slow["text"], slow["stage"]) == ("slow", "warn", "run", "Slow", "fix")
+    assert slow["actions"] == ["stop", "retry"], "only what the server takes"
+    assert _by(snap["warnings"])["pre:disk"]["kind"] == "preflight"
     assert object_dict(_by(snap["runLines"])["r"])["warnings"] == ["r:slow"]
 
     with pytest.raises(IntentError) as gone:
@@ -601,7 +615,9 @@ def test_a_run_line_says_what_can_be_done_what_it_is_doing_and_what_stopping_cos
     run = FakeRun(tmp_path, "r", clock=clock)
     run.start("t", "slot-1")
     run.node_start("implement")
-    append_line(tmp_path / ".yose" / "events" / "r.jsonl", {"at": clock(), "type": "assistant", "text": "I read\nthe   tests", "final": False})
+    append_line(
+        tmp_path / ".yose" / "events" / "r.jsonl", {"at": clock(), "type": "assistant", "text": "I read\nthe   tests", "final": False}
+    )
     model = _model(tmp_path)
     model.refresh()
     line = _by(model.snapshot_tree(clock.now)["runLines"])["r"]
@@ -619,3 +635,28 @@ def test_a_run_line_says_what_can_be_done_what_it_is_doing_and_what_stopping_cos
     assert line["can"] == ["retry"]
     assert "doing" not in line
     assert "stopCost" not in line
+
+
+def test_a_dismissed_warning_comes_back_when_it_grows_by_half_or_turns_bad(tmp_path: Path) -> None:
+    clock = Clock()
+    run = FakeRun(tmp_path, "r", clock=clock)
+    run.start("t", "slot-1")
+    run.node_start("fix")
+    seen: dict[str, object] = {
+        "warnings": [{"id": "r:slow", "code": "slow", "level": "warn", "run": "r", "observed": 100.0, "expected": 60.0}]
+    }
+    model = _model(tmp_path, warnings=lambda _now: seen)
+    model.refresh()
+    Inbox(tmp_path).submit({"kind": "dismiss_warning", "id": "r:slow"}, model)
+
+    def now() -> dict[str, object]:
+        model.refresh()
+        return _by(model.snapshot_tree(clock.now)["warnings"])["r:slow"]
+
+    assert "dismissed" in now()
+    seen["warnings"] = [{"id": "r:slow", "code": "slow", "level": "warn", "run": "r", "observed": 140.0, "expected": 60.0}]
+    assert "dismissed" in now(), "40% more is still the thing you called expected"
+    seen["warnings"] = [{"id": "r:slow", "code": "slow", "level": "warn", "run": "r", "observed": 150.0, "expected": 60.0}]
+    assert "dismissed" not in now(), "half again: it warns again"
+    seen["warnings"] = [{"id": "r:slow", "code": "tries", "level": "warn", "run": "r", "observed": 100.0}]
+    assert "dismissed" not in now(), "it got worse in kind"

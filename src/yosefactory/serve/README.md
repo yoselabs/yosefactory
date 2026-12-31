@@ -81,6 +81,30 @@ The snapshot's keys are the contract's shapes (the contract of shelf's `ui-contr
 (`{caseId, title, trials: Trial[]}` for the compare cube, which picks two). Two keys are the server's own: `runs` (state, health,
 node in flight, `interrupted`) and `intents` (each with `pending | applied | rejected`).
 
+## What the page is told besides the folded files (2026-12-31)
+
+All additive and optional; the shapes were agreed with the page's thread and live in shelf's `typescript/contract`.
+
+- **Questions** (`questions[]`): `freeText` (false for a `gate`, which takes only its options or an explicit `approve`), `context`,
+  and `effects` keyed by option text. An agent supplies them with `CONTEXT: ...` and `OPTIONS: a => what it leads to | b => ...`
+  (`hooks.ASK_HINT` says so). Typed text is an answer to a plain question; `approve` is valid only for a gate; the runner reads
+  `RunRecord.approved(question)`, which is true only for an explicit approval.
+- **Run lines** (`runLines[]`): `can` is exactly what the inbox accepts now (`stop` while live, `retry` when not live and not done);
+  `doing {now, since?, said?, saidAt?}` (the command or step in flight, the agent's last words, 300 characters); `stopCost {keeps,
+  loses}` written from the run's own journal and slot (only with `stop`); `pool` (the slot pool: the repository's name today).
+- **`visit.last`**: when the previous visit ended. A visit is a run of requests to `/api/session` and the stream with no gap over 30
+  minutes, kept in `.yose/visits.json`.
+- **`waiting[]`**: `{kind: pull|feature, id, title, since, why: merge|review|stuck|question, url?}`; pulls come from the landing log, features from the
+  feature records (refreshed every 5 seconds, since reading a feature asks git).
+- **`warnings[]`** keep every field the detector gave and add the contract's: `kind`, `severity`, `scope`, `since`, `value`, `usual`,
+  `unit`, `stage`, `text`, `score`, `evidence`, `actions` (only `stop`, `retry`). A dismissed warning comes back when its value
+  grows by half or it turns `bad` (the value and severity at dismissal are kept in the intent row).
+- **Landing** items of the ten newest pull requests carry the GitHub title.
+- **New ideas**: `POST /api/intents {kind: "new_task", text, title?}` writes the owner's words, verbatim and signed `owner`, as a new
+  feature record in the private records folder and answers `{id, feature, state: "pending"}`. It starts nothing: no agent, no
+  run, so `--allow-launch` is not involved and a page cannot make the factory spend by posting it. Limits: 8000 characters, three
+  unshaped ideas at a time (429 after that). Someone still has to ask for the draft (`yose feature draft`); the loop does not.
+
 ## Protection against other websites
 
 Any page in a browser can call `127.0.0.1`. So: loopback socket only; the `Host` header must name this server (DNS rebinding);

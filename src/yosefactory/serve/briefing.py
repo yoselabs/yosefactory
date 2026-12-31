@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["MIN_HISTORY", "baseline", "can", "doing", "mark", "run_line", "stop_cost"]
+__all__ = ["MIN_HISTORY", "baseline", "can", "contract_warning", "doing", "mark", "run_line", "stop_cost"]
 
 MIN_HISTORY = 5
 
@@ -102,7 +102,10 @@ def doing(fold: RunFold, state: str, now: float) -> Row | None:
     elif fold.running:
         out = {"now": f"running `{fold.running[0][:120]}`", "since": fold.running[1]}
     elif fold.node:
-        out = {"now": f"{_label(fold.node)}, attempt {fold.attempt}" if fold.attempt > 1 else _label(fold.node), "since": fold.node_since or now}
+        out = {
+            "now": f"{_label(fold.node)}, attempt {fold.attempt}" if fold.attempt > 1 else _label(fold.node),
+            "since": fold.node_since or now,
+        }
     else:
         out = {"now": "starting"}
     if fold.said is not None:
@@ -180,11 +183,68 @@ def run_line(fold: RunFold, view: Mapping[str, object], others: Iterable[RunFold
     return line
 
 
+_KINDS = {
+    "repeat": "retry_loop",
+    "tries": "retry_loop",
+    "fail_streak": "same_failure",
+    "tool_hung": "stuck",
+    "node_time": "slow",
+    "budget_low": "burn",
+    "quota": "quota",
+}
+_BAD = frozenset({"tool_hung", "tries", "fail_streak"})
+_UNITS = {"usd": "usd", "launches": "count", "licenses": "count", "tokens": "tokens", "sec": "sec", "s": "sec"}
+RE_WARN_FACTOR = 1.5
+
+
+def _number(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def contract_warning(w: Row) -> Row:
+    """Say a detector warning in the UI contract's words, keeping every field the detector gave."""
+    code, wid = text(w, "code"), text(w, "id")
+    preflight = wid.startswith("pre")
+    bad = code in _BAD
+    out: Row = {
+        **w,
+        "kind": "preflight" if preflight else _KINDS.get(code, code),
+        "severity": "bad" if bad else "warn",
+        "scope": "run" if text(w, "run") else "workflow" if preflight else "factory",
+        "since": _number(w.get("at")) or 0.0,
+        "text": text(w, "title"),
+        "score": 2.0 if bad else 1.0,
+        "evidence": [{"label": text(w, "detail")}] if text(w, "detail") else [],
+        "actions": ["stop", "retry"] if text(w, "run") else [],
+    }
+    for key, source in (("value", "observed"), ("usual", "expected")):
+        if (number := _number(w.get(source))) is not None:
+            out[key] = number
+    if (unit := _UNITS.get(text(w, "unit"))) and "value" in out:
+        out["unit"] = unit
+    if text(w, "node"):
+        out["stage"] = text(w, "node")
+    return out
+
+
+def _reopened(warning: Row, said: Row) -> bool:
+    if said.get("severity") == "warn" and warning.get("severity") == "bad":
+        return True
+    was, now = _number(said.get("value")), _number(warning.get("value"))
+    return was is not None and now is not None and now >= was * RE_WARN_FACTOR
+
+
 def mark(warnings: Sequence[Row], intents: Sequence[Row]) -> list[Row]:
     said: dict[str, Row] = {}
     for intent in intents:
         kind = text(intent, "kind")
         if kind in {"dismiss_warning", "confirm_warning"}:
             verdict = "expected" if kind == "dismiss_warning" else "real"
-            said[text(intent, "question")] = {"at": intent.get("at"), "verdict": verdict, "action": text(intent, "value")}
-    return [{**w, "dismissed": said[text(w, "id")]} if text(w, "id") in said else dict(w) for w in warnings]
+            row: Row = {"at": intent.get("at"), "verdict": verdict, "action": text(intent, "value")}
+            if "shown" in intent and isinstance(intent["shown"], dict):
+                row |= {k: v for k, v in intent["shown"].items() if k in {"value", "severity"}}
+            said[text(intent, "question")] = row
+    return [
+        {**w, "dismissed": said[text(w, "id")]} if text(w, "id") in said and not _reopened(w, said[text(w, "id")]) else dict(w)
+        for w in warnings
+    ]

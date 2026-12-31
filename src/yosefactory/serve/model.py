@@ -9,12 +9,13 @@ from typing import TYPE_CHECKING
 from yosefactory.serve import briefing, landing, views
 from yosefactory.serve.fold import RunFold
 from yosefactory.serve.intents import GATE
-from yosefactory.serve.visits import Visits
 from yosefactory.serve.sources import RUN_ID, JournalTail, JsonlTail, Row, read_from, text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
+
+    from yosefactory.serve.visits import Visits
 
 __all__ = ["ReadModel", "SlotRow", "Thresholds"]
 
@@ -362,7 +363,7 @@ class ReadModel:
     def _warning_rows(self) -> list[Row]:
         found = self._warned.get("warnings")
         warnings: list[object] = found if isinstance(found, list) else []
-        return [w for w in warnings if isinstance(w, dict) and not self._ended(text(w, "run"))]
+        return [briefing.contract_warning(w) for w in warnings if isinstance(w, dict) and not self._ended(text(w, "run"))]
 
     def _ended(self, run: str) -> bool:
         fold = self._runs.get(run)
