@@ -4,8 +4,9 @@ import json
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from yosefactory.feature.intents import comments_of
-from yosefactory.feature.jsonx import items, text
+from yosefactory.feature import receipts
+from yosefactory.feature.intents import IntentError, comments_of, unshown_of
+from yosefactory.feature.jsonx import items, number, text
 from yosefactory.feature.record import Question
 from yosefactory.feature.shaping import steps
 
@@ -30,6 +31,13 @@ def is_review(key: str) -> bool:
 
 def placeholder(key: str) -> str:
     return f"Address review comment {key.rsplit('/', 1)[-1]}; the comment itself is in the owner's private record."
+
+
+def _unshown(row: Obj) -> list[str]:
+    try:
+        return unshown_of(row)
+    except IntentError:
+        return []
 
 
 def merge_help(feature: str) -> list[str]:
@@ -91,6 +99,7 @@ def apply_intents(record: Record, tip: str, state: str) -> tuple[list[str], bool
             seen = text(row, "tip")
             if state == "ready_for_review" and tip and seen == tip and not moved:
                 record.write_feature(replace(record.feature_json(), approved_tip=tip))
+                receipts.accept(record, tip, _unshown(row), number(row, "at"))
                 did.append(f"approve:{tip[:12]}")
                 record.mark_outcome(index, "applied", f"accepted at {tip[:12]}")
             else:
