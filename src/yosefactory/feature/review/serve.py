@@ -14,6 +14,7 @@ from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import JsonError, items, text
 from yosefactory.feature.record import Record
 from yosefactory.feature.review.view import Extra, feature_view, merges_from_git
+from yosefactory.feature.reviewer import review_view
 from yosefactory.feature.reviewing import outcomes_of, review_of
 
 if TYPE_CHECKING:
@@ -78,6 +79,7 @@ class FeatureSource:
             outcomes_of(record),
             receipts.published(record),
             publishing=world.publisher is not None,
+            reviewer=review_view(record, view.tip, enabled=world.reviewer is not None, now=time.time()),
         )
         return feature_view(inputs, view, base, extra)
 
