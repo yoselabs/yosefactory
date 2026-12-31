@@ -140,7 +140,7 @@ def test_a_check_that_hides_failing_tests_behind_exit_zero_is_not_ready(tmp_path
 
 def test_a_check_that_never_finishes_is_killed_with_its_children_and_reported(tmp_path: Path) -> None:
     done = onboard(
-        Request(target=str(_python_repo(tmp_path)), options=Options(timeout_s=1), install="true", test="bash -c 'sleep 60 & wait'"),
+        Request(target=str(_python_repo(tmp_path)), options=Options(timeout_s=8), install="true", test="bash -c 'sleep 60 & wait'"),
         ambient=AMBIENT,
     )
     assert [f.code for f in done.verdict.blockers] == ["tests-timeout"]
