@@ -162,7 +162,17 @@ def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = No
     points: list[Obj] = []
     for point in spec.points if spec else ():
         status, evidence = _point_status(inputs, point.id)
-        points.append({"id": point.id, "text": point.text, "proof_kind": point.proof, "status": status, "evidence": evidence})
+        points.append(
+            {
+                "id": point.id,
+                "text": point.text,
+                "plain": point.plain or point.text,
+                "decisions": list(point.decisions),
+                "proof_kind": point.proof,
+                "status": status,
+                "evidence": evidence,
+            }
+        )
     items = {i.key: i for i in inputs.items}
     names = {key.rsplit("/", 1)[-1]: key for key in items}
     merges = [{**m, "task": names.get(str(m.get("task", "")), m.get("task", ""))} for m in merges]
@@ -181,6 +191,9 @@ def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = No
     return {
         "id": inputs.feature.id,
         "title": spec.title if spec else "",
+        "decisions": [
+            {"id": d.id, "text": d.text, "mode": d.mode, "value": d.value or d.default} for d in (spec.decisions if spec else ())
+        ],
         "state": view.state,
         "tip": view.tip,
         "base": base,

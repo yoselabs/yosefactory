@@ -42,6 +42,8 @@ class Point:
     proof: ProofKind
     command: tuple[str, ...] = ()
     before: bool = False
+    plain: str = ""
+    decisions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +54,7 @@ class Spec:
     decisions: tuple[Decision, ...]
     points: tuple[Point, ...]
     non_goals: tuple[str, ...] = ()
+    version: int = 1
 
 
 @dataclass(frozen=True, slots=True)
