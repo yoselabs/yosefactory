@@ -14,7 +14,7 @@ from any_tracker import Item as TrackedItem
 from any_tracker import plan as any_plan
 from process_lock import LockHeldError, ProcessLock
 
-from yosefactory.feature import receipts
+from yosefactory.feature import binding, receipts
 from yosefactory.feature.cap import spent
 from yosefactory.feature.derive import Inputs, View, derive, revert_failed
 from yosefactory.feature.jsonx import items, number, strs, text
@@ -39,7 +39,18 @@ if TYPE_CHECKING:
     from yosefactory.feature.record import Feature, Record
     from yosefactory.feature.reviewer import Reviews
 
-__all__ = ["DEFAULT_FEATURE_CAP_USD", "BusyError", "Report", "World", "advance", "observe", "settle", "split_only", "wanted_items"]
+__all__ = [
+    "DEFAULT_FEATURE_CAP_USD",
+    "BusyError",
+    "Report",
+    "World",
+    "advance",
+    "observe",
+    "published_item",
+    "settle",
+    "split_only",
+    "wanted_items",
+]
 
 BUDGET_WARN = 1.5
 
@@ -89,11 +100,21 @@ def observe(world: World) -> Inputs:
     )
 
 
-def _published(spec: Spec, plan: TaskPlan) -> Item:
+_NAME_TESTS = (
+    "\n\nProof: for each acceptance point above that is proven by tests, write the file(s) {files} as "
+    '{{"tests": ["path/to/test_file.py::test_name"]}}: the exact ids of tests that you wrote or that exist, '
+    "inside this repository, with no options. The tests must run and pass (skipped ones do not count). "
+    "Never change the acceptance text or name a command. The subtask is sent back if a point names no passing test."
+)
+
+
+def published_item(spec: Spec, plan: TaskPlan) -> Item:
     texts = {p.id: p.text for p in spec.points}
     acceptance = "\n".join(f"{p}: {texts[p]}" for p in plan.serves if p in texts)
+    named = [p.id for p in spec.points if p.id in plan.serves and p.proof == "test"]
+    brief = plan.brief + _NAME_TESTS.format(files=" ".join(f"{binding.PROOF_DIR}/{i}.json" for i in named)) if named else plan.brief
     labels = tuple(f"serves:{p}" for p in plan.serves)
-    return Item(plan.key, plan.title, acceptance, plan.brief, labels, plan.needs)
+    return Item(plan.key, plan.title, acceptance, brief, labels, plan.needs)
 
 
 def _dump_plan(tasks: Sequence[TaskPlan]) -> str:
@@ -141,13 +162,13 @@ def _wanted(record: Record, feature: Feature, spec: Spec, *, publish: bool = Tru
     scoped = {t.key: _scoped(feature.id, t.key) for t in tasks}
     return [
         replace(
-            _published(spec, t),
+            published_item(spec, t),
             title=f"Review comment {t.key}" if publish and is_review(t.key) else t.title,
             body=placeholder(t.key) if publish and is_review(t.key) else t.brief,
             key=scoped[t.key],
             needs=tuple(scoped[n] for n in t.needs),
             parent=feature.id,
-            labels=(*_published(spec, t).labels, f"feature:{feature.id}", f"subtask:{feature.id}"),
+            labels=(*published_item(spec, t).labels, f"feature:{feature.id}", f"subtask:{feature.id}"),
         )
         for t in tasks
     ]

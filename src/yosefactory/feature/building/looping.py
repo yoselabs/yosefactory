@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from any_tracker import Claim, Dispatch, Held
 
-    from yosefactory.feature.ports import Builder, Integrator, Tasks
+    from yosefactory.feature.ports import Builder, Integrator, Item, Tasks
     from yosefactory.feature.record import Record
 
 __all__ = ["MAX_ATTEMPTS", "Subtasks", "Where", "holder", "make_loop"]
@@ -34,6 +34,7 @@ class Where:
     slots: int
     clock: Callable[[], float] = time.time
     repo: Path | None = None
+    guard: Callable[[Item, str], str] | None = None
 
 
 class Subtasks:
@@ -63,6 +64,7 @@ def make_loop(record: Record, tasks: Tasks, builder: Builder, integrator: Integr
     feature = record.feature
     runner = FeatureRunner(where.state / "runner.json", feature, builder, integrator, lambda: wanted_items(record))
     runner.repo = where.repo
+    runner.guard = where.guard
     config = Config(
         f"subtask:{feature}",
         holder(feature),
