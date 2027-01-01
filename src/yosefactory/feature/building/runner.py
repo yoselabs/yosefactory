@@ -47,7 +47,7 @@ class FeatureRunner:
         self.builder = builder
         self.integrator = integrator
         self.items = items
-        self.guard: Callable[[Item, str], str] | None = None
+        self.guard: Callable[[Item, str, str], str] | None = None
 
     def _rows(self) -> dict[str, Obj]:
         raw = parse_object(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
@@ -123,7 +123,7 @@ class FeatureRunner:
 
     def _landed(self, run: Run) -> Outcome:
         item = next((i for i in self.items() if i.key == run.task), None)
-        problem = self.guard(item, run.head) if self.guard is not None and item is not None else ""
+        problem = self.guard(item, run.head, run.started_from) if self.guard is not None and item is not None else ""
         if problem:
             rows = self._rows()
             rows[f"guard:{run.task}"] = {"text": problem}
