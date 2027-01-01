@@ -9,6 +9,7 @@ from any_test_results import Outcome, collect
 from yosefactory.feature.derive import serves
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import JsonError, parse_object, strs
+from yosefactory.feature.model import PROOF_DIR
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -18,9 +19,8 @@ if TYPE_CHECKING:
     from yosefactory.feature.model import Point, Spec
     from yosefactory.feature.ports import Item
 
-__all__ = ["PROOF_DIR", "Guard", "command", "read", "refuse"]
+__all__ = ["Guard", "command", "read", "refuse"]
 
-PROOF_DIR = ".yose/proof"
 MAX_IDS = 50
 _TAIL = 1200
 _REPORTS = ".yose-proof-reports"

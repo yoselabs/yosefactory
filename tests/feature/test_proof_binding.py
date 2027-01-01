@@ -7,20 +7,21 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 from any_ticket_loop import Failed
+from any_tracker import Held
 
 from tests.feature.test_restart import Builder, Integrator
 from yosefactory.feature import binding
 from yosefactory.feature import spec as spec_mod
 from yosefactory.feature.binding import Guard
 from yosefactory.feature.building.runner import FeatureRunner
-from yosefactory.feature.controller import published_item
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.model import Intent, Point, Spec, TaskPlan
 from yosefactory.feature.ports import Item, Run
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
+from yosefactory.feature.subtask_item import published_item
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from yosefactory.repo_box import LaunchOptions
 
@@ -49,6 +50,16 @@ def _bind(point: str, *ids: str) -> dict[str, str]:
 
 SPEC = Spec(1, "t", (), (), (Point("A1", "it works", "test"), Point("A2", "looks right", "screenshot", ("shot",))))
 ITEM = Item("F/T1", "t", "A1: it works", "body", ("serves:A1",), ())
+
+
+@dataclass
+class Noting(Builder):
+    notes: list[str] = field(default_factory=list)
+
+    @override
+    def start(self, task: Item, _base: str, notes: Sequence[str], /) -> Run:
+        self.notes.extend(notes)
+        return super().start(task, _base, notes)
 
 
 @dataclass
@@ -146,7 +157,7 @@ def test_a_guard_failure_keeps_the_subtask_from_merging_and_reaches_the_next_att
         def submit(self, feature: str, task: str, head: str, started_from: str, ref: str, /) -> None:
             submitted.append(task)
 
-    builder = Builder([Run("F/T1", 1, "built", head="abc", run_id="F-T1-1")])
+    builder = Noting([Run("F/T1", 1, "built", head="abc", run_id="F-T1-1")])
     runner = FeatureRunner(tmp_path / "runner.json", "F", builder, Land(), lambda: [ITEM])
     runner.guard = lambda item, head, started_from: "A1: name your tests"
     runner.repo = tmp_path
@@ -155,7 +166,8 @@ def test_a_guard_failure_keeps_the_subtask_from_merging_and_reaches_the_next_att
     assert isinstance(outcome, Failed)
     assert "A1: name your tests" in outcome.reason
     assert submitted == []
-    assert any("A1: name your tests" in note for note in runner._notes("F/T1"))  # noqa: SLF001
+    runner.launch(Held("1", "F/T1", "fp", closed=False), "loop-run-2", resume=False)
+    assert any("A1: name your tests" in note for note in builder.notes)
 
 
 def test_the_proof_step_runs_the_named_tests_with_the_factorys_command(tmp_path: Path) -> None:
