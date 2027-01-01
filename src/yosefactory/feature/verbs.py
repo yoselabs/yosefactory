@@ -16,6 +16,8 @@ from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import parse_object
 from yosefactory.feature.real import DEFAULT_CAP_USD, build_world, reviewer_for, settings_for
 from yosefactory.feature.record import Feature, Record, records_dir
+from yosefactory.feature.review.brief import brief, file_changes
+from yosefactory.feature.review.serve import FeatureSource
 from yosefactory.feature.reviewer import review_once
 from yosefactory.feature.shaping import steps
 from yosefactory.feature.shaping.agent_ask import ClaudeAsk
@@ -39,6 +41,7 @@ ALIASES = {
     "feature_go": ("feature", "go"),
     "feature_show": ("feature", "show"),
     "feature_review": ("feature", "review"),
+    "feature_brief": ("feature", "brief"),
 }
 
 
@@ -59,6 +62,11 @@ def _readable(feature: str, spec: Spec | None, stamp: Feature) -> str:
 
 def _record(repo: str, feature: str) -> Record:
     return Record(records_dir(os.environ), Path(repo).resolve().name, feature)
+
+
+def _source(repo: str) -> FeatureSource:
+    root = Path(repo).resolve()
+    return FeatureSource(records_dir(os.environ), root, lambda record: build_world(root, record, os.environ))
 
 
 def _questions(record: Record) -> list[Plain]:
@@ -196,3 +204,15 @@ class FeatureVerbs:
             "text": _readable(feature, spec, stamp),
             "said_by": [{"what": what, "by": by} for what, by in record.provenance()],
         }
+
+    @verbs.read(open_world=False, title="A feature's review for a conversation: promises, proof, changes, cost, pictures as files")
+    def feature_brief(self, feature: str, repo: str = ".", file: str = "") -> Plain:
+        """Return what the review page shows, sized for a conversation; ``file`` returns that file's changes instead.
+
+        It only reads. Accepting, waiving and confirming a look stay the owner's acts on the page.
+        """
+        source = _source(repo)
+        view = source.one(feature)
+        if view is None:
+            return {"feature": feature, "found": False, "text": f"{feature}: no such feature in this repository"}
+        return file_changes(view, file) if file else brief(view, source.files(feature))
