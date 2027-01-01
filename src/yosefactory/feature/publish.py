@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from yosefactory.feature.basis import BaseUnreadableError, real_base
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.intents import comments_of
 from yosefactory.feature.jsonx import JsonError, text
@@ -171,10 +172,10 @@ class Publisher:
         if exposed != tip:
             message = "the feature moved after it was accepted; accept the new commit"
             raise PublishRefusedError(message)
-        base = git(self.repo, "merge-base", tip, feature.base or "origin/main", check=False).stdout.strip()
-        if not _SHA.fullmatch(base):
-            message = "cannot tell where the feature started"
-            raise PublishRefusedError(message)
+        try:
+            base = real_base(self.repo, feature.base, tip)
+        except BaseUnreadableError as exc:
+            raise PublishFailedError(str(exc)) from exc
         title, body = title_of(feature, spec), body_of(feature, spec, unshown)
         self._clean(base, tip, (title, body), private)
         branch = f"yose/feature/{feature.id}"
