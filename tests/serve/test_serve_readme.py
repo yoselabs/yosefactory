@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-README = Path(__file__).resolve().parents[1] / "src" / "yosefactory" / "serve" / "README.md"
+README = Path(__file__).resolve().parents[2] / "src" / "yosefactory" / "serve" / "README.md"
 
 
 @pytest.fixture(scope="module")
