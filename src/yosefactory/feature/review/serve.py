@@ -98,6 +98,12 @@ class FeatureSource:
         )
         return feature_view(inputs, view, base, extra)
 
+    def files(self, feature: str, /) -> dict[str, str]:
+        if feature not in self.ids():
+            return {}
+        world = self.world_for(Record(self.root, self.repo.name, feature))
+        return {ref.path: str(ref.file) for ref in world.prover.artifacts(feature)}
+
     def evidence_file(self, feature: str, tip: str, path: str, /) -> tuple[bytes, str] | None:
         if feature not in self.ids():
             return None

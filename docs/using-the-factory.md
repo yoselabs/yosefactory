@@ -25,7 +25,11 @@ Open questions are listed by `yose feature next F-...` and on the feature's page
 
 ## Where to review
 
-Open the page and pick the feature. You see the points and their proof, the tasks, the merges, the code by layer. In the review you can:
+Open the page and pick the feature. You see the points and their proof, the tasks, the merges, the code by layer.
+
+To talk a review through with an AI, let it run `yose feature brief F-...` (also offered over `yose mcp`): the promises with their proof, the subtasks and their files, cost, the AI review's notes, earlier send-backs, and every picture as a file path it can open. `--file <path>` returns one file's changes. It only reads; the acts below stay yours.
+
+In the review you can:
 
 - **Accept**: records your approval of exactly this tip. It merges **nothing**. The page then shows the commands to push the feature branch and open the pull request; you merge it yourself.
 - **Send back**: each comment becomes a new task on the same feature. The feature builds it, runs the checks and proofs again, and comes back for review. Accept is cleared.
