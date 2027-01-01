@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from yosefactory.fakes import World
 
 TASK = "Extract the doubling in calc.py into a helper"
-NODES = ["install", "seal", "baseline", "refactor", "preserve", "checks", "publish", "findings"]
+NODES = ["install", "seal", "baseline", "refactor", "preserve", "checks", "publish", "note", "findings"]
 
 SETUP = """
 import pathlib
@@ -78,7 +78,7 @@ def test_refactor_sends_back_an_added_silencer(world: World) -> None:
 def test_refactor_rejects_a_removed_public_function(world: World) -> None:
     result = world.run("refactor", REMOVES_PUBLIC, task=TASK)
     assert (result["state"], result["failed_node"]) == ("stuck", "preserve")
-    assert world.ran(result)[3:] == ["refactor", "preserve!", "refactor", "preserve!", "findings"]
+    assert world.ran(result)[3:] == ["refactor", "preserve!", "refactor", "preserve!", "note", "findings"]
     assert "the public API changed" in _findings(result)
     assert not world.pr_body()
 

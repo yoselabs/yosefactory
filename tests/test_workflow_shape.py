@@ -45,7 +45,7 @@ def _agent(moves: str, **records: str) -> str:
 def test_shape_publishes_the_record_beside_the_owners_words(world: World, shaped: Shaped, source_text: str) -> None:
     result = world.run("shape", _agent("write(good)\n", good=shaped({})), task=source_text)
     assert result["state"] == "done"
-    assert world.ran(result) == ["install", "seal", "source", "shape", "shape_check", "publish", "findings"]
+    assert world.ran(result) == ["install", "seal", "source", "shape", "shape_check", "publish", "note", "findings"]
     assert world.published() == ["Shape: 1 ready, 0 held", "first"]
     changed = world.git(world.origin, "diff", "--name-only", "main", "yose/run-1").splitlines()
     assert changed == [f"{INTAKE}/record.json", f"{INTAKE}/source.txt"]

@@ -58,7 +58,7 @@ def test_a_shipped_workflow_compiles_and_everything_it_names_is_in_its_folder(pa
 def test_bugfix_goes_red_then_green_and_opens_one_pull_request(world: World) -> None:
     result = world.run("bugfix", GOOD)
     assert result["state"] == "done"
-    assert world.ran(result) == ["install", "seal", "reproduce", "red", "fix", "proof", "checks", "publish", "findings"]
+    assert world.ran(result) == ["install", "seal", "reproduce", "red", "fix", "proof", "checks", "publish", "note", "findings"]
     assert world.published() == ["Make add return the sum", "Reproduce the bug with a failing test", "first"]
     assert "calc.py:2 subtracts" in world.pr_body()
     assert "Red before the fix, green after: `tests/test_add.py::test_add_sums`" in world.pr_body()
@@ -94,13 +94,13 @@ def test_bugfix_rejects_a_fix_that_rewrites_the_gate(world: World) -> None:
 def test_bugfix_returns_a_red_gate_to_the_fix_and_publishes_only_the_green_commit(world: World) -> None:
     result = world.run("bugfix", BREAKS_OTHER)
     assert result["state"] == "done"
-    assert world.ran(result)[4:] == ["fix", "proof", "checks!", "fix", "proof", "checks", "publish", "findings"]
+    assert world.ran(result)[4:] == ["fix", "proof", "checks!", "fix", "proof", "checks", "publish", "note", "findings"]
 
 
 def test_direct_is_one_agent_step_then_the_same_checks_and_publish(world: World) -> None:
     result = world.run("direct", GOOD)
     assert result["state"] == "done"
-    assert world.ran(result) == ["install", "seal", "implement", "scope", "checks", "publish", "findings"]
+    assert world.ran(result) == ["install", "seal", "implement", "scope", "checks", "publish", "note", "findings"]
     assert world.published() == ["Make add return the sum", "first"]
 
 

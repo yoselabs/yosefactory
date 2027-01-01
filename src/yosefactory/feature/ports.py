@@ -60,6 +60,8 @@ class Run:
     started_from: str = ""
     cost_usd: float = 0.0
     report_ref: str = ""
+    run_id: str = ""
+    changed: str = ""
 
 
 class Builder(Protocol):

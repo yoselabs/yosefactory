@@ -52,6 +52,13 @@ last commit. A section that says the owner was asked and answered is not a failu
 - At most 400 changed lines, added plus removed, tests included.
 - Do not commit, push or open anything.
 
+## Something broken outside your task
+
+If you meet a defect that is not your task and you do not fix it, you may leave one note for the factory's owner: write
+`.yose/found.json` as `{"summary": "<one plain sentence, at most 200 characters>"}`. Name no paths, links, people, addresses
+or secrets and quote nothing from the task: the note may be filed publicly. It never counts against a limit and never changes
+the result of this run; skip it when there is nothing.
+
 ## Leave behind
 
 `.yose/pr.md`, which becomes the pull request:

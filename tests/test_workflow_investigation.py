@@ -43,7 +43,7 @@ SILENT = SETUP
 def test_investigation_publishes_the_report_as_the_only_change(world: World) -> None:
     result = world.run("investigation", GOOD, task=TASK)
     assert result["state"] == "done"
-    assert world.ran(result) == ["install", "seal", "investigate", "report_check", "publish", "findings"]
+    assert world.ran(result) == ["install", "seal", "investigate", "report_check", "publish", "note", "findings"]
     assert world.published() == ["add subtracts instead of adding", "first"]
     assert "Answered: add returns a - b, so add(2, 3) is -1." in world.pr_body()
     assert world.git(world.origin, "diff", "--name-only", "main", "yose/run-1") == REPORT
