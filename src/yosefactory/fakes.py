@@ -40,6 +40,7 @@ if [ "$1 $2" = "just check" ]; then
     "$started" "$state" "$status" "$dir/tests.log" >"$dir/summary.json"
   [ "$state" = ok ]; exit
 fi
+[ "$1 $2 $3" = "blueprint gate lower" ] && exit 0  # the lowering step: these repositories keep no records
 exec python -m "$@"
 """
 GH = """\

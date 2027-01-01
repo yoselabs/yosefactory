@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING
 
 from any_test_results import from_output
 
-from yosefactory import proc, repo_box
+from yosefactory import lowering, proc, repo_box
 from yosefactory.checks.watch import GateWatch
+from yosefactory.flow import RECEIPTS
 from yosefactory.install import install_command
 from yosefactory.place import env_for
 from yosefactory.runner import Context, Outcome
@@ -136,13 +137,21 @@ def _judged(node: Node, ctx: Context, base_of: Callable[[Path, str, Place, float
     try:
         result = verify(
             ctx.slot,
-            VerifyOptions(base=ctx.base, timeout=node.timeout_s, slot=ctx.slot, place=ctx.place, home=ctx.home, watch=_watch(node, ctx)),
+            VerifyOptions(
+                base=ctx.base,
+                timeout=node.timeout_s,
+                slot=ctx.slot,
+                place=ctx.place,
+                home=ctx.home,
+                lower=True,
+                watch=_watch(node, ctx),
+            ),
         )
     except VerifyError as err:
         head = "## gate timed out" if err.timed_out else "## gate"
-        return Outcome(ok=False, output=f"{head}: {err}\n{err.output}".rstrip(), final=err.timed_out)
+        return Outcome(ok=False, output=f"{head}: {err}\n{err.output}".rstrip(), final=err.final)
     if result.ok:
-        return Outcome(ok=True, output=result.state)
+        return Outcome(ok=True, output=result.state + lowered_note(result))
     try:
         return settle(result, ctx.slot, _base(ctx, node, result, base_of), ctx.base)
     except VerifyError as err:
@@ -166,3 +175,12 @@ def _base(ctx: Context, node: Node, result: GateResult, base_of: Callable[[Path,
     if key not in _KNOWN:
         _KNOWN[key] = base_of(ctx.slot, commit, ctx.place, node.timeout_s)
     return _KNOWN[key]
+
+
+def lowered_note(result: GateResult) -> str:
+    if not result.lowered:
+        return ""
+    return (
+        f"\nrecorded counts lowered by the factory in its own commit {result.head[:12]}:\n{lowering.describe(result.lowered)}"
+        f"\n{RECEIPTS}\nreceipt\tverified\t{result.head}"
+    )

@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING
 
 import git_porcelain
 
-from yosefactory import proc, protected, repo_box
+from yosefactory import lowering, proc, protected, repo_box
 from yosefactory.git_env import for_repo
+from yosefactory.lowering import trust
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from yosefactory.place import Place
 
 _BOX_DENIED = 126
+_LOWER_LIMIT = 900.0
 
 __all__ = ["GateResult", "StepResult", "VerifyError", "failure_report", "proc", "protected_changes", "read_summary", "verify"]
 
@@ -44,14 +46,16 @@ class VerifyOptions:
     place: Place | None = None
     home: Path | None = None
     clock: Callable[[], float] | None = None
+    lower: bool = False
     watch: AbstractContextManager[None] | None = None
 
 
 class VerifyError(Exception):
-    def __init__(self, message: str, output: str = "", *, timed_out: bool = False) -> None:
+    def __init__(self, message: str, output: str = "", *, timed_out: bool = False, final: bool = False) -> None:
         super().__init__(message)
         self.output = output
         self.timed_out = timed_out
+        self.final = final or timed_out
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +76,8 @@ class GateResult:
     exit_code: int | None = None
     output: str = ""
     started: float | None = None
+    lowered: tuple[lowering.Lowered, ...] = ()
+    head: str = ""
 
     @property
     def ok(self) -> bool:
@@ -159,9 +165,14 @@ def _confined(step: StepResult, folder: Path) -> StepResult:
     return replace(step, log="", why=f"{step.why} (log outside the gate folder, not read)".strip())
 
 
-def snapshot_tree(repo: Path) -> dict[str, str]:
+_CACHES = (".venv", "venv", "node_modules", "__pycache__", ".yose", ".cache", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".hypothesis")
 
+
+def snapshot_tree(repo: Path, *, ignored: bool = False) -> dict[str, str]:
     listed = git_command(repo, "ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard")
+    if ignored:
+        skip = tuple(f":(exclude,glob)**/{name}/**" for name in _CACHES)
+        listed += git_command(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ".", *skip)
     staged = git_command(repo, "diff", "--cached", "--name-only", "-z")
     state = {"HEAD": git_command(repo, "rev-parse", "HEAD").decode().strip()}
     for raw in sorted(set((listed + staged).split(b"\0")) - {b""}):
@@ -218,6 +229,44 @@ def verify(repo: Path, options: VerifyOptions = VerifyOptions()) -> GateResult:
             + ". Restore them before running the gate; a task that needs to change them goes to the owner."
         )
         return GateResult("", "blocked", 0, (), output=output)
+    if not options.lower:
+        return _gate(repo, options)
+    held = _lower(repo, options)
+    result: GateResult | None = None
+    try:
+        result = _gate(repo, options)
+    finally:
+        if result is None or not result.ok or not held.entries:
+            held.revert()
+    if not result.ok or not held.entries:
+        return result
+    head = held.commit()
+    trust.remember(head)
+    return replace(result, lowered=held.entries, head=head)
+
+
+def _lower(repo: Path, options: VerifyOptions) -> lowering.Held:
+    def run(argv: tuple[str, ...]) -> int | None:
+        if options.spawn is not None:
+            return options.spawn(argv, repo)
+        limit = _LOWER_LIMIT if options.timeout is None else min(options.timeout, _LOWER_LIMIT)
+        code, _ = repo_box.run(
+            argv,
+            repo,
+            options=repo_box.LaunchOptions(
+                env=env_for("check", os.environ), timeout=limit, slot=options.slot, place=options.place, home=options.home
+            ),
+        )
+        return code
+
+    try:
+        return lowering.apply(repo, base=options.base, run=run, git=git_command, snapshot=lambda: snapshot_tree(repo, ignored=True))
+    except lowering.LoweringError as refused:
+        message = f"recorded counts: {refused.reason}"
+        raise VerifyError(message, final=not refused.retry) from refused
+
+
+def _gate(repo: Path, options: VerifyOptions) -> GateResult:
     gate_dir = gate_directory(repo)
     summary = gate_dir / "summary.json"
     if summary.is_symlink():

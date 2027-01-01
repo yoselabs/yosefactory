@@ -8,6 +8,7 @@ from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import items as rows_of
 from yosefactory.feature.jsonx import text
 from yosefactory.feature.reviewing import merge_help
+from yosefactory.lowering import report
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -17,7 +18,8 @@ if TYPE_CHECKING:
     from yosefactory.feature.jsonx import Obj
     from yosefactory.feature.ports import Artifact
 
-__all__ = ["INTEGRATION", "feature_view", "hunks_of", "merge_fix_files", "merges_from_git"]
+_NUMSTAT_FIELDS = 2
+__all__ = ["INTEGRATION", "feature_view", "hunks_of", "lowered_from_git", "merge_fix_files", "merges_from_git"]
 
 INTEGRATION = "integration"
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
@@ -126,6 +128,18 @@ def _fold(rows: list[Obj]) -> Obj:
     }
 
 
+def lowered_from_git(repo: Path, base: str, tip: str) -> list[Obj]:
+    def at(commit: str, name: str) -> bytes | None:
+        done = git(repo, "show", f"{commit}:{name}", check=False)
+        return done.stdout.encode() if done.returncode == 0 else None
+
+    def edits(path: str) -> tuple[int, int] | None:
+        parts = git(repo, "diff", "--numstat", "--no-renames", base, tip, "--", path, check=False).stdout.split("\t")
+        return (int(parts[0]), int(parts[1])) if len(parts) > _NUMSTAT_FIELDS and parts[0].isdigit() and parts[1].isdigit() else None
+
+    return list(report.changes(lambda name: (at(base, name), at(tip, name)), edits))
+
+
 def merges_from_git(repo: Path, base: str, tip: str) -> list[Obj]:
     shas = git(repo, "rev-list", "--first-parent", "--merges", "--reverse", f"{base}..{tip}").stdout.split()
     order = {sha: n for n, sha in enumerate(git(repo, "rev-list", "--first-parent", "--reverse", f"{base}..{tip}").stdout.split())}
@@ -159,6 +173,7 @@ class Extra:
     outcomes: Sequence[Obj] = ()
     published: Obj | None = None
     publishing: bool = False
+    lowered: Sequence[Obj] = ()
     reviewer: Obj | None = None
 
 
@@ -241,6 +256,7 @@ def feature_view(inputs: Inputs, view: View, base: str, extra: Extra | None = No
         "spec": {"revision": spec.revision if spec else 0, "points": points},
         "tasks": tasks,
         "merges": list(merges),
+        "lowered": list(extra.lowered),
         "evidence": {
             "tip": view.tip,
             "tree": view.tree,

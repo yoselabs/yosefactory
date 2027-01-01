@@ -318,3 +318,22 @@ def test_a_stale_local_main_does_not_change_what_is_scanned_published_or_compare
     assert git(repo, "rev-list", "--count", f"{base}..{tip}").stdout.strip() == "2"
     create = next(c for c in gh.calls if "POST" in c[0])
     assert "old work" not in create[1] + " ".join(create[0])
+
+
+def test_a_task_that_changes_a_record_without_the_factorys_own_lowering_commit_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    scene = Scene(tmp_path, {"T1": {".config/constructs.json": "{}\n"}, "T2": {"setting.txt": "s\n"}})
+    real = (Path(__file__).resolve().parents[2] / ".config" / "yose-integrate.toml").read_text(encoding="utf-8")
+    (scene.repo / ".config").mkdir(exist_ok=True)
+    (scene.repo / ".config" / "yose-integrate.toml").write_text(real, encoding="utf-8")
+    git(scene.repo, "add", "-A")
+    git(scene.repo, "commit", "-q", "-am", "the real integrate policy")
+    git(scene.repo, "push", "-q", str(scene.base_mirror), "main")
+    scene.start()
+    report = settle(scene.world())
+    assert report.view is not None
+    states = {t.key.split("/")[-1]: t.state for t in report.view.tasks}
+    assert states["T1"] != "merged"
+    assert states["T2"] == "merged"

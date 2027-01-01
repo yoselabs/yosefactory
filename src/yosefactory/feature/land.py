@@ -11,6 +11,7 @@ from yosefactory.feature.building.boxed import refused
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.ports import Event, Status
 from yosefactory.feature.record import write_atomic
+from yosefactory.lowering import trust
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -65,6 +66,11 @@ class Land:
         self.source = source
         self.base_from = ""
         self.inner = Integrator(root, source, wrapped, ambient=ambient, identity=_IDENTITY)
+        setter: Callable[[Callable[[Path, str, str, tuple[str, ...]], frozenset[str]]], None] | None = getattr(
+            self.inner, "set_exempt", None
+        )
+        if setter is not None:
+            setter(trust.exemption)
         if clock is not None:
             self.inner.set_clock(clock)
 
