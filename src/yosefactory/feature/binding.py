@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from yosefactory.feature.building.boxed import Run
-    from yosefactory.feature.model import Spec
+    from yosefactory.feature.model import Point, Spec
     from yosefactory.feature.ports import Item
 
 __all__ = ["PROOF_DIR", "Guard", "command", "read", "refuse"]
@@ -91,22 +91,52 @@ class Guard:
     run: Run
     test_command: tuple[str, ...]
 
-    def __call__(self, item: Item, head: str) -> str:
+    def __call__(self, item: Item, head: str, started_from: str = "") -> str:
         spec = self.spec()
         if spec is None:
             return ""
-        tests = [p.id for p in spec.points if p.proof == "test"]
+        points = {p.id: p for p in spec.points if p.proof == "test"}
         bound, broken = read(self.repo, head)
-        problems = [f"{p}: {broken[p]}" for p in tests if p in broken]
-        problems += [
-            f"{p}: this subtask serves it but no test is named; write {PROOF_DIR}/{p}.json as "
-            '{"tests": ["path/to/test_file.py::test_name"]}, naming tests that exist and pass'
-            for p in tests
-            if p in serves(item) and p not in bound and p not in broken
-        ]
-        for point in (p for p in tests if p in bound):
+        problems = [f"{p}: {broken[p]}" for p in points if p in broken]
+        problems += self._disturbed(item, started_from, bound, broken)
+        for p in (q for q in points if q in serves(item) and q not in bound and q not in broken):
+            problems.append(self._unnamed(points[p], head))
+        for point in (p for p in points if p in bound):
             problems.append(self._one(point, bound[point], head))
         return "\n".join(p for p in problems if p)
+
+    def _disturbed(self, item: Item, started_from: str, bound: dict[str, tuple[str, ...]], broken: dict[str, str]) -> list[str]:
+        if not started_from:
+            return []
+        before, _ = read(self.repo, started_from)
+        mine = serves(item)
+        return [
+            f"{p}: not served by this subtask, yet its named tests were {'changed' if p in bound or p in broken else 'removed'}"
+            for p, ids in before.items()
+            if p not in mine and bound.get(p) != ids
+        ]
+
+    def _unnamed(self, point: Point, head: str) -> str:
+        how = (
+            f"{point.id}: this subtask serves it but no test is named; write {PROOF_DIR}/{point.id}.json as "
+            '{"tests": ["path/to/test_file.py::test_name"]}, naming tests that exist and pass'
+        )
+        if not point.command or not any(w.rsplit("/", 1)[-1] == "pytest" for w in point.command):
+            return how
+        at = next(i for i, w in enumerate(point.command) if w.rsplit("/", 1)[-1] == "pytest")
+        with GitRepo(self.repo, self.scratch).checkout(head) as work:
+            reports = work / _REPORTS
+            reports.mkdir(exist_ok=True)
+            argv = (*point.command[: at + 1], f"--junitxml={reports / 'junit.xml'}", *point.command[at + 1 :])
+            code, output = self.run(argv, work)
+            counted = collect(work, reports, output, 0.0)
+        passed = [o for o, _ in counted.values()].count(Outcome.PASSED)
+        failed = [o for o, _ in counted.values()].count(Outcome.FAILED)
+        return (
+            ""
+            if code == 0 and passed > 0 and failed == 0
+            else f"{how} (the spec's own command ran {passed} passing tests: {output[-_TAIL:]})"
+        )
 
     def _one(self, point: str, ids: tuple[str, ...], head: str) -> str:
         why = refuse(self.repo, head, ids)

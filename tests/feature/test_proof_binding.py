@@ -20,6 +20,8 @@ from yosefactory.feature.ports import Item, Run
 from yosefactory.feature.proof import AnyProver, BoxedProofRunner
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from yosefactory.repo_box import LaunchOptions
 
 PASS = '<testsuite><testcase classname="t" name="a"/></testsuite>'
@@ -146,7 +148,7 @@ def test_a_guard_failure_keeps_the_subtask_from_merging_and_reaches_the_next_att
 
     builder = Builder([Run("F/T1", 1, "built", head="abc", run_id="F-T1-1")])
     runner = FeatureRunner(tmp_path / "runner.json", "F", builder, Land(), lambda: [ITEM])
-    runner.guard = lambda item, head: "A1: name your tests"
+    runner.guard = lambda item, head, started_from: "A1: name your tests"
     runner.repo = tmp_path
     (tmp_path / "runner.json").write_text(json.dumps({"loop-run": {"task": "F/T1", "n": 1}}))
     outcome = runner.poll("loop-run")
@@ -187,3 +189,55 @@ def test_the_subtask_brief_tells_the_agent_which_proof_files_to_write_and_leaves
     assert brief.startswith("build it")
     assert ".yose/proof/A1.json" in brief
     assert ".yose/proof/A2.json" not in brief
+
+
+def _two_commits(tmp_path: Path, first: dict[str, str], then: Callable[[Path], None]) -> tuple[Path, str, str]:
+    repo, before = _repo(tmp_path, first)
+    then(repo)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "later")
+    return repo, before, git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+LATER = Item("F/T2", "t", "A2: looks right", "body", ("serves:A2",), ())
+FILES = {"tests/test_a.py": "x\n", "tests/test_b.py": "x\n", **_bind("A1", "tests/test_a.py::test_x")}
+
+
+def _delete_a1(r: Path) -> None:
+    (r / ".yose/proof/A1.json").unlink()
+
+
+def test_a_later_subtask_that_deletes_another_points_named_tests_is_refused(tmp_path: Path) -> None:
+    repo, before, head = _two_commits(tmp_path, FILES, _delete_a1)
+    said = _guard(tmp_path, repo, Box())(LATER, head, before)
+    assert "A1" in said
+    assert "removed" in said
+
+
+def test_a_later_subtask_that_replaces_another_points_named_tests_is_refused(tmp_path: Path) -> None:
+    def swap(r: Path) -> None:
+        (r / ".yose/proof/A1.json").write_text(json.dumps({"tests": ["tests/test_b.py"]}), encoding="utf-8")
+
+    repo, before, head = _two_commits(tmp_path, FILES, swap)
+    said = _guard(tmp_path, repo, Box())(LATER, head, before)
+    assert "A1" in said
+    assert "changed" in said
+
+
+def test_the_subtask_that_serves_a_point_may_replace_its_own_list(tmp_path: Path) -> None:
+    def swap(r: Path) -> None:
+        (r / ".yose/proof/A1.json").write_text(json.dumps({"tests": ["tests/test_b.py"]}), encoding="utf-8")
+
+    repo, before, head = _two_commits(tmp_path, FILES, swap)
+    assert _guard(tmp_path, repo, Box())(ITEM, head, before) == ""
+
+
+def test_a_served_point_with_no_list_is_let_through_only_when_the_specs_own_command_runs_and_passes(tmp_path: Path) -> None:
+    spec = Spec(1, "t", (), (), (Point("A1", "it works", "test", ("uv", "run", "pytest", "tests/test_a.py")),))
+    repo, tip = _repo(tmp_path, {"tests/test_a.py": "x\n"})
+    ok = Guard(repo, tmp_path / "s1", lambda: spec, Box(), BASE)
+    assert ok(ITEM, tip) == ""
+    skipped = Guard(repo, tmp_path / "s2", lambda: spec, Box(junit=SKIP), BASE)
+    assert ".yose/proof/A1.json" in skipped(ITEM, tip)
+    unrunnable = Spec(1, "t", (), (), (Point("A1", "it works", "test", ("sh", "-c", "true")),))
+    assert ".yose/proof/A1.json" in Guard(repo, tmp_path / "s3", lambda: unrunnable, Box(), BASE)(ITEM, tip)

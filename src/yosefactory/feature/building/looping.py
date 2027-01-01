@@ -34,7 +34,7 @@ class Where:
     slots: int
     clock: Callable[[], float] = time.time
     repo: Path | None = None
-    guard: Callable[[Item, str], str] | None = None
+    guard: Callable[[Item, str, str], str] | None = None
 
 
 class Subtasks:
