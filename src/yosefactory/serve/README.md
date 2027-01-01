@@ -110,6 +110,9 @@ All additive and optional; the shapes were agreed with the page's thread and liv
 Any page in a browser can call `127.0.0.1`. So: loopback socket only; the `Host` header must name this server (DNS rebinding);
 a foreign `Origin` or a cross-site `Sec-Fetch-Site` is refused, reads included; no CORS header is ever sent; a write needs
 `Content-Type: application/json` and a token that is new on every start and readable only same-origin; pages cannot be framed.
+`YOSE_SERVE_HOSTS` (comma-separated bare host names, no port) adds names a reverse proxy in front of the loopback socket
+may use, such as a `tailscale serve` name: each is then accepted as `Host` and as an `https://` or `http://` `Origin`. Unset, only
+the loopback names are. The socket stays on loopback.
 Other programs of the same user are not defended against: they can already write the runner's files.
 
 ## Known gaps

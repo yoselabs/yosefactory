@@ -110,6 +110,22 @@ def test_another_website_can_neither_read_nor_write(server: Server, headers: dic
     assert not server.config.inbox.path.exists()
 
 
+def test_a_host_named_in_the_environment_is_served_and_others_are_still_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("YOSE_SERVE_HOSTS", "Mac.tail1234.ts.net, ")
+    srv = serve(Config(ReadModel(tmp_path), Inbox(tmp_path), port=0, interval=0.05))
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        named = {"Host": "mac.tail1234.ts.net", "Origin": "https://mac.tail1234.ts.net"}
+        assert _call(srv, "GET", "/api/session", **named)[0] == 200
+        assert _call(srv, "GET", "/api/session", Host="mac.tail1234.ts.net", Origin="https://evil.example")[0] == 403
+        assert _call(srv, "GET", "/api/session", Host="evil.example")[0] == 403
+        assert _call(srv, "GET", "/api/session", Host="mac.tail1234.ts.net", Sec_Fetch_Site="cross-site")[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_a_write_needs_the_token_and_a_json_content_type(server: Server) -> None:
     _running(server)
     stop = {"run": "r", "kind": "stop"}

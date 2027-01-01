@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import secrets
 import threading
 import time
@@ -123,6 +124,9 @@ class Hub:
             self._changed.notify_all()
 
 
+EXTRA_HOSTS = "YOSE_SERVE_HOSTS"
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -134,6 +138,9 @@ class Server(ThreadingHTTPServer):
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
+        for name in filter(None, (part.strip().lower() for part in os.environ.get(EXTRA_HOSTS, "").split(","))):
+            self.hosts.add(name)
+            self.origins |= {f"https://{name}", f"http://{name}"}
         self.url = f"http://127.0.0.1:{port}/"
         self._watcher = threading.Thread(target=self.hub.run, daemon=True)
         self._watcher.start()
