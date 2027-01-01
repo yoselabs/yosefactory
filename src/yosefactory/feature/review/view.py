@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from yosefactory.feature.gitrun import git
+from yosefactory.feature.jsonx import items as rows_of
 from yosefactory.feature.jsonx import text
 from yosefactory.feature.reviewing import merge_help
 
@@ -81,26 +82,65 @@ def merge_fix_files(repo: Path, sha: str) -> list[Obj]:
     return files
 
 
+_REVERT = re.compile(r"^Revert (\S+) from ", re.MULTILINE)
+
+
+def _suffix(task: str) -> str:
+    return task.rsplit("/", 1)[-1]
+
+
+def _reverts(repo: Path, base: str, tip: str) -> dict[str, int]:
+    order = {sha: n for n, sha in enumerate(git(repo, "rev-list", "--first-parent", "--reverse", f"{base}..{tip}").stdout.split())}
+    last: dict[str, int] = {}
+    for sha in git(repo, "rev-list", "--first-parent", "--no-merges", "--reverse", f"{base}..{tip}").stdout.split():
+        found = _REVERT.search(git(repo, "log", "-1", "--format=%B", sha).stdout)
+        if found:
+            last[_suffix(found.group(1))] = order[sha]
+    return last
+
+
+def _fold(rows: list[Obj]) -> Obj:
+    files: dict[str, Obj] = {}
+    for row in rows:
+        for entry in rows_of(row["files"]):
+            path = str(entry["path"])
+            if path in files:
+                kept = files[path]
+                files[path] = {
+                    **kept,
+                    "adds": int(str(kept["adds"])) + int(str(entry["adds"])),
+                    "dels": int(str(kept["dels"])) + int(str(entry["dels"])),
+                    "hunks": [*rows_of(kept["hunks"]), *rows_of(entry["hunks"])],
+                }
+            else:
+                files[path] = entry
+    fixes = [fix for row in rows for fix in rows_of(row.get("fixes", []))]
+    last = rows[-1]
+    return {
+        "task": last["task"],
+        "merge_sha": last["merge_sha"],
+        "commits": sum(int(str(r["commits"])) for r in rows),
+        "files": list(files.values()),
+        "fixes": fixes,
+        "repairs": sum(1 for r in rows if r.get("fixes")),
+    }
+
+
 def merges_from_git(repo: Path, base: str, tip: str) -> list[Obj]:
     shas = git(repo, "rev-list", "--first-parent", "--merges", "--reverse", f"{base}..{tip}").stdout.split()
-    merges: list[Obj] = []
+    order = {sha: n for n, sha in enumerate(git(repo, "rev-list", "--first-parent", "--reverse", f"{base}..{tip}").stdout.split())}
+    reverted = _reverts(repo, base, tip)
+    own: dict[str, list[Obj]] = {}
     for sha in shas:
-        body = git(repo, "log", "-1", "--format=%B", sha).stdout
-        task = _TRAILER.search(body)
+        task = _TRAILER.search(git(repo, "log", "-1", "--format=%B", sha).stdout)
+        if task is None or reverted.get(_suffix(task.group(1)), -1) > order[sha]:
+            continue
         parent = git(repo, "rev-parse", f"{sha}^1").stdout.strip()
         commits = git(repo, "rev-list", "--count", f"{parent}..{sha}^2").stdout.strip()
-        merges.append(
-            {
-                "task": task.group(1) if task else INTEGRATION,
-                "merge_sha": sha,
-                "commits": int(commits or 0),
-                "files": _files(repo, parent, sha),
-            }
-        )
-        fixes = merge_fix_files(repo, sha)
-        if fixes:
-            merges.append({"task": INTEGRATION, "merge_sha": sha, "commits": 0, "files": fixes})
-    return merges
+        row: Obj = {"task": task.group(1), "merge_sha": sha, "commits": int(commits or 0), "files": _files(repo, parent, sha)}
+        row["fixes"] = merge_fix_files(repo, sha)
+        own.setdefault(task.group(1), []).append(row)
+    return [_fold(rows) for rows in own.values()]
 
 
 def _point_status(inputs: Inputs, point: str) -> tuple[str, list[str]]:

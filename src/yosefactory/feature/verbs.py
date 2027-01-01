@@ -11,10 +11,12 @@ from any_slot import SlotError
 
 from yosefactory.feature import spec as specs
 from yosefactory.feature.cap import Capped, CapReachedError, spent
-from yosefactory.feature.controller import BusyError, settle, split_only
+from yosefactory.feature.controller import BusyError, observe, settle, split_only
+from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import parse_object
-from yosefactory.feature.real import DEFAULT_CAP_USD, build_world, settings_for
+from yosefactory.feature.real import DEFAULT_CAP_USD, build_world, reviewer_for, settings_for
 from yosefactory.feature.record import Feature, Record, records_dir
+from yosefactory.feature.reviewer import review_once
 from yosefactory.feature.shaping import steps
 from yosefactory.feature.shaping.agent_ask import ClaudeAsk
 
@@ -36,6 +38,7 @@ ALIASES = {
     "feature_answer": ("feature", "answer"),
     "feature_go": ("feature", "go"),
     "feature_show": ("feature", "show"),
+    "feature_review": ("feature", "review"),
 }
 
 
@@ -118,6 +121,18 @@ class FeatureVerbs:
             for t in tasks
         ]
         return {"tasks": rows, "problems": problems, "warnings": list(warnings), "spent_usd": spent(record)}
+
+    @verbs.write(
+        destructive=False, idempotent=False, open_world=True, title="Review a feature's whole change once, whatever its setting says"
+    )
+    def feature_review(self, feature: str, repo: str = ".", *, again: bool = False) -> Plain:
+        """Ask one read-only review of the feature's tip; writes only the review note. A tip already reviewed needs ``again``."""
+        root = Path(repo).resolve()
+        record = _record(repo, feature)
+        world = build_world(root, record)
+        inputs = observe(world)
+        reviewer = reviewer_for(root, dict(os.environ), settings_for(root), lambda work: work())
+        return review_once(reviewer, record, inputs.feature, derive(inputs).tip, again=again)
 
     @verbs.write(destructive=False, idempotent=True, open_world=True, title="Move a feature forward as far as it can go now")
     def feature_advance(self, feature: str, repo: str = ".") -> Plain:

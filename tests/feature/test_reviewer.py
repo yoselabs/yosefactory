@@ -14,7 +14,7 @@ from yosefactory.feature.jsonx import items
 from yosefactory.feature.model import Point, Spec
 from yosefactory.feature.record import Feature, Record
 from yosefactory.feature.review.serve import FeatureSource
-from yosefactory.feature.reviewer import DIFF_CAP, MAX_FINDINGS, Reviewer, diff_for, findings_of, packet, review_view
+from yosefactory.feature.reviewer import DIFF_CAP, MAX_FINDINGS, Reviewer, diff_for, findings_of, packet, review_once, review_view
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -189,3 +189,15 @@ def test_a_feature_is_ready_for_review_at_once_and_the_review_starts_once_per_ti
     off = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world()).one(FEATURE)
     assert off is not None
     assert off["reviewState"] == "off"
+
+
+def test_a_finished_feature_is_reviewed_once_on_request_and_a_second_run_on_the_same_tip_needs_again(tmp_path: Path) -> None:
+    record, reviewer, tip, work = _run(tmp_path, Ask(_verdict("approve", [])), {"b.txt": "b\n"})
+    first = review_once(reviewer, record, _feature(), tip)
+    assert first["reviewState"] == "running"
+    work.pop()()
+    refused = review_once(reviewer, record, _feature(), tip)
+    assert (refused["state"], "already reviewed" in str(refused["why"])) == ("refused", True)
+    assert review_once(reviewer, record, _feature(), "")["state"] == "refused"
+    assert review_once(reviewer, record, _feature(), tip, again=True)["reviewState"] == "running"
+    assert len(work) == 1
