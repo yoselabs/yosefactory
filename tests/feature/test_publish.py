@@ -29,10 +29,13 @@ from yosefactory.feature.publish import (
 )
 from yosefactory.feature.record import Feature, Question, Record
 from yosefactory.feature.review.serve import FeatureSource
+from yosefactory.lowering import trust
 from yosefactory.serve.intents import append_line
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from yosefactory.feature.ports import Item
 
 ID = "F-20261231-0001"
 SPEC = Spec(1, "Louder badge", (), (), (Point("P1", "the badge is red when far over budget", "test"),))
@@ -335,5 +338,54 @@ def test_a_task_that_changes_a_record_without_the_factorys_own_lowering_commit_i
     report = settle(scene.world())
     assert report.view is not None
     states = {t.key.split("/")[-1]: t.state for t in report.view.tasks}
+    assert states["T1"] != "merged"
+    assert states["T2"] == "merged"
+
+
+def _lowering_scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, made_by_the_factory: bool) -> dict[str, str]:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+    scene = Scene(tmp_path, {"T2": {"setting.txt": "s\n"}})
+    real = (Path(__file__).resolve().parents[2] / ".config" / "yose-integrate.toml").read_text(encoding="utf-8")
+    (scene.repo / ".config" / "yose-integrate.toml").write_text(real, encoding="utf-8")
+    (scene.repo / ".config" / "constructs.json").write_text('{"test-xfail tests/t.py": 1}\n', encoding="utf-8")
+    git(scene.repo, "add", "-A")
+    git(scene.repo, "commit", "-q", "-am", "the real integrate policy and a record")
+    git(scene.repo, "push", "-q", str(scene.base_mirror), "main")
+
+    def agent(item: Item, tree: Path, _notes: Sequence[str]) -> float:
+        if item.key.endswith("T1"):
+            (tree / ".config" / "constructs.json").write_text("{}\n", encoding="utf-8")
+            git(tree, "add", "-A")
+            git(
+                tree,
+                "-c",
+                "user.name=yose-factory",
+                "-c",
+                "user.email=f@yose.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "Lower 1 recorded problem count",
+            )
+            if made_by_the_factory:
+                trust.remember(git(tree, "rev-parse", "HEAD").stdout.strip())
+        else:
+            (tree / "setting.txt").write_text("s\n", encoding="utf-8")
+        return 0.25
+
+    scene.custom = agent
+    scene.files = {"T1": {}, "T2": {}}
+    scene.start()
+    report = settle(scene.world())
+    assert report.view is not None
+    return {t.key.split("/")[-1]: t.state for t in report.view.tasks}
+
+
+def test_a_lowering_commit_the_factory_made_passes_into_the_feature_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _lowering_scene(tmp_path, monkeypatch, made_by_the_factory=True)["T1"] == "merged"
+
+
+def test_the_same_commit_with_no_record_of_the_factory_is_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    states = _lowering_scene(tmp_path, monkeypatch, made_by_the_factory=False)
     assert states["T1"] != "merged"
     assert states["T2"] == "merged"
