@@ -27,6 +27,7 @@ _FIRST_DELAY_S = 30.0
 _LONGEST_DELAY_S = 3600.0
 _SLOW_PASS_S = 30.0
 _STALL_DUMP_S = 120.0
+_STDERR_FD = 2
 
 
 def ids_with_a_go(root: Path, repo: Path) -> list[str]:
@@ -65,7 +66,7 @@ class Driver:
 
     def _work(self, feature: str) -> list[str]:
         started = self.clock()
-        faulthandler.dump_traceback_later(_STALL_DUMP_S, file=sys.__stderr__)
+        faulthandler.dump_traceback_later(_STALL_DUMP_S, file=_STDERR_FD)
         try:
             with ThreadPoolExecutor(max_workers=1) as one:
                 attempt = one.submit(self._settle, feature)

@@ -31,6 +31,7 @@ class FakeProcs:
     launches: list[tuple[str, int, tuple[str, ...]]] = field(default_factory=list)
     pending: dict[str, int] = field(default_factory=dict)
     back_to: str = ""
+    held_by: str = ""
 
     def prepare(self, run_id: str, launch: int, argv: Sequence[str]) -> None:
         self.launches.append((run_id, launch, tuple(argv)))
@@ -47,7 +48,8 @@ class FakeProcs:
         self.pending[run_id] = self.launches[-1][1]
 
     def seen(self, run_id: str, launch: int) -> Seen:
-        return Seen(alive=False, result=self.script.pop(0) if self.script else Result("done"))
+        result = self.script.pop(0) if self.script else Result("done")
+        return Seen(alive=bool(self.held_by), result=result, held_by=self.held_by)
 
 
 def _scene(

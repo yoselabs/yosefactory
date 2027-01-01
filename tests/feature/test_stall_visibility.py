@@ -10,7 +10,7 @@ from tests.feature.test_e2e import Scene
 from tests.feature.test_runner_builder import FEATURE, ITEM, _scene
 from yosefactory.feature.driver import Driver
 from yosefactory.feature.gitrun import git
-from yosefactory.loop.procs import Procs, Result, Seen
+from yosefactory.loop.procs import Procs
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,7 +42,7 @@ def test_a_run_that_wrote_its_result_but_whose_process_has_not_exited_says_so(tm
 def test_a_finished_run_still_counted_alive_is_warned_about_with_the_reason(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo, _pool, procs, builder, now = _scene(tmp_path)
     base = git(repo, "rev-parse", "HEAD").stdout.strip()
-    procs.seen = lambda _run, _launch: Seen(alive=True, result=Result("done"), held_by="its child process 42 has not exited")  # type: ignore[method-assign]
+    procs.held_by = "its child process 42 has not exited"
     builder.start(ITEM, base, [])
     builder.runs(ITEM.key)
     assert capsys.readouterr().err == ""
