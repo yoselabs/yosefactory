@@ -69,9 +69,13 @@ def _spec_prompt(sources: Sequence[str], previous: str, problems: Sequence[str],
     return (
         "Turn the owner's words into a spec. Answer with one JSON object: title, intents [{id, quote}] (quote = exact words "
         "from below), decisions [{id, text, cost cheap|costly, mode asked|defaulted, value, default}], points [{id, text, proof "
-        "test|command|screenshot|look, command [], before false|true}] (one proof each; a test or command names its argv; "
+        "test|command|screenshot|look, command [], before false|true, plain, decisions []}] "
+        "(one proof each; a test or command names its argv; "
         "set before true on a screenshot point that shows a change to something that already exists, so a picture before the "
         "change is taken beside the one after), non_goals [].\n"
+        "Every point has plain: one sentence for the owner saying what he will notice, in everyday words, with no code names, file "
+        "names, ids or decision numbers; text stays the exact wording that is checked and proven, plain must say the same thing. "
+        "A point lists in decisions the ids of the decisions it depends on; each decision text is one short line.\n"
         "A costly decision is never defaulted. Write point text and title in plain cleaned wording, never copying the owner's sentences.\n"
         f"Use the fewest points that prove the idea, at most {limit}; put edge cases inside the point they belong to. "
         "A rare edge case with an easy default is a cheap decision with a default, not a question. "
@@ -90,8 +94,11 @@ def propose_spec(ask: Ask, record: Record) -> tuple[Spec, list[str]]:
     spec = current or Spec(0, "", (), (), ())
     for _ in range(_REPAIRS + 1):
         try:
-            spec = specs.parse(
-                parse_json(ask("shape", _spec_prompt(sources, previous, problems, limit))), (current.revision if current else 0) + 1
+            spec = replace(
+                specs.parse(
+                    parse_json(ask("shape", _spec_prompt(sources, previous, problems, limit))), (current.revision if current else 0) + 1
+                ),
+                version=specs.PLAIN_VERSION,
             )
         except specs.SpecError as exc:
             problems = [str(exc)]
@@ -128,7 +135,8 @@ def _grill_prompt(sources: Sequence[str], spec: Spec, *, questions: bool) -> str
     return (
         "You see only the owner's words and the spec. Attack the spec, and also say what can be cut. Answer one JSON object: "
         "objections [{text, sure true|false, changes build|proof}] (an objection counts only if it changes what gets built "
-        f"or how it is proven), cuts [point ids that are not needed to prove the idea], {ask}\n"
+        "or how it is proven; when a point's plain sentence does not say the same as its text, that is a sure objection that "
+        f"changes proof), cuts [point ids that are not needed to prove the idea], {ask}\n"
         f"Owner's words:\n{chr(10).join(sources)}\nSpec:\n{specs.dump(spec)}"
     )
 
@@ -201,7 +209,8 @@ def grill(ask: Ask, record: Record, *, enough: bool = False, rounds: int | None 
 def _patch_prompt(sources: Sequence[str], spec: Spec, notes: Sequence[str]) -> str:
     return (
         "Change only the parts of the spec these notes affect. Answer one JSON object with only what changes: "
-        "points [full point objects, new or replaced, same ids replace], decisions [same, by id], remove [ids of points or decisions "
+        "points [full point objects with their plain sentence, new or replaced, same ids replace], decisions [same, by id], "
+        "remove [ids of points or decisions "
         "to drop]. Leave everything else out.\n"
         "Notes:\n- " + "\n- ".join(notes) + f"\nOwner's words:\n{chr(10).join(sources)}\nSpec:\n{specs.dump(spec)}"
     )
