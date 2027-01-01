@@ -199,6 +199,15 @@ class Record:
         write_atomic(self.dir / "questions.json", _dump([_plain(q) for q in [*have, question]]))
         return True
 
+    def put(self, question: Question) -> None:
+        rows = [_plain(question if q.id == question.id else q) for q in self.questions()]
+        if not any(q.id == question.id for q in self.questions()):
+            rows.append(_plain(question))
+        write_atomic(self.dir / "questions.json", _dump(rows))
+
+    def is_open(self, question: str) -> bool:
+        return any(q.id == question and not q.answer for q in self.questions())
+
     def answer(self, question: str, value: str, *, by: str) -> None:
         self.note(f"answer/{question}", by)
         rows = [_plain(q if q.id != question else Question(q.id, q.text, q.options, q.cost, value)) for q in self.questions()]

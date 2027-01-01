@@ -10,6 +10,7 @@ from tests.feature.test_e2e import Scene
 from tests.feature.test_runner_builder import FEATURE, ITEM, _scene
 from yosefactory.feature.driver import Driver
 from yosefactory.feature.gitrun import git
+from yosefactory.feature.record import Question, Record
 from yosefactory.loop.procs import Procs, Result, Seen
 
 if TYPE_CHECKING:
@@ -18,7 +19,6 @@ if TYPE_CHECKING:
     import pytest
 
     from yosefactory.feature.controller import World
-    from yosefactory.feature.record import Record
 
 
 def test_a_run_that_wrote_its_result_but_whose_process_has_not_exited_says_so(tmp_path: Path) -> None:
@@ -74,3 +74,39 @@ def test_a_slow_pass_is_reported_with_the_time_of_each_stage(tmp_path: Path, cap
     assert f"{E2E_FEATURE}: a pass took 45s" in err
     assert "observe " in err
     assert "tasks " in err
+
+
+def test_a_driver_failed_question_closes_when_the_driver_works_again_and_reopens_on_a_new_failure(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}})
+    scene.start()
+    record = Record(tmp_path / "records", scene.repo.name, E2E_FEATURE)
+    broken = [True]
+
+    def world_for(_record: Record) -> World:
+        if broken[0]:
+            message = "the source is not set up"
+            raise RuntimeError(message)
+        return scene.world()
+
+    now = [0.0]
+    driver = Driver(tmp_path / "records", scene.repo, world_for, clock=lambda: now[0])
+    driver.pass_once()
+    assert record.is_open("driver-failed")
+    broken[0] = False
+    now[0] += 100
+    driver.pass_once()
+    assert not record.is_open("driver-failed")
+    assert [q.answer for q in record.questions() if q.id == "driver-failed"] == ["the driver works again"]
+    broken[0] = True
+    now[0] += 100
+    driver.pass_once()
+    assert record.is_open("driver-failed")
+
+
+def test_a_driver_failed_question_from_an_earlier_process_closes_on_the_first_good_pass(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}})
+    scene.start()
+    record = Record(tmp_path / "records", scene.repo.name, E2E_FEATURE)
+    record.put(Question("driver-failed", "failed 1 time(s)", (), "cheap"))
+    Driver(tmp_path / "records", scene.repo, lambda _record: scene.world()).pass_once()
+    assert not record.is_open("driver-failed")
