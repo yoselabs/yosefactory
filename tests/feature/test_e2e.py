@@ -399,7 +399,7 @@ def test_the_server_serves_the_feature_view_and_takes_intents(tmp_path: Path) ->
         source.submit({"kind": "approve", "feature": "F-20000101-0000"})
 
 
-def test_a_hand_resolved_merge_shows_its_fix_under_integration(tmp_path: Path) -> None:
+def test_a_hand_resolved_merge_shows_its_fix_inside_its_own_subtask(tmp_path: Path) -> None:
     repo = tmp_path / "r"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -420,8 +420,8 @@ def test_a_hand_resolved_merge_shows_its_fix_under_integration(tmp_path: Path) -
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "Merge side\n\nTask: F-1/T1")
     merges = merges_from_git(repo, base, "HEAD")
-    assert [m["task"] for m in merges] == ["F-1/T1", "integration"]
-    fix = items(merges[1]["files"])[0]
+    assert [m["task"] for m in merges] == ["F-1/T1"]
+    fix = items(merges[0]["fixes"])[0]
     assert fix["path"] == "f.txt"
     assert fix["adds"] == 1 or fix["adds"] == 2
 
