@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 __all__ = [
+    "PROOF_DIR",
     "Decision",
     "Intent",
     "Point",
@@ -13,6 +14,7 @@ __all__ = [
     "TaskState",
 ]
 
+PROOF_DIR = ".yose/proof"
 ProofKind = Literal["test", "command", "screenshot", "look"]
 TaskState = Literal["waiting", "ready", "built", "running", "parked", "merged", "deferred"]
 PROOF_KINDS: tuple[ProofKind, ...] = ("test", "command", "screenshot", "look")
