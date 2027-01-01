@@ -57,8 +57,21 @@ SPEC: dict[str, object] = {
         {"id": "D1", "text": "what counts as way more", "cost": "cheap", "mode": "asked", "value": "", "default": "twice the median"}
     ],
     "points": [
-        {"id": "A1", "text": "a costly run shows a badge", "proof": "command", "command": ["test", "-f", "badge.txt"]},
-        {"id": "A2", "text": "the threshold is a setting", "proof": "command", "command": ["test", "-f", "setting.txt"]},
+        {
+            "id": "A1",
+            "text": "a costly run shows a badge",
+            "plain": "A costly run has a badge on the board",
+            "proof": "command",
+            "command": ["test", "-f", "badge.txt"],
+        },
+        {
+            "id": "A2",
+            "text": "the threshold is a setting",
+            "plain": "You can change what counts as costly",
+            "decisions": ["D1"],
+            "proof": "command",
+            "command": ["test", "-f", "setting.txt"],
+        },
     ],
 }
 

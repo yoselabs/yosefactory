@@ -17,7 +17,7 @@ FEATURE = "F-20261231-0002"
 
 
 def _point(n: int) -> dict[str, object]:
-    return {"id": f"A{n}", "text": f"point {n}", "proof": "look"}
+    return {"id": f"A{n}", "text": f"point {n}", "plain": f"Something you can see, number {n}", "proof": "look"}
 
 
 def _spec(points: int, decisions: list[dict[str, object]] | None = None) -> dict[str, object]:
@@ -83,7 +83,10 @@ def test_a_small_feature_is_grilled_for_one_round_and_unneeded_points_are_cut_fo
 def test_an_objection_changes_only_the_parts_it_names(tmp_path: Path) -> None:
     record = _record(tmp_path)
     steps.propose_spec(Script({"shape": [_spec(3)]}), record)
-    patch: dict[str, object] = {"points": [{"id": "A2", "text": "point 2, now stricter", "proof": "look"}, _point(4)], "remove": ["A3"]}
+    patch: dict[str, object] = {
+        "points": [{"id": "A2", "text": "point 2, now stricter", "plain": "Something you can see, stricter", "proof": "look"}, _point(4)],
+        "remove": ["A3"],
+    }
     ask = Script({"review": [{"objections": [{"text": "A2 is vague", "sure": True, "changes": "proof"}]}], "shape": [patch]})
     result = steps.grill(ask, record)
     assert [(p.id, p.text) for p in result.spec.points] == [("A1", "point 1"), ("A2", "point 2, now stricter"), ("A4", "point 4")]

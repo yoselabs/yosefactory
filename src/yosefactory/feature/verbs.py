@@ -185,7 +185,11 @@ class FeatureVerbs:
             "feature": feature,
             "title": spec.title if spec else "",
             "revision": spec.revision if spec else 0,
-            "points": [{"id": p.id, "text": p.text, "proof": p.proof} for p in (spec.points if spec else ())],
+            "points": [
+                {"id": p.id, "text": p.text, "plain": p.plain, "decisions": list(p.decisions), "proof": p.proof}
+                for p in (spec.points if spec else ())
+            ],
+            "decisions": [{"id": d.id, "text": d.text} for d in (spec.decisions if spec else ())],
             "questions": _questions(record),
             "go": stamp.spec_revision > 0,
             "planned": bool(stamp.planned),
