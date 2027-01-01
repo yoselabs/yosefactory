@@ -66,11 +66,7 @@ class Land:
         self.source = source
         self.base_from = ""
         self.inner = Integrator(root, source, wrapped, ambient=ambient, identity=_IDENTITY)
-        setter: Callable[[Callable[[Path, str, str, tuple[str, ...]], frozenset[str]]], None] | None = getattr(
-            self.inner, "set_exempt", None
-        )
-        if setter is not None:
-            setter(trust.exemption)
+        self.inner.set_exempt(trust.exemption)
         if clock is not None:
             self.inner.set_clock(clock)
 
