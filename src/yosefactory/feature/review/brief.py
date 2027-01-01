@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from yosefactory.feature.jsonx import JsonError, items, text
 
@@ -9,13 +9,21 @@ if TYPE_CHECKING:
 
     from yosefactory.feature.jsonx import Obj
 
-__all__ = ["OWNER_ONLY", "brief", "file_changes"]
+__all__ = ["OWNER_ONLY", "Reviews", "brief", "file_changes", "read"]
 
 OWNER_ONLY = (
     "This command only reads. Accepting the feature, waiving a promise and confirming a look are the owner's own acts on the "
     "factory page; recommend one, never claim it was done."
 )
 _SHOWN = ("image/", "video/")
+
+
+class Reviews(Protocol):
+    def one(self, feature: str, /) -> Obj | None: ...
+
+    def files(self, feature: str, /) -> dict[str, str]: ...
+
+
 _OUTPUT_MAX = 400
 _PROVEN = "proven"
 
@@ -170,3 +178,10 @@ def file_changes(view: Obj, path: str) -> Obj:
             if text(f, "path") == path
         ]
     return {"feature": text(view, "id"), "file": path, "changes": changes}
+
+
+def read(source: Reviews, feature: str, file: str = "") -> Obj:
+    view = source.one(feature)
+    if view is None:
+        return {"feature": feature, "found": False, "text": f"{feature}: no such feature in this repository"}
+    return file_changes(view, file) if file else brief(view, source.files(feature))

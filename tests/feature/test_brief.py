@@ -2,13 +2,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from yosefactory.feature import verbs as feature_verbs
-from yosefactory.feature.review.brief import OWNER_ONLY, brief, file_changes
+from tests.conftest import object_dict, object_list
+from yosefactory.feature.review.brief import OWNER_ONLY, brief, file_changes, read
 from yosefactory.feature.verbs import ALIASES, FeatureVerbs
 
 if TYPE_CHECKING:
-    import pytest
-
     from yosefactory.feature.jsonx import Obj
 
 FEATURE = "F-20270101-ab12"
@@ -70,26 +68,31 @@ def _view() -> Obj:
     }
 
 
+def _rows(value: object) -> list[dict[str, object]]:
+    return [object_dict(item) for item in object_list(value)]
+
+
 def test_the_brief_gives_an_ai_the_review_with_pictures_as_files_and_says_who_accepts() -> None:
     files = {"A2/before/card.png": "/evidence/before/card.png", "A2/after/card.png": "/evidence/after/card.png"}
     out = brief(_view(), files)
-    assert [(p["id"], p["says"], p["status"], p["result"]) for p in out["promises"]] == [
+    promises = _rows(out["promises"])
+    assert [(p["id"], p["says"], p["status"], p["result"]) for p in promises] == [
         ("A1", "The badge shows at twice the usual cost.", "proven", "2 passed, 0 failed"),
         ("A2", "The badge is red.", "needs_look", "2 pictures"),
     ]
-    assert out["promises"][0]["output"] == "2 passed in 0.38s\n"
-    assert "output" not in out["promises"][1]
+    assert promises[0]["output"] == "2 passed in 0.38s\n"
+    assert "output" not in promises[1]
     assert out["pictures"] == [
         {"promise": "A2", "role": "before", "file": "/evidence/before/card.png", "viewport": "390x844"},
         {"promise": "A2", "role": "after", "file": "/evidence/after/card.png", "label": "card", "viewport": "390x844"},
     ]
-    first, second = out["subtasks"]
+    first, second = _rows(out["subtasks"])
     assert (first["runs"], str(first["cost_usd"]), first["proves"]) == (2, "1.23", ["A1"])
     assert str(out["cost_usd"]) == "1.73"
     assert first["files"] == [{"path": "flag.py", "added": 4, "removed": 0}]
     assert second["files"] == [{"path": "badge.css", "added": 1, "removed": 1}]
-    assert out["ai_review"]["verdict"] == "approve"
-    assert out["earlier"]["comments"] == [{"type": "fix", "text": "make it red"}]
+    assert object_dict(out["ai_review"])["verdict"] == "approve"
+    assert object_dict(out["earlier"])["comments"] == [{"type": "fix", "text": "make it red"}]
     assert out["owner_only"] == OWNER_ONLY
     said = str(out["text"])
     assert "Promises: 1 of 2 proven." in said
@@ -105,20 +108,19 @@ def test_a_file_is_shown_as_the_last_merge_of_each_subtask_left_it() -> None:
 
 
 class _Source:
-    def one(self, feature: str) -> Obj | None:
+    def one(self, feature: str, /) -> Obj | None:
         return _view() if feature == FEATURE else None
 
-    def files(self, _feature: str) -> dict[str, str]:
+    def files(self, _feature: str, /) -> dict[str, str]:
         return {"A2/after/card.png": "/evidence/after/card.png"}
 
 
-def test_the_command_reads_and_offers_no_way_to_accept(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(feature_verbs, "_source", lambda _repo: _Source())
-    command = FeatureVerbs()
+def test_reading_a_review_finds_the_feature_or_says_it_is_not_there_and_no_command_accepts() -> None:
+    source = _Source()
+    assert read(source, "F-20270101-0000")["found"] is False
+    assert _rows(read(source, FEATURE)["pictures"])[1]["file"] == "/evidence/after/card.png"
+    assert _rows(read(source, FEATURE, "flag.py")["changes"])[0]["added"] == 4
     assert ALIASES["feature_brief"] == ("feature", "brief")
-    assert command.feature_brief("F-20270101-0000")["found"] is False
-    whole = command.feature_brief(FEATURE)
-    assert whole["pictures"][1]["file"] == "/evidence/after/card.png"
-    assert command.feature_brief(FEATURE, file="flag.py")["changes"][0]["added"] == 4
-    offered = {name for name in dir(command) if name.startswith("feature_")}
+    offered = {name for name in dir(FeatureVerbs) if name.startswith("feature_")}
+    assert "feature_brief" in offered
     assert not offered & {"feature_approve", "feature_accept", "feature_waive", "feature_look"}

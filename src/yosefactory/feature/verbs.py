@@ -16,7 +16,7 @@ from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import parse_object
 from yosefactory.feature.real import DEFAULT_CAP_USD, build_world, reviewer_for, settings_for
 from yosefactory.feature.record import Feature, Record, records_dir
-from yosefactory.feature.review.brief import brief, file_changes
+from yosefactory.feature.review import brief
 from yosefactory.feature.review.serve import FeatureSource
 from yosefactory.feature.reviewer import review_once
 from yosefactory.feature.shaping import steps
@@ -211,8 +211,4 @@ class FeatureVerbs:
 
         It only reads. Accepting, waiving and confirming a look stay the owner's acts on the page.
         """
-        source = _source(repo)
-        view = source.one(feature)
-        if view is None:
-            return {"feature": feature, "found": False, "text": f"{feature}: no such feature in this repository"}
-        return file_changes(view, file) if file else brief(view, source.files(feature))
+        return brief.read(_source(repo), feature, file)
