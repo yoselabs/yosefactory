@@ -58,9 +58,12 @@ _ROUTES_EVERY_S = 30.0
 
 
 class _Inert:
+    def __init__(self, inputs: tuple[str, ...]) -> None:
+        self._inputs = inputs
+
     @property
     def inputs(self) -> tuple[str, ...]:
-        return ()
+        return self._inputs
 
     @property
     def probe(self) -> bool:
@@ -73,9 +76,13 @@ class _Inert:
         return Check(ok=path.exists())
 
 
-def feature_pool(repo: Path, env: Mapping[str, str] | None = None) -> tuple[Callable[[], Sequence[SlotRow]], Callable[[], frozenset[str]]]:
+def feature_pool(
+    repo: Path, inputs: tuple[str, ...], env: Mapping[str, str] | None = None
+) -> tuple[Callable[[], Sequence[SlotRow]], Callable[[], frozenset[str]]]:
     state = repo / ".yose" / "feature"
-    pool = SlotPool(repo, _Inert(), dict(os.environ if env is None else env), SlotConfig(root=state / "slots", state=state / "slot-state"))
+    pool = SlotPool(
+        repo, _Inert(inputs), dict(os.environ if env is None else env), SlotConfig(root=state / "slots", state=state / "slot-state")
+    )
     kept: list[tuple[float, tuple[SlotRow, ...], frozenset[str]]] = []
 
     def load() -> tuple[tuple[SlotRow, ...], frozenset[str]]:
@@ -90,8 +97,8 @@ def feature_pool(repo: Path, env: Mapping[str, str] | None = None) -> tuple[Call
     return (lambda: load()[0]), (lambda: load()[1])
 
 
-def use_feature_pool(model: ReadModel, repo: Path) -> None:
-    feature_rows, model.parked = feature_pool(repo)
+def use_feature_pool(model: ReadModel, repo: Path, inputs: tuple[str, ...]) -> None:
+    feature_rows, model.parked = feature_pool(repo, inputs)
     ticket_rows = model.slots
     model.slots = lambda: [*ticket_rows(), *feature_rows()]
 

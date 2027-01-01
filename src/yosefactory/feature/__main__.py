@@ -9,7 +9,7 @@ from pathlib import Path
 from factory_ui import page_dir
 
 from yosefactory.feature.driver import driver_for
-from yosefactory.feature.real import build_world
+from yosefactory.feature.real import build_world, settings_for
 from yosefactory.feature.record import records_dir
 from yosefactory.feature.review.serve import FeatureSource
 from yosefactory.loop.__main__ import main as loop_main
@@ -26,7 +26,7 @@ _QUIET_S, _STUCK_S = 60.0, 180.0
 
 def _config(repo: Path, port: int, features: FeatureSource) -> Config:
     config = config_for(repo, port, page_dir(), Thresholds(_QUIET_S, _STUCK_S), features)
-    use_feature_pool(config.model, repo)
+    use_feature_pool(config.model, repo, settings_for(repo).argv("inputs", ("uv.lock",)))
     return config
 
 
