@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,8 +14,7 @@ from yosefactory.feature.proof import AnyProver, BoxedProofRunner
 from yosefactory.feature.record import Record
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
+    from yosefactory.feature.proof import Launch
     from yosefactory.repo_box import LaunchOptions
 
 
@@ -77,3 +78,45 @@ def test_every_saying_names_who_said_it_and_only_owner_or_coordinator_are_allowe
     assert record.provenance() == [("source/001", "coordinator"), ("source/002", "owner")]
     with pytest.raises(ValueError, match="by must be"):
         record.say("x", by="deni")
+
+
+_JUNIT = '<testsuite><testcase classname="t" name="a"/><testcase classname="t" name="b"/></testsuite>'
+_PYTEST_SAYS = "tests/test_watch.py ..  [100%]\n2 passed in 0.10s\n"
+
+
+def _proved(tmp_path: Path, launch: Launch) -> tuple[str, str]:
+    repo, tip = _repo(tmp_path)
+    prover = AnyProver(repo, tmp_path / "evidence", tmp_path / "scratch", BoxedProofRunner({"PATH": TOOLS}, launch))
+    made = prover.capture("F-1", tip, [Point("A16", "watch holds", "test", ("pytest", "tests/test_watch.py"))])
+    return made[0].status, made[0].summary
+
+
+def test_a_passing_test_proof_is_not_failed_by_what_the_test_runner_prints(tmp_path: Path) -> None:
+    def launch(argv: tuple[str, ...], cwd: Path, options: LaunchOptions) -> tuple[int | None, str]:
+        (Path((options.env or {})["EVIDENCE_REPORTS"]) / "junit.xml").write_text(_JUNIT, encoding="utf-8")
+        return 0, _PYTEST_SAYS
+
+    assert _proved(tmp_path, launch) == ("proven", "2 passed, 0 failed, 0 skipped")
+
+
+def test_the_proof_run_asks_pytest_for_a_junit_report_in_the_reports_folder(tmp_path: Path) -> None:
+    def launch(argv: tuple[str, ...], cwd: Path, options: LaunchOptions) -> tuple[int | None, str]:
+        asked = re.search(r"--junitxml=(\S+)", (options.env or {}).get("PYTEST_ADDOPTS", ""))
+        if asked is not None:
+            Path(asked.group(1)).write_text(_JUNIT, encoding="utf-8")
+        return 0, _PYTEST_SAYS
+
+    assert _proved(tmp_path, launch)[0] == "proven"
+
+
+def test_a_command_that_already_sends_its_report_to_stderr_and_names_its_junit_still_works(tmp_path: Path) -> None:
+    def launch(argv: tuple[str, ...], cwd: Path, options: LaunchOptions) -> tuple[int | None, str]:
+        env = options.env or {}
+        assert env["PYTEST_ADDOPTS"].count("--junitxml=") == 1
+        (Path(env["EVIDENCE_REPORTS"]) / "junit.xml").write_text(_JUNIT, encoding="utf-8")
+        return 0, ""
+
+    repo, tip = _repo(tmp_path)
+    prover = AnyProver(repo, tmp_path / "evidence", tmp_path / "scratch", BoxedProofRunner({"PATH": TOOLS}, launch))
+    wrapped = ("sh", "-c", 'uv run --locked pytest -q --junitxml="$EVIDENCE_REPORTS/junit.xml" tests/test_watch.py 1>&2')
+    assert prover.capture("F-1", tip, [Point("A16", "watch holds", "test", wrapped)])[0].status == "proven"
