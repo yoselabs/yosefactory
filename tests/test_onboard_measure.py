@@ -138,10 +138,15 @@ def test_a_check_that_hides_failing_tests_behind_exit_zero_is_not_ready(tmp_path
     assert "failures-swallowed" in {f.code for f in done.verdict.blockers}
 
 
+def _patient_install(argv: tuple[str, ...], cwd: Path, env: Mapping[str, str], timeout: float, log: Path) -> tuple[int | None, float]:
+    return run_process(argv, cwd, env, 60 if argv == ("true",) else timeout, log)
+
+
 def test_a_check_that_never_finishes_is_killed_with_its_children_and_reported(tmp_path: Path) -> None:
     done = onboard(
         Request(target=str(_python_repo(tmp_path)), options=Options(timeout_s=1), install="true", test="bash -c 'sleep 60 & wait'"),
         ambient=AMBIENT,
+        run=_patient_install,
     )
     assert [f.code for f in done.verdict.blockers] == ["tests-timeout"]
     assert done.measured is not None

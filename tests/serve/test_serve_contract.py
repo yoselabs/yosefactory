@@ -7,6 +7,8 @@ import jsonschema
 import pytest
 from factory_ui import event_schema, snapshot_schema
 
+from tests.cost_runs import Clock as CostClock
+from tests.cost_runs import card, finished_run, running_run
 from yosefactory.serve.fake import FakeRun, ToolResult, lease_slots
 from yosefactory.serve.model import ReadModel, Thresholds
 
@@ -51,6 +53,18 @@ def test_the_snapshot_of_several_runs_is_what_the_page_reads(tmp_path: Path) -> 
     model, clock = _played(tmp_path)
     snap = model.snapshot_tree(clock.now + 5)
     assert snap["cards"]
+    jsonschema.validate(snap, snapshot_schema())
+
+
+def test_a_snapshot_with_a_flagged_card_is_what_the_page_reads(tmp_path: Path) -> None:
+    clock = CostClock()
+    for n in range(3):
+        finished_run(tmp_path, f"past-{n}", clock, 0.10)
+    _run = running_run(tmp_path, "now", clock, 0.90)
+    model = ReadModel(tmp_path, slots=lease_slots(tmp_path, ("slot-1", "slot-4")))
+    model.refresh()
+    snap = model.snapshot_tree(clock.now + 5)
+    assert "costFlag" in card(snap, "now")
     jsonschema.validate(snap, snapshot_schema())
 
 
