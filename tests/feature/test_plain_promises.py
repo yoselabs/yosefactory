@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 FEATURE = "F-20261231-0003"
+POINTS: list[dict[str, object]] = json.loads(json.dumps(SPEC))["points"]
 
 
 class Script:
@@ -26,7 +27,7 @@ class Script:
 
 
 def _with(plain: str, decisions: list[str] | None = None) -> dict[str, object]:
-    point = {**SPEC["points"][0], "plain": plain, "decisions": decisions or []}
+    point = {**POINTS[0], "plain": plain, "decisions": decisions or []}
     return {**SPEC, "points": [point]}
 
 
@@ -59,7 +60,7 @@ def test_a_point_may_only_refer_to_decisions_the_spec_has() -> None:
 
 
 def test_an_old_spec_without_the_new_fields_loads_gates_and_shows_its_exact_text() -> None:
-    points = [{k: v for k, v in point.items() if k not in {"plain", "decisions"}} for point in SPEC["points"]]
+    points = [{k: v for k, v in point.items() if k not in {"plain", "decisions"}} for point in POINTS]
     old = specs.load(json.dumps({**SPEC, "points": points}))
     assert old.version == 1
     assert old.points[0].plain == ""
