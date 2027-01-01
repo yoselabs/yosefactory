@@ -225,11 +225,12 @@ def test_the_real_gitleaks_runner_refuses_when_the_tool_is_absent(tmp_path: Path
         gitleaks(repo, "main", tip)
 
 
+LONG = replace(SPEC, title="Report unusually expensive runs in the factory board data")
+
 MARKERS = {
     "source": "zebra quartz marker alpha one two three four",
     "answer": "yes use the quartz zebra marker beta five six",
     "comment": "make the quartz marker gamma seven eight nine ten",
-    "title": "quartz delta marker eleven twelve",
 }
 
 
@@ -237,7 +238,7 @@ def test_nothing_from_the_private_records_reaches_the_title_the_body_or_a_commit
     scene = Scene(tmp_path, {})
     record = scene.record
     record.say(MARKERS["source"], by="owner")
-    record.write_feature(replace(record.feature_json(), title=MARKERS["title"], approved_tip="a" * 40))
+    record.write_feature(replace(record.feature_json(), title=LONG.title, approved_tip="a" * 40))
     record.ask(Question("q1", "which colour?", ("red", "grey"), "cheap"))
     record.answer("q1", MARKERS["answer"], by="owner")
     append_line(
@@ -247,15 +248,14 @@ def test_nothing_from_the_private_records_reaches_the_title_the_body_or_a_commit
     private = private_words(record)
     assert all(any(m == p for p in private) or any(m in p for p in private) for m in MARKERS.values())
     feature = record.feature_json()
-    body = body_of(feature, SPEC, ["demo.mp4 (too large to show)"])
-    for outgoing in (title_of(feature, SPEC), body, title_of(feature, None), body_of(feature, None)):
+    body = body_of(feature, LONG, ["demo.mp4 (too large to show)"])
+    for outgoing in (title_of(feature, LONG), body, title_of(feature, None), body_of(feature, None)):
         assert not repeats(outgoing, private)
     (tmp_path / "git").mkdir()
     repo, origin, tip = _repo(tmp_path / "git", message=f"fix: {MARKERS['comment']}")
     with pytest.raises(PublishRefusedError, match="owner's own words"):
-        _publisher(repo, Gh()).publish(replace(feature, id=ID, base="main", approved_tip=tip), SPEC, (), private)
+        _publisher(repo, Gh()).publish(replace(feature, id=ID, base="main", approved_tip=tip), LONG, (), private)
     assert git(origin, "for-each-ref", "refs/heads/yose", check=False).stdout == ""
-    assert repeats(f"see {MARKERS['title']} here", private), "a short private title is caught as a whole"
     assert not repeats("make the badge louder", private)
 
 

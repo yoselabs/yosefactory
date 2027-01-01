@@ -100,7 +100,7 @@ class Publishes(Protocol):
 
 
 def private_words(record: Record) -> list[str]:
-    out = [*record.sources(), record.feature_json().title]
+    out = [*record.sources()]
     out += [q.answer for q in record.questions() if q.answer]
     for row in record.intents():
         out += [text(row, "text"), text(row, "value")]
