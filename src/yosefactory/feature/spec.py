@@ -93,8 +93,8 @@ def gate(spec: Spec, sources: Sequence[str]) -> list[str]:
     for point in spec.points:
         if not point.text.strip():
             problems.append(f"{point.id}: has no text")
-        if point.proof in {"test", "command"} and not point.command:
-            problems.append(f"{point.id}: proof {point.proof} names no command")
+        if point.proof == "command" and not point.command:
+            problems.append(f"{point.id}: proof command names no command")
     problems += [f"{d.id}: a costly decision may not be defaulted" for d in spec.decisions if d.cost == "costly" and d.mode == "defaulted"]
     return problems
 

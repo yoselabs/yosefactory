@@ -96,7 +96,10 @@ def test_a_passing_test_proof_is_not_failed_by_what_the_test_runner_prints(tmp_p
         (Path((options.env or {})["EVIDENCE_REPORTS"]) / "junit.xml").write_text(_JUNIT, encoding="utf-8")
         return 0, _PYTEST_SAYS
 
-    assert _proved(tmp_path, launch) == ("proven", "2 passed, 0 failed, 0 skipped")
+    status, summary = _proved(tmp_path, launch)
+    assert status == "proven"
+    assert summary.startswith("2 passed, 0 failed, 0 skipped")
+    assert "ran: pytest tests/test_watch.py" in summary
 
 
 def test_the_proof_run_asks_pytest_for_a_junit_report_in_the_reports_folder(tmp_path: Path) -> None:
