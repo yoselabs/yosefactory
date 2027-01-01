@@ -34,6 +34,8 @@ MAX_LAUNCHES = 3
 _BLOCKED_TRIES, _BLOCKED_WAIT_S = 20, 60.0
 _TAIL = 1500
 _ACTIVE = ("starting", "running", "waiting")
+_FINISHED_ALIVE_S = 60.0
+_WARN_EVERY_S = 300.0
 
 
 class Spawner(Protocol):
@@ -87,6 +89,7 @@ class RunnerBuilder:
         self.pool = pool
         self.procs = procs
         self.held: dict[str, Slot] = {}
+        self._finished_alive: dict[str, tuple[float, float]] = {}
 
     def _rows(self) -> dict[str, list[Obj]]:
         path = self.wiring.path
@@ -161,6 +164,7 @@ class RunnerBuilder:
         if state != "running":
             return self._begin(row) if state == "starting" else self._wake(row)
         seen = self.procs.seen(run_id, launch)
+        self._watch_finished(run_id, seen)
         if seen.alive:
             return False
         if seen.result is None:
@@ -173,6 +177,18 @@ class RunnerBuilder:
         changed = seen.result.detail.strip() if end == "changed" else ""
         why = "the workflow changed while this run was paused" if changed else f"run {end}: {seen.result.failed_node} {seen.result.detail}"
         return self._failed(row, why[-_TAIL:], changed=changed)
+
+    def _watch_finished(self, run_id: str, seen: Seen) -> None:
+        if not (seen.alive and seen.result is not None):
+            self._finished_alive.pop(run_id, None)
+            return
+        now = self.wiring.clock()
+        first, warned = self._finished_alive.get(run_id, (now, 0.0))
+        self._finished_alive[run_id] = (first, warned)
+        if now - first >= _FINISHED_ALIVE_S and now - warned >= _WARN_EVERY_S:
+            self._finished_alive[run_id] = (first, now)
+            why = seen.held_by or "the reason is not known"
+            sys.stderr.write(f"feature builder: {run_id} wrote its result {now - first:.0f}s ago but still counts as alive: {why}\n")
 
     def _died(self, row: Obj) -> bool:
         launch = int(number(row, "launch"))
