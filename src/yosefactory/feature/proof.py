@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -47,8 +48,12 @@ class BoxedProofRunner:
         errors = Path(env["EVIDENCE_OUT"]) / "stderr.txt" if "EVIDENCE_OUT" in env else None
         wrapped = ("sh", "-c", 'exec "$@" 2>>"$0"', str(errors), *argv) if errors is not None else tuple(argv)
         passed = {k: v for k, v in env.items() if k in _PASS}
+        base = env_for("check", self.ambient)
+        if "EVIDENCE_REPORTS" in env:
+            asked = f"--junitxml={shlex.quote(str(Path(env['EVIDENCE_REPORTS']) / 'junit.xml'))}"
+            passed["PYTEST_ADDOPTS"] = " ".join(filter(None, (base.get("PYTEST_ADDOPTS", ""), asked)))
         options = repo_box.LaunchOptions(
-            env={**env_for("check", self.ambient), **passed},
+            env={**base, **passed},
             timeout=timeout,
             writable=tuple(Path(env[k]) for k in _WRITABLE if k in env),
         )
@@ -57,6 +62,18 @@ class BoxedProofRunner:
             return RunResult(None, "", f"not run: no box for repository commands: {output[-_TAIL:]}")
         said = errors.read_text(encoding="utf-8", errors="replace") if errors is not None and errors.is_file() else ""
         return RunResult(code, output, said)
+
+
+@dataclass(frozen=True, slots=True)
+class _OutputIsLog:
+    inner: CommandRunner
+    commands: frozenset[tuple[str, ...]]
+
+    def run(self, argv: Sequence[str], cwd: Path, env: Mapping[str, str], timeout: float) -> RunResult:
+        done = self.inner.run(argv, cwd, env, timeout)
+        if tuple(argv) not in self.commands:
+            return done
+        return RunResult(done.exit, "", done.stdout + done.stderr, timed_out=done.timed_out)
 
 
 def _point(point: Point) -> ProofPoint:
@@ -86,7 +103,8 @@ class AnyProver:
         self.main = main
 
     def capture(self, feature: str, tip: str, points: Sequence[Point], /) -> Sequence[Evidence]:
-        setup = Setup(self.git, self.root, self.main, self.runner, dict(os.environ))
+        printing = frozenset(tuple(p.command) for p in points if p.proof in {"test", "command"})
+        setup = Setup(self.git, self.root, self.main, _OutputIsLog(self.runner, printing), dict(os.environ))
         capture(feature, tip, [_point(p) for p in points], setup)
         return self.current(feature, tip, points)
 
