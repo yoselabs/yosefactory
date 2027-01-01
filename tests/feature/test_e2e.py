@@ -57,8 +57,21 @@ SPEC: dict[str, object] = {
         {"id": "D1", "text": "what counts as way more", "cost": "cheap", "mode": "asked", "value": "", "default": "twice the median"}
     ],
     "points": [
-        {"id": "A1", "text": "a costly run shows a badge", "proof": "command", "command": ["test", "-f", "badge.txt"]},
-        {"id": "A2", "text": "the threshold is a setting", "proof": "command", "command": ["test", "-f", "setting.txt"]},
+        {
+            "id": "A1",
+            "text": "a costly run shows a badge",
+            "plain": "A costly run has a badge on the board",
+            "proof": "command",
+            "command": ["test", "-f", "badge.txt"],
+        },
+        {
+            "id": "A2",
+            "text": "the threshold is a setting",
+            "plain": "You can change what counts as costly",
+            "decisions": ["D1"],
+            "proof": "command",
+            "command": ["test", "-f", "setting.txt"],
+        },
     ],
 }
 
@@ -159,6 +172,9 @@ class Scene:
         )
 
     def start(self) -> None:
+        if git(self.repo, "remote", check=False).stdout.strip() == "":
+            git(self.repo, "remote", "add", "origin", str(self.base_mirror))
+            git(self.repo, "fetch", "-q", "origin")
         self.record.say(WORDS, by="coordinator")
         spec, problems = steps.propose_spec(_model(self.spec, PLAN), self.record)
         assert problems == [], problems

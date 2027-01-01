@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -117,6 +118,7 @@ def test_a_gate_recorded_by_the_real_gate_runner_reaches_the_snapshot_with_its_l
     clock = Clock()
     fake = FakeRun(tmp_path, "r", clock=clock)
     fake.start("t", "slot-1")
+    gate_opened_at = time.time()
     run = open_run(tmp_path, {"GATE_LOG_ROOT": str(tmp_path / "logs"), "PATH": os.environ["PATH"]}, argv=["gate"], runner="just")
     assert run is not None
     holder = Holder(pid=4242, created=1234.0, label="run 7gq")
@@ -128,6 +130,7 @@ def test_a_gate_recorded_by_the_real_gate_runner_reaches_the_snapshot_with_its_l
     run.queued(Waiting("check", 1, 0.0, (Occupant(0, holder),)))
     path = tmp_path / ".yose" / "events" / "r.jsonl"
     watch = GateWatch(EventLog(path), "gate", 1, run.root)
+    watch.began = gate_opened_at
     watch.poll(final=True)
     model = _model(tmp_path)
     model.refresh()

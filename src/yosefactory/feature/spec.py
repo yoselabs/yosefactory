@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
@@ -12,7 +13,7 @@ if TYPE_CHECKING:
 
     from yosefactory.feature.jsonx import Obj
 
-__all__ = ["SpecError", "dump", "gate", "load", "parse", "unanswered"]
+__all__ = ["PLAIN_VERSION", "SpecError", "dump", "gate", "load", "parse", "unanswered"]
 
 _COSTS = ("cheap", "costly")
 _MODES = ("asked", "defaulted")
@@ -46,10 +47,18 @@ def parse(raw: Obj, revision: int = 1) -> Spec:
             for d in items(raw.get("decisions", []), "decisions")
         )
         points = tuple(
-            Point(text(p, "id"), text(p, "text"), _enum(p, "proof", PROOF_KINDS), strs(p, "command"), flag(p, "before"))
+            Point(
+                text(p, "id"),
+                text(p, "text"),
+                _enum(p, "proof", PROOF_KINDS),
+                strs(p, "command"),
+                flag(p, "before"),
+                text(p, "plain"),
+                strs(p, "decisions"),
+            )
             for p in items(raw.get("points", []), "points")
         )
-        return Spec(revision, text(raw, "title"), intents, decisions, points, strs(raw, "non_goals"))
+        return Spec(revision, text(raw, "title"), intents, decisions, points, strs(raw, "non_goals"), _version(raw))
     except JsonError as exc:
         raise SpecError(str(exc)) from exc
 
@@ -71,8 +80,33 @@ def _revision(data: Obj) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 1
 
 
+def _version(raw: Obj) -> int:
+    value = raw.get("version", 1)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 1
+
+
+PLAIN_VERSION = 2
+_CODE_NAME = re.compile(r"`|\b[A-Z]\d+\b|\b[a-z]+[A-Z]\w*\b|\b\w+_\w+\b")
+
+
 def _fold(text: str) -> str:
     return " ".join(text.split())
+
+
+def _plain_problems(spec: Spec) -> list[str]:
+    known = {d.id for d in spec.decisions}
+    problems: list[str] = []
+    for point in spec.points:
+        sentence = point.plain.strip()
+        if not sentence:
+            problems.append(f"{point.id}: has no plain sentence for the owner")
+        elif _CODE_NAME.search(sentence):
+            problems.append(f"{point.id}: the plain sentence uses a code name or an id; say what the owner will notice")
+        problems += [f"{point.id}: refers to unknown decision {d}" for d in point.decisions if d not in known]
+    problems += [
+        f"{d.id}: decision text is empty or longer than one line" for d in spec.decisions if not d.text.strip() or "\n" in d.text.strip()
+    ]
+    return problems
 
 
 def gate(spec: Spec, sources: Sequence[str]) -> list[str]:
@@ -93,8 +127,10 @@ def gate(spec: Spec, sources: Sequence[str]) -> list[str]:
     for point in spec.points:
         if not point.text.strip():
             problems.append(f"{point.id}: has no text")
-        if point.proof in {"test", "command"} and not point.command:
-            problems.append(f"{point.id}: proof {point.proof} names no command")
+        if point.proof == "command" and not point.command:
+            problems.append(f"{point.id}: proof command names no command")
+    if spec.version >= PLAIN_VERSION:
+        problems += _plain_problems(spec)
     problems += [f"{d.id}: a costly decision may not be defaulted" for d in spec.decisions if d.cost == "costly" and d.mode == "defaulted"]
     return problems
 

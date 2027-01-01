@@ -33,13 +33,21 @@ def _report(ref: str) -> str:
 
 
 class FeatureRunner:
-    def __init__(self, path: Path, feature: str, builder: Builder, integrator: Integrator, items: Callable[[], Sequence[Item]]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        feature: str,
+        builder: Builder,
+        integrator: Integrator,
+        items: Callable[[], Sequence[Item]],
+    ) -> None:
         self.repo: Path | None = None
         self.path = path
         self.feature = feature
         self.builder = builder
         self.integrator = integrator
         self.items = items
+        self.guard: Callable[[Item, str, str], str] | None = None
 
     def _rows(self) -> dict[str, Obj]:
         raw = parse_object(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
@@ -53,7 +61,8 @@ class FeatureRunner:
     def _notes(self, task: str) -> list[str]:
         notes = [r.report_ref for r in self.builder.runs(task) if r.report_ref]
         notes += [_report(e.ref) for e in self.integrator.events(self.feature) if e.task == task and e.ref and e.kind in _RED]
-        return list(dict.fromkeys(n for n in notes if n))
+        sent_back = text(self._rows().get(f"guard:{task}", {}), "text") if f"guard:{task}" in self._rows() else ""
+        return list(dict.fromkeys(n for n in [*notes, sent_back] if n))
 
     def launch(self, task: Held, run_id: str, *, resume: bool) -> None:
         if resume:
@@ -113,6 +122,13 @@ class FeatureRunner:
         return Running()
 
     def _landed(self, run: Run) -> Outcome:
+        item = next((i for i in self.items() if i.key == run.task), None)
+        problem = self.guard(item, run.head, run.started_from) if self.guard is not None and item is not None else ""
+        if problem:
+            rows = self._rows()
+            rows[f"guard:{run.task}"] = {"text": problem}
+            write_atomic(self.path, json.dumps(rows, indent=1, sort_keys=True))
+            return Failed(f"sent back before merging: {problem}")
         self.integrator.submit(self.feature, run.task, run.head, run.started_from, submission_ref(self.feature, run.task, run.n))
         self.integrator.step()
         seen: Sequence[Event] = [e for e in self.integrator.events(self.feature) if e.task == run.task and e.head == run.head]

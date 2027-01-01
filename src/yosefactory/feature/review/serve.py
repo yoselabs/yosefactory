@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from yosefactory.feature import intents, receipts
+from yosefactory.feature.basis import BaseUnreadableError, fetch_base, real_base
 from yosefactory.feature.controller import observe
 from yosefactory.feature.derive import derive
 from yosefactory.feature.jsonx import JsonError, items, text
@@ -28,6 +29,7 @@ SAFE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "v
 
 MAX_UNSHAPED = 3
 _ID_TRIES = 20
+_FETCH_EVERY_S = 60.0
 _ID = re.compile(r"F-[0-9]{8}-[0-9a-f]{4}")
 _CREATE = threading.Lock()
 _TITLE_MAX = 80
@@ -62,6 +64,18 @@ class FeatureSource:
         folder = self.root / "features" / self.repo.name
         return sorted(p.name for p in folder.iterdir() if p.is_dir() and _ID.fullmatch(p.name)) if folder.is_dir() else []
 
+    def _merges(self, base: str, tip: str) -> list[Obj]:
+        if not tip or not base:
+            return []
+        try:
+            fetch_base(self.repo, base, every=_FETCH_EVERY_S)
+        except BaseUnreadableError:
+            pass
+        try:
+            return merges_from_git(self.repo, real_base(self.repo, base, tip, fetch=False), tip)
+        except BaseUnreadableError:
+            return []
+
     def one(self, feature: str, /) -> Obj | None:
         if feature not in self.ids():
             return None
@@ -70,7 +84,7 @@ class FeatureSource:
         inputs = observe(world)
         view = derive(inputs)
         base = inputs.feature.base
-        merges = merges_from_git(self.repo, base, view.tip) if view.tip and base else []
+        merges = self._merges(base, view.tip)
         merged = {t.key.rsplit("/", 1)[-1] for t in view.tasks if t.state == "merged"}
         extra = Extra(
             merges,

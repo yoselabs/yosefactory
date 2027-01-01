@@ -10,6 +10,8 @@ from any_slot import Config, Pool
 from any_tracker.beads import BeadsTracker
 from beads_client import Bd
 
+from yosefactory.feature.basis import BaseUnreadableError, tracking
+from yosefactory.feature.binding import Guard
 from yosefactory.feature.building.boxed import BoxedPreparer, boxed_run
 from yosefactory.feature.building.looping import Where, holder, make_loop
 from yosefactory.feature.building.runner_builder import DEFAULT_RUN_BUDGET_USD, RunnerBuilder, Wiring
@@ -17,7 +19,7 @@ from yosefactory.feature.cap import Capped
 from yosefactory.feature.controller import DEFAULT_FEATURE_CAP_USD, World
 from yosefactory.feature.land import BoxedLandChecks, Land
 from yosefactory.feature.ports import Tasks
-from yosefactory.feature.proof import AnyProver, BoxedProofRunner
+from yosefactory.feature.proof import TEST_COMMAND, AnyProver, BoxedProofRunner
 from yosefactory.feature.publish import Publisher, enabled_on
 from yosefactory.feature.reviewer import REVIEW_BUDGET_USD, Reviewer
 from yosefactory.feature.shaping.agent_ask import ClaudeAsk
@@ -101,13 +103,20 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     )
     tasks = Tasks(beads, beads, beads)
     builder = RunnerBuilder(wiring, pool, procs)
+    prover = _prover(repo, state, env, cfg, record)
     return World(
         record,
         tasks,
-        make_loop(record, tasks, builder, land, Where(state / "loop" / record.feature, slots, repo=repo)),
+        make_loop(
+            record,
+            tasks,
+            builder,
+            land,
+            Where(state / "loop" / record.feature, slots, repo=repo, guard=_guard(repo, state, env, record, prover.test_command)),
+        ),
         builder,
         land,
-        AnyProver(repo, state / "evidence", state / "proof-scratch", BoxedProofRunner(env)),
+        prover,
         None,
         Capped(meter, meter, record, float(cfg.number("cap_usd", DEFAULT_CAP_USD))),
         slots,
@@ -117,10 +126,27 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
     )
 
 
+def _prover(repo: Path, state: Path, env: Mapping[str, str], cfg: Settings, record: Record) -> AnyProver:
+    prover = AnyProver(repo, state / "evidence", state / "proof-scratch", BoxedProofRunner(env), _tracking_of(record))
+    prover.test_command = cfg.argv("test_command", TEST_COMMAND)
+    return prover
+
+
+def _guard(repo: Path, state: Path, env: Mapping[str, str], record: Record, test_command: tuple[str, ...]) -> Guard:
+    return Guard(repo, state / "guard-scratch", record.spec, boxed_run("check", _CHECK_TIMEOUT_S, env, repo), test_command)
+
+
 def _reviewer(repo: Path, env: Mapping[str, str], record: Record, cfg: Settings) -> Reviewer | None:
     if not setting_on(repo, record.feature_json().base, "feature", "review"):
         return None
     return reviewer_for(repo, env, cfg)
+
+
+def _tracking_of(record: Record) -> str:
+    try:
+        return tracking(record.feature_json().base)
+    except BaseUnreadableError:
+        return "origin/main"
 
 
 def reviewer_for(repo: Path, env: Mapping[str, str], cfg: Settings, spawn: Callable[[Callable[[], None]], None] | None = None) -> Reviewer:

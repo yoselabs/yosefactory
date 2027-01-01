@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 __all__ = [
+    "PROOF_DIR",
     "Decision",
     "Intent",
     "Point",
@@ -13,6 +14,7 @@ __all__ = [
     "TaskState",
 ]
 
+PROOF_DIR = ".yose/proof"
 ProofKind = Literal["test", "command", "screenshot", "look"]
 TaskState = Literal["waiting", "ready", "built", "running", "parked", "merged", "deferred"]
 PROOF_KINDS: tuple[ProofKind, ...] = ("test", "command", "screenshot", "look")
@@ -42,6 +44,8 @@ class Point:
     proof: ProofKind
     command: tuple[str, ...] = ()
     before: bool = False
+    plain: str = ""
+    decisions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +56,7 @@ class Spec:
     decisions: tuple[Decision, ...]
     points: tuple[Point, ...]
     non_goals: tuple[str, ...] = ()
+    version: int = 1
 
 
 @dataclass(frozen=True, slots=True)

@@ -26,6 +26,7 @@ from yosefactory.feature.reviewing import apply_intents, is_review, owner_overri
 from yosefactory.feature.shaping import steps
 from yosefactory.feature.shaping.steps import size_of
 from yosefactory.feature.shaping.words import leaks
+from yosefactory.feature.subtask_item import published_item
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -39,7 +40,17 @@ if TYPE_CHECKING:
     from yosefactory.feature.record import Feature, Record
     from yosefactory.feature.reviewer import Reviews
 
-__all__ = ["DEFAULT_FEATURE_CAP_USD", "BusyError", "Report", "World", "advance", "observe", "settle", "split_only", "wanted_items"]
+__all__ = [
+    "DEFAULT_FEATURE_CAP_USD",
+    "BusyError",
+    "Report",
+    "World",
+    "advance",
+    "observe",
+    "settle",
+    "split_only",
+    "wanted_items",
+]
 
 BUDGET_WARN = 1.5
 
@@ -89,13 +100,6 @@ def observe(world: World) -> Inputs:
     )
 
 
-def _published(spec: Spec, plan: TaskPlan) -> Item:
-    texts = {p.id: p.text for p in spec.points}
-    acceptance = "\n".join(f"{p}: {texts[p]}" for p in plan.serves if p in texts)
-    labels = tuple(f"serves:{p}" for p in plan.serves)
-    return Item(plan.key, plan.title, acceptance, plan.brief, labels, plan.needs)
-
-
 def _dump_plan(tasks: Sequence[TaskPlan]) -> str:
     return json.dumps([_plan_row(t) for t in tasks], indent=2, sort_keys=True) + "\n"
 
@@ -141,13 +145,13 @@ def _wanted(record: Record, feature: Feature, spec: Spec, *, publish: bool = Tru
     scoped = {t.key: _scoped(feature.id, t.key) for t in tasks}
     return [
         replace(
-            _published(spec, t),
+            published_item(spec, t),
             title=f"Review comment {t.key}" if publish and is_review(t.key) else t.title,
             body=placeholder(t.key) if publish and is_review(t.key) else t.brief,
             key=scoped[t.key],
             needs=tuple(scoped[n] for n in t.needs),
             parent=feature.id,
-            labels=(*_published(spec, t).labels, f"feature:{feature.id}", f"subtask:{feature.id}"),
+            labels=(*published_item(spec, t).labels, f"feature:{feature.id}", f"subtask:{feature.id}"),
         )
         for t in tasks
     ]

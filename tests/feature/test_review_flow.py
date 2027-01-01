@@ -210,7 +210,13 @@ SHOT = f"{WRITE}'{PNG_HEX}'));print('shot.png\\trole=after')"
 def _screenshot_scene(tmp_path: Path) -> Scene:
     scene = Scene(tmp_path, {"T1": {"badge.txt": "b\n"}, "T2": {"setting.txt": "s\n"}})
     spec = json.loads(json.dumps(SPEC))
-    spec["points"][0] = {"id": "A1", "text": "a costly run shows a badge", "proof": "screenshot", "command": ["python3", "-c", SHOT]}
+    spec["points"][0] = {
+        "id": "A1",
+        "text": "a costly run shows a badge",
+        "plain": "A costly run has a badge on the board",
+        "proof": "screenshot",
+        "command": ["python3", "-c", SHOT],
+    }
     scene.spec = spec
     return scene
 
