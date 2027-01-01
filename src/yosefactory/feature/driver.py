@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import faulthandler
 import sys
 import threading
 import time
@@ -24,6 +25,8 @@ __all__ = ["Driver", "driver_for", "ids_with_a_go"]
 _SEEN = 40
 _FIRST_DELAY_S = 30.0
 _LONGEST_DELAY_S = 3600.0
+_SLOW_PASS_S = 30.0
+_STALL_DUMP_S = 120.0
 
 
 def ids_with_a_go(root: Path, repo: Path) -> list[str]:
@@ -50,6 +53,7 @@ class Driver:
         self._failures: dict[str, int] = {}
         self._retry_at: dict[str, float] = {}
         self.said: list[str] = []
+        self._took = ""
 
     def pass_once(self) -> list[str]:
         out: list[str] = []
@@ -60,16 +64,27 @@ class Driver:
         return out
 
     def _work(self, feature: str) -> list[str]:
-        with ThreadPoolExecutor(max_workers=1) as one:
-            attempt = one.submit(self._settle, feature)
+        started = self.clock()
+        faulthandler.dump_traceback_later(_STALL_DUMP_S, file=sys.__stderr__)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as one:
+                attempt = one.submit(self._settle, feature)
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+        self._slow(feature, self.clock() - started)
         failure = attempt.exception()
         self._after(feature, failure)
         return [] if failure is not None else attempt.result()
+
+    def _slow(self, feature: str, seconds: float) -> None:
+        if seconds >= _SLOW_PASS_S:
+            sys.stderr.write(f"feature driver: {feature}: a pass took {seconds:.0f}s; its last round: {self._took or 'no stages'}\n")
 
     def _settle(self, feature: str) -> list[str]:
         record = Record(self.root, self.repo.name, feature)
         try:
             report = settle(self.world_for(record))
+            self._took = report.took
         except BusyError:
             return []
         except (CapReachedError, SlotError) as exc:

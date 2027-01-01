@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -67,6 +68,7 @@ class Report:
     view: View | None
     did: tuple[str, ...]
     warnings: tuple[str, ...] = ()
+    took: str = ""
 
 
 def observe(world: World) -> Inputs:
@@ -361,7 +363,22 @@ def _guarded(world: World) -> Report:
         return Report(None, (), (f"stopped: {exc}",))
 
 
+class _Marks:
+    def __init__(self) -> None:
+        self._last = time.monotonic()
+        self._rows: list[str] = []
+
+    def at(self, name: str) -> None:
+        now = time.monotonic()
+        self._rows.append(f"{name} {now - self._last:.1f}s")
+        self._last = now
+
+    def text(self) -> str:
+        return ", ".join(self._rows)
+
+
 def _advance(world: World) -> Report:
+    marks = _Marks()
     record = world.record
     feature = record.feature_json()
     spec = record.spec()
@@ -380,6 +397,7 @@ def _advance(world: World) -> Report:
         did.append(f"open:{tip}")
         world.integrator.expose(feature.id)
     world.integrator.expose(feature.id)
+    marks.at("open")
     taken, refile = apply_intents(record, status_tip(world, feature), derive(observe(world)).state)
     did += taken
     did += _publish(world)
@@ -387,18 +405,24 @@ def _advance(world: World) -> Report:
         record.write_feature(replace(feature, planned=""))
         did += _plan(world, record.feature_json(), spec)
         feature = record.feature_json()
+    marks.at("intents")
     inputs = observe(world)
     view = derive(inputs)
+    marks.at("observe")
     did += _repair(world, inputs, feature)
+    marks.at("repair")
     did += _run_tasks(world, view, inputs)
+    marks.at("tasks")
     world.integrator.expose(feature.id)
     did += _ask_owner(world, view)
     inputs = observe(world)
     view = derive(inputs)
+    marks.at("owner")
     did += _prove(world, view, inputs, feature)
+    marks.at("prove")
     view = derive(observe(world)) if did else view
     did += _review(world, view, feature)
-    return Report(view, tuple(did), _budget(feature, view))
+    return Report(view, tuple(did), _budget(feature, view), marks.text())
 
 
 _PUBLISH_TRIES = 3

@@ -34,6 +34,7 @@ class Seen:
     result: Result | None = None
     busy: bool = False
     progress_at: float | None = None
+    held_by: str = ""
 
 
 class Launcher(Protocol):
@@ -97,7 +98,23 @@ class Procs:
         if not alive:
             self._end_noted(run_id, signal.SIGKILL)
         events = self._events / f"{run_id}.jsonl"
-        return Seen(alive, result, busy=code == BUSY and result is None, progress_at=events.stat().st_mtime if events.exists() else None)
+        return Seen(
+            alive,
+            result,
+            busy=code == BUSY and result is None,
+            progress_at=events.stat().st_mtime if events.exists() else None,
+            held_by=self._held_by(run_id) if alive else "",
+        )
+
+    def _held_by(self, run_id: str) -> str:
+        child = self._children.get(run_id)
+        if child is not None and child.poll() is None:
+            return f"its child process {child.pid} has not exited"
+        probe = self._leases.probe_claim(f"run/{run_id}")
+        if probe.held:
+            pid = probe.holder.pid if probe.holder is not None else None
+            return f"the run lease is held by process {pid if pid is not None else 'unknown'}"
+        return ""
 
     def _settle(self, run_id: str, within_s: float = 5.0) -> bool:
         deadline = time.monotonic() + within_s

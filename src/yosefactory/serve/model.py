@@ -314,7 +314,7 @@ class ReadModel:
         }
 
     def _saved(self) -> Collection[str]:
-        return self.parked() if self.parked else ()
+        return {*(self.parked() if self.parked else ()), *views.parked_runs(self._dir / "loop" / "status.json")}
 
     def _spend(self) -> None:
         spent: dict[str, float] = {}

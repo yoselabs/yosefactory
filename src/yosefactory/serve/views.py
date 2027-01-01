@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
     from yosefactory.serve.fold import RunFold
 
-__all__ = ["cases", "lanes", "license_of", "loop", "spend", "stages", "trial", "wait", "with_codex", "with_configured"]
+__all__ = ["cases", "lanes", "license_of", "loop", "parked_runs", "spend", "stages", "trial", "wait", "with_codex", "with_configured"]
 
 
 def _label(node: str) -> str:
@@ -118,6 +118,12 @@ def cases(root: Path, runs: Mapping[str, RunFold], states: Mapping[str, str]) ->
 def loop(path: Path) -> Row | None:
     found = _json(path)
     return found if isinstance(found.get("tickets"), list) else None
+
+
+def parked_runs(path: Path) -> set[str]:
+    found = loop(path)
+    rows: list[object] = found["tickets"] if found and isinstance(found["tickets"], list) else []
+    return {run for row in rows if isinstance(row, dict) and row.get("state") == "parked" and isinstance(run := row.get("run_id"), str)}
 
 
 def _json(path: Path) -> Row:
