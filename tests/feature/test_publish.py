@@ -61,6 +61,7 @@ def _repo(tmp_path: Path, message: str = "add the badge", content: str = "badge\
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "base")
     git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "main")
     git(repo, "checkout", "-q", "-b", "work")
     (repo / "badge.txt").write_text(content)
     git(repo, "add", "-A")
@@ -109,13 +110,13 @@ def test_a_secret_in_a_commit_message_or_in_the_change_refuses_before_anything_i
     gh = Gh()
     with pytest.raises(PublishRefusedError, match="GitHub token"):
         _publisher(repo, gh).publish(_feature(tip), SPEC)
-    assert git(origin, "for-each-ref", check=False).stdout == ""
+    assert git(origin, "for-each-ref", "refs/heads/yose", check=False).stdout == ""
     assert gh.calls == []
     (tmp_path / "two").mkdir()
     repo2, origin2, tip2 = _repo(tmp_path / "two", content="-----BEGIN OPENSSH PRIVATE KEY-----\n")
     with pytest.raises(PublishRefusedError, match="private key"):
         _publisher(repo2, Gh()).publish(_feature(tip2), SPEC)
-    assert git(origin2, "for-each-ref", check=False).stdout == ""
+    assert git(origin2, "for-each-ref", "refs/heads/yose", check=False).stdout == ""
 
 
 def test_a_feature_that_moved_after_the_accept_or_a_branch_with_another_commit_is_refused(tmp_path: Path) -> None:
@@ -139,6 +140,8 @@ def test_the_setting_is_read_from_the_trusted_base_not_from_the_working_tree(tmp
     (repo / "yose.toml").write_text("[publish]\non_accept = true\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "enable")
+    assert enabled_on(repo, "main") is False, "a local branch that was never pushed is not the base"
+    git(repo, "push", "-q", "origin", "main")
     assert enabled_on(repo, "main") is True
 
 
@@ -212,7 +215,7 @@ def test_gitleaks_that_is_missing_failing_or_finding_something_stops_the_publish
         _publisher(repo, Gh(), found).publish(_feature(tip), SPEC)
     with pytest.raises(PublishFailedError, match="not installed"):
         _publisher(repo, Gh(), missing).publish(_feature(tip), SPEC)
-    assert git(origin, "for-each-ref", check=False).stdout == ""
+    assert git(origin, "for-each-ref", "refs/heads/yose", check=False).stdout == ""
 
 
 def test_the_real_gitleaks_runner_refuses_when_the_tool_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,7 +254,7 @@ def test_nothing_from_the_private_records_reaches_the_title_the_body_or_a_commit
     repo, origin, tip = _repo(tmp_path / "git", message=f"fix: {MARKERS['comment']}")
     with pytest.raises(PublishRefusedError, match="owner's own words"):
         _publisher(repo, Gh()).publish(replace(feature, id=ID, base="main", approved_tip=tip), SPEC, (), private)
-    assert git(origin, "for-each-ref", check=False).stdout == ""
+    assert git(origin, "for-each-ref", "refs/heads/yose", check=False).stdout == ""
     assert repeats(f"see {MARKERS['title']} here", private), "a short private title is caught as a whole"
     assert not repeats("make the badge louder", private)
 
@@ -263,3 +266,55 @@ def test_the_feature_view_says_publishing_is_off_when_the_repository_has_it_off(
     page = FeatureSource(tmp_path / "records", scene.repo, lambda _record: scene.world()).one(FEATURE)
     assert page is not None
     assert page["publish"] == "off"
+
+
+def test_a_stale_local_main_does_not_change_what_is_scanned_published_or_compared(tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / "repo"
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    git(repo, "config", "user.email", "t@example.invalid")
+    git(repo, "config", "user.name", "t")
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "main")
+    for n in range(3):
+        git(repo, "checkout", "-q", "-b", f"pr{n}")
+        (repo / f"old{n}.txt").write_text("token ghp_" + "a1b2c3d4e5" * 4 + "\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", f"old work {n}")
+        git(repo, "checkout", "-q", "main")
+        git(repo, "merge", "-q", "--no-ff", "-m", f"Merge pull request #{n}", f"pr{n}")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "branch", "-q", "stale", "main~3")
+    git(repo, "checkout", "-q", "-b", "work")
+    for n in range(2):
+        (repo / f"badge{n}.txt").write_text("badge\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", f"add badge {n}")
+    tip = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "update-ref", f"refs/yose/feature/{ID}", tip)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "reset", "-q", "--hard", "stale")
+    git(repo, "checkout", "-q", "-b", "later", "work~2")
+    (repo / "later.txt").write_text("l\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "main moves on")
+    git(repo, "push", "-q", "origin", "later:main")
+    git(repo, "checkout", "-q", "work")
+    seen: list[tuple[str, str]] = []
+
+    def record(_repo: Path, base: str, end: str) -> str:
+        seen.append((base, end))
+        return ""
+
+    gh = Gh()
+    _publisher(repo, gh, record).publish(_feature(tip), SPEC)
+    assert git(repo, "rev-parse", "main").stdout.strip() == git(repo, "rev-parse", "stale").stdout.strip(), "local main stayed stale"
+    base = git(repo, "rev-parse", "origin/main~1").stdout.strip()
+    assert seen == [(base, tip)]
+    assert git(repo, "rev-list", "--count", f"{base}..{tip}").stdout.strip() == "2"
+    create = next(c for c in gh.calls if "POST" in c[0])
+    assert "old work" not in create[1] + " ".join(create[0])

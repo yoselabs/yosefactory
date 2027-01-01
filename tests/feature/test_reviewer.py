@@ -52,6 +52,10 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
     (repo / "a.txt").write_text("a\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "base")
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "clone", "-q", "--bare", str(repo), str(origin))
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "fetch", "-q", "origin")
     git(repo, "checkout", "-q", "-b", "work")
     for name, content in files.items():
         (repo / name).write_text(content)

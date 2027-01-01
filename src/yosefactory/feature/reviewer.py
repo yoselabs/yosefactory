@@ -8,6 +8,7 @@ import time
 from typing import TYPE_CHECKING, Protocol
 
 from yosefactory import review
+from yosefactory.feature.basis import real_base
 from yosefactory.feature.cap import CapReachedError, spent
 from yosefactory.feature.gitrun import git
 from yosefactory.feature.jsonx import number, parse_object, text
@@ -78,8 +79,8 @@ def _read(record: Record, tip: str) -> Obj:
 
 
 def diff_for(repo: Path, base: str, tip: str) -> tuple[str, list[str], list[str]]:
-    start = git(repo, "merge-base", tip, base or "origin/main", check=False).stdout.strip()
-    shown = git(repo, "diff", "--no-color", "--no-ext-diff", f"{start or base}..{tip}", check=False)
+    start = real_base(repo, base, tip)
+    shown = git(repo, "diff", "--no-color", "--no-ext-diff", f"{start}..{tip}", check=False)
     if shown.returncode != 0:
         message = "cannot read the feature's diff"
         raise RuntimeError(message)

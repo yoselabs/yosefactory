@@ -10,6 +10,7 @@ from any_slot import Config, Pool
 from any_tracker.beads import BeadsTracker
 from beads_client import Bd
 
+from yosefactory.feature.basis import BaseUnreadableError, tracking
 from yosefactory.feature.building.boxed import BoxedPreparer, boxed_run
 from yosefactory.feature.building.looping import Where, holder, make_loop
 from yosefactory.feature.building.runner_builder import DEFAULT_RUN_BUDGET_USD, RunnerBuilder, Wiring
@@ -107,7 +108,7 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
         make_loop(record, tasks, builder, land, Where(state / "loop" / record.feature, slots, repo=repo)),
         builder,
         land,
-        AnyProver(repo, state / "evidence", state / "proof-scratch", BoxedProofRunner(env)),
+        AnyProver(repo, state / "evidence", state / "proof-scratch", BoxedProofRunner(env), _tracking_of(record)),
         None,
         Capped(meter, meter, record, float(cfg.number("cap_usd", DEFAULT_CAP_USD))),
         slots,
@@ -121,6 +122,13 @@ def _reviewer(repo: Path, env: Mapping[str, str], record: Record, cfg: Settings)
     if not setting_on(repo, record.feature_json().base, "feature", "review"):
         return None
     return reviewer_for(repo, env, cfg)
+
+
+def _tracking_of(record: Record) -> str:
+    try:
+        return tracking(record.feature_json().base)
+    except BaseUnreadableError:
+        return "origin/main"
 
 
 def reviewer_for(repo: Path, env: Mapping[str, str], cfg: Settings, spawn: Callable[[Callable[[], None]], None] | None = None) -> Reviewer:

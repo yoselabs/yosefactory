@@ -159,6 +159,9 @@ class Scene:
         )
 
     def start(self) -> None:
+        if git(self.repo, "remote", check=False).stdout.strip() == "":
+            git(self.repo, "remote", "add", "origin", str(self.base_mirror))
+            git(self.repo, "fetch", "-q", "origin")
         self.record.say(WORDS, by="coordinator")
         spec, problems = steps.propose_spec(_model(self.spec, PLAN), self.record)
         assert problems == [], problems
