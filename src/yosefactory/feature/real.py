@@ -26,12 +26,12 @@ from yosefactory.loop.procs import Procs
 from yosefactory.serve.intents import Inbox
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from yosefactory.feature.publish import Gh
     from yosefactory.feature.record import Record
 
-__all__ = ["DEFAULT_CAP_USD", "Settings", "build_world", "settings_for"]
+__all__ = ["DEFAULT_CAP_USD", "Settings", "build_world", "reviewer_for", "settings_for"]
 
 DEFAULT_CAP_USD = 8
 _CHECK_TIMEOUT_S = 3600.0
@@ -120,9 +120,13 @@ def build_world(repo: Path, record: Record, environ: Mapping[str, str] | None = 
 def _reviewer(repo: Path, env: Mapping[str, str], record: Record, cfg: Settings) -> Reviewer | None:
     if not setting_on(repo, record.feature_json().base, "feature", "review"):
         return None
+    return reviewer_for(repo, env, cfg)
+
+
+def reviewer_for(repo: Path, env: Mapping[str, str], cfg: Settings, spawn: Callable[[Callable[[], None]], None] | None = None) -> Reviewer:
     meter = ClaudeAsk(repo, environ=env)
     meter.budget_usd = REVIEW_BUDGET_USD
-    return Reviewer(repo, meter, cfg.amount("feature_cap_usd", DEFAULT_FEATURE_CAP_USD))
+    return Reviewer(repo, meter, cfg.amount("feature_cap_usd", DEFAULT_FEATURE_CAP_USD), spawn=spawn)
 
 
 def _gh(env: Mapping[str, str]) -> Gh:

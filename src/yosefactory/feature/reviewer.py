@@ -29,6 +29,7 @@ __all__ = [
     "diff_for",
     "findings_of",
     "packet",
+    "review_once",
     "review_view",
 ]
 
@@ -188,6 +189,17 @@ class Reviewer:
             "findings": findings,
             "unread": unread[:MAX_FINDINGS],
         }
+
+
+def review_once(reviewer: Reviewer, record: Record, feature: Feature, tip: str, *, again: bool = False) -> Obj:
+    if not tip:
+        return {"state": "refused", "why": "the feature has no tip yet"}
+    if _path(record, tip).is_file() and not again:
+        return {"state": "refused", "why": "this tip was already reviewed; pass again to review it once more", "tip": tip}
+    _path(record, tip).unlink(missing_ok=True)
+    before = spent(record)
+    reviewer.start(record, feature, record.spec(), tip)
+    return {**review_view(record, tip, enabled=True, now=reviewer.clock()), "tip": tip, "cost_usd": spent(record) - before}
 
 
 def _thread(work: Callable[[], None]) -> None:
