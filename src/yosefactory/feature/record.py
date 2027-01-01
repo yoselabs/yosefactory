@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
     from yosefactory.feature.model import Spec
 
-__all__ = ["ENV", "Feature", "Question", "Record", "records_dir", "write_atomic"]
+__all__ = ["ENV", "Feature", "Question", "Record", "put_question", "records_dir", "write_atomic"]
 
 ENV = "YOSE_RECORDS"
 _ID = re.compile(r"F-[0-9]{8}-[0-9a-f]{4}")
@@ -207,3 +207,10 @@ class Record:
 
 def _plain(q: Question) -> dict[str, object]:
     return {"id": q.id, "text": q.text, "options": list(q.options), "cost": q.cost, "answer": q.answer}
+
+
+def put_question(record: Record, question: Question) -> None:
+    rows = [_plain(question if q.id == question.id else q) for q in record.questions()]
+    if not any(q.id == question.id for q in record.questions()):
+        rows.append(_plain(question))
+    write_atomic(record.dir / "questions.json", _dump(rows))
