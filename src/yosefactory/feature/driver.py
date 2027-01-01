@@ -12,7 +12,7 @@ from any_slot import SlotError
 from yosefactory.feature.cap import CapReachedError
 from yosefactory.feature.controller import BusyError, settle
 from yosefactory.feature.real import build_world
-from yosefactory.feature.record import Question, Record, records_dir
+from yosefactory.feature.record import Question, Record, put_question, records_dir
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -25,6 +25,7 @@ __all__ = ["Driver", "driver_for", "ids_with_a_go"]
 _SEEN = 40
 _FIRST_DELAY_S = 30.0
 _LONGEST_DELAY_S = 3600.0
+_QUESTION = "driver-failed"
 _SLOW_PASS_S = 30.0
 _STALL_DUMP_S = 120.0
 _STDERR_FD = 2
@@ -96,13 +97,18 @@ class Driver:
         if failure is None:
             self._failures.pop(feature, None)
             self._retry_at.pop(feature, None)
+            record = Record(self.root, self.repo.name, feature)
+            for q in record.questions():
+                if q.id == _QUESTION and not q.answer:
+                    put_question(record, Question(q.id, q.text, q.options, q.cost, "the driver works again"))
             return
         count = self._failures.get(feature, 0) + 1
         self._failures[feature] = count
         self._retry_at[feature] = self.clock() + min(_FIRST_DELAY_S * 2 ** (count - 1), _LONGEST_DELAY_S)
         what = f"{type(failure).__name__}: {str(failure)[:300]}"
-        Record(self.root, self.repo.name, feature).ask(
-            Question("driver-failed", f"failed {count} time(s); retrying with a growing delay: {what}", (), "cheap")
+        put_question(
+            Record(self.root, self.repo.name, feature),
+            Question(_QUESTION, f"failed {count} time(s); retrying with a growing delay: {what}", (), "cheap"),
         )
         self.said = [*self.said, f"{feature}: failed: {what}"][-_SEEN:]
         sys.stderr.write(f"feature driver: {feature}: failed: {what}\n")
