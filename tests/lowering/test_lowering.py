@@ -91,14 +91,18 @@ def _refused(repo: Path, base: str, run: Callable[[tuple[str, ...]], int | None]
     return raised.value
 
 
-def test_a_really_fixed_problem_lowers_its_record_and_is_committed_by_the_factory(tmp_path: Path) -> None:
+def test_a_really_fixed_problem_lowers_its_record_and_is_committed_by_the_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo, base = _repo(tmp_path)
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "someone-else")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "else@example.test")
     _agent(repo, _fix_xfail)
     held = _apply(repo, base, _tool(repo, _lower_xfail))
     assert [(e.record, e.key, e.before, e.after) for e in held.entries] == [(CONSTRUCTS, f"test-xfail {TESTS}", 1, None)]
     head = held.commit()
     assert _git(repo, "rev-parse", "HEAD") == head
-    assert _git(repo, "log", "-1", "--format=%an") == "yose-factory"
+    factory = "yose-factory <factory@yose.invalid>"
+    assert _git(repo, "log", "-1", "--format=%an <%ae> / %cn <%ce>") == f"{factory} / {factory}"
     assert f"test-xfail {TESTS}: 1 -> removed" in _git(repo, "log", "-1", "--format=%B")
     assert _git(repo, "diff", "--name-only", "HEAD~1", "HEAD") == CONSTRUCTS
     assert _git(repo, "status", "--porcelain") == ""
