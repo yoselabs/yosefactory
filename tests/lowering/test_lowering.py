@@ -91,7 +91,8 @@ def _refused(repo: Path, base: str, run: Callable[[tuple[str, ...]], int | None]
     return raised.value
 
 
-def test_a_really_fixed_problem_lowers_its_record_and_is_committed_by_the_factory(tmp_path: Path) -> None:
+def test_a_really_fixed_problem_lowers_its_record_and_is_committed_by_the_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "ambient")
     repo, base = _repo(tmp_path)
     _agent(repo, _fix_xfail)
     held = _apply(repo, base, _tool(repo, _lower_xfail))
