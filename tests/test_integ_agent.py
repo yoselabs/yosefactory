@@ -123,7 +123,6 @@ def test_a_pinned_node_does_not_launch_into_a_window_the_ledger_says_is_closed(t
     assert count.read_text(encoding="utf-8").count("x") == 1
 
 
-@pytest.mark.xfail(strict=False, reason="changed by the latest combine and not rechecked before the deadline")
 def test_a_model_pinned_for_claude_is_not_handed_to_codex_when_codex_is_the_first_license(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
