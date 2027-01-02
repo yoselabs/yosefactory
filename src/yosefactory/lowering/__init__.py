@@ -28,12 +28,13 @@ __all__ = [
 RECORDS = (".config/constructs.json", ".config/escapes.json", ".config/rule-floor.json")
 COMMAND = ("uv", "run", "blueprint", "gate", "lower", "--repo", ".")
 AUTHOR = "yose-factory"
+_EMAIL = "factory@yose.invalid"
 _SHOWN = 3
 _COMMITTER = (
     "-c",
     f"user.name={AUTHOR}",
     "-c",
-    "user.email=factory@yose.invalid",
+    f"user.email={_EMAIL}",
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
@@ -205,7 +206,22 @@ class Held:
             f"Lower {len(self.entries)} recorded problem count{'s' if len(self.entries) != 1 else ''} (made by the factory, not the agent)"
         )
         body = f"The repository's own lowering tool found these problems gone; each count only fell:\n\n{describe(self.entries)}\n"
-        self.git(self.repo, *_COMMITTER, "commit", "-q", "--no-verify", "--only", "-m", title, "-m", body, "--", *names, check=True)
+        self.git(
+            self.repo,
+            *_COMMITTER,
+            "commit",
+            "-q",
+            "--no-verify",
+            f"--author={AUTHOR} <{_EMAIL}>",
+            "--only",
+            "-m",
+            title,
+            "-m",
+            body,
+            "--",
+            *names,
+            check=True,
+        )
         self.open = False
         return self.git(self.repo, "rev-parse", "HEAD", check=True).decode().strip()
 
