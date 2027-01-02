@@ -19,7 +19,7 @@ from yosefactory.lowering import trust
 from yosefactory.place import env_for
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from contextlib import AbstractContextManager
 
     from yosefactory.place import Place
@@ -142,9 +142,9 @@ def failure_report(result: GateResult, *, lines: int = _TAIL, chars: int = _STEP
     return "\n\n".join(parts)
 
 
-def git_command(repo: Path, *args: str, check: bool = False) -> bytes:
+def git_command(repo: Path, *args: str, check: bool = False, env: Mapping[str, str] | None = None) -> bytes:
 
-    env = for_repo()
+    env = {**for_repo(), **(env or {})}
     env.update(git_porcelain.hardened_env(env))
     return subprocess.run(("git", *args), cwd=repo, env=env, check=check, capture_output=True).stdout
 

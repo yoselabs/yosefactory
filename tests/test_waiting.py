@@ -73,6 +73,18 @@ def test_a_waiting_runs_work_comes_back_in_another_slot_after_its_own_was_taken(
     assert _git(back.path, "branch", "--list", "yose/waiting/*") == ""
 
 
+def test_the_factorys_own_save_of_waiting_and_parked_work_is_by_the_factory_whatever_the_environment_says(pool: Pool) -> None:
+    with pool.acquire("main", label="run-1") as first:
+        _work(first.path)
+        pool.shelve(first, "run-1")
+        saved = _git(first.path, "log", "-1", "--format=%an <%ae> / %cn <%ce>", "yose/waiting/run-1")
+    with pool.acquire("main", label="run-2") as second:
+        (second.path / "left.txt").write_text("left", encoding="utf-8")
+        assert pool.park(second, "run-2", "test") == "yose/parked/run-2"
+        parked = _git(second.path, "log", "-1", "--format=%an <%ae> / %cn <%ce>", "yose/parked/run-2")
+    assert saved == parked == "yose <yose@localhost> / yose <yose@localhost>"
+
+
 def test_a_waiting_run_gets_its_own_slot_back_with_what_it_installed_when_another_slot_was_free(pool: Pool) -> None:
     with pool.acquire("main", label="run-1") as first:
         _work(first.path)

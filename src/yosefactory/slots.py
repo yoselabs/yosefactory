@@ -24,6 +24,12 @@ SLOTS = Path(".yose") / "slots"
 _LEASES = Path(".yose") / "leases"
 _SETUP = "pool/setup"
 _SETUP_WAIT_S = 300.0
+_IDENTITY = {
+    "GIT_AUTHOR_NAME": "yose",
+    "GIT_AUTHOR_EMAIL": "yose@localhost",
+    "GIT_COMMITTER_NAME": "yose",
+    "GIT_COMMITTER_EMAIL": "yose@localhost",
+}
 
 
 class NoFreeSlotError(Exception):
@@ -310,7 +316,7 @@ class Pool:
     def git_command(self, cwd: Path, *args: str, stdin: bytes | None = None, index: str | None = None, check: bool = True) -> bytes:
 
         git = ("git", "-c", "user.name=yose", "-c", "user.email=yose@localhost", "-c", "core.hooksPath=/dev/null")
-        env = {**self.ambient, "GIT_INDEX_FILE": index} if index else dict(self.ambient)
+        env = {**self.ambient, **_IDENTITY, **({"GIT_INDEX_FILE": index} if index else {})}
         return subprocess.run((*git, *args), cwd=cwd, check=check, capture_output=True, env=env, input=stdin).stdout
 
     def _stage(self, path: Path, index: str | None) -> None:

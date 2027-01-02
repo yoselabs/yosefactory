@@ -29,16 +29,13 @@ RECORDS = (".config/constructs.json", ".config/escapes.json", ".config/rule-floo
 COMMAND = ("uv", "run", "blueprint", "gate", "lower", "--repo", ".")
 AUTHOR = "yose-factory"
 _SHOWN = 3
-_COMMITTER = (
-    "-c",
-    f"user.name={AUTHOR}",
-    "-c",
-    "user.email=factory@yose.invalid",
-    "-c",
-    "core.hooksPath=/dev/null",
-    "-c",
-    "commit.gpgsign=false",
-)
+_COMMITTER = ("-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false")
+_IDENTITY = {
+    "GIT_AUTHOR_NAME": AUTHOR,
+    "GIT_AUTHOR_EMAIL": "factory@yose.invalid",
+    "GIT_COMMITTER_NAME": AUTHOR,
+    "GIT_COMMITTER_EMAIL": "factory@yose.invalid",
+}
 
 type Git = Callable[..., bytes]
 type Snapshot = Callable[[], dict[str, str]]
@@ -205,7 +202,8 @@ class Held:
             f"Lower {len(self.entries)} recorded problem count{'s' if len(self.entries) != 1 else ''} (made by the factory, not the agent)"
         )
         body = f"The repository's own lowering tool found these problems gone; each count only fell:\n\n{describe(self.entries)}\n"
-        self.git(self.repo, *_COMMITTER, "commit", "-q", "--no-verify", "--only", "-m", title, "-m", body, "--", *names, check=True)
+        command = (*_COMMITTER, "commit", "-q", "--no-verify", "--only", "-m", title, "-m", body, "--", *names)
+        self.git(self.repo, *command, check=True, env=_IDENTITY)
         self.open = False
         return self.git(self.repo, "rev-parse", "HEAD", check=True).decode().strip()
 
